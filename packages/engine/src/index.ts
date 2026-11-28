@@ -9,4 +9,5 @@ export * from './text.ts';
 export * from './model.ts';
 export * from './renumber.ts';
 export * from './edit.ts';
+export * from './diff.ts';
 export { toInt } from './util.ts';
