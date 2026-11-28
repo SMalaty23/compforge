@@ -1,0 +1,28 @@
+/// <reference types="vitest/config" />
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+import { referenceData } from './dev/reference-data.ts';
+
+// Tauri expects a fixed port and fails if it is taken (tauri.conf.json: build.devUrl).
+const PORT = 1420;
+
+export default defineConfig({
+  plugins: [react(), referenceData()],
+  clearScreen: false,
+  server: {
+    port: PORT,
+    strictPort: true,
+    watch: { ignored: ['**/src-tauri/**'] },
+  },
+  envPrefix: ['VITE_', 'TAURI_ENV_'],
+  build: {
+    target: 'es2022',
+    outDir: 'dist',
+    emptyOutDir: true,
+  },
+  test: {
+    include: ['test/**/*.test.{ts,tsx}'],
+    environment: 'node',
+    testTimeout: 60_000,
+  },
+});

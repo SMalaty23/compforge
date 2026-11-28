@@ -1,0 +1,21 @@
+[package]
+name = "compforge"
+version = "0.1.0"
+description = "CompForge: FC 27 competition designer (personal-use modding tool)"
+edition = "2021"
+publish = false
+
+[lib]
+name = "compforge_lib"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+# The Rust side only hands file bytes to the webview, so favour a quick first build.
+debug = 0

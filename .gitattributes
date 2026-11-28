@@ -5,3 +5,5 @@
 # Never let git convert them, or the golden tests and checksums stop meaning anything.
 reference/** -text
 *.png binary
+*.ico binary
+*.icns binary

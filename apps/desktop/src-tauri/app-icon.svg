@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- CompForge mark: a pitch at night, the centre circle in pitch green, a coral spark for the forge. -->
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="#13211b"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="none" stroke="#25392f" stroke-width="16"/>
+  <g fill="none" stroke="#3fa46f" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="224" y="288" width="576" height="448" rx="40"/>
+    <line x1="512" y1="288" x2="512" y2="736"/>
+    <circle cx="512" cy="512" r="104"/>
+  </g>
+  <circle cx="512" cy="512" r="34" fill="#ff6b4a"/>
+</svg>
