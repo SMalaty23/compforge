@@ -96,21 +96,27 @@ export function isKnockout(ctx: Ctx, group: CompNode): boolean {
 }
 
 /**
+ * What to call a group that teams come from, as seen from the competition `viewer`: its
+ * title, with the competition's name in front when it belongs to another one.
+ */
+export function sourceName(ctx: Ctx, from: CompNode, viewer: CompNode | null): string {
+  const title = groupTitle(ctx, from);
+  const comp = compOf(ctx.model, from.id);
+  if (!comp || !viewer || comp.id === viewer.id) return title;
+  // "5th of EFL Championship" is enough when that competition has a single table.
+  const stage = stageOf(ctx, from.id);
+  const alone = stage !== null && stageKind(ctx, stage) === 'league' && stage.children.filter((c) => slotCount(ctx.model, c) > 0).length === 1
+    && comp.children.filter((c) => { const s = ctx.model.nodes.get(c); return s !== undefined && stageKind(ctx, s) === 'league'; }).length === 1;
+  return alone ? compName(ctx, comp) : `${compName(ctx, comp)}, ${title}`;
+}
+
+/**
  * "5th of League" / "Winner of Eliminator Tie, tie 1" / "Drawn from Round 3 Draw".
  * In a two-team knockout tie, position 1 is the winner and position 2 the loser
  * (CONFIRMED, Samer; CLAUDE.md section 4.4).
  */
 export function sourceLabel(ctx: Ctx, from: CompNode, position: number, viewer: CompNode | null): string {
-  const title = groupTitle(ctx, from);
-  const comp = compOf(ctx.model, from.id);
-  let where = title;
-  if (comp && viewer && comp.id !== viewer.id) {
-    // "5th of EFL Championship" is enough when that competition has a single table.
-    const stage = stageOf(ctx, from.id);
-    const alone = stage !== null && stageKind(ctx, stage) === 'league' && stage.children.filter((c) => slotCount(ctx.model, c) > 0).length === 1
-      && comp.children.filter((c) => { const s = ctx.model.nodes.get(c); return s !== undefined && stageKind(ctx, s) === 'league'; }).length === 1;
-    where = alone ? compName(ctx, comp) : `${compName(ctx, comp)}, ${title}`;
-  }
+  const where = sourceName(ctx, from, viewer);
   if (position === 0) return `Drawn from ${where}`;
   if (slotCount(ctx.model, from.id) === 2 && isKnockout(ctx, from)) {
     return `${position === 1 ? 'Winner' : position === 2 ? 'Loser' : ordinal(position)} of ${where}`;

@@ -367,7 +367,7 @@ function tierLinks(ctx: Ctx, tiers: Tier[], zonesOf: Map<number, SlotZone[]>): T
 }
 
 /** The first round a group's teams actually play in: follow advancement through draw and setup stages. */
-function entryRound(ctx: Ctx, group: CompNode): CompNode | null {
+export function entryRound(ctx: Ctx, group: CompNode): CompNode | null {
   const idx = indexes(ctx.model);
   let frontier = [group.id];
   const seen = new Set<number>(frontier);
