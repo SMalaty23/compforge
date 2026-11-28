@@ -99,6 +99,7 @@
 .bcol-head {
   position: absolute;
   top: 0;
+  scroll-margin: 24px 48px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -152,6 +153,8 @@ a.bcol-head:hover {
   position: absolute;
   display: flex;
   flex-direction: column;
+  /* Room around a card that is scrolled into sight, so it does not sit on the edge. */
+  scroll-margin: 24px 48px;
   padding: 9px;
   border: 1px solid var(--line);
   border-radius: 10px;
