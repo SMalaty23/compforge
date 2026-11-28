@@ -38,8 +38,15 @@ const WHY: Readonly<Partial<Record<FileName, string>>> = {
 const SKIP: ReadonlySet<DataFile> = new Set<DataFile>(['weather', 'activeteams']);
 
 export function compdataView(ctx: Ctx, comp: CompNode): CompdataFile[] {
+  return linesAbout(ctx, new Set(subtreeIds(ctx.model, comp.id)));
+}
+
+/**
+ * Every line of every file that belongs to, or points at, one of `ids`. For a competition
+ * that is its whole subtree; the Structure board asks for a single stage or group.
+ */
+export function linesAbout(ctx: Ctx, ids: ReadonlySet<number>): CompdataFile[] {
   const model = ctx.model;
-  const ids = new Set(subtreeIds(model, comp.id));
   const out: CompdataFile[] = [];
 
   const tree: CompdataLine[] = [];

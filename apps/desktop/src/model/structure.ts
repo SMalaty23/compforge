@@ -48,6 +48,16 @@ export function stageOf(ctx: Ctx, id: number): CompNode | null {
   return null;
 }
 
+/**
+ * Whether a team leaving `group` at `position` is drawn rather than taken by its place: advancement
+ * position 0, or any place of a group whose stage shuffles first (`advance_randomdraw 1`). CLAUDE.md 4.4, 4.8.
+ */
+export function isDrawn(ctx: Ctx, group: CompNode, position: number): boolean {
+  if (position === 0) return true;
+  const stage = stageOf(ctx, group.id);
+  return stage !== null && setting(ctx.model, stage.id, 'advance_randomdraw') === '1';
+}
+
 /** The stages of a competition, in order. A pre-season tournament (level 6) has none. */
 export function stagesOf(ctx: Ctx, comp: CompNode): CompNode[] {
   return comp.children.map((id) => ctx.model.nodes.get(id)).filter((n): n is CompNode => n?.level === LEVEL.STAGE);

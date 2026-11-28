@@ -9,17 +9,17 @@
  * a club only when the files name it or when it holds a league place today.
  */
 import {
-  compOf, indexes, nodePath, resolvePath, setting, TASK_COL, toInt, type CompNode, type Row,
+  compOf, indexes, nodePath, resolvePath, TASK_COL, toInt, type CompNode, type Row,
 } from '@compforge/engine';
 import { competitionView, type Crumb } from './competition.ts';
 import type { Ctx } from './context.ts';
 import { cached } from './context.ts';
 import { monthSpan, ordinalRanges, plural } from './format.ts';
-import { groupMembers, groupTitle, isKnockout, sourceLabel, sourceName, type Club, type Member } from './members.ts';
+import { fillLabel, groupMembers, groupTitle, isKnockout, sourceLabel, sourceName, type Club, type Member } from './members.ts';
 import { compName, objectName } from './names.ts';
 import { slotRoute } from './routes.ts';
 import {
-  isCompetition, knockoutLegs, leagueLabel, stageKind, stageOf, stageSchedule, stagesOf, teamGroups, type CompRef,
+  isCompetition, isDrawn, knockoutLegs, stageKind, stageOf, stageSchedule, stagesOf, teamGroups, type CompRef,
 } from './structure.ts';
 import { entryRound } from './world.ts';
 import { groupZones } from './zones.ts';
@@ -98,41 +98,6 @@ export interface BracketVM {
   defaultStart: number;
 }
 
-function potIsDrawn(ctx: Ctx, pot: CompNode, position: number): boolean {
-  if (position === 0) return true;
-  const stage = stageOf(ctx, pot.id);
-  return stage !== null && setting(ctx.model, stage.id, 'advance_randomdraw') === '1';
-}
-
-function fillLabel(ctx: Ctx, row: readonly string[]): string | null {
-  const action = row[TASK_COL.action] ?? '';
-  const p1 = toInt(row[TASK_COL.p1]);
-  switch (action) {
-    case 'FillFromLeague':
-    case 'FillFromLeagueInOrder':
-    case 'FillFromLeagueMaxFromCountry':
-      return leagueLabel(ctx, p1);
-    case 'FillFromCompTable':
-    case 'FillFromCompTableBackupLeague': {
-      const source = ctx.model.nodes.get(p1);
-      const n = toInt(row[action === 'FillFromCompTable' ? TASK_COL.p2 : TASK_COL.p3]);
-      const name = source ? compName(ctx, source) : `#${row[TASK_COL.p1]}`;
-      return n === 1 ? `1st of ${name} last season` : `first ${n} of ${name} last season`;
-    }
-    case 'FillFromCompTablePosBackupSameLeague': {
-      const source = ctx.model.nodes.get(p1);
-      return `from the ${source ? compName(ctx, source) : `#${row[TASK_COL.p1]}`} table`;
-    }
-    case 'FillFromTopCoefficientCountry':
-    case 'FillFromTopYear5CoefficientCountry':
-      return 'clubs by country coefficient rank';
-    case 'FillFromSpecialTeamsWithNation':
-      return 'special teams';
-    default:
-      return null;
-  }
-}
-
 /** Who joins at each round: the season-start fills whose teams first play there. Keyed by stage id. */
 function entries(ctx: Ctx, comp: CompNode): Map<number, string[]> {
   const out = new Map<number, string[]>();
@@ -191,7 +156,7 @@ function seeThrough(ctx: Ctx, pot: CompNode, tieIds: ReadonlySet<number>): SeeTh
   if (!tieIds.has(tie) || out.some((r) => toInt(r[2]) !== tie)) return null;
   const tieSlots = out.map((r) => toInt(r[3]));
   if (new Set(tieSlots).size !== tieSlots.length) return null;
-  const drawn = out.some((r) => potIsDrawn(ctx, pot, toInt(r[1])));
+  const drawn = out.some((r) => isDrawn(ctx, pot, toInt(r[1])));
   const slotOf = new Map<number, number>();
   if (drawn) {
     [...tieSlots].sort((a, b) => a - b).forEach((slot, i) => slotOf.set(i + 1, slot));
@@ -243,7 +208,7 @@ function tieOf(ctx: Ctx, comp: CompNode, group: CompNode, index: number, tieIds:
         );
         return pot.drawn ? { ...inner, note: `Only the order of the two sides is drawn (${groupTitle(ctx, from)}).` } : inner;
       }
-      const drawn = potIsDrawn(ctx, from, position);
+      const drawn = isDrawn(ctx, from, position);
       pots.set(from.id, (pots.get(from.id) ?? 0) + 1);
       // A pot that is shuffled before it is read hands out no fixed place, so "3rd of the pot" would mislead.
       return sideOf(null, false, drawn ? `Drawn from ${groupTitle(ctx, from)}` : source, { kind: 'pot', drawn });

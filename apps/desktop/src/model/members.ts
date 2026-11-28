@@ -159,6 +159,39 @@ export function tableReadBySeveralGroups(ctx: Ctx, comp: CompNode, sourceId: num
   return targets.size > 1;
 }
 
+/**
+ * What a season-start fill task brings, in a few words: the league's name, "1st of FA Cup last season",
+ * "clubs by country coefficient rank". Null for `FillWithTeam` (counted by the caller) and for actions not known here.
+ */
+export function fillLabel(ctx: Ctx, row: readonly string[]): string | null {
+  const action = row[TASK_COL.action] ?? '';
+  const p1 = toInt(row[TASK_COL.p1]);
+  switch (action) {
+    case 'FillFromLeague':
+    case 'FillFromLeagueInOrder':
+    case 'FillFromLeagueMaxFromCountry':
+      return leagueLabel(ctx, p1);
+    case 'FillFromCompTable':
+    case 'FillFromCompTableBackupLeague': {
+      const source = ctx.model.nodes.get(p1);
+      const n = toInt(row[action === 'FillFromCompTable' ? TASK_COL.p2 : TASK_COL.p3]);
+      const name = source ? compName(ctx, source) : `#${row[TASK_COL.p1]}`;
+      return n === 1 ? `1st of ${name} last season` : `first ${n} of ${name} last season`;
+    }
+    case 'FillFromCompTablePosBackupSameLeague': {
+      const source = ctx.model.nodes.get(p1);
+      return `from the ${source ? compName(ctx, source) : `#${row[TASK_COL.p1]}`} table`;
+    }
+    case 'FillFromTopCoefficientCountry':
+    case 'FillFromTopYear5CoefficientCountry':
+      return 'clubs by country coefficient rank';
+    case 'FillFromSpecialTeamsWithNation':
+      return 'special teams';
+    default:
+      return null;
+  }
+}
+
 export function groupMembers(ctx: Ctx, group: CompNode): GroupMembers {
   return cached(ctx, `members:${group.id}`, () => resolve(ctx, group, new Set()));
 }
