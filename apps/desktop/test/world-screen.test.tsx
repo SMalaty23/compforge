@@ -58,6 +58,12 @@ describe('World screen', () => {
     expect(html('db:111')).toMatch(/class="side-nation is-selected is-empty"[^>]*><span class="side-nation-name">Egypt</);
   });
 
+  it('draws tier bars only for cups that league tiers enter', () => {
+    // England: FA Cup, Carabao Cup and EFL Trophy have bars; the Community Shield is filled from two tables and has none.
+    expect(html('UEFA/ENGL').match(/class="cup-bars"/g)).toHaveLength(3);
+    expect(html('UEFA/ENGL').match(/class="cup-bar is-on"/g)).toHaveLength(4 + 4 + 2);
+  });
+
   it('links every league and cup to its Competition screen', () => {
     const page = html('UEFA/ENGL');
     for (const p of ['UEFA/ENGL/C13', 'UEFA/ENGL/C14', 'UEFA/ENGL/C414', 'UEFA/ENGL/C201', 'UEFA/C223']) expect(page).toContain(`href="#/competition/${p}"`);

@@ -169,7 +169,7 @@ function CupBox({ cup }: { cup: CupCard }): ReactNode {
       </div>
       {cup.who !== '' && <div className="cup-who">{cup.who}</div>}
       <div className="cup-detail">{cup.detail}</div>
-      {cup.tiers.length > 0 && (
+      {cup.tiers.some(Boolean) && (
         <div className="cup-bars" role="img" aria-label={`Tiers that enter: ${cup.tiers.map((on, i) => (on ? i + 1 : null)).filter((n) => n !== null).join(', ') || 'none'}`}>
           {cup.tiers.map((on, i) => <span key={i} className={`cup-bar${on ? ' is-on' : ''}`} />)}
         </div>
@@ -268,7 +268,7 @@ function NationPage({ nation }: { nation: NationVM }): ReactNode {
           <div className="world-cups">
             <h2 className="section-title">Cups</h2>
             {nation.cups.map((cup) => <CupBox key={cup.comp.path} cup={cup} />)}
-            {nation.cups.some((c) => c.tiers.length > 0) && <p className="hint">Bars show which tiers enter each cup. Click anything to open it.</p>}
+            {nation.cups.some((c) => c.tiers.some(Boolean)) && <p className="hint">Bars show which tiers enter each cup. Click anything to open it.</p>}
           </div>
         )}
       </div>
