@@ -12,7 +12,11 @@
  */
 import { halvesToFinal, mainRounds, type BracketRound, type BracketTie } from './bracket.ts';
 
-export const CARD = { width: 212, height: 62, gapX: 54, gapY: 14, header: 34 } as const;
+/**
+ * Box and gap sizes in pixels. Seven columns (Round of 16 down to the final and back out, as
+ * on the design canvas) are 7 x 200 - 32 = 1,368 wide, which fits a screen 1,440 wide.
+ */
+export const CARD = { width: 168, height: 60, gapX: 32, gapY: 14, header: 34 } as const;
 
 export interface Box {
   tie: number;

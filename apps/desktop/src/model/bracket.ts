@@ -9,13 +9,13 @@
  * a club only when the files name it or when it holds a league place today.
  */
 import {
-  compOf, indexes, nodePath, resolvePath, setting, TASK_COL, toInt, type CompNode,
+  compOf, indexes, nodePath, resolvePath, setting, TASK_COL, toInt, type CompNode, type Row,
 } from '@compforge/engine';
 import { competitionView, type Crumb } from './competition.ts';
 import type { Ctx } from './context.ts';
 import { cached } from './context.ts';
 import { monthSpan, ordinalRanges, plural } from './format.ts';
-import { groupMembers, groupTitle, isKnockout, sourceName, type Club } from './members.ts';
+import { groupMembers, groupTitle, isKnockout, sourceLabel, sourceName, type Club, type Member } from './members.ts';
 import { compName, objectName } from './names.ts';
 import { slotRoute } from './routes.ts';
 import {
@@ -43,6 +43,10 @@ export interface BracketSide {
   provisional: boolean;
   /** Where the side comes from, in words. Null when a task names the club outright. */
   source: string | null;
+  /** What fits in the box: the club, or a few words about where the side comes from ("Winner of tie 2"). */
+  short: string;
+  /** Something the tooltip should add, e.g. that only the order of the two sides is drawn. */
+  note: string | null;
   from: SideFrom;
 }
 
@@ -155,40 +159,118 @@ function entries(ctx: Ctx, comp: CompNode): Map<number, string[]> {
   return out;
 }
 
-function tieOf(ctx: Ctx, comp: CompNode, group: CompNode, index: number, tieIds: ReadonlySet<number>): BracketTie & { tablePlaces: Map<number, number[]> } {
+function sideOf(club: Club | null, provisional: boolean, source: string | null, from: SideFrom): BracketSide {
+  const short = club ? club.name : from.kind === 'pot' && from.drawn ? 'To be drawn' : source ?? 'Open slot';
+  return { club, provisional, source, short, note: null, from };
+}
+
+function inSetupStage(ctx: Ctx, group: CompNode): boolean {
+  const stage = stageOf(ctx, group.id);
+  return stage !== null && stageKind(ctx, stage) === 'setup';
+}
+
+/**
+ * A pot is see-through when every team in it goes into one and the same tie: whatever the
+ * draw or the order, that tie is played by exactly the pot's teams. Stock does this in the
+ * UEFA cups, where a quarter-final takes both of its sides from a pot that holds the two
+ * winners below it. Only the order of the two is drawn there, so the path is fixed.
+ */
+interface SeeThrough {
+  tie: number;
+  drawn: boolean;
+  /** Pot slot to the tie slot its team takes (both 1-based). When drawn, the pot's own order is used. */
+  slotOf: Map<number, number>;
+}
+
+function seeThrough(ctx: Ctx, pot: CompNode, tieIds: ReadonlySet<number>): SeeThrough | null {
+  const idx = indexes(ctx.model);
+  const out = idx.advFrom.get(pot.id) ?? [];
+  const slots = idx.standings.get(pot.id)?.length ?? 0;
+  if (slots === 0 || out.length !== slots) return null;
+  const tie = toInt(out[0]![2]);
+  if (!tieIds.has(tie) || out.some((r) => toInt(r[2]) !== tie)) return null;
+  const tieSlots = out.map((r) => toInt(r[3]));
+  if (new Set(tieSlots).size !== tieSlots.length) return null;
+  const drawn = out.some((r) => potIsDrawn(ctx, pot, toInt(r[1])));
+  const slotOf = new Map<number, number>();
+  if (drawn) {
+    [...tieSlots].sort((a, b) => a - b).forEach((slot, i) => slotOf.set(i + 1, slot));
+  } else {
+    for (const r of out) slotOf.set(toInt(r[1]), toInt(r[3]));
+    if (slotOf.size !== slots || [...slotOf.keys()].some((p) => !(p >= 1 && p <= slots))) return null;
+  }
+  return { tie, drawn, slotOf };
+}
+
+interface TieParts {
+  /** Table places that feed this tie, by source group. */
+  tablePlaces: Map<number, number[]>;
+  /** Pots that feed this tie and how many of its sides each one fills. */
+  pots: Map<number, number>;
+}
+
+function tieOf(ctx: Ctx, comp: CompNode, group: CompNode, index: number, tieIds: ReadonlySet<number>): BracketTie & TieParts {
   const idx = indexes(ctx.model);
   const resolved = groupMembers(ctx, group);
   const tablePlaces = new Map<number, number[]>();
-  const sides = resolved.members.map((member, i): BracketSide => {
-    const row = (idx.advTo.get(group.id) ?? []).find((r) => toInt(r[3]) === i + 1);
+  const pots = new Map<number, number>();
+
+  /**
+   * One side: `member` is what the slot resolves to, `row` the advancement row that fills it.
+   * `inside` is the see-through pot the slot was reached through, if any.
+   */
+  const side = (member: Member | undefined, row: Row | undefined, inside: CompNode | null): BracketSide => {
     if (!row) {
-      const filled = member.club !== null || member.source !== null;
-      return { club: member.club, provisional: member.provisional, source: member.source, from: filled ? { kind: 'club' } : { kind: 'open' } };
+      const filled = member !== undefined && (member.club !== null || member.source !== null);
+      return sideOf(member?.club ?? null, member?.provisional ?? false, member?.source ?? null, filled ? { kind: 'club' } : { kind: 'open' });
     }
     const from = ctx.model.nodes.get(toInt(row[0]));
     const position = toInt(row[1]);
-    if (!from) return { club: null, provisional: false, source: member.source, from: { kind: 'open' } };
+    if (!from) return sideOf(null, false, member?.source ?? null, { kind: 'open' });
+    const source = member?.source ?? sourceLabel(ctx, from, position, comp);
     if (tieIds.has(from.id) && (position === 1 || position === 2)) {
-      return { club: null, provisional: false, source: member.source, from: { kind: position === 1 ? 'winner' : 'loser', tie: from.id } };
+      // The short text is set by nameFeeders once every round is known.
+      return sideOf(null, false, source, { kind: position === 1 ? 'winner' : 'loser', tie: from.id });
     }
-    const stage = stageOf(ctx, from.id);
-    if (stage !== null && stageKind(ctx, stage) === 'setup') {
+    if (inSetupStage(ctx, from)) {
+      const pot = inside === null ? seeThrough(ctx, from, tieIds) : null;
+      const potSlot = pot?.tie === group.id ? [...pot.slotOf].find(([, tieSlot]) => tieSlot === toInt(row[3]))?.[0] : undefined;
+      if (pot && potSlot !== undefined) {
+        const inner = side(
+          groupMembers(ctx, from).members[potSlot - 1],
+          (idx.advTo.get(from.id) ?? []).find((r) => toInt(r[3]) === potSlot),
+          from,
+        );
+        return pot.drawn ? { ...inner, note: `Only the order of the two sides is drawn (${groupTitle(ctx, from)}).` } : inner;
+      }
       const drawn = potIsDrawn(ctx, from, position);
+      pots.set(from.id, (pots.get(from.id) ?? 0) + 1);
       // A pot that is shuffled before it is read hands out no fixed place, so "3rd of the pot" would mislead.
-      return { club: null, provisional: false, source: drawn ? `Drawn from ${groupTitle(ctx, from)}` : member.source, from: { kind: 'pot', drawn } };
+      return sideOf(null, false, drawn ? `Drawn from ${groupTitle(ctx, from)}` : source, { kind: 'pot', drawn });
     }
     const places = tablePlaces.get(from.id) ?? [];
     places.push(position);
     tablePlaces.set(from.id, places);
-    return { club: member.club, provisional: member.provisional, source: member.source, from: { kind: 'table' } };
-  });
+    return sideOf(member?.club ?? null, member?.provisional ?? false, source, { kind: 'table' });
+  };
+
+  const sides = resolved.members.map((member, i) => side(member, (idx.advTo.get(group.id) ?? []).find((r) => toInt(r[3]) === i + 1), null));
 
   const [first, second] = groupZones(ctx, group);
-  const target = (zone: typeof first): { tie: number; slot: number } | null => {
-    const direct = zone?.advances.find((a) => tieIds.has(a.toGroup));
-    return direct ? { tie: direct.toGroup, slot: direct.slot } : null;
+  /** The tie a place of this tie leads to: directly, or through a see-through pot. */
+  const target = (zone: typeof first): { tie: number; slot: number; direct: boolean } | null => {
+    for (const advance of zone?.advances ?? []) {
+      if (tieIds.has(advance.toGroup)) return { tie: advance.toGroup, slot: advance.slot, direct: true };
+      const pot = ctx.model.nodes.get(advance.toGroup);
+      const through = pot && inSetupStage(ctx, pot) ? seeThrough(ctx, pot, tieIds) : null;
+      const slot = through?.slotOf.get(advance.slot);
+      if (through && slot !== undefined) return { tie: through.tie, slot, direct: false };
+    }
+    return null;
   };
   const winner = target(first);
+  // Through a pot the winner still gets the next round, not "Quarter-Finals Draw, group 1".
+  const nextRound = winner && !winner.direct ? stageOf(ctx, winner.tie) : null;
   return {
     id: group.id,
     label: objectName(ctx, group) || `Tie ${index + 1}`,
@@ -196,9 +278,97 @@ function tieOf(ctx: Ctx, comp: CompNode, group: CompNode, index: number, tieIds:
     winnerTo: winner?.tie ?? null,
     winnerSlot: winner?.slot ?? null,
     loserTo: target(second)?.tie ?? null,
-    winnerGets: first ? slotRoute(ctx, comp, first).text : '',
+    winnerGets: nextRound ? objectName(ctx, nextRound) || nextRound.short : first ? slotRoute(ctx, comp, first).text : '',
     tablePlaces,
+    pots,
   };
+}
+
+/** Table places whose clubs reach a round through a pot, and whether only some of them get there. */
+interface PotOrigin {
+  places: Map<number, number[]>;
+  /** "8 of the 12 go on from S5", when fewer leave a pot than are in it. */
+  cut: string | null;
+}
+
+/**
+ * Where the clubs in a pot come from, followed back through other pots to the tables they
+ * left. Winners of this competition's own ties are left out: they are not new to it.
+ * `taken` is how many clubs leave the pot towards the round.
+ */
+function potOrigins(ctx: Ctx, pot: CompNode, taken: number, tieIds: ReadonlySet<number>, seen: Set<number>): PotOrigin[] {
+  if (seen.has(pot.id)) return [];
+  seen.add(pot.id);
+  const idx = indexes(ctx.model);
+  const direct = new Map<number, number[]>();
+  const pots = new Map<number, number>();
+  for (const row of idx.advTo.get(pot.id) ?? []) {
+    const from = ctx.model.nodes.get(toInt(row[0]));
+    const position = toInt(row[1]);
+    if (!from || tieIds.has(from.id)) continue;
+    if (inSetupStage(ctx, from)) pots.set(from.id, (pots.get(from.id) ?? 0) + 1);
+    else if (position >= 1) direct.set(from.id, [...(direct.get(from.id) ?? []), position]);
+  }
+  const origins: PotOrigin[] = direct.size > 0 ? [{ places: direct, cut: null }] : [];
+  for (const [id, count] of pots) origins.push(...potOrigins(ctx, ctx.model.nodes.get(id)!, count, tieIds, seen));
+  const capacity = idx.standings.get(pot.id)?.length ?? 0;
+  if (taken >= capacity) return origins;
+  const cut = `${taken} of the ${capacity} go on from ${groupTitle(ctx, pot)}`;
+  return origins.map((o) => ({ places: o.places, cut: o.cut === null ? cut : `${o.cut}, then ${cut}` }));
+}
+
+/** "3rd – 4th of EFL Championship"; twelve World Cup groups that each send their top two are said once, not twelve times. */
+function placeLines(ctx: Ctx, comp: CompNode, places: ReadonlyMap<number, number[]>): string[] {
+  const byStage = new Map<string, { stage: CompNode | null; places: string; groups: CompNode[] }>();
+  for (const [groupId, list] of places) {
+    const from = ctx.model.nodes.get(groupId)!;
+    const fromStage = stageOf(ctx, from.id);
+    const range = ordinalRanges(list);
+    const key = `${fromStage?.id ?? from.id}|${range}`;
+    const entry = byStage.get(key) ?? { stage: fromStage, places: range, groups: [] };
+    entry.groups.push(from);
+    byStage.set(key, entry);
+  }
+  const lines: string[] = [];
+  for (const { stage: fromStage, places: range, groups: fromGroups } of byStage.values()) {
+    if (fromGroups.length >= 3 && fromStage) {
+      const stageName = objectName(ctx, fromStage) || fromStage.short;
+      const other = compOf(ctx.model, fromStage.id);
+      const where = other && other.id !== comp.id ? `${compName(ctx, other)}, ${stageName}` : stageName;
+      lines.push(`${range} of each of the ${fromGroups.length} groups of ${where}`);
+    } else {
+      for (const from of fromGroups) lines.push(`${range} of ${sourceName(ctx, from, comp)}`);
+    }
+  }
+  return lines;
+}
+
+/**
+ * The short text of a side that waits for another tie. "Winner of tie 2" is enough when that
+ * tie is in the round just before. When it is not (Liga MX: the play-in winner skips the
+ * "8th Seed" match), two rounds would both have a "tie 1", so the round is named instead.
+ */
+function nameFeeders(rounds: readonly BracketRound[]): void {
+  const at = new Map<number, { round: number; index: number }>();
+  rounds.forEach((round, r) => round.ties.forEach((tie, i) => at.set(tie.id, { round: r, index: i })));
+  rounds.forEach((round, r) => {
+    // The round just before this one, third-place matches aside.
+    let before = r - 1;
+    while (before >= 0 && rounds[before]!.consolation) before--;
+    for (const side of round.ties.flatMap((t) => t.sides)) {
+      if (side.from.kind !== 'winner' && side.from.kind !== 'loser') continue;
+      const feeder = at.get(side.from.tie);
+      if (!feeder) continue;
+      const from = rounds[feeder.round]!;
+      const tie = from.ties[feeder.index]!;
+      const who = side.from.kind === 'winner' ? 'Winner' : 'Loser';
+      const number = feeder.index + 1;
+      if (from.ties.length === 1) side.short = `${who} of ${from.name}`;
+      else if (tie.label !== `Tie ${number}`) side.short = `${who} of ${tie.label}`;
+      else if (feeder.round === before) side.short = `${who} of tie ${number}`;
+      else side.short = `${who} of ${from.name} ${number}`;
+    }
+  });
 }
 
 /** The rounds, in stage order. A knockout stage whose groups are not all two-team ties is left to the Competition screen. */
@@ -211,36 +381,35 @@ function roundsOf(ctx: Ctx, comp: CompNode): BracketRound[] {
   const joining = entries(ctx, comp);
   const idx = indexes(ctx.model);
 
-  return stages.map(({ stage, groups }): BracketRound => {
+  const rounds = stages.map(({ stage, groups }): BracketRound => {
     const ties = groups.map((g, i) => tieOf(ctx, comp, g, i, tieIds));
     const schedule = stageSchedule(ctx, stage);
     const entering = [...(joining.get(stage.id) ?? [])];
-    // Table places that enter here: "3rd – 4th of EFL Championship".
+    // Table places that enter here, straight into a tie or through a pot.
     const places = new Map<number, number[]>();
+    const addPlaces = (into: Map<number, number[]>, more: ReadonlyMap<number, number[]>): void => {
+      for (const [groupId, list] of more) into.set(groupId, [...(into.get(groupId) ?? []), ...list]);
+    };
+    const potSides = new Map<number, number>();
     for (const tie of ties) {
-      for (const [groupId, list] of tie.tablePlaces) places.set(groupId, [...(places.get(groupId) ?? []), ...list]);
+      addPlaces(places, tie.tablePlaces);
+      for (const [potId, count] of tie.pots) potSides.set(potId, (potSides.get(potId) ?? 0) + count);
     }
-    // Twelve World Cup groups that each send their top two are said once, not twelve times.
-    const byStage = new Map<string, { stage: CompNode | null; places: string; groups: CompNode[] }>();
-    for (const [groupId, list] of places) {
-      const from = ctx.model.nodes.get(groupId)!;
-      const fromStage = stageOf(ctx, from.id);
-      const range = ordinalRanges(list);
-      const key = `${fromStage?.id ?? from.id}|${range}`;
-      const entry = byStage.get(key) ?? { stage: fromStage, places: range, groups: [] };
-      entry.groups.push(from);
-      byStage.set(key, entry);
-    }
-    for (const { stage: fromStage, places: range, groups: fromGroups } of byStage.values()) {
-      if (fromGroups.length >= 3 && fromStage) {
-        const stageName = objectName(ctx, fromStage) || fromStage.short;
-        const other = compOf(ctx.model, fromStage.id);
-        const where = other && other.id !== comp.id ? `${compName(ctx, other)}, ${stageName}` : stageName;
-        entering.push(`${range} of each of the ${fromGroups.length} groups of ${where}`);
-      } else {
-        for (const from of fromGroups) entering.push(`${range} of ${sourceName(ctx, from, comp)}`);
+    const cuts = new Map<string, Map<number, number[]>>();
+    const seen = new Set<number>();
+    for (const [potId, count] of potSides) {
+      for (const origin of potOrigins(ctx, ctx.model.nodes.get(potId)!, count, tieIds, seen)) {
+        if (origin.cut === null) {
+          addPlaces(places, origin.places);
+        } else {
+          const cut = cuts.get(origin.cut) ?? new Map<number, number[]>();
+          addPlaces(cut, origin.places);
+          cuts.set(origin.cut, cut);
+        }
       }
     }
+    entering.push(...placeLines(ctx, comp, places));
+    for (const [cut, cutPlaces] of cuts) entering.push(...placeLines(ctx, comp, cutPlaces).map((line) => `${line} (${cut})`));
 
     let open = 0;
     let doubled = 0;
@@ -259,7 +428,7 @@ function roundsOf(ctx: Ctx, comp: CompNode): BracketRound[] {
       short: stage.short,
       name: objectName(ctx, stage) || stage.short,
       legs: knockoutLegs(ctx, stage),
-      ties: ties.map(({ tablePlaces: _places, ...tie }) => tie),
+      ties: ties.map(({ tablePlaces: _places, pots: _pots, ...tie }) => tie),
       months: schedule.firstDay !== null && schedule.lastDay !== null ? monthSpan(schedule.firstDay, schedule.lastDay) : '',
       drawn: all.some((s) => s.from.kind === 'pot' && s.from.drawn),
       consolation: all.length > 0 && all.every((s) => s.from.kind === 'loser'),
@@ -268,6 +437,8 @@ function roundsOf(ctx: Ctx, comp: CompNode): BracketRound[] {
       doubled,
     };
   });
+  nameFeeders(rounds);
+  return rounds;
 }
 
 /** A TV bracket shows at most this many ties in its first round (four a side). */

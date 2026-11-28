@@ -31,10 +31,8 @@ describe('FA Cup: a draw before every round', () => {
   it('marks drawn sides as drawn, not as a place in the pot', () => {
     const r3 = round(vm, 'Round 3');
     expect(r3.drawn).toBe(true);
-    expect(r3.ties[0]!.sides).toEqual([
-      { club: null, provisional: false, source: 'Drawn from Round 3 Draw', from: { kind: 'pot', drawn: true } },
-      { club: null, provisional: false, source: 'Drawn from Round 3 Draw', from: { kind: 'pot', drawn: true } },
-    ]);
+    const drawn = { club: null, provisional: false, source: 'Drawn from Round 3 Draw', short: 'To be drawn', note: null, from: { kind: 'pot', drawn: true } };
+    expect(r3.ties[0]!.sides).toEqual([drawn, drawn]);
     // A drawn round's winners go back into a pot, so no tie is fixed for them.
     expect(r3.ties.every((t) => t.winnerTo === null && t.winnerGets === 'Round 4 Draw')).toBe(true);
   });
@@ -80,8 +78,13 @@ describe('play-offs and play-ins: fixed paths', () => {
       ['table', '3rd of EFL Championship'],
       ['winner', 'Winner of Eliminator Tie, tie 1'],
     ]);
-    // A club in a table place is the one holding it today.
-    expect(semi!.ties[0]!.sides[0]).toMatchObject({ provisional: true, club: expect.objectContaining({ name: expect.any(String) }) });
+    // A club in a table place is the one holding it today, and it is what the box shows.
+    const third = semi!.ties[0]!.sides[0]!;
+    expect(third).toMatchObject({ provisional: true, club: expect.objectContaining({ name: expect.any(String) }) });
+    expect(third.short).toBe(third.club!.name);
+    // In the box: the tie's number when it has no name, its own name when it has one.
+    expect(semi!.ties.map((t) => t.sides[1]!.short)).toEqual(['Winner of tie 1', 'Winner of tie 2']);
+    expect(final!.ties[0]!.sides.map((s) => s.short)).toEqual(['Winner of 3 v 6', 'Winner of 4 v 5']);
     expect(final!.ties[0]!.winnerGets).toBe('Promoted to Premier League');
     expect(vm.winner).toEqual(['Promoted to Premier League']);
     expect(vm.defaultStart).toBe(0);
@@ -97,16 +100,36 @@ describe('play-offs and play-ins: fixed paths', () => {
       { kind: 'loser', tie: playIn.ties[0]!.id },
       { kind: 'winner', tie: playIn.ties[1]!.id },
     ]);
-    expect(round(vm, 'Apertura Quarter-Finals').entering).toEqual([`1st ${DASH} 6th of League`]);
+    const quarters = round(vm, 'Apertura Quarter-Finals');
+    expect(quarters.entering).toEqual([`1st ${DASH} 6th of League`]);
+    // Two rounds feed the quarter-finals and both have a "tie 1", so the box names the round.
+    expect(quarters.ties.flatMap((t) => t.sides).filter((s) => s.from.kind === 'winner').map((s) => s.short)).toEqual([
+      'Winner of 8th Seed', 'Winner of Play-In 1',
+    ]);
   });
 
   it('World Cup: twelve groups are said once, and the third-place match stands apart', () => {
     const vm = view('C1991');
     const r32 = round(vm, 'Round of 32');
-    expect(r32.entering[0]).toBe(`1st ${DASH} 2nd of each of the 12 groups of Group Stage`);
+    // The eight third-placed teams reach the round through two pots; the cut is said where it happens.
+    expect(r32.entering).toEqual([
+      `1st ${DASH} 2nd of each of the 12 groups of Group Stage`,
+      '3rd of each of the 12 groups of Group Stage (8 of the 12 go on from S5)',
+    ]);
+    expect(r32.ties.flatMap((t) => t.sides).filter((s) => s.from.kind === 'pot')).toHaveLength(8);
     expect(round(vm, 'Third Place').consolation).toBe(true);
+    expect(round(vm, 'Third Place').ties[0]!.sides.map((s) => s.short)).toEqual(['Loser of tie 1', 'Loser of tie 2']);
+    // The third-place match sits between the semi-finals and the final in the files; the final still reads "tie 1".
+    expect(round(vm, 'Final').ties[0]!.sides.map((s) => s.short)).toEqual(['Winner of tie 1', 'Winner of tie 2']);
     expect(vm.rounds.filter((r) => !r.consolation).map((r) => r.ties.length)).toEqual([16, 8, 4, 2, 1]);
     expect(vm.rounds[vm.defaultStart]!.name).toBe('Round of 16');
+  });
+
+  it('European Championship: four of the six third-placed teams go on', () => {
+    expect(round(view('UEFA/C980'), 'Round of 16').entering).toEqual([
+      `1st ${DASH} 2nd of each of the 6 groups of Group Stage`,
+      '3rd of each of the 6 groups of Group Stage (4 of the 6 go on from S3)',
+    ]);
   });
 
   it('a super cup filled from last season names its clubs', () => {
@@ -123,6 +146,50 @@ describe('play-offs and play-ins: fixed paths', () => {
       [{ kind: 'pot', drawn: false }, '4th of Setup Stage'],
     ]);
     expect(supercopa.rounds[0]!.entering).toEqual(['first 2 of Copa de España last season', 'first 2 of LALIGA EA SPORTS last season']);
+  });
+});
+
+describe('pots that only decide the order', () => {
+  const vm = view('UEFA/C223');
+
+  it('Champions League: a quarter-final takes both sides from a pot of two, so its path is fixed', () => {
+    const r16 = round(vm, 'Round of 16');
+    const quarters = round(vm, 'Quarter-Finals');
+    expect(quarters.drawn).toBe(false);
+    expect(quarters.ties[0]!.sides.map((s) => [s.from, s.short, s.note])).toEqual([
+      [{ kind: 'winner', tie: r16.ties[0]!.id }, 'Winner of tie 1', 'Only the order of the two sides is drawn (Quarter-Finals Draw, group 1).'],
+      [{ kind: 'winner', tie: r16.ties[1]!.id }, 'Winner of tie 2', 'Only the order of the two sides is drawn (Quarter-Finals Draw, group 1).'],
+    ]);
+    // The winner's next tie is known, and it is called by the round, not by the pot in between.
+    expect(r16.ties.map((t) => t.winnerTo)).toEqual(quarters.ties.flatMap((t) => [t.id, t.id]));
+    expect(r16.ties.every((t) => t.winnerGets === 'Quarter-Finals')).toBe(true);
+    expect(vm.summary).toEqual(['7 knockout rounds', 'one and two legs', 'a draw before 4 rounds']);
+  });
+
+  it('a pot of two that feeds two different ties is still a draw', () => {
+    const r16 = round(vm, 'Round of 16');
+    expect(r16.drawn).toBe(true);
+    expect(r16.ties.flatMap((t) => t.sides).every((s) => s.from.kind === 'pot' && s.short === 'To be drawn')).toBe(true);
+  });
+
+  it('says which league places join at which round, through the pots', () => {
+    expect(round(vm, 'Playoff').entering).toEqual([`9th ${DASH} 24th of League`]);
+    expect(round(vm, 'Round of 16').entering).toEqual([`1st ${DASH} 8th of League`]);
+    // Third place in a Libertadores group drops into the Sudamericana play-offs.
+    expect(round(view('CNBL/C1014'), 'Playoffs').entering).toEqual([
+      '2nd of each of the 8 groups of Group Stage',
+      '3rd of each of the 8 groups of Libertadores, Group Stage',
+    ]);
+  });
+
+  it('a pot that ranks its teams again is not seen through: the NWSL semi-finals wait for the quarter-finals', () => {
+    const nwsl = view('CCAF/UNIT/C2221');
+    const [quarters, semis] = nwsl.rounds;
+    expect(quarters!.ties.every((t) => t.winnerTo === null)).toBe(true);
+    expect(semis!.ties[0]!.sides.map((s) => [s.from, s.short])).toEqual([
+      [{ kind: 'pot', drawn: false }, '1st of S3'],
+      [{ kind: 'pot', drawn: false }, '4th of S3'],
+    ]);
   });
 });
 
@@ -254,6 +321,16 @@ describe('layout shapes', () => {
       expect(y.get(semi.id)!).toBeGreaterThan(Math.min(...feeders));
       expect(y.get(semi.id)!).toBeLessThan(Math.max(...feeders));
     }
+  });
+
+  it('Champions League from the Round of 16 has every line and no draw marker; it fits a 1,440 screen', () => {
+    const vm = view('UEFA/C223');
+    const layout = layoutBracket(vm.rounds, vm.defaultStart);
+    expect(vm.rounds[vm.defaultStart]!.name).toBe('Round of 16');
+    expect(layout.mode).toBe('mirrored');
+    expect(layout.links).toHaveLength(8 + 4 + 2);
+    expect(layout.markers).toEqual([]);
+    expect(layout.width).toBeLessThanOrEqual(1440 - 2 * 24);
   });
 
   it('a start that is out of range is clamped, and no rounds gives an empty layout', () => {
