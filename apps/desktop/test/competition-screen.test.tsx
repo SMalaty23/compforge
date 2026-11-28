@@ -16,6 +16,7 @@ describe('Competition screen', () => {
       expect(page).toContain(s);
     }
     expect(html('UEFA/ENGL/C13').match(/<tr>/g)).toHaveLength(21);
+    expect(page).toContain('One place goes to the UECL');
     // The relegation places carry the relegation colour, and the tooltip names the setting behind it.
     expect(html('UEFA/ENGL/C13')).toMatch(/<span class="pos tone-relegation" title="info_slot_releg">20<\/span>/);
   });

@@ -21,7 +21,7 @@ import {
   compLeagueId, compRef, compType, isCompetition, leagueLabel, stageKind, stageOf, stageSchedule, stagesOf, teamGroups,
   type CompRef,
 } from './structure.ts';
-import { groupZones, positionsOf, type SlotZone } from './zones.ts';
+import { groupZones, positionsOf, ueclPlaces, type SlotZone } from './zones.ts';
 
 // ---------------------------------------------------------------------------
 // sidebar
@@ -261,6 +261,9 @@ function leagueCard(ctx: Ctx, comp: CompNode): LeagueCard & { zones: SlotZone[] 
   if (playoffPlaces.length > 0) notes.push(`Play-off: ${ordinalRanges(playoffPlaces)}`);
   const relegationPlayoff = groups.length > 0 ? positionsOf(groupZones(ctx, groups[0]!), 'relegation-playoff') : [];
   if (relegationPlayoff.length > 0) notes.push(`Relegation play-off: ${ordinalRanges(relegationPlayoff)}`);
+  // The one European fact compdata keeps on a league: a count of places for the UECL, not which place.
+  const uecl = teamGroups(ctx, comp.id).reduce((n, g) => n + ueclPlaces(ctx, g), 0);
+  if (uecl > 0) notes.push(`UECL: ${plural(uecl, 'place')}`);
 
   if (stage) {
     const stages = stagesOf(ctx, comp);

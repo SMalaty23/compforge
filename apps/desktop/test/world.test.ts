@@ -91,6 +91,13 @@ describe('England', () => {
     expect(league(vm, 'Premier League').groups[0]!.dots[17]!.title).toBe('18th: Relegated to EFL Championship');
   });
 
+  it('notes the UECL place count on the league that carries info_uecl_cup_slot, without colouring a dot', () => {
+    expect(league(vm, 'Premier League').notes).toEqual(['UECL: 1 place']);
+    expect(league(vm, 'EFL League Two').notes.some((n) => n.startsWith('UECL'))).toBe(false);
+    // Austria keeps the key on its championship group, a stage after the regular season.
+    expect(league(nation('UEFA/AUST'), 'Ö. Bundesliga').notes[0]).toBe('UECL: 1 place');
+  });
+
   it('counts promotion and relegation between tiers', () => {
     expect(vm.links).toEqual([
       { upper: 1, lower: 2, down: '3 relegated', up: '2 promoted + play-off winner' },

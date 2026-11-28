@@ -6,7 +6,7 @@ import { buildDb, parse, resolvePath } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
 import { competitionView } from '../src/model/competition.ts';
 import { createCtx, type Ctx } from '../src/model/context.ts';
-import { groupZones } from '../src/model/zones.ts';
+import { groupZones, ueclPlaces } from '../src/model/zones.ts';
 import { stockCtx } from './helpers.ts';
 
 const crlf = (...lines: string[]): string => lines.map((l) => l + '\r\n').join('');
@@ -25,6 +25,16 @@ describe('stage-level slot settings', () => {
     expect(champions(stock, 'UEFA/SPAN/C225/S3/G1')).toEqual([1]);
     const supercopa = competitionView(stock, 'UEFA/SPAN/C225')!;
     expect(supercopa.stages.find((s) => s.name === 'Final')!.ties[0]!.next).toBe('Champion');
+  });
+
+  it('info_uecl_cup_slot is read as a count from the group that carries it', () => {
+    const group = (path: string) => stock.model.nodes.get(resolvePath(stock.model, path)!)!;
+    expect(ueclPlaces(stock, group('UEFA/ENGL/C13/S1/G1'))).toBe(1);
+    expect(ueclPlaces(stock, group('UEFA/AUST/C80/S2/G1'))).toBe(1);
+    expect(ueclPlaces(stock, group('UEFA/ROMA/C330/S2/G1'))).toBe(1);
+    expect(ueclPlaces(stock, group('UEFA/ENGL/C14/S1/G1'))).toBe(0);
+    // It adds no zone: the Premier League's first place is the champion and nothing else.
+    expect(groupZones(stock, group('UEFA/ENGL/C13/S1/G1'))[0]).toMatchObject({ champion: true, kind: null, labels: [] });
   });
 
   it('change nothing where the group has its own rows', () => {

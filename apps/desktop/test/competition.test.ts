@@ -57,12 +57,33 @@ describe('Premier League', () => {
       '1st | Champion',
       `2nd ${DASH} 17th | Stay in Premier League`,
       `18th ${DASH} 20th | Relegated to EFL Championship`,
+      'UECL | One place goes to the UECL',
       'Final table | Feeds FA Community Shield',
     ]);
     expect(vm.feeds.map((f) => f.text)).toEqual([
       `2 promoted from EFL Championship + play-off (3rd ${DASH} 8th)`,
       'Clubs of Premier League into League',
     ]);
+  });
+
+  it('shows info_uecl_cup_slot as a count of places, never as a position', () => {
+    // settings.txt: 820,info_uecl_cup_slot,1. Samer: "the one that goes to UECL", and the 1 is a count.
+    const card = vm.leads.flatMap((s) => s.cards).find((c) => c.range === 'UECL')!;
+    expect(card).toEqual({
+      tone: 'continental-3',
+      range: 'UECL',
+      count: '1 place',
+      to: 'One place goes to the UECL',
+      detail: 'info_uecl_cup_slot is a count, not a table position: compdata does not say which place it is.',
+      path: null,
+    });
+    // The value 1 must not paint the champion's place (or any other) in the UECL colour.
+    expect(table.rows.some((r) => r.tone.startsWith('continental'))).toBe(false);
+    // On a split league the key sits on a later group, and the card says which.
+    const austria = view('UEFA/AUST/C80').leads.flatMap((s) => s.cards).find((c) => c.range === 'UECL')!;
+    expect(austria.to).toBe('One place of Championship Round goes to the UECL');
+    // A league without the key gets no card.
+    expect(view('UEFA/ENGL/C14').leads.flatMap((s) => s.cards).some((c) => c.range === 'UECL')).toBe(false);
   });
 
   it('lists the board objectives as they are in objectives.txt, uninterpreted', () => {

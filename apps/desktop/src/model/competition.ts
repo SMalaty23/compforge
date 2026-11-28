@@ -20,7 +20,7 @@ import {
   stagesOf, teamGroups, type CompRef, type StageKind,
 } from './structure.ts';
 import { INTERNATIONAL, tableStage } from './world.ts';
-import { groupZones, type SlotZone } from './zones.ts';
+import { groupZones, ueclPlaces, type SlotZone } from './zones.ts';
 
 // ---------------------------------------------------------------------------
 // shapes
@@ -525,6 +525,20 @@ function leadSections(ctx: Ctx, comp: CompNode, stages: readonly StageVM[]): Lea
     const path = nodePath(ctx.model, target.id);
     if (linked.has(path) || extra.some((c) => c.path === path)) continue;
     extra.push({ tone: 'playoff', range: 'After the season', count: '', to: compName(ctx, target), detail: 'Must run after this competition (schedule_forcecomp)', path });
+  }
+  for (const group of teamGroups(ctx, comp.id)) {
+    const count = ueclPlaces(ctx, group);
+    if (count === 0) continue;
+    const of = multi ? ` of ${groupTitle(ctx, group)}` : '';
+    extra.push({
+      // The design's third continental colour is the UECL's (CLAUDE.md section 2).
+      tone: 'continental-3',
+      range: 'UECL',
+      count: plural(count, 'place'),
+      to: count === 1 ? `One place${of} goes to the UECL` : `${count} places${of} go to the UECL`,
+      detail: 'info_uecl_cup_slot is a count, not a table position: compdata does not say which place it is.',
+      path: null,
+    });
   }
   extra.push(...tableReaders(ctx, comp));
   if (extra.length > 0) sections.push({ title: sections.length > 0 ? 'Beyond the table' : '', cards: extra });

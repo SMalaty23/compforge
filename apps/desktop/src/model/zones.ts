@@ -170,6 +170,16 @@ export function groupZones(ctx: Ctx, group: CompNode): SlotZone[] {
   });
 }
 
+/**
+ * `info_uecl_cup_slot` on a group: how many of its places go to the UECL. Samer: it is "the
+ * one that goes to UECL", and its value is a count, not a table position (stock: 1 on three
+ * league groups). Which place that is, the key does not say, so no position is coloured for it.
+ */
+export function ueclPlaces(ctx: Ctx, group: CompNode): number {
+  const count = toInt(setting(ctx.model, group.id, 'info_uecl_cup_slot'));
+  return Number.isNaN(count) || count < 0 ? 0 : count;
+}
+
 /** Positions of a group that carry a kind, e.g. the relegation places. */
 export function positionsOf(zones: readonly SlotZone[], kind: ZoneKind): number[] {
   return zones.filter((z) => z.kind === kind).map((z) => z.position);
