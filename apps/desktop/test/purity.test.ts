@@ -1,0 +1,89 @@
+/**
+ * Rules the app's source must keep (CLAUDE.md section 2):
+ *  - the UI never imports the engine's Node-only entry or any Node module;
+ *  - the UI makes no network calls: the only `fetch` is the dev-server stand-in for the
+ *    Rust commands, behind `import.meta.env.DEV`;
+ *  - view models stay free of React, so they run anywhere the engine runs.
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { APP_DIR } from './helpers.ts';
+
+function walk(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    if (statSync(full).isDirectory()) out.push(...walk(full));
+    else out.push(full);
+  }
+  return out;
+}
+
+const rel = (file: string): string => path.relative(APP_DIR, file).split(path.sep).join('/');
+const src = walk(path.join(APP_DIR, 'src'));
+const code = src.filter((f) => /\.(ts|tsx)$/.test(f));
+const read = (file: string): string => readFileSync(file, 'utf8');
+
+/** Byte-order mark and zero-width characters, built from their codes so none sits in this file. */
+const INVISIBLE = [0xfeff, 0x200b, 0x200c, 0x200d, 0x2060].map((c) => String.fromCharCode(c));
+/** Combining marks: what a unicode escape turns into when a tool decodes it on the way to disk. */
+const COMBINING = /\p{M}/u;
+
+describe('app source', () => {
+  it('never imports the Node-only engine entry or a Node module', () => {
+    const offenders = code.filter((f) => /from\s+['"](@compforge\/engine\/node|node:[^'"]+)['"]|require\(/.test(read(f)));
+    expect(offenders.map(rel)).toEqual([]);
+  });
+
+  it('makes no network calls outside the dev-only data source', () => {
+    const offenders = code.filter((f) => /\bfetch\(|XMLHttpRequest|WebSocket|EventSource|sendBeacon/.test(read(f)));
+    expect(offenders.map(rel)).toEqual(['src/workspace/source.ts']);
+    expect(read(path.join(APP_DIR, 'src/workspace/source.ts'))).toMatch(/import\.meta\.env\.DEV/);
+  });
+
+  it('keeps the view models free of React and of the browser', () => {
+    const models = code.filter((f) => rel(f).startsWith('src/model/'));
+    expect(models.length).toBeGreaterThan(5);
+    const offenders = models.filter((f) => /from\s+['"]react|\bwindow\.|\bdocument\.|localStorage/.test(read(f)));
+    expect(offenders.map(rel)).toEqual([]);
+  });
+
+  it('holds no invisible or combining characters', () => {
+    const files = [...code, ...src.filter((f) => f.endsWith('.css')), ...walk(path.join(APP_DIR, 'test')), ...walk(path.join(APP_DIR, 'dev'))];
+    const offenders = files.filter((f) => {
+      const text = read(f);
+      return INVISIBLE.some((ch) => text.includes(ch)) || COMBINING.test(text);
+    });
+    expect(offenders.map(rel)).toEqual([]);
+  });
+
+  it('uses no TypeScript that cannot be stripped (enum, namespace)', () => {
+    const offenders = code.filter((f) => /^\s*(export\s+)?(const\s+)?enum\s|^\s*(export\s+)?namespace\s/m.test(read(f)));
+    expect(offenders.map(rel)).toEqual([]);
+  });
+
+  it('names no competition, club or nation in code: names come from the language strings', () => {
+    // A guard against a quick hard-coded label creeping into a screen. Comments and test data are fine.
+    const banned = /['"`](Premier League|EFL Championship|Champions League|Europa League|England|Scotland|Arsenal)['"`]/;
+    const offenders = code.filter((f) => banned.test(read(f)));
+    expect(offenders.map(rel)).toEqual([]);
+  });
+});
+
+describe('the Tauri shell', () => {
+  const lib = read(path.join(APP_DIR, 'src-tauri/src/lib.rs'));
+  const conf = JSON.parse(read(path.join(APP_DIR, 'src-tauri/tauri.conf.json'))) as { app: { security: { csp: string } } };
+  const capability = JSON.parse(read(path.join(APP_DIR, 'src-tauri/capabilities/default.json'))) as { permissions: string[] };
+
+  it('only reads: no write, create or remove call anywhere in the Rust side', () => {
+    expect(lib).not.toMatch(/fs::write|File::create|OpenOptions|remove_file|remove_dir|rename\(|create_dir/);
+    expect(lib).toMatch(/fs::read\(/);
+  });
+
+  it('gives the webview no plugins and no way to reach the network', () => {
+    expect(capability.permissions).toEqual(['core:default']);
+    const connect = /connect-src ([^;]+)/.exec(conf.app.security.csp)?.[1] ?? '';
+    expect(connect.split(/\s+/).sort()).toEqual(['http://ipc.localhost', 'ipc:']);
+  });
+});
