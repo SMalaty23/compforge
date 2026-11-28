@@ -1,0 +1,288 @@
+/** The Competition view model on the stock FC 27 data (CLAUDE.md section 7.2). */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { LEVEL, nodePath, resolvePath } from '@compforge/engine';
+import { describe, expect, it } from 'vitest';
+import { compdataView } from '../src/model/compdata.ts';
+import { competitionView, defaultCompetitionPath, type CompetitionVM, type GroupTable } from '../src/model/competition.ts';
+import { groupMembers } from '../src/model/members.ts';
+import { groupZones } from '../src/model/zones.ts';
+import { STOCK_DIR, stockCtx } from './helpers.ts';
+
+const ctx = stockCtx();
+const DASH = String.fromCharCode(0x2013);
+const view = (p: string): CompetitionVM => {
+  const vm = competitionView(ctx, p);
+  if (!vm) throw new Error(`no competition at ${p}`);
+  return vm;
+};
+const tables = (vm: CompetitionVM): GroupTable[] => vm.stages.flatMap((s) => s.tables);
+const cards = (vm: CompetitionVM): string[] => vm.leads.flatMap((s) => s.cards.map((c) => `${c.range} | ${c.to}`));
+
+describe('Premier League', () => {
+  const vm = view('UEFA/ENGL/C13');
+  const table = tables(vm)[0]!;
+
+  it('is one table of 20 with a header a fan would recognise', () => {
+    expect(vm.ref.name).toBe('Premier League');
+    expect(vm.crumbs.map((c) => c.label)).toEqual(['England', 'Tier 1']);
+    expect(vm.subtitle).toEqual(['20 clubs', '38 matchdays', `Aug ${DASH} May`]);
+    expect(vm.stages).toHaveLength(1);
+    expect(table.rows).toHaveLength(20);
+  });
+
+  it('seats the 20 clubs of league 13 from leagueteamlinks, in the database\'s table order', () => {
+    expect(table.leagueId).toBe(13);
+    expect(table.rows.every((r) => r.club !== null && r.stats !== null)).toBe(true);
+    expect(new Set(table.rows.map((r) => r.club!.id)).size).toBe(20);
+    expect(table.rows[0]!.club).toMatchObject({ id: 1, name: 'Arsenal', code: 'ARS', color: 'rgb(218, 26, 53)' });
+    expect(table.notes).toEqual([]);
+  });
+
+  it('paints zones from the group\'s own info_slot_* settings', () => {
+    expect(table.rows.map((r) => r.tone).filter((t) => t !== 'neutral')).toEqual(['champion', 'relegation', 'relegation', 'relegation']);
+    expect(table.rows[0]).toMatchObject({ champion: true, keys: ['info_slot_champ'], route: { text: 'Champion', path: null } });
+    expect(table.rows[19]).toMatchObject({ keys: ['info_slot_releg'], route: { text: 'Relegated to EFL Championship', path: 'UEFA/ENGL/C14' } });
+  });
+
+  it('marks clubs that came up from the tier below', () => {
+    const promoted = table.rows.filter((r) => r.last?.trend === 'up').map((r) => r.club!.name).sort();
+    expect(promoted).toEqual(['Coventry City', 'Hull City', 'Ipswich Town']);
+    expect(table.rows.find((r) => r.club!.name === 'Coventry City')!.last!.text).toBe('1st in EFL Championship');
+  });
+
+  it('says where the season leads and what feeds in', () => {
+    expect(cards(vm)).toEqual([
+      '1st | Champion',
+      `2nd ${DASH} 17th | Stay in Premier League`,
+      `18th ${DASH} 20th | Relegated to EFL Championship`,
+      'Final table | Feeds FA Community Shield',
+    ]);
+    expect(vm.feeds.map((f) => f.text)).toEqual([
+      `2 promoted from EFL Championship + play-off (3rd ${DASH} 8th)`,
+      'Clubs of Premier League into League',
+    ]);
+  });
+
+  it('lists the board objectives as they are in objectives.txt, uninterpreted', () => {
+    expect(vm.objectives[0]!.items).toEqual([
+      { name: 'Champion', position: 1 },
+      { name: 'Primary regional cup slot', position: 4 },
+      { name: 'Secondary regional cup slot', position: 5 },
+      { name: 'Mid table', position: 14 },
+      { name: 'Avoid relegation', position: 17 },
+    ]);
+    // Those thresholds are NOT used to colour European places: nothing confirms what they mean.
+    expect(table.rows.slice(1, 5).every((r) => r.tone === 'neutral')).toBe(true);
+  });
+});
+
+describe('EFL Championship and its play-offs', () => {
+  const vm = view('UEFA/ENGL/C14');
+  const table = tables(vm)[0]!;
+
+  it('has promotion, play-off and relegation zones', () => {
+    expect(vm.subtitle).toEqual(['24 clubs', '46 matchdays', `Aug ${DASH} May`, 'then play-offs']);
+    expect(table.rows.map((r) => r.tone[0]).join('')).toBe('ppppppppnnnnnnnnnnnnnrrr');
+    expect(table.rows.slice(0, 8).map((r) => r.tone)).toEqual(['promotion', 'promotion', 'playoff', 'playoff', 'playoff', 'playoff', 'playoff', 'playoff']);
+    expect(table.rows[2]!.route).toEqual({ text: 'Play-off: Promotion Playoff Semi-Final', path: 'UEFA/ENGL/C414' });
+    expect(table.rows[4]!.route).toEqual({ text: 'Play-off: Eliminator Tie', path: 'UEFA/ENGL/C414' });
+  });
+
+  it('builds "Where the season leads" from zones and advancement', () => {
+    const lead = vm.leads[0]!.cards;
+    expect(lead.map((c) => [c.range, c.count, c.to, c.path])).toEqual([
+      [`1st ${DASH} 2nd`, '2 clubs', 'Promoted to Premier League', 'UEFA/ENGL/C13'],
+      [`3rd ${DASH} 8th`, '6 clubs', 'Promotion play-off: Champ Play-Offs', 'UEFA/ENGL/C414'],
+      [`9th ${DASH} 21st`, '13 clubs', 'Stay in EFL Championship', null],
+      [`22nd ${DASH} 24th`, '3 clubs', 'Relegated to EFL League One', 'UEFA/ENGL/C60'],
+    ]);
+    // The FC 27 format from CLAUDE.md section 4.4: 5 v 8 and 6 v 7, with 3rd and 4th waiting in the semis.
+    expect(lead[1]!.detail).toBe('Eliminator Tie: 5th v 8th, 6th v 7th · Promotion Playoff Semi-Final: 3rd, 4th');
+  });
+
+  it('shows the play-off competition tie by tie, with where each side comes from', () => {
+    const playoffs = view('UEFA/ENGL/C414');
+    expect(playoffs.crumbs.map((c) => c.label)).toEqual(['England', 'Play-off']);
+    const [eliminator, semi, final] = playoffs.stages.filter((s) => s.kind === 'knockout');
+    expect([eliminator!.legs, semi!.legs, final!.legs]).toEqual([1, 2, 1]);
+    expect(eliminator!.ties.map((t) => t.sides.map((s) => s.source))).toEqual([
+      ['5th of EFL Championship', '8th of EFL Championship'],
+      ['6th of EFL Championship', '7th of EFL Championship'],
+    ]);
+    expect(semi!.ties.map((t) => [t.label, t.sides.map((s) => s.source)])).toEqual([
+      ['3 v 6', ['3rd of EFL Championship', 'Winner of Eliminator Tie, tie 1']],
+      ['4 v 5', ['4th of EFL Championship', 'Winner of Eliminator Tie, tie 2']],
+    ]);
+    expect(final!.ties[0]).toMatchObject({ next: 'Promoted to Premier League', loserNext: '' });
+    // Clubs in a later competition are only the ones holding the place today.
+    expect(eliminator!.ties.flatMap((t) => t.sides).every((s) => s.club !== null && s.provisional)).toBe(true);
+    expect(playoffs.feeds.map((f) => f.text)).toEqual([`3rd ${DASH} 8th of EFL Championship`]);
+  });
+});
+
+describe('Scotland: a split league gets one table per group', () => {
+  const vm = view('UEFA/SCOT/C50');
+
+  it('shows the first stage and both second-stage groups', () => {
+    expect(vm.subtitle).toEqual(['12 clubs', '33 matchdays', `Jul ${DASH} Apr`, 'then a second stage']);
+    expect(tables(vm).map((t) => [t.title, t.slots])).toEqual([['First Stage', 12], ['Championship Group', 6], ['Bottom Group', 6]]);
+  });
+
+  it('routes the first stage into the two groups and keeps the relegation play-off place', () => {
+    const first = tables(vm)[0]!;
+    expect(first.rows.slice(0, 6).every((r) => r.route.text === 'Championship Group')).toBe(true);
+    expect(first.rows.slice(6, 11).every((r) => r.route.text === 'Bottom Group')).toBe(true);
+    expect(first.rows[11]).toMatchObject({ tone: 'relegation-playoff', route: { text: 'Relegation play-off · Bottom Group' } });
+  });
+
+  it('fills the second-stage groups from the first-stage places, as it stands', () => {
+    const [first, championship, bottom] = tables(vm);
+    expect(championship!.rows.map((r) => r.source)).toEqual(['1st', '2nd', '3rd', '4th', '5th', '6th'].map((p) => `${p} of First Stage`));
+    expect(championship!.rows.map((r) => r.club?.id)).toEqual(first!.rows.slice(0, 6).map((r) => r.club!.id));
+    expect(bottom!.rows.map((r) => r.club?.id)).toEqual(first!.rows.slice(6).map((r) => r.club!.id));
+    expect(championship!.rows.every((r) => r.provisional && r.stats === null)).toBe(true);
+    expect(championship!.rows[0]).toMatchObject({ tone: 'champion', route: { text: 'Champion' } });
+  });
+
+  it('says what carries over into the split', () => {
+    const lead = vm.leads.find((s) => s.title === 'First Stage')!.cards;
+    expect(lead.map((c) => [c.range, c.to])).toEqual([[`1st ${DASH} 6th`, 'Championship Group'], [`7th ${DASH} 11th`, 'Bottom Group'], ['12th', 'Relegation play-off']]);
+    expect(lead[0]!.detail).toBe('Carries over from First Stage: standings and points');
+  });
+});
+
+describe('Mexico: a league stage, then knockout rounds in the same competition', () => {
+  const vm = view('CCAF/MEXI/C85');
+
+  it('reads its league id from its tasks, because asset 85 is not a league', () => {
+    expect(vm.crumbs.map((c) => c.label)).toEqual(['Mexico', 'Tier 1']);
+    expect(vm.subtitle.slice(0, 3)).toEqual(['Apertura', '18 clubs', '17 matchdays']);
+    expect(tables(vm)[0]!.leagueId).toBe(341);
+    expect(tables(vm)[0]!.rows.every((r) => r.club !== null)).toBe(true);
+  });
+
+  it('colours the knockout places from advancement and pairs them up', () => {
+    const rows = tables(vm)[0]!.rows;
+    expect(rows.map((r) => r.tone[0] === 'k' ? (r.tone === 'knockout' ? 'K' : 'k') : '.').join('')).toBe('KKKKKKkkkk........');
+    expect(cards(vm)).toEqual([`1st ${DASH} 6th | Apertura Quarter-Finals`, `7th ${DASH} 10th | Play-In`]);
+    expect(vm.leads[0]!.cards.map((c) => c.detail)).toEqual(['1st, 4th v 5th, 2nd, 3rd v 6th', '7th v 8th, 9th v 10th']);
+  });
+
+  it('follows the play-in: the loser of 7 v 8 gets a second chance', () => {
+    const playIn = vm.stages.find((s) => s.name === 'Play-In')!;
+    expect(playIn.ties[0]).toMatchObject({ next: 'Apertura Quarter-Finals', loserNext: '8th Seed' });
+    const eighth = vm.stages.find((s) => s.name === '8th Seed')!;
+    expect(eighth.ties[0]!.sides.map((s) => s.source)).toEqual(['Loser of Play-In, tie 1', 'Winner of Play-In, tie 2']);
+  });
+
+  it('warns that Apertura and Clausura share one table in the database', () => {
+    expect(vm.caveats.join(' ')).toMatch(/Liga BBVA MX AP and Liga BBVA MX CL play in the same league \(341\)/);
+  });
+});
+
+describe('other shapes', () => {
+  it('a cup becomes rounds of ties, with its draws marked and the competitions it feeds', () => {
+    const cup = view('UEFA/ENGL/C201');
+    expect(cup.subtitle.slice(0, 2)).toEqual(['Cup', '8 rounds']);
+    expect(cup.stages.filter((s) => s.kind === 'knockout').map((s) => s.ties.length)).toEqual([8, 20, 32, 16, 8, 4, 2, 1]);
+    expect(cup.stages.find((s) => s.name === 'Round 3')!.draw).toBe(true);
+    expect(cards(cup)).toEqual(['Final table | Feeds UEFA Europa League', 'Final table | Feeds FA Community Shield']);
+    expect(cup.feeds.map((f) => f.text)).toEqual([
+      'Clubs of EFL League Two into Setup Stage',
+      'Clubs of EFL League One into Round 2 Draw',
+      'Clubs of EFL Championship into Round 3 Draw',
+      'Clubs of Premier League into Round 3 Draw',
+    ]);
+  });
+
+  it('a fill whose parameter is not understood names no clubs and says why', () => {
+    const mls = view('CCAF/UNIT/C39');
+    const conference = tables(mls)[0]!;
+    expect(conference.slots).toBe(15);
+    expect(conference.hasClubs).toBe(false);
+    expect(conference.notes[0]).toMatch(/What that parameter selects is not confirmed/);
+  });
+
+  it('FillWithTeam puts the named club in the named slot', () => {
+    const apertura = resolvePath(ctx.model, 'CNBL/ARGE/C152/S1/G1')!;
+    const members = groupMembers(ctx, ctx.model.nodes.get(apertura)!);
+    // tasks.txt: 1849,start,FillWithTeam,1851,1,1013,0 -> slot 1 is team 1013.
+    expect(members.members[0]!.club?.id).toBe(1013);
+    expect(members.members.every((m) => m.club !== null)).toBe(true);
+    expect(members.leagueId).toBeNull();
+  });
+
+  it('a pre-season tournament shows its groups although it has no stages', () => {
+    const tournament = view('UEFA/C90001');
+    expect(tournament.ref.typeLabel).toBe('Pre-season tournament');
+    expect(tournament.stages).toHaveLength(1);
+    expect(tables(tournament).length).toBeGreaterThan(0);
+  });
+
+  it('a draw from a pot (advancement position 0) is never shown as a table place', () => {
+    const pot = resolvePath(ctx.model, 'UEFA/C223/S3/G1')!;
+    const zones = groupZones(ctx, ctx.model.nodes.get(pot)!);
+    expect(zones.every((z) => z.advances.length === 0 && z.kind === null)).toBe(true);
+    const ucl = view('UEFA/C223');
+    expect(ucl.stages.find((s) => s.short === 'S6')!.ties[0]!.sides.map((s) => s.source)).toEqual(['Drawn from S3, group 1', 'Drawn from S3, group 2']);
+  });
+
+  it('every competition in stock builds, with a name and no undefined or NaN anywhere', () => {
+    let count = 0;
+    for (const node of ctx.model.nodes.values()) {
+      if (node.level !== LEVEL.COMP && node.level !== LEVEL.SPECIAL) continue;
+      const p = nodePath(ctx.model, node.id);
+      const vm = view(p);
+      count++;
+      expect(vm.ref.name, p).toMatch(/\S/);
+      expect(JSON.stringify(vm), p).not.toMatch(/undefined|NaN/);
+      for (const table of tables(vm)) expect(table.rows.length, p).toBe(table.slots);
+    }
+    expect(count).toBe(104);
+  });
+
+  it('opens on a league of the chosen nation, and survives a bad path', () => {
+    expect(defaultCompetitionPath(ctx, 'UEFA/SCOT')).toBe('UEFA/SCOT/C50');
+    expect(defaultCompetitionPath(ctx, 'db:111')).toBe('UEFA/AUST/C80');
+    expect(competitionView(ctx, 'UEFA/ENGL')).toBeNull();
+    expect(competitionView(ctx, 'nowhere')).toBeNull();
+  });
+});
+
+describe('Compdata view', () => {
+  const championship = ctx.model.nodes.get(resolvePath(ctx.model, 'UEFA/ENGL/C14')!)!;
+  const files = compdataView(ctx, championship);
+  const lines = (name: string): string[] => readFileSync(path.join(STOCK_DIR, `${name}.txt`), 'latin1').split('\r\n');
+
+  it('shows the exact lines of each file, at their real line numbers', () => {
+    expect(files.map((f) => f.file)).toEqual(['compobj', 'settings', 'standings', 'advancement', 'schedule', 'tasks', 'objectives', 'compids']);
+    for (const file of files) {
+      const real = lines(file.file);
+      for (const l of file.lines) expect(l.text, `${file.file}.txt line ${l.line}`).toBe(real[l.line - 1]);
+    }
+  });
+
+  it('holds the tree, the 24 slots and the play-off routes from CLAUDE.md', () => {
+    const of = (name: string): string[] => files.find((f) => f.file === name)!.lines.map((l) => l.text);
+    expect(of('compobj')).toEqual(['821,3,C14,TrophyName_Abbr15_14,507', '822,4,S1,FCE_League_Stage,821', '823,5,G1, ,822']);
+    expect(of('standings')).toHaveLength(24);
+    expect(of('advancement')).toEqual(['823,5,834,1', '823,8,834,2', '823,6,835,1', '823,7,835,2', '823,3,837,1', '823,4,838,1']);
+    expect(of('tasks')).toContain('821,start,FillFromLeague,823,14,0,0');
+    expect(of('settings')).toContain('821,info_league_promo,13');
+  });
+
+  it('marks rows of other objects that only point at this competition', () => {
+    const playoffs = ctx.model.nodes.get(resolvePath(ctx.model, 'UEFA/ENGL/C414')!)!;
+    const view2 = compdataView(ctx, playoffs);
+    const pointers = view2.flatMap((f) => f.lines.filter((l) => l.pointsHere).map((l) => `${f.file}: ${l.text}`));
+    // The Championship forces this competition, and its places advance into it.
+    expect(pointers).toContain('settings: 821,schedule_forcecomp,830');
+    expect(pointers).toContain('advancement: 823,5,834,1');
+    expect(view2.find((f) => f.file === 'compobj')!.lines.every((l) => !l.pointsHere)).toBe(true);
+  });
+
+  it('never includes weather or activeteams, which belong to no competition', () => {
+    expect(files.some((f) => f.file === 'weather' || f.file === 'activeteams')).toBe(false);
+  });
+});
