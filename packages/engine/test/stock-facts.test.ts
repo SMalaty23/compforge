@@ -1,0 +1,108 @@
+/**
+ * Facts about the stock FC 27 files that the engine leans on. They were read off the
+ * real data (CLAUDE.md §4 "CONFIRMED"). If a future stock set breaks one of them,
+ * this file says which assumption needs another look before anything is exported.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  canonicalOrder, DATA_FILES, FILES, isLiveNode, LEVEL, nodePath, REF_KEYS, resolvePath, SETTING_KINDS, TASKS, toInt,
+} from '../src/index.ts';
+import { stockModel } from './helpers.ts';
+
+describe('stock FC 27 facts the engine relies on', () => {
+  const m = stockModel();
+
+  it('every file is CRLF with a trailing CRLF, no BOM, no mixed endings', () => {
+    for (const f of FILES) {
+      expect(m.meta[f], f).toMatchObject({ eol: '\r\n', trailing: true, bom: false, mixedEol: false, missing: false });
+    }
+  });
+
+  it('has 1,925 objects at the expected levels', () => {
+    const byLevel: Record<number, number> = {};
+    for (const n of m.nodes.values()) byLevel[n.level] = (byLevel[n.level] ?? 0) + 1;
+    expect(m.nodes.size).toBe(1925);
+    expect(byLevel).toEqual({ 0: 1, 1: 7, 2: 27, 3: 93, 4: 429, 5: 1357, 6: 11 });
+  });
+
+  it('ids are 0..N-1 in file order, and file order is depth-first tree order', () => {
+    expect(m.nodeList.every((n, i) => n.id === i && isLiveNode(m, n))).toBe(true);
+    const { order, detached } = canonicalOrder(m);
+    expect(detached).toEqual([]);
+    expect(order).toEqual(m.nodeList.map((n) => n.id));
+  });
+
+  it('the root is FIFA with parent -1', () => {
+    expect(m.nodes.get(m.rootId)).toMatchObject({ id: 0, level: LEVEL.ROOT, short: 'FIFA', long: 'FIFA', parent: -1 });
+  });
+
+  it('no compobj row needs its original text kept (all are plain 5-column rows)', () => {
+    expect(m.nodeList.filter((n) => n.raw !== undefined || n.extra.length > 0)).toEqual([]);
+  });
+
+  it('every data file is in stock row order', () => {
+    for (const f of DATA_FILES) expect(m.meta[f].sorted, f).toBe(true);
+  });
+
+  it('sibling short names are unique, so every path names one object', () => {
+    const paths = new Set<string>();
+    for (const n of m.nodes.values()) {
+      const p = nodePath(m, n.id);
+      expect(p.includes('~'), p).toBe(false);
+      expect(paths.has(p), p).toBe(false);
+      paths.add(p);
+      expect(resolvePath(m, p)).toBe(n.id);
+    }
+    expect(nodePath(m, m.rootId)).toBe('');
+    expect(nodePath(m, resolvePath(m, 'UEFA/ENGL')!)).toBe('UEFA/ENGL');
+  });
+
+  it('uses exactly the 107 catalogued settings keys', () => {
+    const used = new Set(m.rows.settings.map((r) => r[1]!));
+    expect([...used].filter((k) => !SETTING_KINDS.has(k))).toEqual([]);
+    expect([...SETTING_KINDS.keys()].filter((k) => !used.has(k))).toEqual([]);
+    expect(SETTING_KINDS.size).toBe(107);
+  });
+
+  it('uses exactly the 14 catalogued task actions, all at start or end', () => {
+    const used = new Set(m.rows.tasks.map((r) => r[2]!));
+    expect([...used].sort()).toEqual(Object.keys(TASKS).sort());
+    expect(new Set(m.rows.tasks.map((r) => r[1]))).toEqual(new Set(['start', 'end']));
+  });
+
+  it('every id-valued setting holds the id of an existing object', () => {
+    const refRows = m.rows.settings.filter((r) => REF_KEYS.has(r[1]!));
+    expect(refRows.length).toBe(81);
+    for (const r of refRows) expect(m.nodes.has(toInt(r[2])), r.join(',')).toBe(true);
+  });
+
+  it('compids lists every competition and every pre-season tournament, nothing else', () => {
+    const comps = [...m.nodes.values()].filter((n) => n.level === LEVEL.COMP || n.level === LEVEL.SPECIAL).map((n) => n.id);
+    expect(m.rows.compids.map((r) => toInt(r[0]))).toEqual(comps);
+    expect(comps.length).toBe(104);
+  });
+
+  it('competitions are named C<asset id>, with no asset id used twice', () => {
+    const seen = new Set<string>();
+    for (const n of m.nodes.values()) {
+      if (n.level !== LEVEL.COMP) continue;
+      const asset = m.rows.settings.find((r) => toInt(r[0]) === n.id && r[1] === 'asset_id')?.[2];
+      expect(n.short).toBe(`C${asset}`);
+      expect(seen.has(asset!)).toBe(false);
+      seen.add(asset!);
+    }
+  });
+
+  it('a blank long name is a single space, never empty', () => {
+    expect([...m.nodes.values()].filter((n) => n.long === '')).toEqual([]);
+    expect([...m.nodes.values()].filter((n) => n.long === ' ').length).toBe(1184);
+  });
+
+  it('advancement only links groups, and position 0 (random draw) appears 934 times', () => {
+    for (const r of m.rows.advancement) {
+      expect(m.nodes.get(toInt(r[0]))?.level).toBe(LEVEL.GROUP);
+      expect(m.nodes.get(toInt(r[2]))?.level).toBe(LEVEL.GROUP);
+    }
+    expect(m.rows.advancement.filter((r) => r[1] === '0').length).toBe(934);
+  });
+});
