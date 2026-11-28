@@ -102,6 +102,8 @@ Keys seen in stock FC 27, grouped. Level = where they appear; L5 = group.
 - **Stage type:** `match_stagetype` (L4: `SETUP` `LEAGUE` `KO1LEG` `KO2LEGS` `FRIENDLY`), `match_matchsituation` (L4: `LEAGUE` `GROUP` `QUALIFY` `ROUNDX` `ROUND64/32/16` `QUARTER` `SEMI` `THIRDPLACE` `FINAL` `PLAYOFF`), `match_matchsituation_round`.
 - **Group:** `num_games` (L5: times each pair meets; 1, 2, 3 or 4), `num_limited_games` + `schedule_matchup_behavior` (`UEFA` league phase, `BASIC`, `LIMITED_SHUFFLED_ROUND_ROBIN`, `CUSTOM` + `schedule_custom_matchup_behavior` list).
 - **Table/slots (L5):** `info_slot_champ`, `info_slot_promo`, `info_slot_promo_poss` (play-off spots), `info_slot_releg`, `info_slot_releg_poss`, `info_uecl_cup_slot`. Labels: `info_label_slot_*` (`champ`, `promo`, `promo_playoff`, `releg`, `releg_playoff`, `adv_group`, `adv_playoff`, `uel`, `acl`) + `info_override_slot_labels`.
+  - **CONFIRMED (Samer):** an `info_slot_*` key can also sit on a **stage** (stock: `info_slot_champ` on the stage of two super cup finals). It is there so the standings say which place is the champion and which is not, and it "can go to groups": apply a stage's `info_slot_*` rows to its groups; a group's own rows win. This is about these slot keys only, not about settings inheritance in general.
+  - `info_uecl_cup_slot` (Samer): "the one that goes to UECL". Stock has it with value `1` on three league groups (Premier League, and the Austrian and Romanian championship groups). Whether that `1` is a table position or a count is **open** (§12).
 - **Pyramid links (L3):** `info_league_promo` (asset id of the league above), `info_league_releg` (asset id below; `0` = none), `info_prize_money_promo`, `schedule_forcecomp` (**compobj id** of the play-off comp that must run).
 - **Advancement helpers:** `advance_pointskeep` / `advance_standingskeep` (**compobj id** of the earlier stage whose points or table carry over; split leagues), `advance_pointskeeppercentage`, `advance_pointskeeprounding` (`UP`/`DOWN`), `advance_randomdraw`, `advance_random_draw_event`, `advance_calccompavgs`, `advance_maxteamsassoc` (max clubs per country), `advance_maxteamsgroup` + `advance_maxteamsstageref`, `advance_teamcompdependency` (**compobj id**: UEL depends on UCL), `advance_lsp_force_stage_logic` (**compobj id**), `advance_standingsrank`, `standings_checkrank` (**compobj id**), `advance_does_not_adv_further`, `advance_2026_wc_third_place_setup`.
 - **Sorting:** `standings_sort` list (`POINTS` `GOALDIFF` `GOALSFOR` `GOALSAWAY` `WINS` `H2HPOINTS` `H2HGOALDIFF` `H2HGOALSFOR` `H2HGOALSAWAY` `UEFACOEF` `TEAMRATING` `PREVRANK` `COUNTRY`), `standings_use_shadow_table`.
@@ -126,6 +128,7 @@ Columns: `from_group, position, to_group, slot`.
 - Both ends are **groups** (level 5), including across competitions (e.g. Championship group 823 positions 5/8 → play-off comp eliminator group 834).
 - **CONFIRMED (Samer):** `position = 0` means "draw a random team from this group/pot". It appears 934 times, always from pot-like SETUP groups into draw groups (World Cup, EURO, UEFA pots). The Bracket screen shows these as draws, and the simulator picks randomly with a seeded RNG.
 - Example, FC 27 Championship play-offs: `823,5,834,1  823,8,834,2` (5 v 8), `823,6,835,1  823,7,835,2` (6 v 7), `823,3,837,1`, `823,4,838,1` (3rd and 4th wait in the semis).
+- **CONFIRMED (Samer):** in a two-team knockout group, position 1 is the winner and position 2 is the loser. (Stock uses both: Liga MX sends position 2 of the 7 v 8 play-in tie to the "8th Seed" match.)
 
 ### 4.5 tasks.txt — what runs at season start/end (CONFIRMED format)
 Columns: `comp_id, when(start|end), action, target_id, p1, p2, p3`.
@@ -136,7 +139,7 @@ Columns: `comp_id, when(start|end), action, target_id, p1, p2, p3`.
 | `FillFromLeagueInOrder` | group | p1 = league asset id | — |
 | `FillFromLeagueMaxFromCountry` | group | p1 league asset, p2, p3 (counts; ask) | — |
 | `FillWithTeam` | group | p1 = slot, p2 = team id | — |
-| `FillFromCompTable` | group | p1 = **comp id**, p2 = position | p1 |
+| `FillFromCompTable` | group | p1 = **comp id**, p2 = n. Reads that competition's **initteams** rows (CONFIRMED, Samer: it "references the nth team from initteams"). For n > 1 see the note below | p1 |
 | `FillFromCompTableBackupLeague` | group | p1 = **comp id**, p2 = backup league asset, p3 | p1 |
 | `FillFromCompTablePosBackupSameLeague` | group | p1 = **comp id** | p1 |
 | `FillFromTopCoefficientCountry` / `FillFromTopYear5CoefficientCountry` | group | country rank, count, league tier | — |
@@ -145,6 +148,11 @@ Columns: `comp_id, when(start|end), action, target_id, p1, p2, p3`.
 | `UpdateTable` | **comp** | p1 = **group id**, p2 = position, p3 = slot in history table | p1 |
 
 `comp_id` and `target_id` are always remapped.
+
+Notes from the stock data (M1):
+- **`FillFromCompTable` with n > 1 is open (§12).** Samer: n is the nth team of initteams. Stock's slot counts fit "the first n" instead: the Supercopa pot has 4 slots and is filled by LaLiga `2` and (through `FillFromCompTableBackupLeague` p3) the Copa `2`; four EURO pots of 6 slots each ask the qualifiers for `6`. For n = 1 both readings give the first team (initteams index 0), and that is all the app relies on. The p3 of `FillFromCompTableBackupLeague` is not confirmed.
+- **`FillFromLeague` p2** is `0` everywhere in stock except MLS, where the two conference groups use `1` and `2`. Samer thinks the clubs follow the group's name and id inside the league; that is not confirmed, and no column of the DB exports splits the 30 clubs 15/15 (`leagueteamlinks.grouping` is `0` in every row). Open (§12).
+- **European places are not on the leagues.** The UEFA cups fill league places with `FillFromTopCoefficientCountry rank, count, x`. Which rank a country holds is not in compdata or in the DB exports. Open (§12).
 
 ### 4.6 schedule.txt — fixtures calendar (format CONFIRMED, meaning partly INFERRED)
 Columns: `id, day, round, min_games, max_games, time`. `id` is usually a **stage** (6,436 rows), sometimes a **group** (1,006 rows, e.g. World Cup groups). `time` is `HHMM`.
@@ -156,7 +164,10 @@ Columns: `id, day, round, min_games, max_games, time`. `id` is usually a **stage
 ### 4.7 The other files
 - **compids.txt:** one compobj id per line, **every level-3 and level-6 competition**. CONFIRMED: all 93 level-3 comps are listed. Remap.
 - **objectives.txt:** `group_id, OBJECTIVE, position`. Board objectives (`CHAMPION`, `PROMOTION`, `AVOID_RELEGATION`, `MID_TABLE`, `REACH_QUARTER_FINALS`, …; 18 types). Remap col 0.
+  - **CONFIRMED (Samer):** these are the objectives for the teams by where they stand in the table through the season. They are targets, not qualification rules: `PRIMARY_REGIONAL_CUP_SLOT 4` on the Premier League group does not say that the top 4 qualify for anything. Do not derive European places from them.
 - **initteams.txt (CONFIRMED, Samer):** `comp_id, index, team_id` = **previous season's final standings**. Index 0 = champion, 1 = runner-up, and so on (`-1` = empty). Remap col 0. New competitions get this filled from the scraper's last-season table.
+  - This is the table `FillFromCompTable` reads at season start (CONFIRMED, Samer; §4.5).
+  - CONFIRMED from data: stock lists only the places other competitions read (Premier League 11 rows, a cup its 2 finalists, the EURO qualifiers 24 empty rows), so it cannot seat a whole league table. The clubs of a league come from `leagueteamlinks` (§4B).
 - **weather.txt:** keyed by root, confed or nation compobj id (remap col 0), 12 rows per nation (one per month). Stock rows have **9 columns**: `obj_id, month, p1, p2, p3, p4, p5, sunset_time, dark_time` (`HHMM`).
   - Samer's notes: dry, rain, snow, plus one unknown (maybe overcast), then sunset time and dark-night time. Those notes describe 8 fields; the files have 9 (five percentages).
   - Seen in the data: p1–p5 always sum to 100. p1 peaks in summer (dry/sunny). p4 is nonzero only in winter months (snow). The exact order of p2/p3/p5 is **INFERRED**.
@@ -316,8 +327,18 @@ Each milestone ends with: tests green, golden test green, a short summary for Sa
 - kit slots 0 home / 1 away / 2 GK; sample kit set received (§10)
 - string hashes come from FET (test row: Egyptian Premier League → 1126293094); we never compute them (§4.9)
 
+- knockout ties: position 1 = winner, position 2 = loser (§4.4)
+- objectives.txt = what the board asks of a team by table place; targets, not qualification rules (§4.7)
+- a stage's `info_slot_*` rows can go to its groups (§4.2)
+- `FillFromCompTable` reads the competition's initteams rows (§4.5, §4.7)
+- `info_uecl_cup_slot` = "the one that goes to UECL" (§4.2; what its number means is open item 8)
+
 **Still OPEN — ask, don't guess:**
 1. **Hard limits** other than 64 teams per league: unknown. Keep them in `limits.json` (known: `maxTeamsPerLeague: 64`; everything else `null`). When testing hits one, record it and tell Samer.
 2. **weather.txt:** order of p2/p3/p5 (Samer's notes list one fewer field than the files have).
 3. **Bulk strings:** can FET import a list of new strings at once (and hash them), or must each be added by hand? This decides how `strings_to_add.txt` is delivered (§4.9).
 4. **Kits:** shorts/socks textures? PNG vs DDS import? Template/material index for generated kits? Kit slots 3+?
+5. **European places on a league table:** where do they come from? Compdata hands them out by country coefficient rank (`FillFromTopCoefficientCountry`), and the rank is in none of the files we have. objectives.txt is not a source (§4.7). Until this is known the app leaves those places uncoloured.
+6. **`FillFromCompTable` with n > 1** (and the p3 of `FillFromCompTableBackupLeague`): "the nth team" or "the first n teams"? Stock's slot counts fit the second (§4.5).
+7. **`FillFromLeague` p2** (MLS: `1` and `2`): what decides which clubs go to which conference group (§4.5)?
+8. **`info_uecl_cup_slot`:** is its value a table position or a count (§4.2)? On the Premier League group it is `1`, which is the champion's place.
