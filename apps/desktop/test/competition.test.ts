@@ -243,17 +243,67 @@ describe('other shapes', () => {
     expect(superCup.sides.map((s) => s.club?.name)).toEqual(['Paris Saint-Germain', 'Aston Villa']);
   });
 
-  it('a comp-table fill with a number above 1 is shown as written and seats nobody', () => {
-    // The Supercopa pot has 4 slots and two fills, each with the number 2. Whether that is "the 2nd team"
-    // or "the first two" is open (CLAUDE.md section 12), so no club is seated from it.
+  it('a comp-table fill of n seats the first n teams (Samer, on the Supercopa pot)', () => {
+    // tasks.txt: 1314,start,FillFromCompTableBackupLeague,1316,1322,53,2 and 1314,start,FillFromCompTable,1316,1422,2,0
+    // into a pot of 4: the Copa's first two, then LaLiga's first two.
     const pot = resolvePath(ctx.model, 'UEFA/SPAN/C225/S1/G1')!;
     const members = groupMembers(ctx, ctx.model.nodes.get(pot)!);
-    expect(members.members).toHaveLength(4);
-    expect(members.members.every((m) => m.club === null)).toBe(true);
-    expect(view('UEFA/SPAN/C225').feeds.map((f) => f.detail)).toEqual([
-      'FillFromCompTableBackupLeague: number 2, backup league LALIGA EA SPORTS',
-      'FillFromCompTable reads initteams: number 2',
+    expect(members.members.map((m) => [m.club?.name, m.source])).toEqual([
+      ['Real Sociedad', '1st of Copa de España last season'],
+      ['Atlético de Madrid', '2nd of Copa de España last season'],
+      ['FC Barcelona', '1st of LALIGA EA SPORTS last season'],
+      ['Real Madrid', '2nd of LALIGA EA SPORTS last season'],
     ]);
+    expect(members.notes).toEqual([]);
+    expect(view('UEFA/SPAN/C225').feeds).toEqual([
+      {
+        text: 'First 2 of Copa de España last season into Setup Stage',
+        detail: 'FillFromCompTableBackupLeague 2 reads initteams: Real Sociedad, Atlético de Madrid · backup league LALIGA EA SPORTS',
+        path: 'UEFA/SPAN/C208',
+      },
+      {
+        text: 'First 2 of LALIGA EA SPORTS last season into Setup Stage',
+        detail: 'FillFromCompTable 2 reads initteams: FC Barcelona, Real Madrid',
+        path: 'UEFA/SPAN/C53',
+      },
+    ]);
+    // On the league's own page the card names the places.
+    const reader = view('UEFA/SPAN/C53').leads.flatMap((s) => s.cards).find((c) => c.to === 'Feeds Supercopa')!;
+    expect([reader.range, reader.count]).toEqual(['Final table', `1st ${DASH} 2nd`]);
+    expect(reader.detail).toBe('The first 2 teams of the final table (initteams) enter at the start of next season');
+  });
+
+  it('a second fill from the same table adds only the places the first did not take', () => {
+    // tasks.txt: 1655,start,FillFromCompTable,1657,1697,1,0 then ...,1657,1697,2,0 (the Indian league, asked for 1 and then 2).
+    const pot = resolvePath(ctx.model, 'AFC/C3005/S1/G1')!;
+    const members = groupMembers(ctx, ctx.model.nodes.get(pot)!);
+    const fromIndia = members.members.filter((m) => m.source?.includes('MG ISL'));
+    expect(fromIndia.map((m) => [m.club?.name, m.source])).toEqual([
+      ['Jamshedpur FC', '1st of MG ISL last season'],
+      ['Sporting Club Delhi', '2nd of MG ISL last season'],
+    ]);
+    expect(members.notes).toEqual([]);
+  });
+
+  it('seats nobody when several groups of one competition ask the same table', () => {
+    // Four EURO pots of 6 each ask the qualifiers for 6. Whether each takes the next six is open (CLAUDE.md section 12).
+    const euro = view('UEFA/C980');
+    for (const g of ['G1', 'G2', 'G3', 'G4']) {
+      const pot = ctx.model.nodes.get(resolvePath(ctx.model, `UEFA/C980/S1/${g}`)!)!;
+      expect(groupMembers(ctx, pot).members.every((m) => m.club === null && m.source === null)).toBe(true);
+    }
+    expect(euro.feeds.slice(0, 4).map((f) => f.text)).toEqual(
+      [1, 2, 3, 4].map((n) => `6 teams of last season's EC Qualifiers table into Setup Stage, group ${n}`),
+    );
+    const reader = view('UEFA/C981').leads.flatMap((s) => s.cards).find((c) => c.to === 'Feeds European Champ.')!;
+    expect(reader.count).toBe('');
+    expect(reader.detail).toBe('4 groups each ask for 6 teams of the final table (initteams) at the start of next season');
+  });
+
+  it('a cup that feeds a continental cup names the place and the backup league', () => {
+    const reader = view('UEFA/ENGL/C201').leads.flatMap((s) => s.cards).find((c) => c.to === 'Feeds UEFA Europa League')!;
+    expect([reader.tone, reader.count]).toEqual(['continental-2', '1st']);
+    expect(reader.detail).toBe('The 1st team of the final table (initteams) enters at the start of next season · backup league Premier League');
   });
 
   it('says so when two comp-table fills name the same club', () => {

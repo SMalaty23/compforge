@@ -40,6 +40,15 @@ describe('Competition screen', () => {
     for (const s of ['Manchester City', '1st of Emirates FA Cup last season', 'Arsenal', '1st of Premier League last season', 'Winner: Champion']) expect(shield).toContain(s);
   });
 
+  it('a small pot lists the clubs the tasks put in it, and says when one is named twice', () => {
+    expect(text('UEFA/SPAN/C225')).toContain('4 teams (Real Sociedad, Atlético de Madrid, FC Barcelona, Real Madrid)');
+    const germany = text('UEFA/GERM/C207');
+    expect(germany).toContain('FC Bayern München are named twice here. Which club the game puts in instead is not in compdata.');
+    expect(germany).not.toContain('2 teams (');
+    // A big pot is summed up by its count: the FA Cup's first pot holds 24 clubs.
+    expect(text('UEFA/ENGL/C201')).toContain('Setup Stage 24 teams');
+  });
+
   it('shows last season\'s standings and calls the objectives what they are', () => {
     const page = text('UEFA/ENGL/C13');
     expect(page).toContain('Last season 1st Arsenal');

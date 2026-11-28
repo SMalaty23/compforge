@@ -12,7 +12,7 @@ import {
 import type { Ctx, LeagueLink } from './context.ts';
 import { cached } from './context.ts';
 import { humanizeConstant, monthSpan, ordinal, ordinalRange, ordinalRanges, plural } from './format.ts';
-import { club, compTable, groupMembers, groupTitle, type Club } from './members.ts';
+import { club, compTable, groupMembers, groupTitle, tableReadBySeveralGroups, type Club } from './members.ts';
 import { compName, confederationRegion, nationName, objectName, teamName } from './names.ts';
 import { advanceTitle, slotRoute, zoneTone, type Route, type Tone } from './routes.ts';
 import {
@@ -96,6 +96,29 @@ export interface Pot {
   id: number;
   title: string;
   slots: number;
+  /**
+   * The clubs in the pot, when the tasks name every one of them and they are few enough to read
+   * in a line (a super cup's two or four). Their order here is the order the tasks name them,
+   * not a seeding. Empty otherwise.
+   */
+  clubs: string[];
+  /** What the reader should know about how the pot is filled (a club named twice, for one). */
+  notes: string[];
+}
+
+/** A pot with more clubs than this is summed up by its count alone. */
+const POT_CLUBS_SHOWN = 8;
+
+function pot(ctx: Ctx, group: CompNode): Pot {
+  const resolved = groupMembers(ctx, group);
+  const names = resolved.members.map((m) => m.club?.name).filter((n): n is string => n !== undefined);
+  return {
+    id: group.id,
+    title: groupTitle(ctx, group),
+    slots: resolved.members.length,
+    clubs: names.length === resolved.members.length && names.length > 0 && names.length <= POT_CLUBS_SHOWN ? names : [],
+    notes: resolved.notes,
+  };
 }
 
 export interface StageVM {
@@ -269,7 +292,7 @@ function stageVM(ctx: Ctx, comp: CompNode, stage: CompNode): StageVM {
     draw,
     tables: kind === 'setup' || twoTeamKnockout ? [] : groups.map((g) => groupTable(ctx, comp, g)),
     ties: twoTeamKnockout ? groups.map((g, i) => tie(ctx, comp, g, i)) : [],
-    pots: kind === 'setup' ? groups.map((g) => ({ id: g.id, title: groupTitle(ctx, g), slots: slotCount(ctx.model, g.id) })) : [],
+    pots: kind === 'setup' ? groups.map((g) => pot(ctx, g)) : [],
   };
 }
 
@@ -418,51 +441,57 @@ function readerTone(ctx: Ctx, reader: CompNode): Tone {
   return tones[cups.indexOf(reader)] ?? 'neutral';
 }
 
-const FIRST_OF_TABLE = 'The 1st team of the final table (initteams) enters at the start of next season';
-
 /**
  * Competitions whose season-start tasks read this competition's final table.
  *
- * `FillFromCompTable` reads the competition's initteams rows (CONFIRMED, Samer: "references
- * the nth team from initteams"). For number 1 that is the first team. For a higher number
- * stock's own slot counts point at "the first n" instead (the Supercopa pot has 4 slots and is
- * filled by LaLiga `2` and the Copa `2`; four EURO pots of 6 each ask the qualifiers for `6`),
- * so a higher number is shown as written until Samer settles it. The last number of
- * `FillFromCompTableBackupLeague` is not confirmed at all and is shown as written too.
+ * `FillFromCompTable` and `FillFromCompTableBackupLeague` read the competition's initteams
+ * rows, and their number n means the first n teams (CONFIRMED, Samer). The third variant,
+ * `FillFromCompTablePosBackupSameLeague` (one row in stock), is not covered by that answer and
+ * is shown as written.
  */
 function tableReaders(ctx: Ctx, comp: CompNode): LeadCard[] {
-  const byReader = new Map<number, string[]>();
+  const byReader = new Map<number, { places: number; backups: string[]; raw: string[]; groups: Set<string> }>();
   for (const row of ctx.model.rows.tasks) {
     const action = row[TASK_COL.action] ?? '';
     const spec = TASKS[action];
     if (!spec || !action.startsWith('Fill') || !spec.refParams.some((col) => toInt(row[col]) === comp.id)) continue;
     const reader = toInt(row[TASK_COL.comp]);
     if (reader === comp.id) continue;
-    let line: string;
-    if (action === 'FillFromCompTable') {
-      // Reads this competition's initteams rows (CONFIRMED, Samer). Number 1 is the first team either way;
-      // a higher number is shown as written (see the note above).
-      const n = row[TASK_COL.p2];
-      line = n === '1' ? FIRST_OF_TABLE : `Read from the final table (initteams) at the start of next season: number ${n}`;
-    } else if (action === 'FillFromCompTableBackupLeague') {
-      line = `${action}: number ${row[TASK_COL.p3]}, backup league ${leagueLabel(ctx, toInt(row[TASK_COL.p2]))}`;
+    const entry = byReader.get(reader) ?? { places: 0, backups: [], raw: [], groups: new Set<string>() };
+    if (action === 'FillFromCompTable' || action === 'FillFromCompTableBackupLeague') {
+      const n = toInt(row[action === 'FillFromCompTable' ? TASK_COL.p2 : TASK_COL.p3]);
+      if (n > entry.places) entry.places = n;
+      entry.groups.add(row[TASK_COL.target] ?? '');
+      if (action === 'FillFromCompTableBackupLeague') {
+        const backup = leagueLabel(ctx, toInt(row[TASK_COL.p2]));
+        if (!entry.backups.includes(backup)) entry.backups.push(backup);
+      }
     } else {
-      line = `${action}: number ${row[TASK_COL.p2]}`;
+      const line = `${action}: number ${row[TASK_COL.p2]}`;
+      if (!entry.raw.includes(line)) entry.raw.push(line);
     }
-    const list = byReader.get(reader) ?? [];
-    if (!list.includes(line)) list.push(line);
-    byReader.set(reader, list);
+    byReader.set(reader, entry);
   }
   const cards: LeadCard[] = [];
-  for (const [readerId, lines] of byReader) {
+  for (const [readerId, entry] of byReader) {
     const reader = ctx.model.nodes.get(readerId);
     if (!reader) continue;
+    const detail: string[] = [];
+    // Several groups of the reader asking this table (four EURO pots each ask for 6): whether each
+    // takes the next n is open, so the places are not named.
+    const shared = entry.groups.size > 1;
+    if (shared) detail.push(`${entry.groups.size} groups each ask for ${plural(entry.places, 'team')} of the final table (initteams) at the start of next season`);
+    else if (entry.places === 1) detail.push('The 1st team of the final table (initteams) enters at the start of next season');
+    else if (entry.places > 1) detail.push(`The first ${entry.places} teams of the final table (initteams) enter at the start of next season`);
+    // What the backup league is used for is in its name; which of its clubs steps in is not confirmed.
+    for (const backup of entry.backups) detail.push(`backup league ${backup}`);
+    detail.push(...entry.raw);
     cards.push({
       tone: readerTone(ctx, reader),
       range: 'Final table',
-      count: lines.length === 1 && lines[0] === FIRST_OF_TABLE ? '1st' : '',
+      count: entry.places >= 1 && !shared ? ordinalRange(1, entry.places) : '',
       to: `Feeds ${compName(ctx, reader)}`,
-      detail: lines.join(' · '),
+      detail: detail.join(' · '),
       path: nodePath(ctx.model, reader.id),
     });
   }
@@ -577,31 +606,33 @@ function feedItems(ctx: Ctx, comp: CompNode): FeedItem[] {
         });
         break;
       }
-      case 'FillFromCompTable': {
-        // Reads the source competition's initteams rows: last season's final standings (CONFIRMED, Samer).
-        const n = first[TASK_COL.p2];
+      case 'FillFromCompTable':
+      case 'FillFromCompTableBackupLeague': {
+        // Reads the first n teams of the source competition's initteams rows: last season's final
+        // standings (CONFIRMED, Samer).
+        const withBackup = action === 'FillFromCompTableBackupLeague';
+        const number = first[withBackup ? TASK_COL.p3 : TASK_COL.p2] ?? '';
+        const n = toInt(number);
         const name = source ? compName(ctx, source) : `#${p1}`;
-        const holder = n === '1' && source ? (compTable(ctx, source.id)[0] ?? null) : null;
-        items.push({
-          text: n === '1' ? `1st of ${name} last season into ${into}` : `From last season's ${name} table into ${into}`,
-          detail: n === '1'
-            ? `FillFromCompTable 1 reads initteams${holder === null ? '' : `: ${teamName(ctx, holder)}`}`
-            : `FillFromCompTable reads initteams: number ${n}`,
-          path: pathOfComp(ctx, source, comp),
-        });
+        // Several groups asking the same table (the four EURO pots): which teams each one gets is open.
+        const shared = source !== undefined && tableReadBySeveralGroups(ctx, comp, source.id);
+        let who = `From last season's ${name} table`;
+        let names: string[] = [];
+        if (shared && n >= 1) who = `${plural(n, 'team')} of last season's ${name} table`;
+        else if (n === 1) who = `1st of ${name} last season`;
+        else if (n > 1) who = `First ${n} of ${name} last season`;
+        if (!shared && source && n >= 1) {
+          names = compTable(ctx, source.id).slice(0, n).filter((t): t is number => t !== null).map((t) => teamName(ctx, t));
+        }
+        const detail = [`${action} ${number} reads initteams${names.length > 0 ? `: ${names.join(', ')}` : ''}`];
+        if (withBackup) detail.push(`backup league ${leagueLabel(ctx, toInt(first[TASK_COL.p2]))}`);
+        items.push({ text: `${who} into ${into}`, detail: detail.join(' · '), path: pathOfComp(ctx, source, comp) });
         break;
       }
       case 'FillFromCompTablePosBackupSameLeague':
         items.push({
           text: `From the ${source ? compName(ctx, source) : `#${p1}`} table into ${into}`,
           detail: `${action}: number ${first[TASK_COL.p2]}`,
-          path: pathOfComp(ctx, source, comp),
-        });
-        break;
-      case 'FillFromCompTableBackupLeague':
-        items.push({
-          text: `From the ${source ? compName(ctx, source) : `#${p1}`} table into ${into}`,
-          detail: `${action}: number ${first[TASK_COL.p3]}, backup league ${leagueLabel(ctx, toInt(first[TASK_COL.p2]))}`,
           path: pathOfComp(ctx, source, comp),
         });
         break;

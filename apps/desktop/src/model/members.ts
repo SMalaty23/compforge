@@ -8,11 +8,14 @@
  *  - `FillFromLeague` / `FillFromLeagueInOrder` with a league id: the clubs of that league
  *    from leagueteamlinks.txt, in the database's current table order.
  *  - `FillWithTeam`: that team in that slot.
- *  - `FillFromCompTable` 1: the first team of that competition's initteams rows, which are last
- *    season's final standings (CONFIRMED, Samer: the task reads initteams).
+ *  - `FillFromCompTable` n and `FillFromCompTableBackupLeague` n: the first n teams of that
+ *    competition's initteams rows, which are last season's final standings (CONFIRMED, Samer).
  *  - advancement from a league table: the club that holds the place right now ("as it stands").
- *  - everything else (coefficient ranks, draws, comp-table fills with a number above 1): the
- *    slot is described, no club is named.
+ *  - everything else (coefficient ranks, draws): the slot is described, no club is named.
+ *
+ * Still not known, so not modelled: which club comes in when a comp-table club is already in
+ * (a double winner), and whether several groups of one competition that each ask the same
+ * table for n (the four EURO pots) each take the next n. See CLAUDE.md section 12.
  */
 import {
   compOf, indexes, LEVEL, slotCount, TASK_COL, toInt, type CompNode,
@@ -21,7 +24,7 @@ import type { Ctx, LeagueLink } from './context.ts';
 import { cached } from './context.ts';
 import { ordinal } from './format.ts';
 import { compName, objectName, teamCode, teamName } from './names.ts';
-import { stageKind, stageOf } from './structure.ts';
+import { leagueLabel, stageKind, stageOf } from './structure.ts';
 
 export interface Club {
   id: number;
@@ -134,6 +137,22 @@ export function compTable(ctx: Ctx, compId: number): (number | null)[] {
   });
 }
 
+/**
+ * True when more than one group of `comp` fills from the table of `sourceId`. Stock does that
+ * once: four EURO pots of 6 each ask the qualifiers for 6. Whether each pot then takes the
+ * next six is not confirmed (CLAUDE.md section 12), so nobody is seated from such fills.
+ */
+export function tableReadBySeveralGroups(ctx: Ctx, comp: CompNode, sourceId: number): boolean {
+  const targets = new Set<string>();
+  for (const row of indexes(ctx.model).tasks.get(comp.id) ?? []) {
+    const action = row[TASK_COL.action];
+    if ((action === 'FillFromCompTable' || action === 'FillFromCompTableBackupLeague') && toInt(row[TASK_COL.p1]) === sourceId) {
+      targets.add(row[TASK_COL.target] ?? '');
+    }
+  }
+  return targets.size > 1;
+}
+
 export function groupMembers(ctx: Ctx, group: CompNode): GroupMembers {
   return cached(ctx, `members:${group.id}`, () => resolve(ctx, group, new Set()));
 }
@@ -149,6 +168,8 @@ function resolve(ctx: Ctx, group: CompNode, seen: Set<number>): GroupMembers {
   const fills = (idx.tasksTarget.get(group.id) ?? []).filter((r) => r[TASK_COL.when] === 'start' && (r[TASK_COL.action] ?? '').startsWith('Fill'));
   if (fills.length > 0) {
     const leagues: number[] = [];
+    /** Places of a competition's table that a fill of this group has already read: `<comp id>:<place>`. */
+    const readPlaces = new Set<string>();
     let cursor = 0;
     let unresolved = 0;
     let overflow = 0;
@@ -172,24 +193,35 @@ function resolve(ctx: Ctx, group: CompNode, seen: Set<number>): GroupMembers {
         const slot = toInt(row[TASK_COL.p1]);
         const team = toInt(row[TASK_COL.p2]);
         if (slot >= 1 && slot <= slots && !Number.isNaN(team)) members[slot - 1] = { club: club(ctx, team), link: null, source: null, provisional: false };
-      } else if (action === 'FillFromCompTable' && row[TASK_COL.p2] === '1') {
-        // The task reads the competition's initteams rows (CONFIRMED, Samer). Only number 1 is seated:
-        // for a higher number stock disagrees with itself about "the nth team" or "the first n" (see CLAUDE.md section 12).
+      } else if (action === 'FillFromCompTable' || action === 'FillFromCompTableBackupLeague') {
+        // The task reads the competition's initteams rows, and its number n means the first n teams
+        // (CONFIRMED, Samer, on the Supercopa pot: 4 slots, filled by one fill of each kind with n = 2).
         const source = ctx.model.nodes.get(toInt(row[TASK_COL.p1]));
-        if (!source || cursor >= slots) {
+        const n = toInt(row[action === 'FillFromCompTable' ? TASK_COL.p2 : TASK_COL.p3]);
+        if (!source || Number.isNaN(n) || n < 1 || (viewer !== null && tableReadBySeveralGroups(ctx, viewer, source.id))) {
           unresolved++;
           continue;
         }
-        const from = `1st of ${compName(ctx, source)} last season`;
-        const team = compTable(ctx, source.id)[0] ?? null;
-        const already = team !== null && members.some((m) => m.club?.id === team);
-        if (already) {
-          // Stock does this itself: Bayern won both the Bundesliga and the DFB-Pokal, and both feed the Supercup.
-          const name = teamName(ctx, team);
-          members[cursor++] = { club: null, link: null, source: `${from} (${name}, already in)`, provisional: false };
-          notes.push(`${name} are named twice here. Which club the game puts in instead is not in compdata.`);
-        } else {
-          members[cursor++] = { club: team === null ? null : club(ctx, team), link: null, source: from, provisional: false };
+        const table = compTable(ctx, source.id);
+        const name = compName(ctx, source);
+        for (let place = 1; place <= n && cursor < slots; place++) {
+          // A second fill from the same table (stock: the Indian league is asked for 1, then for 2)
+          // adds only the places the first one did not take.
+          const key = `${source.id}:${place}`;
+          if (readPlaces.has(key)) continue;
+          readPlaces.add(key);
+          const from = `${ordinal(place)} of ${name} last season`;
+          const team = table[place - 1] ?? null;
+          if (team !== null && members.some((m) => m.club?.id === team)) {
+            // Two different tables name the same club. Stock does this itself: Bayern are first in
+            // both the Bundesliga and the DFB-Pokal, and both feed the Supercup.
+            const clubName = teamName(ctx, team);
+            const backup = action === 'FillFromCompTableBackupLeague' ? `; backup league ${leagueLabel(ctx, toInt(row[TASK_COL.p2]))}` : '';
+            members[cursor++] = { club: null, link: null, source: `${from} (${clubName}, already in${backup})`, provisional: false };
+            notes.push(`${clubName} are named twice here. Which club the game puts in instead is not in compdata.`);
+          } else {
+            members[cursor++] = { club: team === null ? null : club(ctx, team), link: null, source: from, provisional: false };
+          }
         }
       } else {
         unresolved++;

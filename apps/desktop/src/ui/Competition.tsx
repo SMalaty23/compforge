@@ -154,10 +154,11 @@ function Stage({ stage, onlyStage }: { stage: StageVM; onlyStage: boolean }): Re
           <span className="stage-name">{stage.name}</span>
           <span className="stage-summary">
             {stage.pots.length > 0
-              ? stage.pots.map((p) => `${stage.pots.length > 1 ? `${p.title}: ` : ''}${plural(p.slots, 'team')}`).join(' · ')
+              ? stage.pots.map((p) => `${stage.pots.length > 1 ? `${p.title}: ` : ''}${plural(p.slots, 'team')}${p.clubs.length > 0 ? ` (${p.clubs.join(', ')})` : ''}`).join(' · ')
               : 'no teams of its own'}
           </span>
         </div>
+        {stage.pots.flatMap((p) => p.notes).map((note) => <p key={note} className="table-note">{note}</p>)}
       </section>
     );
   }
