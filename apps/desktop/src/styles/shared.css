@@ -1,0 +1,172 @@
+/* Pieces every screen uses: page headers, chips, zone dots, legends, empty states, kit badges. */
+
+/* ---------------------------------------------------------------- shared */
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+}
+
+.page-head h1 {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 48px;
+  line-height: 1;
+}
+
+.page-sub {
+  color: var(--muted);
+  padding-bottom: 5px;
+}
+
+.section-title {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 20px;
+  margin: 6px 0 2px;
+}
+
+.muted,
+.hint {
+  color: var(--muted);
+}
+
+.hint {
+  font-size: 13px;
+}
+
+.chip {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: var(--pitch-deep);
+  color: var(--ink-soft);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.chip-link {
+  border: 1px solid var(--line);
+  background: var(--panel-deep);
+  color: var(--zone-playoff);
+}
+
+.chip-link:hover {
+  border-color: var(--zone-playoff);
+  color: #fff;
+}
+
+.chip-coral {
+  background: transparent;
+  color: var(--coral-soft);
+  box-shadow: inset 0 0 0 1px var(--coral);
+}
+
+.dot {
+  display: inline-block;
+  border-radius: 50%;
+  background: var(--tone, var(--dot));
+  flex: none;
+}
+
+.dot-md { width: 16px; height: 16px; }
+.dot-sm { width: 10px; height: 10px; }
+
+/* A place that only MAY go down is drawn as a ring, so it differs from relegation by shape, not only by colour. */
+.dot.tone-relegation-playoff {
+  background: transparent;
+  box-shadow: inset 0 0 0 3px var(--zone-releg);
+}
+
+.dot-sm.tone-relegation-playoff {
+  box-shadow: inset 0 0 0 2px var(--zone-releg);
+}
+
+.legend {
+  display: flex;
+  gap: 6px 18px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-note {
+  flex-basis: 100%;
+}
+
+.empty-state {
+  max-width: 62ch;
+  padding: 18px 20px;
+  border: 1px dashed var(--coral);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ink-soft);
+}
+
+.empty-title {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 24px;
+  color: var(--coral-soft);
+}
+
+.empty-state a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
+.more,
+.side-more {
+  background: none;
+  border: 0;
+  padding: 6px 0;
+  color: var(--pitch-soft);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.more:hover,
+.side-more:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.kit {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  margin-right: 9px;
+  vertical-align: -4px;
+  box-shadow: 0 0 0 1px rgb(232 239 233 / 28%);
+  flex: none;
+}
+
+.kit-empty {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+@media (max-width: 860px) {
+  .page-head h1 {
+    font-size: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

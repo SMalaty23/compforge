@@ -1,0 +1,127 @@
+/*
+ * Pitch-night theme (CLAUDE.md section 2, design canvas).
+ * Ground #0d1612, panels #13211b, ink #e8efe9, pitch green #3fa46f, accent coral #ff6b4a.
+ * Zones: UCL #4f8cff, UEL #ff9f43, UECL #3fa46f, promo/play-off #c9b8ff, relegation #e5484d.
+ */
+:root {
+  color-scheme: dark;
+
+  --ground: #0d1612;
+  --panel: #13211b;
+  --panel-deep: #0f1c17;
+  --line: #25392f;
+  --line-soft: #1c2e26;
+  --ink: #e8efe9;
+  --ink-soft: #c9d6cd;
+  --muted: #8fa398;
+
+  --pitch: #3fa46f;
+  --pitch-soft: #7fd3a3;
+  --pitch-deep: #1f3a2c;
+  --coral: #ff6b4a;
+  --coral-soft: #ff8a70;
+  --amber: #f0b545;
+
+  --zone-ucl: #4f8cff;
+  --zone-uel: #ff9f43;
+  --zone-uecl: #3fa46f;
+  --zone-playoff: #c9b8ff;
+  --zone-releg: #e5484d;
+  --zone-promo: #7fd3a3;
+  --zone-champ: #f2c14e;
+  --dot: #2b4237;
+
+  --font: 'Barlow', system-ui, 'Segoe UI', sans-serif;
+  --font-title: 'Barlow Condensed', 'Barlow', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, Menlo, monospace;
+
+  --radius: 12px;
+  --radius-sm: 8px;
+}
+
+/* A tone is a role (champion, relegation...). --tone fills dots and badges, --tone-text is the same hue made readable as text. */
+.tone-champion { --tone: var(--zone-champ); }
+.tone-promotion { --tone: var(--zone-promo); }
+.tone-playoff { --tone: var(--zone-playoff); }
+.tone-knockout { --tone: var(--zone-playoff); }
+.tone-knockout-soft { --tone: rgb(201 184 255 / 45%); }
+.tone-relegation { --tone: var(--zone-releg); }
+.tone-relegation-playoff { --tone: var(--zone-releg); }
+.tone-continental-1 { --tone: var(--zone-ucl); }
+.tone-continental-2 { --tone: var(--zone-uel); }
+.tone-continental-3 { --tone: var(--zone-uecl); }
+.tone-neutral { --tone: var(--dot); }
+
+.tone-text-champion { color: var(--zone-champ); }
+.tone-text-promotion { color: var(--zone-promo); }
+.tone-text-playoff,
+.tone-text-knockout,
+.tone-text-knockout-soft { color: var(--zone-playoff); }
+.tone-text-relegation,
+.tone-text-relegation-playoff { color: #ff8b8e; }
+.tone-text-continental-1 { color: #8db4ff; }
+.tone-text-continental-2 { color: #ffb469; }
+.tone-text-continental-3 { color: var(--zone-promo); }
+.tone-text-neutral { color: var(--ink-soft); }
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+a {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a:hover {
+  color: #fff;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--pitch-soft);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+::selection {
+  background: var(--pitch);
+  color: var(--ground);
+}
+
+/* Thin scrollbars that sit in the theme. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
