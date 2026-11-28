@@ -2,15 +2,17 @@
  * What a place in a group leads to.
  *
  * Two confirmed sources only (CLAUDE.md section 4.2, 4.4):
- *  - the group's own `info_slot_*` settings: champion, promotion, promotion play-off,
- *    relegation, relegation play-off;
+ *  - the `info_slot_*` settings of the group, or of the stage it sits in when the group has
+ *    none of its own: champion, promotion, promotion play-off, relegation, relegation play-off;
  *  - advancement.txt: where a position moves on to.
  *
  * European places are NOT in here. Stock compdata does not mark them on a league: the UEFA
  * cups fill by country coefficient rank (`FillFromTopCoefficientCountry`), and which rank a
- * country holds is not in these files. Nothing is guessed to fill that gap.
+ * country holds is not in these files. objectives.txt is no substitute: its rows are what the
+ * board asks of a club by where it stands, not who qualifies (CONFIRMED, Samer). Nothing is
+ * guessed to fill that gap.
  */
-import { compOf, indexes, setting, settingsAll, slotCount, toInt, type CompNode } from '@compforge/engine';
+import { compOf, indexes, LEVEL, setting, settingsAll, slotCount, toInt, type CompNode } from '@compforge/engine';
 import type { Ctx } from './context.ts';
 import { cached } from './context.ts';
 import { stageKind, stageOf } from './structure.ts';
@@ -73,6 +75,24 @@ const LABEL_TAGS: readonly (readonly [key: string, tag: string])[] = [
   ['info_label_slot_uel', 'UEL'],
 ];
 
+/**
+ * The rows of one `info_slot_*` key for a group: its own, else those of the section or the
+ * stage it sits in. A stage's rows "can go to groups" (CONFIRMED, Samer): stock keeps
+ * `info_slot_champ` on the stage of two super cup finals. This is only for the slot keys and
+ * stops at the stage. Settings inheritance in general is still INFERRED (CLAUDE.md section 4.2).
+ */
+function slotRows(ctx: Ctx, group: CompNode, key: string): string[] {
+  let node: CompNode | undefined = group;
+  for (let guard = 0; node && guard < 8; guard++) {
+    if (node.level !== LEVEL.GROUP && node.level !== LEVEL.STAGE) break;
+    const own = settingsAll(ctx.model, node.id, key);
+    if (own.length > 0) return own;
+    if (node.level === LEVEL.STAGE) break;
+    node = ctx.model.nodes.get(node.parent);
+  }
+  return [];
+}
+
 function advancesFrom(ctx: Ctx, group: CompNode): Map<number, Advance[]> {
   const out = new Map<number, Advance[]>();
   const ownComp = compOf(ctx.model, group.id)?.id ?? null;
@@ -113,7 +133,7 @@ export function groupZones(ctx: Ctx, group: CompNode): SlotZone[] {
 
     const kinds = new Map<SlotZone, Set<ZoneKind>>();
     for (const [key, kind] of SLOT_KEYS) {
-      for (const cell of settingsAll(ctx.model, group.id, key)) {
+      for (const cell of slotRows(ctx, group, key)) {
         const zone = at(cell);
         if (!zone) continue;
         zone.keys.push(key);
