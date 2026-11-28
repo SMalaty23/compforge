@@ -155,11 +155,15 @@ function resolve(ctx: Ctx, group: CompNode, seen: Set<number>): GroupMembers {
         unresolved++;
       }
     }
-    const filled = members.filter((m) => m.club !== null).length;
-    if (overflow > 0) notes.push(`${filled + overflow} clubs are sent here but the group has ${slots} slots.`);
-    else if (unresolved === 0 && filled < slots && leagues.length > 0) notes.push(`${filled} clubs are sent here but the group has ${slots} slots.`);
     const single = leagues.length === 1 && unresolved === 0 && fills.every((r) => r[TASK_COL.action] === 'FillFromLeague') ? leagues[0]! : null;
     if (single === null) for (const m of members) if (m.link) (m as { link: LeagueLink | null }).link = null;
+    // A plain league table must hold exactly its league's clubs. (A cup pot that several leagues and
+    // earlier rounds pour into is a different matter and is not judged here.)
+    const clubs = members.filter((m) => m.club !== null).length + overflow;
+    const alsoAdvancedInto = (idx.advTo.get(group.id) ?? []).length > 0;
+    if (single !== null && !alsoAdvancedInto && clubs !== slots) {
+      notes.push(`League ${single} has ${clubs} ${clubs === 1 ? 'club' : 'clubs'} in the database, but this table has ${slots} ${slots === 1 ? 'slot' : 'slots'}.`);
+    }
     return { members, leagueId: single, notes };
   }
 

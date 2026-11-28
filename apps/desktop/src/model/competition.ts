@@ -19,7 +19,7 @@ import {
   compLeagueId, compRef, compsOfLeague, compType, isCompetition, knockoutLegs, leagueLabel, stageKind, stageOf, stageSchedule,
   stagesOf, teamGroups, type CompRef, type StageKind,
 } from './structure.ts';
-import { tableStage } from './world.ts';
+import { INTERNATIONAL, tableStage } from './world.ts';
 import { groupZones, type SlotZone } from './zones.ts';
 
 // ---------------------------------------------------------------------------
@@ -641,7 +641,7 @@ function crumbs(ctx: Ctx, comp: CompNode, tier: number | null): Crumb[] {
     const region = confederationRegion(ctx, parent);
     return [{ label: region === '' ? parent.short : `${parent.short} · ${region}`, worldKey: nodePath(ctx.model, parent.id) }, last];
   }
-  return [{ label: 'International', worldKey: '' }, last];
+  return [{ label: 'International', worldKey: INTERNATIONAL }, last];
 }
 
 export function competitionView(ctx: Ctx, path: string): CompetitionVM | null {

@@ -1,10 +1,11 @@
 /** The Competition view model on the stock FC 27 data (CLAUDE.md section 7.2). */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { LEVEL, nodePath, resolvePath } from '@compforge/engine';
+import { buildDb, LEVEL, nodePath, parse, parseTable, resolvePath } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
 import { compdataView } from '../src/model/compdata.ts';
 import { competitionView, defaultCompetitionPath, type CompetitionVM, type GroupTable } from '../src/model/competition.ts';
+import { createCtx } from '../src/model/context.ts';
 import { groupMembers } from '../src/model/members.ts';
 import { groupZones } from '../src/model/zones.ts';
 import { STOCK_DIR, stockCtx } from './helpers.ts';
@@ -204,6 +205,24 @@ describe('other shapes', () => {
     expect(conference.notes[0]).toMatch(/What that parameter selects is not confirmed/);
   });
 
+  it('says so when a league table and its league do not hold the same number of clubs', () => {
+    const crlf = (...lines: string[]): string => lines.map((l) => l + '\r\n').join('');
+    const row = (...cells: (string | number)[]): string => cells.join('\t');
+    const model = parse({
+      compobj: crlf('0,0,FIFA,FIFA,-1', '1,1,UEFA, ,0', '2,2,ENGL,NationName_14,1', '3,3,C13,TrophyName_Abbr15_13,2', '4,4,S1, ,3', '5,5,G1, ,4'),
+      settings: crlf('3,asset_id,13', '3,comp_type,LEAGUE', '4,match_matchsituation,LEAGUE', '5,num_games,2'),
+      standings: crlf('5,0', '5,1', '5,2'),
+      tasks: crlf('3,start,FillFromLeague,5,13,0,0'),
+    });
+    const links = parseTable('leagueteamlinks', crlf(row('teamid', 'leagueid', 'currenttableposition'), row(1, 13, 1), row(2, 13, 2)));
+    const small = createCtx(model, buildDb([links]));
+    const table = competitionView(small, 'UEFA/ENGL/C13')!.stages[0]!.tables[0]!;
+    expect(table.notes).toEqual(['League 13 has 2 clubs in the database, but this table has 3 slots.']);
+    expect(table.rows.map((r) => r.club?.id ?? null)).toEqual([1, 2, null]);
+    // No language strings and no teams table: ids stand in for names, nothing throws.
+    expect(table.rows[0]!.club!.name).toBe('Team 1');
+  });
+
   it('FillWithTeam puts the named club in the named slot', () => {
     const apertura = resolvePath(ctx.model, 'CNBL/ARGE/C152/S1/G1')!;
     const members = groupMembers(ctx, ctx.model.nodes.get(apertura)!);
@@ -211,6 +230,11 @@ describe('other shapes', () => {
     expect(members.members[0]!.club?.id).toBe(1013);
     expect(members.members.every((m) => m.club !== null)).toBe(true);
     expect(members.leagueId).toBeNull();
+  });
+
+  it('a competition under the root links back to the International page', () => {
+    expect(view('C1991').crumbs).toEqual([{ label: 'International', worldKey: '~international' }, { label: 'International cup', worldKey: null }]);
+    expect(view('UEFA/C223').crumbs[0]).toEqual({ label: 'UEFA · Europe', worldKey: 'UEFA' });
   });
 
   it('a pre-season tournament shows its groups although it has no stages', () => {

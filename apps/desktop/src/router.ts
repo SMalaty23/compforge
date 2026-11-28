@@ -9,7 +9,7 @@
  *
  * Paths, not ids: ids change whenever the tree is renumbered (CLAUDE.md section 4.1).
  */
-export const INTERNATIONAL = '~international';
+export { INTERNATIONAL } from './model/world.ts';
 
 export type Screen = 'world' | 'competition' | 'bracket' | 'simulate' | 'builder';
 

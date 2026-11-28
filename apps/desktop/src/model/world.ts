@@ -59,6 +59,9 @@ export interface ConfedEntry {
   preseason: CompRef[];
 }
 
+/** Selection key for the competitions that sit directly under the root. Not a compobj path (no short name starts with `~`). */
+export const INTERNATIONAL = '~international';
+
 export interface WorldVM {
   confeds: ConfedEntry[];
   /** Competitions directly under the root (World Cup, international friendlies). */
