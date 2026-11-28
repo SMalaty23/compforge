@@ -1,0 +1,89 @@
+/**
+ * Property tests (CLAUDE.md §6): random competitions added at random places in the
+ * stock tree, random stock competitions removed. Whatever the mix, the export must be
+ * canonical, fully resolved and clean in the validator, and must survive being read back.
+ * Seeded, so a failure can be replayed by its seed.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  addCompetition, cloneModel, diff, LEVEL, nodePath, parse, prepareExport, removeNode, renumber, resolvePath, serialize,
+  validate, type CompetitionSpec, type Model,
+} from '../src/index.ts';
+import { isCanonical, pick, randInt, rng, stockFiles, stockModel, unresolved } from './helpers.ts';
+
+function randomSpec(rand: () => number, assetId: number): CompetitionSpec {
+  const kind = pick(rand, ['league', 'leagueplayoff', 'cup', 'groupsko'] as const);
+  switch (kind) {
+    case 'league':
+      return { kind, assetId, teams: randInt(rand, 2, 64), legs: randInt(rand, 1, 4), startDay: randInt(rand, 13, 400) };
+    case 'leagueplayoff':
+      return { kind, assetId, teams: randInt(rand, 6, 64), legs: randInt(rand, 1, 4) };
+    case 'cup':
+      return { kind, assetId, teams: 2 ** randInt(rand, 1, 7), koLegs: pick(rand, [1, 2] as const), feedAsset: 13 };
+    case 'groupsko': {
+      const groups = 2 ** randInt(rand, 0, 3);
+      const groupSize = randInt(rand, 2, 6);
+      const advance = pick(rand, [1, 2, 4].filter((a) => a <= groupSize && groups * a >= 2));
+      return { kind, assetId, groups, groupSize, legs: randInt(rand, 1, 2), advance, koLegs: pick(rand, [1, 2] as const), feedAsset: 13 };
+    }
+  }
+}
+
+/** Places a competition can go: the root, a confederation or a nation. */
+function parents(m: Model): string[] {
+  return [...m.nodes.values()].filter((n) => n.level <= LEVEL.NATION).map((n) => nodePath(m, n.id));
+}
+
+describe('random edits always export cleanly', () => {
+  const stock = stockModel();
+  const stockComps = [...stock.nodes.values()].filter((n) => n.level === LEVEL.COMP).map((n) => nodePath(stock, n.id));
+
+  for (let seed = 1; seed <= 30; seed++) {
+    it(`seed ${seed}`, () => {
+      const rand = rng(seed);
+      const m = cloneModel(stock);
+
+      const added: string[] = [];
+      const adds = randInt(rand, 1, 4);
+      for (let i = 0; i < adds; i++) {
+        const parent = pick(rand, parents(m));
+        const spec = randomSpec(rand, 9100 + i);
+        addCompetition(m, resolvePath(m, parent)!, spec);
+        added.push(`${parent}/C${spec.assetId}`.replace(/^\//, ''));
+      }
+      const removed: string[] = [];
+      const removals = seed % 3 === 0 ? randInt(rand, 1, 3) : 0;
+      for (let i = 0; i < removals; i++) {
+        const path = pick(rand, stockComps.filter((p) => !removed.includes(p)));
+        removeNode(m, resolvePath(m, path)!);
+        removed.push(path);
+      }
+
+      const result = prepareExport(m);
+      expect(result.issues).toEqual([]);
+      expect(result.ok).toBe(true);
+      expect(isCanonical(result.model)).toBe(true);
+      expect(unresolved(result.model)).toEqual([]);
+
+      // reading the export back gives the same thing, already canonical and clean
+      const reparsed = parse(result.files!);
+      expect(validate(reparsed)).toEqual([]);
+      expect(renumber(reparsed).changed).toBe(false);
+      expect(serialize(reparsed)).toEqual(result.files);
+
+      // nothing outside the added and removed competitions was touched
+      const d = diff(stock, result.model);
+      expect(d.nodesChanged).toEqual([]);
+      expect(d.nodesMoved).toEqual([]);
+      expect(d.nodesAdded.filter((p) => !added.some((a) => p === a || p.startsWith(a + '/')))).toEqual([]);
+      expect(d.nodesRemoved.filter((p) => !removed.some((r) => p === r || p.startsWith(r + '/')))).toEqual([]);
+      expect(d.nodesAdded.length).toBeGreaterThanOrEqual(adds * 3);
+
+      // without removals: taking the additions out again gives back stock, byte for byte
+      if (removals === 0) {
+        for (const path of added) expect(removeNode(m, resolvePath(m, path)!).collateral).toEqual([]);
+        expect(prepareExport(m).files).toEqual(stockFiles());
+      }
+    });
+  }
+});
