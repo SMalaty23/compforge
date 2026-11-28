@@ -4,6 +4,7 @@
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { resolvePath } from '@compforge/engine';
+import { hasBracket } from '../model/bracket.ts';
 import { compdataView, type CompdataFile } from '../model/compdata.ts';
 import {
   competitionView,
@@ -11,7 +12,7 @@ import {
 } from '../model/competition.ts';
 import type { Ctx } from '../model/context.ts';
 import { ordinal, plural } from '../model/format.ts';
-import { competitionHref, worldHref } from '../router.ts';
+import { bracketHref, competitionHref, worldHref } from '../router.ts';
 import { Dotted, KitBadge } from './bits.tsx';
 
 // ---------------------------------------------------------------------------
@@ -359,6 +360,7 @@ export function CompetitionScreen({ ctx, path, view }: { ctx: Ctx; path: string 
       <header className="page-head comp-head">
         <h1>{vm.ref.name}</h1>
         <p className="page-sub">{vm.subtitle.join(' · ')}</p>
+        {hasBracket(ctx, path) && <a className="head-link" href={bracketHref(path)}>Bracket</a>}
         <div className="view-toggle" role="group" aria-label="View">
           <a href={competitionHref(path, 'fan')} className={view === 'fan' ? 'is-on' : ''} aria-current={view === 'fan' ? 'true' : undefined}>Fan view</a>
           <a href={competitionHref(path, 'data')} className={view === 'data' ? 'is-on' : ''} aria-current={view === 'data' ? 'true' : undefined}>Compdata view</a>

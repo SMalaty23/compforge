@@ -64,9 +64,10 @@ describe('World screen', () => {
     expect(html('UEFA/ENGL').match(/class="cup-bar is-on"/g)).toHaveLength(4 + 4 + 2);
   });
 
-  it('links every league and cup to its Competition screen', () => {
+  it('opens a league on its Competition screen and a cup or play-off on its bracket', () => {
     const page = html('UEFA/ENGL');
-    for (const p of ['UEFA/ENGL/C13', 'UEFA/ENGL/C14', 'UEFA/ENGL/C414', 'UEFA/ENGL/C201', 'UEFA/C223']) expect(page).toContain(`href="#/competition/${p}"`);
+    for (const p of ['UEFA/ENGL/C13', 'UEFA/ENGL/C14', 'UEFA/C223']) expect(page).toContain(`href="#/competition/${p}"`);
+    for (const p of ['UEFA/ENGL/C201', 'UEFA/ENGL/C202', 'UEFA/ENGL/C228', 'UEFA/ENGL/C414']) expect(page).toContain(`href="#/bracket/${p}"`);
   });
 
   it('shows a confederation, the international competitions, and copes with a bad address', () => {

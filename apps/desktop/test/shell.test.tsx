@@ -3,7 +3,7 @@ import { LEVEL, nodePath } from '@compforge/engine';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Screens } from '../src/App.tsx';
-import { competitionHref, parseHash, worldHref } from '../src/router.ts';
+import { bracketHref, competitionHref, parseHash, worldHref } from '../src/router.ts';
 import { issueHref } from '../src/ui/Shell.tsx';
 import { stockCtx, stockWorkspace } from './helpers.ts';
 import { visibleText } from './render.ts';
@@ -30,10 +30,20 @@ describe('shell', () => {
     expect(html('#/world')).toMatch(/<button type="button" class="export" disabled=""/);
   });
 
-  it('says which milestone brings the three later screens', () => {
-    expect(text('#/bracket')).toContain('Arrives with M2');
+  it('says which milestone brings the two later screens', () => {
     expect(text('#/simulate')).toContain('Arrives with M4');
     expect(text('#/builder')).toContain('Arrives with M3');
+  });
+
+  it('opens the Bracket tab on a competition that has knockout rounds', () => {
+    // Nothing chosen: England is open in World and its first knockout competition is the Community Shield.
+    expect(text('#/bracket')).toContain('FA Community Shield');
+    expect(html('#/bracket')).toMatch(/class="is-on" aria-current="page">Bracket<\/a>/);
+    // A cup opened in either screen is what both tabs go back to.
+    expect(html('#/bracket/UEFA/ENGL/C201')).toContain('<a href="#/competition/UEFA/ENGL/C201" class="">Competition</a>');
+    expect(html('#/competition/UEFA/ENGL/C201')).toContain('<a href="#/bracket/UEFA/ENGL/C201" class="">Bracket</a>');
+    // A league has no bracket: the tab goes to the first knockout competition next to it.
+    expect(html('#/competition/UEFA/ENGL/C13')).toContain('<a href="#/bracket/UEFA/ENGL/C228" class="">Bracket</a>');
   });
 
   it('sends a click on an issue to the competition it is about', () => {
@@ -61,10 +71,10 @@ describe('shell', () => {
     const hashes: string[] = [];
     for (const node of ws.model.nodes.values()) {
       const p = nodePath(ws.model, node.id);
-      if (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL) hashes.push(competitionHref(p), competitionHref(p, 'data'));
+      if (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL) hashes.push(competitionHref(p), competitionHref(p, 'data'), bracketHref(p));
       else if (node.level === LEVEL.NATION || node.level === LEVEL.CONFED) hashes.push(worldHref(p));
     }
-    expect(hashes).toHaveLength(104 * 2 + 27 + 7);
+    expect(hashes).toHaveLength(104 * 3 + 27 + 7);
     for (const hash of hashes) expect(text(hash), hash).not.toMatch(/undefined|NaN|\[object/);
   });
 });

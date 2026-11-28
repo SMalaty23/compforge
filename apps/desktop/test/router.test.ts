@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { competitionHref, INTERNATIONAL, parseHash, worldHref } from '../src/router.ts';
+import { bracketHref, competitionHref, INTERNATIONAL, parseHash, worldHref } from '../src/router.ts';
 
 describe('router', () => {
   it('reads every kind of address', () => {
@@ -10,6 +10,9 @@ describe('router', () => {
     expect(parseHash('#/competition/UEFA/ENGL/C13')).toEqual({ screen: 'competition', path: 'UEFA/ENGL/C13', view: 'fan' });
     expect(parseHash('#/competition/UEFA/ENGL/C13?view=data')).toEqual({ screen: 'competition', path: 'UEFA/ENGL/C13', view: 'data' });
     expect(parseHash('#/competition')).toEqual({ screen: 'competition', path: null, view: 'fan' });
+    expect(parseHash('#/bracket')).toEqual({ screen: 'bracket', path: null, round: null });
+    expect(parseHash('#/bracket/UEFA/ENGL/C201')).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round: null });
+    expect(parseHash('#/bracket/UEFA/ENGL/C201?round=S7')).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round: 'S7' });
     expect(parseHash('#/builder')).toEqual({ screen: 'builder' });
     expect(parseHash('#/something-else')).toEqual({ screen: 'world', key: null });
   });
@@ -20,7 +23,11 @@ describe('router', () => {
       expect(parseHash(competitionHref(p))).toEqual({ screen: 'competition', path: p, view: 'fan' });
       expect(parseHash(competitionHref(p, 'data'))).toEqual({ screen: 'competition', path: p, view: 'data' });
     }
+    for (const round of [null, 'S7', 'Q5']) {
+      expect(parseHash(bracketHref('UEFA/ENGL/C201', round))).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round });
+    }
     expect(worldHref(null)).toBe('#/world');
     expect(competitionHref(null)).toBe('#/competition');
+    expect(bracketHref(null)).toBe('#/bracket');
   });
 });

@@ -6,6 +6,7 @@
  *   #/world/db:111               a nation that is only in the database
  *   #/world/~international       competitions under the root
  *   #/competition/UEFA/ENGL/C13  a competition, `?view=data` for the Compdata view
+ *   #/bracket/UEFA/ENGL/C201     a competition's knockout rounds, `?round=S7` to start at a round
  *
  * Paths, not ids: ids change whenever the tree is renumbered (CLAUDE.md section 4.1).
  */
@@ -16,17 +17,21 @@ export type Screen = 'world' | 'competition' | 'bracket' | 'simulate' | 'builder
 export type Route =
   | { screen: 'world'; key: string | null }
   | { screen: 'competition'; path: string | null; view: 'fan' | 'data' }
-  | { screen: 'bracket' | 'simulate' | 'builder' };
+  /** `round` is a stage's short name (`S7`): the round the bracket starts at. */
+  | { screen: 'bracket'; path: string | null; round: string | null }
+  | { screen: 'simulate' | 'builder' };
 
 export function parseHash(hash: string): Route {
   const [rawPath = '', query = ''] = hash.replace(/^#\/?/, '').split('?');
   const segments = rawPath.split('/').filter((s) => s !== '').map((s) => decodeURIComponent(s));
   const [screen, ...rest] = segments;
   const tail = rest.length > 0 ? rest.join('/') : null;
+  const params = new URLSearchParams(query);
   switch (screen) {
     case 'competition':
-      return { screen, path: tail, view: new URLSearchParams(query).get('view') === 'data' ? 'data' : 'fan' };
+      return { screen, path: tail, view: params.get('view') === 'data' ? 'data' : 'fan' };
     case 'bracket':
+      return { screen, path: tail, round: params.get('round') };
     case 'simulate':
     case 'builder':
       return { screen };
@@ -46,6 +51,11 @@ export function competitionHref(path: string | null, view: 'fan' | 'data' = 'fan
   return `#/competition/${encodePath(path)}${view === 'data' ? '?view=data' : ''}`;
 }
 
-export function screenHref(screen: 'bracket' | 'simulate' | 'builder'): string {
+export function bracketHref(path: string | null, round: string | null = null): string {
+  if (path === null) return '#/bracket';
+  return `#/bracket/${encodePath(path)}${round === null ? '' : `?round=${encodeURIComponent(round)}`}`;
+}
+
+export function screenHref(screen: 'simulate' | 'builder'): string {
   return `#/${screen}`;
 }

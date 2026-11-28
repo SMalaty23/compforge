@@ -3,6 +3,7 @@
  * the selected nation's pyramid.
  */
 import { useMemo, useState, type ReactNode } from 'react';
+import { hasBracket } from '../model/bracket.ts';
 import type { Ctx } from '../model/context.ts';
 import { fold, plural } from '../model/format.ts';
 import type { Tone } from '../model/routes.ts';
@@ -11,7 +12,7 @@ import {
   confedView, nationView, worldView,
   type ConfedEntry, type CupCard, type LeagueCard, type NationEntry, type NationVM, type Tier, type TierLink, type WorldVM,
 } from '../model/world.ts';
-import { competitionHref, INTERNATIONAL, worldHref } from '../router.ts';
+import { bracketHref, competitionHref, INTERNATIONAL, worldHref } from '../router.ts';
 import { Dotted, Legend, ToneDot } from './bits.tsx';
 
 // ---------------------------------------------------------------------------
@@ -106,7 +107,10 @@ function Sidebar({ world, selected }: { world: WorldVM; selected: string | null 
 // pyramid
 // ---------------------------------------------------------------------------
 
-function LeagueBox({ league, level }: { league: LeagueCard; level: number }): ReactNode {
+/** Where a knockout competition opens: its bracket when it has one. */
+type KnockoutHref = (path: string) => string;
+
+function LeagueBox({ league, level, knockoutHref }: { league: LeagueCard; level: number; knockoutHref: KnockoutHref }): ReactNode {
   return (
     <div className="tier-card">
       <div className="tier-head">
@@ -129,7 +133,7 @@ function LeagueBox({ league, level }: { league: LeagueCard; level: number }): Re
       {league.playoffs.length > 0 && (
         <div className="tier-links">
           {league.playoffs.map((p) => (
-            <a key={p.path} className="chip chip-link raised" href={competitionHref(p.path)}>Play-off: {p.name}</a>
+            <a key={p.path} className="chip chip-link raised" href={knockoutHref(p.path)}>Play-off: {p.name}</a>
           ))}
         </div>
       )}
@@ -137,7 +141,7 @@ function LeagueBox({ league, level }: { league: LeagueCard; level: number }): Re
   );
 }
 
-function Pyramid({ tiers, links }: { tiers: Tier[]; links: TierLink[] }): ReactNode {
+function Pyramid({ tiers, links, knockoutHref }: { tiers: Tier[]; links: TierLink[]; knockoutHref: KnockoutHref }): ReactNode {
   return (
     <div className="pyramid">
       {tiers.map((tier, i) => {
@@ -145,7 +149,7 @@ function Pyramid({ tiers, links }: { tiers: Tier[]; links: TierLink[] }): ReactN
         return (
           <div key={tier.level} className="tier" style={{ marginInline: `${Math.min(i, 4) * 24}px` }}>
             <div className="tier-row">
-              {tier.leagues.map((league) => <LeagueBox key={league.comp.path} league={league} level={tier.level} />)}
+              {tier.leagues.map((league) => <LeagueBox key={league.comp.path} league={league} level={tier.level} knockoutHref={knockoutHref} />)}
             </div>
             {link && (
               <div className="tier-link">
@@ -160,9 +164,9 @@ function Pyramid({ tiers, links }: { tiers: Tier[]; links: TierLink[] }): ReactN
   );
 }
 
-function CupBox({ cup }: { cup: CupCard }): ReactNode {
+function CupBox({ cup, href }: { cup: CupCard; href: string }): ReactNode {
   return (
-    <a className="cup-card" href={competitionHref(cup.comp.path)}>
+    <a className="cup-card" href={href}>
       <div className="cup-head">
         <span className="cup-name">{cup.comp.name}</span>
         {cup.comp.type === 'SUPERCUP' && <span className="chip">{cup.comp.typeLabel}</span>}
@@ -193,7 +197,7 @@ function CompGrid({ comps }: { comps: readonly CompRef[] }): ReactNode {
 
 const LEGEND_ORDER: readonly Tone[] = ['champion', 'promotion', 'playoff', 'knockout', 'knockout-soft', 'continental-1', 'continental-2', 'relegation-playoff', 'relegation'];
 
-function NationPage({ nation }: { nation: NationVM }): ReactNode {
+function NationPage({ nation, knockoutHref }: { nation: NationVM; knockoutHref: KnockoutHref }): ReactNode {
   const { counts } = nation;
   if (!nation.entry.inCompdata || nation.entry.empty) {
     return (
@@ -250,11 +254,11 @@ function NationPage({ nation }: { nation: NationVM }): ReactNode {
 
       <div className="world-columns">
         <div className="world-leagues">
-          {nation.tiers.length > 0 ? <Pyramid tiers={nation.tiers} links={nation.links} /> : <p className="muted">No men's league here.</p>}
+          {nation.tiers.length > 0 ? <Pyramid tiers={nation.tiers} links={nation.links} knockoutHref={knockoutHref} /> : <p className="muted">No men's league here.</p>}
           {nation.women.length > 0 && (
             <>
               <h2 className="section-title">Women</h2>
-              <Pyramid tiers={nation.women} links={[]} />
+              <Pyramid tiers={nation.women} links={[]} knockoutHref={knockoutHref} />
             </>
           )}
           {nation.others.length > 0 && (
@@ -267,7 +271,7 @@ function NationPage({ nation }: { nation: NationVM }): ReactNode {
         {nation.cups.length > 0 && (
           <div className="world-cups">
             <h2 className="section-title">Cups</h2>
-            {nation.cups.map((cup) => <CupBox key={cup.comp.path} cup={cup} />)}
+            {nation.cups.map((cup) => <CupBox key={cup.comp.path} cup={cup} href={knockoutHref(cup.comp.path)} />)}
             {nation.cups.some((c) => c.tiers.some(Boolean)) && <p className="hint">Bars show which tiers enter each cup. Click anything to open it.</p>}
           </div>
         )}
@@ -355,7 +359,8 @@ export function WorldScreen({ ctx, selected }: { ctx: Ctx; selected: string | nu
     const confed = selected === null ? null : confedView(ctx, selected);
     const nation = selected === null || confed ? null : nationView(ctx, selected);
     if (confed) page = <ConfedPage confed={confed} />;
-    else if (nation) page = <NationPage nation={nation} />;
+    // A cup or a play-off opens on its bracket; one without knockout rounds opens on its Competition screen.
+    else if (nation) page = <NationPage nation={nation} knockoutHref={(p) => (hasBracket(ctx, p) ? bracketHref(p) : competitionHref(p))} />;
     else {
       page = (
         <main className="world-main">

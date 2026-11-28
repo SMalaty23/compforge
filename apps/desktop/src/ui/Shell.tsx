@@ -6,11 +6,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { compOf, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
-import { competitionHref, screenHref, worldHref, type Screen } from '../router.ts';
+import { bracketHref, competitionHref, screenHref, worldHref, type Screen } from '../router.ts';
 
 export interface NavTargets {
   world: string | null;
   competition: string | null;
+  bracket: string | null;
 }
 
 const SEVERITY_WORDS: Readonly<Record<Issue['sev'], string>> = { error: 'Error', warn: 'Warning', info: 'Note' };
@@ -113,6 +114,7 @@ export function Shell({ ws, screen, nav, children }: { ws: Workspace; screen: Sc
   const href = (s: Screen): string => {
     if (s === 'world') return worldHref(nav.world);
     if (s === 'competition') return competitionHref(nav.competition);
+    if (s === 'bracket') return bracketHref(nav.bracket);
     return screenHref(s);
   };
   return (

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource } from './workspace/source.ts';
+import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
 import { defaultNationKey } from './model/world.ts';
 import { parseHash, type Route } from './router.ts';
+import { BracketScreen } from './ui/Bracket.tsx';
 import { CompetitionScreen } from './ui/Competition.tsx';
 import { Placeholder } from './ui/Placeholder.tsx';
 import { Shell } from './ui/Shell.tsx';
@@ -44,9 +46,10 @@ function writeMemory(memory: Memory): void {
  */
 export function Screens({ ws, ctx, route, memory }: { ws: Workspace; ctx: Ctx; route: Route; memory: Memory }): ReactNode {
   const world = route.screen === 'world' && route.key !== null ? route.key : (memory.world ?? defaultNationKey(ctx));
-  const competition = route.screen === 'competition' && route.path !== null
-    ? route.path
-    : (memory.competition ?? defaultCompetitionPath(ctx, world));
+  // Competition and Bracket follow the same "current competition": opening one in either moves both.
+  const opened = (route.screen === 'competition' || route.screen === 'bracket') && route.path !== null ? route.path : null;
+  const competition = opened ?? memory.competition ?? defaultCompetitionPath(ctx, world);
+  const bracket = route.screen === 'bracket' && route.path !== null ? route.path : defaultBracketPath(ctx, competition, world);
 
   let page: ReactNode;
   switch (route.screen) {
@@ -56,10 +59,13 @@ export function Screens({ ws, ctx, route, memory }: { ws: Workspace; ctx: Ctx; r
     case 'competition':
       page = <CompetitionScreen ctx={ctx} path={competition} view={route.view} />;
       break;
+    case 'bracket':
+      page = <BracketScreen ctx={ctx} path={bracket} round={route.round} />;
+      break;
     default:
       page = <Placeholder screen={route.screen} />;
   }
-  return <Shell ws={ws} screen={route.screen} nav={{ world, competition }}>{page}</Shell>;
+  return <Shell ws={ws} screen={route.screen} nav={{ world, competition, bracket }}>{page}</Shell>;
 }
 
 type Load = { state: 'loading'; step: string } | { state: 'ready'; ws: Workspace } | { state: 'failed'; message: string };
@@ -97,7 +103,7 @@ export function App(): ReactNode {
     setMemory((prev) => {
       let next = prev;
       if (route.screen === 'world' && route.key !== null && route.key !== prev.world) next = { ...next, world: route.key };
-      if (route.screen === 'competition' && route.path !== null && route.path !== prev.competition) next = { ...next, competition: route.path };
+      if ((route.screen === 'competition' || route.screen === 'bracket') && route.path !== null && route.path !== prev.competition) next = { ...next, competition: route.path };
       if (next !== prev) writeMemory(next);
       return next;
     });
