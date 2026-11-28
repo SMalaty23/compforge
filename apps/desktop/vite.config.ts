@@ -19,6 +19,9 @@ export default defineConfig({
     target: 'es2022',
     outDir: 'dist',
     emptyOutDir: true,
+    // Vite's module-preload polyfill is the only `fetch` it would add to the bundle. The
+    // webview preloads modules natively, so leave it out: the built UI then holds no network call at all.
+    modulePreload: { polyfill: false },
   },
   test: {
     include: ['test/**/*.test.{ts,tsx}'],
