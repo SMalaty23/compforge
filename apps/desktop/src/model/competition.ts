@@ -12,7 +12,7 @@ import {
 import type { Ctx, LeagueLink } from './context.ts';
 import { cached } from './context.ts';
 import { humanizeConstant, monthSpan, ordinal, ordinalRange, ordinalRanges, plural } from './format.ts';
-import { groupMembers, groupTitle, type Club } from './members.ts';
+import { club, compTable, groupMembers, groupTitle, type Club } from './members.ts';
 import { compName, confederationRegion, nationName, objectName, teamName } from './names.ts';
 import { advanceTitle, slotRoute, zoneTone, type Route, type Tone } from './routes.ts';
 import {
@@ -151,6 +151,12 @@ export interface CompetitionVM {
   leads: LeadSection[];
   feeds: FeedItem[];
   objectives: { title: string; items: Objective[] }[];
+  /**
+   * Last season's final standings as initteams.txt has them (CLAUDE.md section 4.7), first place
+   * first. Stock lists only the places other competitions read (a cup's two finalists, a league's
+   * top few). A place the file leaves empty has no club.
+   */
+  lastSeason: { place: number; club: Club | null }[];
   /** Notes about what the fan view can and cannot show for this competition. */
   caveats: string[];
 }
@@ -412,11 +418,17 @@ function readerTone(ctx: Ctx, reader: CompNode): Tone {
   return tones[cups.indexOf(reader)] ?? 'neutral';
 }
 
+const FIRST_OF_TABLE = 'The 1st team of the final table (initteams) enters at the start of next season';
+
 /**
  * Competitions whose season-start tasks read this competition's final table.
- * The parameters are shown as they are: CLAUDE.md calls the one after the competition id a
- * "position", while stock uses it like a count in places (four EURO pots each ask for 6), so
- * its meaning is on the list for Samer and is not interpreted here.
+ *
+ * `FillFromCompTable` reads the competition's initteams rows (CONFIRMED, Samer: "references
+ * the nth team from initteams"). For number 1 that is the first team. For a higher number
+ * stock's own slot counts point at "the first n" instead (the Supercopa pot has 4 slots and is
+ * filled by LaLiga `2` and the Copa `2`; four EURO pots of 6 each ask the qualifiers for `6`),
+ * so a higher number is shown as written until Samer settles it. The last number of
+ * `FillFromCompTableBackupLeague` is not confirmed at all and is shown as written too.
  */
 function tableReaders(ctx: Ctx, comp: CompNode): LeadCard[] {
   const byReader = new Map<number, string[]>();
@@ -426,10 +438,17 @@ function tableReaders(ctx: Ctx, comp: CompNode): LeadCard[] {
     if (!spec || !action.startsWith('Fill') || !spec.refParams.some((col) => toInt(row[col]) === comp.id)) continue;
     const reader = toInt(row[TASK_COL.comp]);
     if (reader === comp.id) continue;
-    const extra: string[] = [];
-    if (action === 'FillFromCompTableBackupLeague') extra.push(`backup league ${leagueLabel(ctx, toInt(row[TASK_COL.p2]))}`, `parameter ${row[TASK_COL.p3]}`);
-    else extra.push(`parameter ${row[TASK_COL.p2]}`);
-    const line = `${action} (${extra.join(', ')})`;
+    let line: string;
+    if (action === 'FillFromCompTable') {
+      // Reads this competition's initteams rows (CONFIRMED, Samer). Number 1 is the first team either way;
+      // a higher number is shown as written (see the note above).
+      const n = row[TASK_COL.p2];
+      line = n === '1' ? FIRST_OF_TABLE : `Read from the final table (initteams) at the start of next season: number ${n}`;
+    } else if (action === 'FillFromCompTableBackupLeague') {
+      line = `${action}: number ${row[TASK_COL.p3]}, backup league ${leagueLabel(ctx, toInt(row[TASK_COL.p2]))}`;
+    } else {
+      line = `${action}: number ${row[TASK_COL.p2]}`;
+    }
     const list = byReader.get(reader) ?? [];
     if (!list.includes(line)) list.push(line);
     byReader.set(reader, list);
@@ -441,7 +460,7 @@ function tableReaders(ctx: Ctx, comp: CompNode): LeadCard[] {
     cards.push({
       tone: readerTone(ctx, reader),
       range: 'Final table',
-      count: '',
+      count: lines.length === 1 && lines[0] === FIRST_OF_TABLE ? '1st' : '',
       to: `Feeds ${compName(ctx, reader)}`,
       detail: lines.join(' · '),
       path: nodePath(ctx.model, reader.id),
@@ -558,18 +577,31 @@ function feedItems(ctx: Ctx, comp: CompNode): FeedItem[] {
         });
         break;
       }
-      case 'FillFromCompTable':
+      case 'FillFromCompTable': {
+        // Reads the source competition's initteams rows: last season's final standings (CONFIRMED, Samer).
+        const n = first[TASK_COL.p2];
+        const name = source ? compName(ctx, source) : `#${p1}`;
+        const holder = n === '1' && source ? (compTable(ctx, source.id)[0] ?? null) : null;
+        items.push({
+          text: n === '1' ? `1st of ${name} last season into ${into}` : `From last season's ${name} table into ${into}`,
+          detail: n === '1'
+            ? `FillFromCompTable 1 reads initteams${holder === null ? '' : `: ${teamName(ctx, holder)}`}`
+            : `FillFromCompTable reads initteams: number ${n}`,
+          path: pathOfComp(ctx, source, comp),
+        });
+        break;
+      }
       case 'FillFromCompTablePosBackupSameLeague':
         items.push({
           text: `From the ${source ? compName(ctx, source) : `#${p1}`} table into ${into}`,
-          detail: `${action}, parameter ${first[TASK_COL.p2]}`,
+          detail: `${action}: number ${first[TASK_COL.p2]}`,
           path: pathOfComp(ctx, source, comp),
         });
         break;
       case 'FillFromCompTableBackupLeague':
         items.push({
           text: `From the ${source ? compName(ctx, source) : `#${p1}`} table into ${into}`,
-          detail: `${action}, backup league ${leagueLabel(ctx, toInt(first[TASK_COL.p2]))}, parameter ${first[TASK_COL.p3]}`,
+          detail: `${action}: number ${first[TASK_COL.p3]}, backup league ${leagueLabel(ctx, toInt(first[TASK_COL.p2]))}`,
           path: pathOfComp(ctx, source, comp),
         });
         break;
@@ -720,6 +752,7 @@ export function competitionView(ctx: Ctx, path: string): CompetitionVM | null {
       leads: leadSections(ctx, comp, stages),
       feeds: feedItems(ctx, comp),
       objectives: tables.filter((t) => t.objectives.length > 0).map((t) => ({ title: t.title, items: t.objectives })),
+      lastSeason: compTable(ctx, comp.id).map((team, i) => ({ place: i + 1, club: team === null ? null : club(ctx, team) })),
       caveats,
     };
   });

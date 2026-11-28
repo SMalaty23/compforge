@@ -434,6 +434,43 @@ a.lead:hover {
   font-weight: 600;
 }
 
+.summary-note {
+  margin-left: 10px;
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.objectives .hint {
+  margin-top: 6px;
+}
+
+.last-season {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.objectives .last-season li {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0;
+}
+
+.last-place {
+  flex: 0 0 42px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.last-season .kit {
+  vertical-align: 0;
+}
+
 .objectives ul {
   gap: 3px;
   margin-top: 6px;

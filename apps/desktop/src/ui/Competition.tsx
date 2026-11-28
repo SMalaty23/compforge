@@ -221,7 +221,7 @@ function FanView({ vm }: { vm: CompetitionVM }): ReactNode {
       </div>
       <aside className="comp-aside" aria-label="Where the season leads">
         <h2 className="aside-title">Where the season leads</h2>
-        {vm.leads.length === 0 && <p className="muted">Nothing is recorded: no zone settings, no advancement and no competition reads this one's table.</p>}
+        {vm.leads.length === 0 && <p className="muted">Nothing leads on from here: no table place moves into another stage or competition, and no competition reads this one's final table.</p>}
         {vm.leads.map((section, i) => (
           <div key={i} className="lead-section">
             {section.title !== '' && <h3 className="lead-section-title">{section.title}</h3>}
@@ -234,10 +234,32 @@ function FanView({ vm }: { vm: CompetitionVM }): ReactNode {
             ? <ul>{vm.feeds.map((item, i) => <Feed key={i} item={item} />)}</ul>
             : <p className="muted">No task or advancement row fills this competition.</p>}
         </div>
+        {vm.lastSeason.length > 0 && (
+          <details className="objectives">
+            <summary>
+              Last season
+              <span className="summary-note">{vm.lastSeason[0]!.club ? `1st ${vm.lastSeason[0]!.club.name}` : 'not set yet'}</span>
+            </summary>
+            <p className="hint">
+              The final standings in initteams.txt. Competitions that take a place from this table read it at the start of the season.
+            </p>
+            <ol className="last-season">
+              {vm.lastSeason.map((entry) => (
+                <li key={entry.place}>
+                  <span className="last-place">{ordinal(entry.place)}</span>
+                  <KitBadge club={entry.club} />
+                  {entry.club ? entry.club.name : <span className="club is-open">not set</span>}
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
         {vm.objectives.length > 0 && (
           <details className="objectives">
             <summary>Board objectives</summary>
-            <p className="hint">objectives.txt, as written: objective and table position.</p>
+            <p className="hint">
+              What the board asks of a club by where it stands in the table (objectives.txt). These are targets, not qualification rules.
+            </p>
             {vm.objectives.map((group) => (
               <div key={group.title} className="objective-group">
                 {vm.objectives.length > 1 && <h4>{group.title}</h4>}

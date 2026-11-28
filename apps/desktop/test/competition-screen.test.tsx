@@ -35,6 +35,20 @@ describe('Competition screen', () => {
     for (const s of ['Play-In', '8th Seed', 'Apertura Quarter-Finals', 'Loser of Play-In, tie 1', 'Winner: Apertura Semi-Finals', 'Loser: 8th Seed']) expect(mexico).toContain(s);
   });
 
+  it('a super cup names the two clubs last season put in it', () => {
+    const shield = text('UEFA/ENGL/C228');
+    for (const s of ['Manchester City', '1st of Emirates FA Cup last season', 'Arsenal', '1st of Premier League last season', 'Winner: Champion']) expect(shield).toContain(s);
+  });
+
+  it('shows last season\'s standings and calls the objectives what they are', () => {
+    const page = text('UEFA/ENGL/C13');
+    expect(page).toContain('Last season 1st Arsenal');
+    expect(page).toContain('The final standings in initteams.txt.');
+    expect(page).toContain('These are targets, not qualification rules.');
+    // No initteams rows, no block.
+    expect(text('UEFA/ENGL/C14')).not.toContain('Last season 1st');
+  });
+
   it('folds a long cup round until asked', () => {
     const cup = text('UEFA/ENGL/C201');
     expect(cup).toContain('Show all 32 ties');

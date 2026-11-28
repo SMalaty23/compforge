@@ -8,8 +8,11 @@
  *  - `FillFromLeague` / `FillFromLeagueInOrder` with a league id: the clubs of that league
  *    from leagueteamlinks.txt, in the database's current table order.
  *  - `FillWithTeam`: that team in that slot.
+ *  - `FillFromCompTable` 1: the first team of that competition's initteams rows, which are last
+ *    season's final standings (CONFIRMED, Samer: the task reads initteams).
  *  - advancement from a league table: the club that holds the place right now ("as it stands").
- *  - everything else (comp tables, coefficient ranks, draws): the slot is described, no club is named.
+ *  - everything else (coefficient ranks, draws, comp-table fills with a number above 1): the
+ *    slot is described, no club is named.
  */
 import {
   compOf, indexes, LEVEL, slotCount, TASK_COL, toInt, type CompNode,
@@ -91,9 +94,8 @@ export function isKnockout(ctx: Ctx, group: CompNode): boolean {
 
 /**
  * "5th of League" / "Winner of Eliminator Tie, tie 1" / "Drawn from Round 3 Draw".
- * In a two-team knockout tie, position 1 is the side that goes through and position 2 the
- * side that does not. (That reading matches every stock bracket; it is not written down in
- * CLAUDE.md, so it is listed for Samer to confirm.)
+ * In a two-team knockout tie, position 1 is the winner and position 2 the loser
+ * (CONFIRMED, Samer; CLAUDE.md section 4.4).
  */
 export function sourceLabel(ctx: Ctx, from: CompNode, position: number, viewer: CompNode | null): string {
   const title = groupTitle(ctx, from);
@@ -111,6 +113,25 @@ export function sourceLabel(ctx: Ctx, from: CompNode, position: number, viewer: 
     return `${position === 1 ? 'Winner' : position === 2 ? 'Loser' : ordinal(position)} of ${where}`;
   }
   return `${ordinal(position)} of ${where}`;
+}
+
+/**
+ * A competition's table as the season-start tasks read it: its initteams rows, which are
+ * last season's final standings (CLAUDE.md section 4.7). Index 0 is the champion; a place
+ * the file leaves empty (`-1`) or does not list is null.
+ */
+export function compTable(ctx: Ctx, compId: number): (number | null)[] {
+  return cached(ctx, `comp-table:${compId}`, () => {
+    const table: (number | null)[] = [];
+    for (const row of indexes(ctx.model).initteams.get(compId) ?? []) {
+      const index = toInt(row[1]);
+      const team = toInt(row[2]);
+      if (Number.isNaN(index) || index < 0) continue;
+      while (table.length <= index) table.push(null);
+      table[index] = Number.isNaN(team) || team < 0 ? null : team;
+    }
+    return table;
+  });
 }
 
 export function groupMembers(ctx: Ctx, group: CompNode): GroupMembers {
@@ -151,6 +172,25 @@ function resolve(ctx: Ctx, group: CompNode, seen: Set<number>): GroupMembers {
         const slot = toInt(row[TASK_COL.p1]);
         const team = toInt(row[TASK_COL.p2]);
         if (slot >= 1 && slot <= slots && !Number.isNaN(team)) members[slot - 1] = { club: club(ctx, team), link: null, source: null, provisional: false };
+      } else if (action === 'FillFromCompTable' && row[TASK_COL.p2] === '1') {
+        // The task reads the competition's initteams rows (CONFIRMED, Samer). Only number 1 is seated:
+        // for a higher number stock disagrees with itself about "the nth team" or "the first n" (see CLAUDE.md section 12).
+        const source = ctx.model.nodes.get(toInt(row[TASK_COL.p1]));
+        if (!source || cursor >= slots) {
+          unresolved++;
+          continue;
+        }
+        const from = `1st of ${compName(ctx, source)} last season`;
+        const team = compTable(ctx, source.id)[0] ?? null;
+        const already = team !== null && members.some((m) => m.club?.id === team);
+        if (already) {
+          // Stock does this itself: Bayern won both the Bundesliga and the DFB-Pokal, and both feed the Supercup.
+          const name = teamName(ctx, team);
+          members[cursor++] = { club: null, link: null, source: `${from} (${name}, already in)`, provisional: false };
+          notes.push(`${name} are named twice here. Which club the game puts in instead is not in compdata.`);
+        } else {
+          members[cursor++] = { club: team === null ? null : club(ctx, team), link: null, source: from, provisional: false };
+        }
       } else {
         unresolved++;
       }

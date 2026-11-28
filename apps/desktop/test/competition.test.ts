@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { compdataView } from '../src/model/compdata.ts';
 import { competitionView, defaultCompetitionPath, type CompetitionVM, type GroupTable } from '../src/model/competition.ts';
 import { createCtx } from '../src/model/context.ts';
-import { groupMembers } from '../src/model/members.ts';
+import { compTable, groupMembers } from '../src/model/members.ts';
 import { groupZones } from '../src/model/zones.ts';
 import { STOCK_DIR, stockCtx } from './helpers.ts';
 
@@ -221,6 +221,60 @@ describe('other shapes', () => {
     expect(table.rows.map((r) => r.club?.id ?? null)).toEqual([1, 2, null]);
     // No language strings and no teams table: ids stand in for names, nothing throws.
     expect(table.rows[0]!.club!.name).toBe('Team 1');
+  });
+
+  it('FillFromCompTable 1 seats the first team of that competition\'s initteams rows', () => {
+    // tasks.txt: 508,start,FillFromCompTable,510,511,1,0 (FA Cup) and ...,510,818,1,0 (Premier League).
+    // initteams.txt: 511,0,10 (Manchester City) and 818,0,1 (Arsenal).
+    const shield = view('UEFA/ENGL/C228');
+    const final = shield.stages[0]!.ties[0]!;
+    expect(final.sides).toEqual([
+      { club: expect.objectContaining({ id: 10, name: 'Manchester City' }), source: '1st of Emirates FA Cup last season', provisional: false },
+      { club: expect.objectContaining({ id: 1, name: 'Arsenal' }), source: '1st of Premier League last season', provisional: false },
+    ]);
+    expect(final.next).toBe('Champion');
+    expect(shield.feeds).toEqual([
+      { text: '1st of Emirates FA Cup last season into Final', detail: 'FillFromCompTable 1 reads initteams: Manchester City', path: 'UEFA/ENGL/C201' },
+      { text: '1st of Premier League last season into Final', detail: 'FillFromCompTable 1 reads initteams: Arsenal', path: 'UEFA/ENGL/C13' },
+    ]);
+    // These clubs are named by the file, so the "as it stands" warning does not apply.
+    expect(shield.caveats).toEqual([]);
+    const superCup = view('UEFA/C232').stages[0]!.ties[0]!;
+    expect(superCup.sides.map((s) => s.club?.name)).toEqual(['Paris Saint-Germain', 'Aston Villa']);
+  });
+
+  it('a comp-table fill with a number above 1 is shown as written and seats nobody', () => {
+    // The Supercopa pot has 4 slots and two fills, each with the number 2. Whether that is "the 2nd team"
+    // or "the first two" is open (CLAUDE.md section 12), so no club is seated from it.
+    const pot = resolvePath(ctx.model, 'UEFA/SPAN/C225/S1/G1')!;
+    const members = groupMembers(ctx, ctx.model.nodes.get(pot)!);
+    expect(members.members).toHaveLength(4);
+    expect(members.members.every((m) => m.club === null)).toBe(true);
+    expect(view('UEFA/SPAN/C225').feeds.map((f) => f.detail)).toEqual([
+      'FillFromCompTableBackupLeague: number 2, backup league LALIGA EA SPORTS',
+      'FillFromCompTable reads initteams: number 2',
+    ]);
+  });
+
+  it('says so when two comp-table fills name the same club', () => {
+    // Stock: Bayern are first in both the Bundesliga and the DFB-Pokal tables, and both feed the Supercup pot.
+    const pot = resolvePath(ctx.model, 'UEFA/GERM/C207/S1/G1')!;
+    const members = groupMembers(ctx, ctx.model.nodes.get(pot)!);
+    expect(members.members.map((m) => m.club?.name ?? null)).toEqual(['FC Bayern München', null]);
+    expect(members.members[1]!.source).toBe('1st of Bundesliga last season (FC Bayern München, already in)');
+    expect(members.notes).toEqual(['FC Bayern München are named twice here. Which club the game puts in instead is not in compdata.']);
+  });
+
+  it('lists last season\'s final standings from initteams, as far as the file has them', () => {
+    expect(compTable(ctx, resolvePath(ctx.model, 'UEFA/ENGL/C13')!).slice(0, 3)).toEqual([1, 10, 11]);
+    const league = view('UEFA/ENGL/C13').lastSeason;
+    expect(league).toHaveLength(11);
+    expect(league.slice(0, 2).map((e) => [e.place, e.club?.name])).toEqual([[1, 'Arsenal'], [2, 'Manchester City']]);
+    expect(view('UEFA/ENGL/C201').lastSeason.map((e) => e.club?.name)).toEqual(['Manchester City', 'Chelsea']);
+    // The Championship has no initteams rows; the EURO qualifiers have 24 empty ones (-1).
+    expect(view('UEFA/ENGL/C14').lastSeason).toEqual([]);
+    expect(view('UEFA/C981').lastSeason.every((e) => e.club === null)).toBe(true);
+    expect(view('UEFA/C981').lastSeason).toHaveLength(24);
   });
 
   it('FillWithTeam puts the named club in the named slot', () => {
