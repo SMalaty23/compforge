@@ -1,0 +1,523 @@
+/* Competition screen: tables, ties, side panels, Compdata view. */
+
+/* ---------------------------------------------------------------- competition */
+
+.comp-page {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 28px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.crumbs {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.crumbs a {
+  color: var(--ink-soft);
+}
+
+.crumbs a:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.view-toggle {
+  margin-left: auto;
+  display: flex;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.view-toggle a {
+  padding: 8px 16px;
+  border-radius: 7px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.view-toggle a.is-on {
+  background: var(--pitch);
+  color: var(--ground);
+}
+
+.comp-columns {
+  display: flex;
+  gap: 26px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.comp-main {
+  flex: 999 1 620px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.comp-aside {
+  flex: 1 1 320px;
+  max-width: 460px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aside-title {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 22px;
+}
+
+.stage-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.stage-kind {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--dot);
+  color: var(--ink-soft);
+}
+
+.stage-kind.kind-league { background: var(--pitch-deep); color: var(--pitch-soft); }
+.stage-kind.kind-knockout { background: #2c2748; color: var(--zone-playoff); }
+
+.stage-name {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 22px;
+  line-height: 1.1;
+}
+
+.stage-summary {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.stage-setup .stage-head {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.stage-setup .stage-name {
+  font-family: var(--font);
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.stage-setup .stage-summary {
+  font-size: 13px;
+}
+
+.table-block + .table-block {
+  margin-top: 16px;
+}
+
+.table-title {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 18px;
+  margin-bottom: 4px;
+}
+
+.table-count {
+  font-family: var(--font);
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--muted);
+  margin-left: 6px;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.league-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.league-table th {
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: right;
+  padding: 4px 7px;
+  white-space: nowrap;
+}
+
+.league-table td {
+  text-align: right;
+  padding: 4px 7px;
+  border-top: 1px solid var(--line-soft);
+  white-space: nowrap;
+}
+
+.league-table tbody tr:hover {
+  background: var(--panel-deep);
+}
+
+.league-table .col-pos {
+  text-align: left;
+  width: 38px;
+}
+
+.league-table .col-club,
+.league-table .col-text {
+  text-align: left;
+}
+
+.league-table .col-text {
+  padding-left: 14px;
+  font-size: 13px;
+}
+
+.league-table td.col-text {
+  white-space: normal;
+}
+
+.league-table .col-pts {
+  font-weight: 700;
+}
+
+.league-table .col-last,
+.league-table .col-source {
+  color: var(--muted);
+}
+
+.pos {
+  display: inline-block;
+  min-width: 24px;
+  padding: 0 4px;
+  text-align: center;
+  border-radius: 5px;
+  font-weight: 600;
+  background: var(--tone);
+  color: #0d1612;
+}
+
+.pos.tone-neutral {
+  background: transparent;
+  color: var(--ink);
+}
+
+.pos.tone-relegation-playoff {
+  background: transparent;
+  color: #ff8b8e;
+  box-shadow: inset 0 0 0 1.5px var(--zone-releg);
+}
+
+.pos.tone-knockout-soft {
+  color: var(--ink);
+}
+
+.club.is-provisional {
+  color: var(--ink-soft);
+}
+
+.club.is-open {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.trend-up { color: var(--pitch-soft); }
+.trend-down { color: var(--coral-soft); }
+
+.route:is(a):hover {
+  text-decoration: underline;
+}
+
+.table-note,
+.caveat {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 6px;
+}
+
+.table-note {
+  color: var(--amber);
+}
+
+.ties {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+}
+
+.tie {
+  padding: 9px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tie-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tie-side {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.tie-side .kit {
+  margin-top: 1px;
+  vertical-align: 0;
+}
+
+.tie-team {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.tie-source {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tie-source.is-main {
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.tie-next {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+  color: var(--zone-playoff);
+  display: flex;
+  flex-direction: column;
+}
+
+.tie-next span + span {
+  color: var(--muted);
+}
+
+.lead-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lead-section-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
+.lead {
+  display: block;
+  padding: 11px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+a.lead:hover {
+  border-color: var(--pitch);
+  color: var(--ink);
+}
+
+.lead-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lead-top .dot-md {
+  width: 12px;
+  height: 12px;
+}
+
+.lead-top b {
+  font-weight: 600;
+}
+
+.lead-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.lead-to {
+  margin-top: 4px;
+  font-size: 14px;
+}
+
+.lead-detail {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.feeds {
+  padding: 12px 14px;
+  border: 1px dashed var(--pitch);
+  border-radius: var(--radius);
+  font-size: 14px;
+}
+
+.feeds-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.feeds ul,
+.objectives ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.feeds li {
+  display: flex;
+  flex-direction: column;
+}
+
+.feeds a {
+  color: var(--pitch-soft);
+}
+
+.feeds a:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.feed-detail {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.objectives {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 14px;
+}
+
+.objectives summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.objectives ul {
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.objectives li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.objectives li span:last-child {
+  color: var(--muted);
+}
+
+.objective-group h4 {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-top: 8px;
+}
+
+.data-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.file-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(520px, 100%), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.file-card {
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+
+.file-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.file-name {
+  font-weight: 600;
+}
+
+.file-why {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.file-lines {
+  margin: 8px 0 0;
+  font: 13px/1.5 var(--font-mono);
+  color: #b9cbbf;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.file-no {
+  display: inline-block;
+  margin-right: 14px;
+  color: #5f766a;
+  user-select: none;
+}
+
+.file-line.is-pointer {
+  color: #7f968a;
+}
+
+@media (max-width: 860px) {
+  .comp-page {
+    padding-inline: 16px;
+  }
+
+  .view-toggle {
+    margin-left: 0;
+  }
+}
