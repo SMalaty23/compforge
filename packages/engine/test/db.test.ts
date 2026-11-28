@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, buildDb, columnIndex, columnValues, parseTable, prepareExport, resolvePath, serializeTable, stringText,
+  addPrototypeCompetition, buildDb, columnIndex, columnValues, parseTable, prepareExport, resolvePath, serializeTable, stringText,
   toInt, validate,
 } from '../src/index.ts';
 import { decodeBytes, encodeText, isValidatorTable, loadDbDir } from '../src/node.ts';
@@ -134,7 +134,7 @@ describe('validate: stock against the real database', () => {
   it('a new league needs its name string and its leagues.txt row before it can be exported', () => {
     const m = stockModel();
     // asset id 9001 is reserved for the Egyptian Premier League; CAF has no nations in stock
-    addCompetition(m, resolvePath(m, 'CAF')!, { kind: 'league', assetId: 9001, teams: 18, legs: 2 });
+    addPrototypeCompetition(m, resolvePath(m, 'CAF')!, { kind: 'league', assetId: 9001, teams: 18, legs: 2 });
 
     const blocked = prepareExport(m, { db });
     expect(blocked.ok).toBe(false);

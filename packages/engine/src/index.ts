@@ -9,6 +9,8 @@ export * from './text.ts';
 export * from './model.ts';
 export * from './renumber.ts';
 export * from './edit.ts';
+export * from './prototype.ts';
+export * from './templates/index.ts';
 export * from './diff.ts';
 export * from './limits.ts';
 export * from './validate.ts';

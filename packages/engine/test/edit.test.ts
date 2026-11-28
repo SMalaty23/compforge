@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, addNode, cloneModel, compOf, diff, LEVEL, nodePath, parse, removeNode, renumber, resolvePath,
-  serialize, setting, slotCount, subtreeIds, toInt, type CompetitionSpec, type Model,
+  addPrototypeCompetition, addNode, cloneModel, compOf, diff, LEVEL, nodePath, parse, removeNode, renumber, resolvePath,
+  serialize, setting, slotCount, subtreeIds, toInt, type PrototypeSpec, type Model,
 } from '../src/index.ts';
 import { isCanonical, stockFiles, stockModel, tinyFiles, unresolved } from './helpers.ts';
 
@@ -21,10 +21,10 @@ describe('addNode', () => {
   });
 });
 
-describe('addCompetition (prototype templates)', () => {
+describe('addPrototypeCompetition (prototype templates)', () => {
   it('builds a league: one stage, one group, fill and stats tasks, a weekly schedule', () => {
     const m = stockModel();
-    const { comp, stages } = addCompetition(m, england(m), { kind: 'league', assetId: 9990, teams: 20, legs: 2 });
+    const { comp, stages } = addPrototypeCompetition(m, england(m), { kind: 'league', assetId: 9990, teams: 20, legs: 2 });
     expect(m.nodes.get(comp)).toMatchObject({ level: LEVEL.COMP, short: 'C9990', long: 'TrophyName_Abbr15_9990' });
     expect(setting(m, comp, 'asset_id')).toBe('9990');
     expect(setting(m, comp, 'comp_type')).toBe('LEAGUE');
@@ -41,7 +41,7 @@ describe('addCompetition (prototype templates)', () => {
 
   it('builds a league with a 3rd-6th play-off', () => {
     const m = stockModel();
-    const { comp } = addCompetition(m, england(m), { kind: 'leagueplayoff', assetId: 9991, teams: 24, legs: 2 });
+    const { comp } = addPrototypeCompetition(m, england(m), { kind: 'leagueplayoff', assetId: 9991, teams: 24, legs: 2 });
     expect(stagesOf(m, comp)).toEqual(['S1:FCE_League_Stage:1', 'S2:FCE_Playoffs:2', 'S3:FCE_Final:1']);
     const ids = new Set(subtreeIds(m, comp));
     const adv = m.rows.advancement.filter((r) => ids.has(toInt(r[0]))).map((r) => `${r[1]}>${r[3]}`);
@@ -50,7 +50,7 @@ describe('addCompetition (prototype templates)', () => {
 
   it('builds a 16-team cup: setup pot, then R16, quarters, semis and a one-leg final', () => {
     const m = stockModel();
-    const { comp, stages } = addCompetition(m, england(m), { kind: 'cup', assetId: 9992, teams: 16, koLegs: 2, feedAsset: 13 });
+    const { comp, stages } = addPrototypeCompetition(m, england(m), { kind: 'cup', assetId: 9992, teams: 16, koLegs: 2, feedAsset: 13 });
     expect(setting(m, comp, 'comp_type')).toBe('CUP');
     expect(stagesOf(m, comp)).toEqual([
       'S1:FCE_Setup_Stage:1', 'S2:FCE_Round_of_16:8', 'S3:FCE_Quarter_Finals:4', 'S4:FCE_Semi_Finals:2', 'S5:FCE_Final:1',
@@ -64,7 +64,7 @@ describe('addCompetition (prototype templates)', () => {
 
   it('builds groups + knockout', () => {
     const m = stockModel();
-    const { comp } = addCompetition(m, england(m), {
+    const { comp } = addPrototypeCompetition(m, england(m), {
       kind: 'groupsko', assetId: 9993, groups: 4, groupSize: 4, legs: 2, advance: 2, koLegs: 1, feedAsset: 13,
     });
     expect(stagesOf(m, comp)).toEqual([
@@ -79,7 +79,7 @@ describe('addCompetition (prototype templates)', () => {
   it('refuses specs it cannot build, with a plain reason', () => {
     const m = stockModel();
     const eng = england(m);
-    const bad = (spec: unknown, parent = eng): (() => unknown) => () => addCompetition(m, parent, spec as CompetitionSpec);
+    const bad = (spec: unknown, parent = eng): (() => unknown) => () => addPrototypeCompetition(m, parent, spec as PrototypeSpec);
     expect(bad({ kind: 'league', assetId: 13, teams: 20, legs: 2 })).toThrow(/asset id 13 is already used/);
     expect(bad({ kind: 'league', assetId: 0, teams: 20, legs: 2 })).toThrow(/assetId must be a positive whole number/);
     expect(bad({ kind: 'league', assetId: 9990, teams: 1, legs: 2 })).toThrow(/at least 2 teams/);
@@ -101,7 +101,7 @@ describe('insert, renumber', () => {
   it('adding a cup to England renumbers everything after it and leaves the rest of the game alone', () => {
     const stock = stockModel();
     const m = cloneModel(stock);
-    addCompetition(m, england(m), { kind: 'cup', assetId: 9992, teams: 16, koLegs: 2, feedAsset: 13 });
+    addPrototypeCompetition(m, england(m), { kind: 'cup', assetId: 9992, teams: 16, koLegs: 2, feedAsset: 13 });
     const r = renumber(m);
 
     expect(isCanonical(m)).toBe(true);
@@ -129,14 +129,14 @@ describe('insert, renumber', () => {
 
   it('add then remove gives back the stock files, byte for byte', () => {
     const m = stockModel();
-    const specs: CompetitionSpec[] = [
+    const specs: PrototypeSpec[] = [
       { kind: 'league', assetId: 9990, teams: 18, legs: 2 },
       { kind: 'leagueplayoff', assetId: 9991, teams: 24, legs: 2 },
       { kind: 'cup', assetId: 9992, teams: 32, koLegs: 1, feedAsset: 13 },
       { kind: 'groupsko', assetId: 9993, groups: 8, groupSize: 4, legs: 1, advance: 2, koLegs: 2, feedAsset: 13 },
     ];
     const parents = ['UEFA/ENGL', 'UEFA/SCOT', 'CAF', ''];
-    specs.forEach((spec, i) => addCompetition(m, resolvePath(m, parents[i]!)!, spec));
+    specs.forEach((spec, i) => addPrototypeCompetition(m, resolvePath(m, parents[i]!)!, spec));
     renumber(m);
     expect(isCanonical(m)).toBe(true);
     expect(serialize(m)).not.toEqual(stockFiles());

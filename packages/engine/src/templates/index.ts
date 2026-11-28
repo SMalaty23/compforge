@@ -1,0 +1,76 @@
+/**
+ * Competition templates (CLAUDE.md §4.8, §6): typed specs that build what FC 27 ships.
+ * `addCompetition` adds one competition from a spec; see each file for the stock
+ * competition it is copied from.
+ */
+import type { Model } from '../model.ts';
+import { fail, type CreatedCompetition } from './common.ts';
+import {
+  buildCup, buildGroupsKnockout, buildSuperCup, checkCup, checkGroupsKnockout, checkSuperCup,
+  type CupSpec, type GroupsKnockoutSpec, type SuperCupSpec,
+} from './cup.ts';
+import { buildLeague, buildSplitLeague, checkLeague, checkSplitLeague, type LeagueSpec, type SplitLeagueSpec } from './league.ts';
+import {
+  buildPlayoff, buildRelegationPlayoff, checkPlayoff, checkRelegationPlayoff, type PlayoffSpec, type RelegationPlayoffSpec,
+} from './playoff.ts';
+import { buildPreseason, checkPreseason, type PreseasonSpec } from './preseason.ts';
+
+export type {
+  CreatedCompetition, KnockoutSchedule, Objective, Round, SettingRow, Slot, Zones,
+} from './common.ts';
+export type { CupEntry, CupRoundSpec, CupSpec, DrawRoundPlan, GroupsKnockoutSpec, SeededPlan, SuperCupSpec } from './cup.ts';
+export { planDrawCup, planSeededCup } from './cup.ts';
+export type { LeagueSpec, SplitLeagueSpec, SplitTableSpec } from './league.ts';
+export type { PlayoffSpec, RelegationPlayoffSpec } from './playoff.ts';
+export type { PreseasonSpec } from './preseason.ts';
+export * from './options.ts';
+
+export type CompetitionSpec =
+  | LeagueSpec
+  | SplitLeagueSpec
+  | PlayoffSpec
+  | RelegationPlayoffSpec
+  | CupSpec
+  | GroupsKnockoutSpec
+  | SuperCupSpec
+  | PreseasonSpec;
+
+export type CompetitionKind = CompetitionSpec['kind'];
+
+export const COMPETITION_KINDS: readonly CompetitionKind[] = [
+  'league', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'superCup', 'preseason',
+];
+
+/** Throws with a plain message when a spec cannot be built under `parentId`. Changes nothing. */
+export function checkCompetitionSpec(model: Model, parentId: number, spec: CompetitionSpec): void {
+  switch (spec.kind) {
+    case 'league': return checkLeague(model, parentId, spec);
+    case 'splitLeague': return checkSplitLeague(model, parentId, spec);
+    case 'playoff': return checkPlayoff(model, parentId, spec);
+    case 'relegationPlayoff': return checkRelegationPlayoff(model, parentId, spec);
+    case 'cup': return checkCup(model, parentId, spec);
+    case 'groupsKnockout': return checkGroupsKnockout(model, parentId, spec);
+    case 'superCup': return checkSuperCup(model, parentId, spec);
+    case 'preseason': return checkPreseason(model, parentId, spec);
+    default: return fail(`unknown kind ${JSON.stringify((spec as { kind?: unknown }).kind)}`);
+  }
+}
+
+/**
+ * Add a competition built from a template under `parentId`, at `index` among the parent's
+ * children (default: last). The model is left with working ids; `renumber` puts them in
+ * file order before anything is written.
+ */
+export function addCompetition(model: Model, parentId: number, spec: CompetitionSpec, index?: number): CreatedCompetition {
+  switch (spec.kind) {
+    case 'league': return buildLeague(model, parentId, spec, index);
+    case 'splitLeague': return buildSplitLeague(model, parentId, spec, index);
+    case 'playoff': return buildPlayoff(model, parentId, spec, index);
+    case 'relegationPlayoff': return buildRelegationPlayoff(model, parentId, spec, index);
+    case 'cup': return buildCup(model, parentId, spec, index);
+    case 'groupsKnockout': return buildGroupsKnockout(model, parentId, spec, index);
+    case 'superCup': return buildSuperCup(model, parentId, spec, index);
+    case 'preseason': return buildPreseason(model, parentId, spec, index);
+    default: return fail(`unknown kind ${JSON.stringify((spec as { kind?: unknown }).kind)}`);
+  }
+}

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EXIT, runCli, STRINGS_TO_ADD, VERSION } from '../src/cli.ts';
-import { FILES, parse, resolvePath, subtreeIds, validate } from '../src/index.ts';
+import { cupFromOptions, FILES, parse, resolvePath, SEASON, subtreeIds, validate, type CupSpec } from '../src/index.ts';
 import { loadCompdataDir } from '../src/node.ts';
 import { crlf, DB_DIR, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
 
@@ -30,6 +30,10 @@ function writeProject(project: unknown): string {
   writeFileSync(file, JSON.stringify(project, null, 2));
   return file;
 }
+
+/** A seeded cup for the 20 Premier League clubs: a first round of 4 ties, then 16 clubs. 27 objects. */
+const testCup = (assetId: number): CupSpec =>
+  cupFromOptions({ assetId, pairing: 'seeded', enter: [[{ league: 13, clubs: 20 }]], season: SEASON.JUL });
 
 function writeCompdata(files: Record<string, string>): string {
   const dir = freshDir();
@@ -114,11 +118,11 @@ describe('compforge export', () => {
 
   it('applies project operations, renumbers and writes a set that validates clean', () => {
     const project = writeProject({
-      version: 1,
+      version: 2,
       compdata: STOCK_DIR,
       db: DB_DIR,
       operations: [
-        { op: 'addCompetition', parent: 'UEFA/ENGL', spec: { kind: 'cup', assetId: 201, teams: 16, koLegs: 2, feedAsset: 13 } },
+        { op: 'addCompetition', parent: 'UEFA/ENGL', spec: testCup(201) },
       ],
     });
     // asset id 201 is the FA Cup: refused before anything is built
@@ -127,12 +131,12 @@ describe('compforge export', () => {
     expect(clash.err).toContain('operation 1 (addCompetition): asset id 201 is already used');
 
     const good = writeProject({
-      version: 1,
+      version: 2,
       compdata: STOCK_DIR,
       db: DB_DIR,
       nameOverrides: { TrophyName_Abbr15_9992: 'Test Cup' },
       operations: [
-        { op: 'addCompetition', parent: 'UEFA/ENGL', spec: { kind: 'cup', assetId: 9992, teams: 16, koLegs: 2, feedAsset: 13 } },
+        { op: 'addCompetition', parent: 'UEFA/ENGL', spec: testCup(9992) },
         { op: 'removeNode', node: 'UEFA/ENGL/C414' },
       ],
     });
@@ -146,10 +150,9 @@ describe('compforge export', () => {
 
     const r = run('export', good, out, '--accept-warnings');
     expect(r.code).toBe(EXIT.OK);
-    expect(r.out).toContain('added cup UEFA/ENGL/C9992 (22 objects, prototype template)');
+    expect(r.out).toContain('added cup UEFA/ENGL/C9992 (27 objects)');
     expect(r.out).toContain('removed UEFA/ENGL/C414');
     expect(r.out).toContain('rows of other objects that pointed at it');
-    expect(r.out).toContain('prototype templates');
     expect(r.out).toMatch(/Renumbered [\d,]+ objects: [\d,]+ lines rewritten in 10 files/);
     expect(r.out).toContain('0 errors, 1 warning, 3 notes');
     expect(r.out).toContain(`1 string to add in FET (${STRINGS_TO_ADD}; FET assigns the hash): TrophyName_Abbr15_9992`);
@@ -161,8 +164,8 @@ describe('compforge export', () => {
     const stock = parse(loadCompdataDir(STOCK_DIR).files);
     const playoffObjects = subtreeIds(stock, resolvePath(stock, 'UEFA/ENGL/C414')!).length;
     expect(playoffObjects).toBe(11);
-    expect(written.nodes.size).toBe(1925 + 22 - playoffObjects);
-    expect(resolvePath(written, 'UEFA/ENGL/C9992/S5/G1')).toBeDefined();
+    expect(written.nodes.size).toBe(1925 + 27 - playoffObjects);
+    expect(resolvePath(written, 'UEFA/ENGL/C9992/S6/G1')).toBeDefined();
     expect(resolvePath(written, 'UEFA/ENGL/C414')).toBeUndefined();
     expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8')).toBe('TrophyName_Abbr15_9992\tTest Cup\r\n');
     expect(readFileSync(path.join(out, 'compobj.txt'), 'latin1').endsWith('\r\n')).toBe(true);
@@ -210,11 +213,12 @@ describe('compforge export', () => {
   });
 
   it('reports a broken project file plainly', () => {
-    expect(run('export', writeProject({ version: 7, compdata: 'x' }), freshDir()).err).toContain('"version" must be 1');
-    expect(run('export', writeProject({ version: 1 }), freshDir()).err).toContain('"compdata" must be the path');
-    expect(run('export', writeProject({ version: 1, compdata: STOCK_DIR, operations: [{ op: 'explode' }] }), freshDir()).err)
+    expect(run('export', writeProject({ version: 7, compdata: 'x' }), freshDir()).err).toContain('"version" must be 2');
+    expect(run('export', writeProject({ version: 1, compdata: 'x' }), freshDir()).err).toContain('version 1 project, written for the prototype templates');
+    expect(run('export', writeProject({ version: 2 }), freshDir()).err).toContain('"compdata" must be the path');
+    expect(run('export', writeProject({ version: 2, compdata: STOCK_DIR, operations: [{ op: 'explode' }] }), freshDir()).err)
       .toContain('unknown op "explode"');
-    expect(run('export', writeProject({ version: 1, compdata: STOCK_DIR, operations: [{ op: 'removeNode', node: 'UEFA/NOPE' }] }), freshDir()).err)
+    expect(run('export', writeProject({ version: 2, compdata: STOCK_DIR, operations: [{ op: 'removeNode', node: 'UEFA/NOPE' }] }), freshDir()).err)
       .toContain('operation 1 (removeNode): there is no object at "UEFA/NOPE"');
     expect(run('export', 'no-such-project.json', freshDir()).err).toContain('project not found');
   });

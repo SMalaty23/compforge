@@ -3,19 +3,20 @@
  * The originals are never edited (CLAUDE.md §0.2); a project is "stock + these
  * changes", applied to a copy and written to a new folder on export.
  *
- * Version 1 is deliberately small. The Builder (M3) will store its competition
- * specs here; for now the only operations are the engine's own add and remove.
+ * Version 2 holds template specs (src/templates). Version 1 held the prototype's
+ * shapes and is no longer read.
  */
-import { addCompetition, removeNode, type CompetitionSpec } from './edit.ts';
+import { removeNode } from './edit.ts';
+import { addCompetition, type CompetitionSpec } from './templates/index.ts';
 import { nodePath, resolvePath, type Model, type Row } from './model.ts';
 import type { DataFile } from './schema.ts';
 import { plural } from './util.ts';
 import type { DbLookup } from './validate-db.ts';
 
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2;
 
 export type Operation =
-  /** Add a competition from a (prototype) template under `parent`, a path such as "UEFA/ENGL" ("" is the root). */
+  /** Add a competition from a template under `parent`, a path such as "UEFA/ENGL" ("" is the root). */
   | { op: 'addCompetition'; parent: string; spec: CompetitionSpec }
   /** Remove an object and its whole branch. `node` is a path such as "UEFA/ENGL/C202". */
   | { op: 'removeNode'; node: string };
@@ -33,6 +34,11 @@ export interface Project {
   nameOverrides: Record<string, string>;
   /** Changes applied to the source compdata, in order. */
   operations: Operation[];
+  /**
+   * Whatever the Builder keeps about how the operations were made (its own choices, in its own
+   * shape). The engine does not read it; it is carried along so a project file opens as it was left.
+   */
+  builder?: unknown;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -43,6 +49,7 @@ export function parseProject(json: unknown): Project {
     throw new Error(`project file: ${msg}`);
   };
   if (!isRecord(json)) return fail('must be a JSON object');
+  if (json.version === 1) fail('this is a version 1 project, written for the prototype templates. Make it again with the Builder');
   if (json.version !== PROJECT_VERSION) fail(`"version" must be ${PROJECT_VERSION}, got ${JSON.stringify(json.version)}`);
   if (typeof json.compdata !== 'string' || json.compdata === '') fail('"compdata" must be the path of the folder with the 11 compdata files');
   if (json.db !== undefined && typeof json.db !== 'string') fail('"db" must be a folder path');
@@ -78,6 +85,7 @@ export function parseProject(json: unknown): Project {
 
   const project: Project = { version: PROJECT_VERSION, compdata: json.compdata as string, nameOverrides, operations };
   if (typeof json.db === 'string') project.db = json.db;
+  if (json.builder !== undefined) project.builder = json.builder;
   return project;
 }
 
@@ -106,7 +114,7 @@ export function applyOperations(model: Model, operations: readonly Operation[]):
           op,
           objects,
           collateral: [],
-          text: `added ${op.spec.kind} ${nodePath(model, created.comp)} (${plural(objects, 'object')}, prototype template)`,
+          text: `added ${op.spec.kind} ${nodePath(model, created.comp)} (${plural(objects, 'object')})`,
         });
       } else {
         const id = resolvePath(model, op.node);

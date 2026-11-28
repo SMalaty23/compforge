@@ -1,0 +1,122 @@
+/**
+ * How the template tests compare a rebuilt competition with its stock original.
+ *
+ * `signature` is everything the files say about one or more competitions, with every id
+ * written as the path of the object it points at, so that two models that differ only in
+ * numbering give the same signature. The test removes a stock competition, builds it again
+ * from a template spec in the same place, and expects the same signature.
+ */
+import {
+  compOf, indexes, nodePath, REF_KEYS, refColumns, resolvePath, subtreeIds, TASK_COL, toInt,
+  type DataFile, type Model, type Objective, type Round,
+} from '../src/index.ts';
+
+export interface Signature {
+  /** path -> "level short long". */
+  objects: Record<string, string>;
+  /** path -> settings rows, sorted by key (rows of one key keep their order). */
+  settings: Record<string, string[]>;
+  /** path -> number of slots. */
+  standings: Record<string, number>;
+  /** Advancement rows that start or end in these competitions, sorted. */
+  advancement: string[];
+  /** path of the competition -> its task rows, in file order. */
+  tasks: Record<string, string[]>;
+  /** path -> schedule rows, in file order. */
+  schedule: Record<string, string[]>;
+  /** path -> objectives, in file order. */
+  objectives: Record<string, string[]>;
+  /** path of the competition -> initteams rows. */
+  initteams: Record<string, string[]>;
+  /** Competitions listed in compids.txt. */
+  compids: string[];
+  /** Settings of OTHER objects whose value points into these competitions, sorted. */
+  pointers: string[];
+}
+
+export function signature(model: Model, paths: readonly string[]): Signature {
+  const idx = indexes(model);
+  const inside = new Set<number>();
+  for (const p of paths) {
+    const id = resolvePath(model, p);
+    if (id === undefined) throw new Error(`signature: nothing at ${p}`);
+    for (const k of subtreeIds(model, id)) inside.add(k);
+  }
+  const at = (id: number): string => (model.nodes.has(id) ? `@${nodePath(model, id)}` : `#${id}`);
+  /** A row with its id cells written as paths. */
+  const row = (file: DataFile, r: readonly string[], drop = 0): string => {
+    const cells = [...r];
+    for (const c of refColumns(file, r)) cells[c] = at(toInt(r[c]));
+    return cells.slice(drop).join(',');
+  };
+
+  const sig: Signature = { objects: {}, settings: {}, standings: {}, advancement: [], tasks: {}, schedule: {}, objectives: {}, initteams: {}, compids: [], pointers: [] };
+  for (const id of inside) {
+    const n = model.nodes.get(id)!;
+    const p = nodePath(model, id);
+    sig.objects[p] = `${n.level} ${n.short} ${JSON.stringify(n.long)}`;
+    const settings = (idx.settings.get(id) ?? []).map((r) => row('settings', r, 1));
+    // Which key comes first on an object differs from one stock competition to the next, so only the order inside one key is compared.
+    if (settings.length > 0) sig.settings[p] = settings.map((s, i) => ({ s, i })).sort((a, b) => a.s.split(',')[0]!.localeCompare(b.s.split(',')[0]!) || a.i - b.i).map((x) => x.s);
+    const slots = idx.standings.get(id)?.length ?? 0;
+    if (slots > 0) {
+      sig.standings[p] = slots;
+      const positions = idx.standings.get(id)!.map((r) => toInt(r[1]));
+      if (positions.some((pos, i) => pos !== i)) throw new Error(`signature: standings of ${p} are not 0..n-1`);
+    }
+    const schedule = (idx.schedule.get(id) ?? []).map((r) => row('schedule', r, 1));
+    if (schedule.length > 0) sig.schedule[p] = schedule;
+    const objectives = (idx.objectives.get(id) ?? []).map((r) => row('objectives', r, 1));
+    if (objectives.length > 0) sig.objectives[p] = objectives;
+    const initteams = (idx.initteams.get(id) ?? []).map((r) => row('initteams', r, 1));
+    if (initteams.length > 0) sig.initteams[p] = initteams;
+  }
+  for (const r of model.rows.advancement) {
+    if (inside.has(toInt(r[0])) || inside.has(toInt(r[2]))) sig.advancement.push(row('advancement', r));
+  }
+  sig.advancement.sort();
+  for (const r of model.rows.tasks) {
+    const comp = toInt(r[TASK_COL.comp]);
+    if (!inside.has(comp)) continue;
+    (sig.tasks[nodePath(model, comp)] ??= []).push(row('tasks', r, 1));
+  }
+  for (const r of model.rows.compids) if (inside.has(toInt(r[0]))) sig.compids.push(at(toInt(r[0])));
+  for (const r of model.rows.settings) {
+    if (REF_KEYS.has(r[1] ?? '') && inside.has(toInt(r[2])) && !inside.has(toInt(r[0]))) sig.pointers.push(row('settings', r));
+  }
+  sig.pointers.sort();
+  return sig;
+}
+
+/** Where a competition sits: its parent and its place among the parent's children. */
+export function placeOf(model: Model, path: string): { parent: number; index: number } {
+  const id = resolvePath(model, path);
+  const comp = id === undefined ? undefined : compOf(model, id);
+  if (!comp || comp.id !== id) throw new Error(`placeOf: ${path} is not a competition`);
+  return { parent: comp.parent, index: model.nodes.get(comp.parent)!.children.indexOf(comp.id) };
+}
+
+/** The schedule rows of a stage or group as template rounds: pure data, read from stock so the specs stay short. */
+export function stockRounds(model: Model, path: string): Round[] {
+  const id = resolvePath(model, path);
+  if (id === undefined) throw new Error(`stockRounds: nothing at ${path}`);
+  const out: { day: number; time: number; min: number; max: number }[][] = [];
+  for (const r of indexes(model).schedule.get(id) ?? []) {
+    const round = toInt(r[2]);
+    (out[round - 1] ??= []).push({ day: toInt(r[1]), min: toInt(r[3]), max: toInt(r[4]), time: toInt(r[5]) });
+  }
+  for (let i = 0; i < out.length; i++) if (!out[i]) throw new Error(`stockRounds: ${path} has no round ${i + 1}`);
+  return out;
+}
+
+export function stockObjectives(model: Model, path: string): Objective[] {
+  const id = resolvePath(model, path);
+  if (id === undefined) throw new Error(`stockObjectives: nothing at ${path}`);
+  return (indexes(model).objectives.get(id) ?? []).map((r) => ({ type: r[1] ?? '', position: toInt(r[2]) }));
+}
+
+export function stockLastSeason(model: Model, path: string): number[] {
+  const id = resolvePath(model, path);
+  if (id === undefined) throw new Error(`stockLastSeason: nothing at ${path}`);
+  return (indexes(model).initteams.get(id) ?? []).map((r) => toInt(r[2]));
+}

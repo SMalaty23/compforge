@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "compdata": "../reference/stock",
   "db": "../reference/db",
   "nameOverrides": {
@@ -9,7 +9,124 @@
     {
       "op": "addCompetition",
       "parent": "UEFA/ENGL",
-      "spec": { "kind": "cup", "assetId": 9992, "teams": 16, "koLegs": 2, "feedAsset": 13 }
+      "spec": {
+        "kind": "cup",
+        "assetId": 9992,
+        "pairing": "seeded",
+        "fill": "FillFromLeague",
+        "rounds": [
+          {
+            "schedule": {
+              "stage": [
+                [
+                  {
+                    "day": 398,
+                    "time": 1500,
+                    "min": 4,
+                    "max": 4
+                  }
+                ]
+              ]
+            },
+            "legs": 1,
+            "enter": [
+              {
+                "league": 13,
+                "clubs": 20
+              }
+            ]
+          },
+          {
+            "schedule": {
+              "stage": [
+                [
+                  {
+                    "day": 426,
+                    "time": 1500,
+                    "min": 8,
+                    "max": 8
+                  }
+                ]
+              ]
+            },
+            "legs": 1,
+            "objectives": [
+              {
+                "type": "REACH_ROUND_OF_16",
+                "position": 0
+              }
+            ]
+          },
+          {
+            "schedule": {
+              "stage": [
+                [
+                  {
+                    "day": 454,
+                    "time": 1500,
+                    "min": 4,
+                    "max": 4
+                  }
+                ]
+              ]
+            },
+            "legs": 1,
+            "objectives": [
+              {
+                "type": "REACH_QUARTER_FINALS",
+                "position": 0
+              }
+            ]
+          },
+          {
+            "schedule": {
+              "stage": [
+                [
+                  {
+                    "day": 482,
+                    "time": 1500,
+                    "min": 2,
+                    "max": 2
+                  }
+                ]
+              ]
+            },
+            "legs": 1,
+            "objectives": [
+              {
+                "type": "REACH_SEMI_FINALS",
+                "position": 0
+              }
+            ]
+          },
+          {
+            "schedule": {
+              "stage": [
+                [
+                  {
+                    "day": 510,
+                    "time": 1500,
+                    "min": 1,
+                    "max": 1
+                  }
+                ]
+              ]
+            },
+            "legs": 1,
+            "objectives": [
+              {
+                "type": "CHAMPION",
+                "position": 1
+              },
+              {
+                "type": "REACH_FINALS",
+                "position": 0
+              }
+            ]
+          }
+        ],
+        "recordPlaces": 2
+      }
     }
   ]
 }

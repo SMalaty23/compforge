@@ -14,8 +14,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, cloneModel, FILES, isInOrder, LEVEL, parse, removeNode, renumber, resolvePath, serialize,
-  type CompdataFiles, type CompetitionSpec,
+  addPrototypeCompetition, cloneModel, FILES, isInOrder, LEVEL, parse, removeNode, renumber, resolvePath, serialize,
+  type CompdataFiles, type PrototypeSpec,
 } from '../src/index.ts';
 import { REFERENCE_DIR, stockFiles, stockModel } from './helpers.ts';
 
@@ -39,7 +39,7 @@ describe('parity with the prototype engine', () => {
     expect(proto.serialize(pm).files).toEqual(stockFiles());
   });
 
-  const cases: { parent: string; spec: CompetitionSpec }[] = [
+  const cases: { parent: string; spec: PrototypeSpec }[] = [
     { parent: 'UEFA/ENGL', spec: { kind: 'league', assetId: 9990, teams: 20, legs: 2 } },
     { parent: 'UEFA/SCOT', spec: { kind: 'league', assetId: 9990, teams: 11, legs: 3, startDay: 240 } },
     { parent: 'CAF', spec: { kind: 'leagueplayoff', assetId: 9991, teams: 24, legs: 2 } },
@@ -58,7 +58,7 @@ describe('parity with the prototype engine', () => {
       const pCreated = proto.addCompetition(pm, parentId, spec);
       const p = proto.serialize(pm);
 
-      const created = addCompetition(m, parentId, spec);
+      const created = addPrototypeCompetition(m, parentId, spec);
       const r = renumber(m);
       const out = serialize(m);
 

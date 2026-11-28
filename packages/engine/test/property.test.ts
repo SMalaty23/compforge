@@ -6,12 +6,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, cloneModel, diff, LEVEL, nodePath, parse, prepareExport, removeNode, renumber, resolvePath, serialize,
-  validate, type CompetitionSpec, type Model,
+  addPrototypeCompetition, cloneModel, diff, LEVEL, nodePath, parse, prepareExport, removeNode, renumber, resolvePath, serialize,
+  validate, type PrototypeSpec, type Model,
 } from '../src/index.ts';
 import { isCanonical, pick, randInt, rng, stockFiles, stockModel, unresolved } from './helpers.ts';
 
-function randomSpec(rand: () => number, assetId: number): CompetitionSpec {
+function randomSpec(rand: () => number, assetId: number): PrototypeSpec {
   const kind = pick(rand, ['league', 'leagueplayoff', 'cup', 'groupsko'] as const);
   switch (kind) {
     case 'league':
@@ -48,7 +48,7 @@ describe('random edits always export cleanly', () => {
       for (let i = 0; i < adds; i++) {
         const parent = pick(rand, parents(m));
         const spec = randomSpec(rand, 9100 + i);
-        addCompetition(m, resolvePath(m, parent)!, spec);
+        addPrototypeCompetition(m, resolvePath(m, parent)!, spec);
         added.push(`${parent}/C${spec.assetId}`.replace(/^\//, ''));
       }
       const removed: string[] = [];

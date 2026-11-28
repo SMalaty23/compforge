@@ -15,7 +15,7 @@ import {
 } from './index.ts';
 import { encodeText, isValidatorTable, loadCompdataDir, loadDbDir, writeCompdataDir } from './node.ts';
 import {
-  applyOperations, formatStringsToAdd, parseProject, stringsToAdd, type AppliedOperation, type Project,
+  applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, stringsToAdd, type AppliedOperation, type Project,
 } from './project.ts';
 
 export const VERSION = '0.1.0';
@@ -200,7 +200,7 @@ function cmdValidate(args: Args, io: CliIo): number {
 
 function loadProject(projectPath: string): { project: Project; baseDir: string } {
   if (isDir(projectPath)) {
-    return { project: { version: 1, compdata: projectPath, nameOverrides: {}, operations: [] }, baseDir: projectPath };
+    return { project: { version: PROJECT_VERSION, compdata: projectPath, nameOverrides: {}, operations: [] }, baseDir: projectPath };
   }
   if (!existsSync(projectPath)) throw new UsageError(`project not found: ${projectPath}`);
   let json: unknown;
@@ -294,9 +294,6 @@ function cmdExport(args: Args, io: CliIo): number {
   if (applied.length > 0) {
     io.out(`  Changes: ${plural(applied.length, 'operation')}`);
     for (const a of applied) io.out(`    - ${a.text}`);
-    if (applied.some((a) => a.op.op === 'addCompetition')) {
-      io.out('    Note: added competitions use the prototype templates, not the stock patterns of CLAUDE.md section 4.8 yet (M3). Good for testing, not for the game.');
-    }
   }
   if (result.renumber.changed) {
     io.out(`  Renumbered ${plural(result.renumber.nodesRenumbered, 'object')}: ${plural(totalLinesChanged(result.renumber), 'line')} rewritten in ${plural(Object.keys(result.renumber.linesChanged).length, 'file')}`);

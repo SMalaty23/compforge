@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, addNode, addRows, countIssues, DEFAULT_LIMITS, parse, parseLimits, prepareExport, removeNode,
+  addPrototypeCompetition, addNode, addRows, countIssues, DEFAULT_LIMITS, parse, parseLimits, prepareExport, removeNode,
   renumber, resolvePath, serialize, validate, type CompdataFiles, type DbLookup, type Issue, type IssueCode,
   type ValidateOptions,
 } from '../src/index.ts';
@@ -374,7 +374,7 @@ describe('prepareExport', () => {
 
   it('validates the renumbered copy and leaves the working model alone', () => {
     const m = stockModel();
-    addCompetition(m, resolvePath(m, 'UEFA/ENGL')!, { kind: 'cup', assetId: 9992, teams: 16, koLegs: 2, feedAsset: 13 });
+    addPrototypeCompetition(m, resolvePath(m, 'UEFA/ENGL')!, { kind: 'cup', assetId: 9992, teams: 16, koLegs: 2, feedAsset: 13 });
     const working = serialize(m);
     // the working model is flagged as out of tree order...
     expect(codes(validate(m))).toEqual(['compobj.not-dfs']);
