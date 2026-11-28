@@ -139,8 +139,8 @@ Columns: `comp_id, when(start|end), action, target_id, p1, p2, p3`.
 | `FillFromLeagueInOrder` | group | p1 = league asset id | — |
 | `FillFromLeagueMaxFromCountry` | group | p1 league asset, p2, p3 (counts; ask) | — |
 | `FillWithTeam` | group | p1 = slot, p2 = team id | — |
-| `FillFromCompTable` | group | p1 = **comp id**, p2 = n. Reads that competition's **initteams** rows (CONFIRMED, Samer: it "references the nth team from initteams"). For n > 1 see the note below | p1 |
-| `FillFromCompTableBackupLeague` | group | p1 = **comp id**, p2 = backup league asset, p3 | p1 |
+| `FillFromCompTable` | group | p1 = **comp id**, p2 = n: the **first n teams** of that competition's **initteams** rows (CONFIRMED, Samer) | p1 |
+| `FillFromCompTableBackupLeague` | group | p1 = **comp id**, p2 = backup league asset, p3 = n: the first n teams of that competition's initteams rows (CONFIRMED, Samer) | p1 |
 | `FillFromCompTablePosBackupSameLeague` | group | p1 = **comp id** | p1 |
 | `FillFromTopCoefficientCountry` / `FillFromTopYear5CoefficientCountry` | group | country rank, count, league tier | — |
 | `FillFromSpecialTeamsWithNation` | group | count, nation | — |
@@ -150,7 +150,8 @@ Columns: `comp_id, when(start|end), action, target_id, p1, p2, p3`.
 `comp_id` and `target_id` are always remapped.
 
 Notes from the stock data (M1):
-- **`FillFromCompTable` with n > 1 is open (§12).** Samer: n is the nth team of initteams. Stock's slot counts fit "the first n" instead: the Supercopa pot has 4 slots and is filled by LaLiga `2` and (through `FillFromCompTableBackupLeague` p3) the Copa `2`; four EURO pots of 6 slots each ask the qualifiers for `6`. For n = 1 both readings give the first team (initteams index 0), and that is all the app relies on. The p3 of `FillFromCompTableBackupLeague` is not confirmed.
+- **Comp-table fills take the first n teams (CONFIRMED, Samer).** He first said the number "references the nth team from initteams"; asked about the Supercopa pot (4 slots, filled by `FillFromCompTable` LaLiga `2` and `FillFromCompTableBackupLeague` Copa `2`) he confirmed that `2` means the first two teams. So the Supercopa is last season's Copa winner and runner-up plus LaLiga's top two, and the Community Shield is the first team of the FA Cup table and the first of the Premier League table. A second fill from the same table into the same group adds only the places the first did not take (stock: the Indian league is asked for `1`, then `2`, for two clubs).
+- Still open about these fills (§12): which club comes in when a table names one that is already in (stock: Bayern are first in both the Bundesliga and the DFB-Pokal tables that feed the Supercup), i.e. what exactly the backup league supplies; whether several groups of one competition that each ask the same table for n (the four EURO pots of 6 each ask the qualifiers for `6`) each take the next n; and the one `FillFromCompTablePosBackupSameLeague` row.
 - **`FillFromLeague` p2** is `0` everywhere in stock except MLS, where the two conference groups use `1` and `2`. Samer thinks the clubs follow the group's name and id inside the league; that is not confirmed, and no column of the DB exports splits the 30 clubs 15/15 (`leagueteamlinks.grouping` is `0` in every row). Open (§12).
 - **European places are not on the leagues.** The UEFA cups fill league places with `FillFromTopCoefficientCountry rank, count, x`. Which rank a country holds is not in compdata or in the DB exports. Open (§12).
 
@@ -330,7 +331,7 @@ Each milestone ends with: tests green, golden test green, a short summary for Sa
 - knockout ties: position 1 = winner, position 2 = loser (§4.4)
 - objectives.txt = what the board asks of a team by table place; targets, not qualification rules (§4.7)
 - a stage's `info_slot_*` rows can go to its groups (§4.2)
-- `FillFromCompTable` reads the competition's initteams rows (§4.5, §4.7)
+- `FillFromCompTable` and `FillFromCompTableBackupLeague` read the first n teams of the competition's initteams rows (§4.5, §4.7)
 - `info_uecl_cup_slot` = "the one that goes to UECL" (§4.2; what its number means is open item 8)
 
 **Still OPEN — ask, don't guess:**
@@ -339,6 +340,6 @@ Each milestone ends with: tests green, golden test green, a short summary for Sa
 3. **Bulk strings:** can FET import a list of new strings at once (and hash them), or must each be added by hand? This decides how `strings_to_add.txt` is delivered (§4.9).
 4. **Kits:** shorts/socks textures? PNG vs DDS import? Template/material index for generated kits? Kit slots 3+?
 5. **European places on a league table:** where do they come from? Compdata hands them out by country coefficient rank (`FillFromTopCoefficientCountry`), and the rank is in none of the files we have. objectives.txt is not a source (§4.7). Until this is known the app leaves those places uncoloured.
-6. **`FillFromCompTable` with n > 1** (and the p3 of `FillFromCompTableBackupLeague`): "the nth team" or "the first n teams"? Stock's slot counts fit the second (§4.5).
+6. **Comp-table fills, the cases beyond "first n"** (§4.5): which club does the game put in when a table names one that is already in (double winners; what the backup league supplies)? Do several groups of one competition that each ask the same table for n (the four EURO pots) each take the next n? What does `FillFromCompTablePosBackupSameLeague` do?
 7. **`FillFromLeague` p2** (MLS: `1` and `2`): what decides which clubs go to which conference group (§4.5)?
 8. **`info_uecl_cup_slot`:** is its value a table position or a count (§4.2)? On the Premier League group it is `1`, which is the champion's place.
