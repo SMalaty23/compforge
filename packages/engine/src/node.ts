@@ -7,6 +7,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { buildDb, parseTable, type Db, type Table } from './db.ts';
 import type { CompdataFiles } from './model.ts';
 import { FILES, type FileName } from './schema.ts';
 
@@ -55,6 +56,36 @@ export function loadCompdataDir(dir: string): LoadedCompdata {
     encodings[f] = encoding;
   }
   return { dir, files, encodings };
+}
+
+export interface LoadedDb {
+  dir: string;
+  db: Db;
+  /** Table name (lower case) -> how its file was encoded. */
+  encodings: Map<string, TextEncoding>;
+}
+
+/** The tables the validator needs: names, leagues and teams. Loading only these takes a fraction of a second. */
+export function isValidatorTable(name: string): boolean {
+  return /^(languagestrings\d*|leagues|teams)$/i.test(name);
+}
+
+/**
+ * Read FET database exports (`*.txt`, tab-separated with a header row) from a folder.
+ * Pass `only` to load just some tables: the full set is about 24 MB, players.txt alone 9 MB.
+ */
+export function loadDbDir(dir: string, only?: (tableName: string) => boolean): LoadedDb {
+  const tables: Table[] = [];
+  const encodings = new Map<string, TextEncoding>();
+  for (const entry of readdirSync(dir).sort()) {
+    if (!entry.toLowerCase().endsWith('.txt')) continue;
+    const name = entry.slice(0, -4);
+    if (only && !only(name)) continue;
+    const { text, encoding } = decodeBytes(readFileSync(path.join(dir, entry)));
+    tables.push(parseTable(name, text));
+    encodings.set(name.toLowerCase(), encoding);
+  }
+  return { dir, db: buildDb(tables), encodings };
 }
 
 /** Write compdata files into a folder (created if needed). Returns the paths written. */

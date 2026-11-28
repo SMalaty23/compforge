@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DATA_FILES, isInOrder, parse, refColumns, toInt, type CompdataFiles, type Model } from '../src/index.ts';
-import { loadCompdataDir, type LoadedCompdata } from '../src/node.ts';
+import { DATA_FILES, isInOrder, parse, refColumns, toInt, type CompdataFiles, type Db, type Model } from '../src/index.ts';
+import { isValidatorTable, loadCompdataDir, loadDbDir, type LoadedCompdata } from '../src/node.ts';
 
 /** Canonical form: ids are 0..N-1 in file order and every file is in stock row order. */
 export function isCanonical(m: Model): boolean {
@@ -23,6 +23,14 @@ export const REPO = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '
 export const REFERENCE_DIR = path.join(REPO, 'reference');
 export const STOCK_DIR = path.join(REFERENCE_DIR, 'stock');
 export const DB_DIR = path.join(REFERENCE_DIR, 'db');
+
+let stockDb: Db | undefined;
+
+/** Names, leagues and teams from the reference DB export, read once. */
+export function loadStockDb(): Db {
+  stockDb ??= loadDbDir(DB_DIR, isValidatorTable).db;
+  return stockDb;
+}
 
 let stock: LoadedCompdata | undefined;
 

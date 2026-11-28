@@ -13,5 +13,6 @@ export * from './diff.ts';
 export * from './limits.ts';
 export * from './validate.ts';
 export type { DbLookup } from './validate-db.ts';
+export * from './db.ts';
 export * from './export.ts';
 export { fmt, plural, toInt } from './util.ts';
