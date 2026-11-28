@@ -1,0 +1,11 @@
+{
+  "_note": "Hard limits for FC 27 modding. null = unknown. When testing discovers a limit, fill it in, add the source, and tell Samer.",
+  "maxTeamsPerLeague": { "value": 64, "source": "activeteams.txt rows 0..63, confirmed by Samer" },
+  "maxCompobjRows": { "value": null, "source": null },
+  "maxCompetitions": { "value": null, "source": null },
+  "maxLeagues": { "value": null, "source": null },
+  "maxTeams": { "value": null, "source": null },
+  "maxStagesPerCompetition": { "value": null, "source": null },
+  "maxGroupsPerStage": { "value": null, "source": null },
+  "languageStringsRowsPerFile": { "value": 65536, "source": "LanguageStrings1.txt is exactly 65,536 lines (FET export split)" }
+}

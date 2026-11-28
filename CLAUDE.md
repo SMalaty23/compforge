@@ -1,0 +1,323 @@
+# CompForge — FC 27 competition designer
+
+Build spec for Claude Code. Owner: Samer. Personal-use modding tool for EA SPORTS FC 27 (Career Mode), part of an SPFL-style total conversion. Nothing here is for re-release.
+
+---
+
+## 0. How to work on this project (read first)
+
+1. **Never guess compdata semantics.** Section 4 separates **CONFIRMED** facts (seen in the real FC 27 files) from **INFERRED** ones (best reading, not yet proven in-game). If a task depends on something INFERRED or listed in §12 *Open questions*, **stop and ask Samer** in one short question. Don't invent a rule to keep moving.
+2. **Never edit the user's original compdata.** Always load → model → write to a new export folder. Keep the original files read-only.
+3. **The golden test is law:** parsing the stock FC 27 files and writing them back unchanged must produce **byte-identical** files (same line endings, same trailing newline, same row order). This must pass on every commit.
+4. **Generate in bulk, validate in bulk.** Never ask Samer to test changes one at a time in-game. Every change runs the validator, plus the simulator once that exists, before export.
+5. Samer skims. Keep status updates short: what changed, what's next, any question. Big headers are fine.
+6. Small commits, one feature each, with tests. Don't refactor the engine without the golden test passing before and after.
+7. Credit honestly. Samer wants it clear what he decided vs. what you built.
+
+Reference material in this repo:
+- `reference/compdata.js` is a working prototype engine (parse → model → validate → serialize with renumbering). It is proven against the stock FC 27 files: zero validator issues, byte-identical round trip, and adding a cup correctly renumbered 5,558 lines across 10 files. **Port it to TypeScript; don't start from scratch.**
+- `reference/stock/` holds the 11 stock FC 27 compdata files (golden fixtures).
+- `limits.json` holds the known hard limits (§12).
+- `reference/db/` holds Samer's FET database exports (teams, leagues, kits, players, language strings…), see §4B. Read-only golden fixtures too.
+- Design canvas with the 5 target screens: https://claude.ai/artifact/STQ7UUUf78ZDSR27vVrvfd
+- Prototype viewer/builder: https://claude.ai/artifact/GcFbDPRFDWtLtB2uvojHuY
+
+---
+
+## 1. What we're building
+
+A desktop app where Samer **sees football, not data**. You pick a country and see its pyramid. You open a league and see a table with coloured zones. You open a cup and see a TV-style bracket. You dry-run a whole season before launching FC. You build new competitions by dragging blocks and wiring them together. The compdata is generated underneath and is only shown when asked ("Compdata view").
+
+Four parts, built in this order:
+1. **Compdata engine** (load, model, validate, renumber, export)
+2. **GUI**: World · Competition · Bracket · Simulate season · Builder
+3. **Transfermarkt scraper**: all competitions, clubs and formats into a local database, then a picker for what goes into the game
+4. **Kit maker**: template-based kit textures from club colours
+
+---
+
+## 2. Stack (DECIDED — Samer: "whatever works best")
+
+- **Tauri 2 + React + TypeScript + Vite** for the app (Samer has shipped a Tauri 2 tool before: FCE Creator).
+- **Engine in TypeScript** (`packages/engine`), pure and UI-free, with full unit tests (Vitest). The same code runs in the GUI, the CLI and the tests.
+- **Python sidecar** (`tools/`) for the scraper and kit maker. It talks to the app through a **SQLite** database (`data/world.db`) and JSON files. No network calls from the UI.
+- Graph/board rendering: React + SVG for edges (as in the prototype). Builder: React Flow (`@xyflow/react`) is acceptable.
+- Look: dark "pitch-night" theme from the design canvas. Ground `#0d1612`, panels `#13211b`, ink `#e8efe9`, pitch green `#3fa46f`, accent coral `#ff6b4a`. Zones: UCL `#4f8cff`, UEL `#ff9f43`, UECL `#3fa46f`, promo/play-off `#c9b8ff`, relegation `#e5484d`. Fonts: Barlow Condensed (titles) + Barlow.
+
+## 3. Repo layout
+
+```
+compforge/
+  CLAUDE.md
+  apps/desktop/            Tauri + React app
+  packages/engine/         TS compdata engine (parse, model, validate, renumber, templates, simulate)
+    test/golden.test.ts    stock round-trip, must be byte-identical
+  tools/scraper/           Python Transfermarkt scraper → data/world.db
+  tools/kits/              Python kit generator
+  reference/compdata.js    prototype engine (port source)
+  reference/stock/*.txt    stock FC 27 compdata (read-only fixtures)
+  reference/db/*.txt       FET database exports (read-only fixtures)
+  reference/kits/          FC 27 kit texture sample set (Egypt away, §10)
+  limits.json              known hard limits
+  data/                    world.db, caches (gitignored)
+  exports/                 generated compdata sets (gitignored)
+```
+
+---
+
+## 4. COMPDATA RULES
+
+FC 27 competition data is **11 plain-text CSV files**: no header row, comma-separated, ASCII. **All 11 stock files use CRLF line endings and end with a trailing CRLF.** Still detect and preserve per file, because files saved by other tools may differ.
+
+Everything hangs off **`compobj.txt`**, a tree of objects. Every other file points at compobj ids. **Change one id and every reference in every file must move with it.**
+
+### 4.1 compobj.txt — the tree (CONFIRMED)
+
+Columns: `id, level, short_name, long_name, parent_id`
+
+| level | meaning | short_name pattern | long_name | parent |
+|---|---|---|---|---|
+| 0 | root | `FIFA` | `FIFA` | `-1` |
+| 1 | confederation | `UEFA`, `CCAF`, `AFC`, `CNBL`, `CAF`, `OFC`, `CRCT` | text or blank | 0 |
+| 2 | nation | 4 letters: `ENGL`, `SPAN`, `MEXI`… | `NationName_<nation_id>` | confed |
+| 3 | competition | `C<asset_id>` | `TrophyName_Abbr15_<asset_id>` (or `MatchTypeIntFriendly`) | nation, confed or root |
+| 4 | stage | `S1`, `S2`… (also `S4S`, `S4S2`, `S5B`, `Q5`) | localisation key like `FCE_Round_of_16`, or a single space | competition |
+| 5 | group | `G1`, `G2`… (nested: `NG#`, `SG#`) | key like `FCE_Group_A`, or a single space | stage, **or another group** (nested sections, e.g. EFL Trophy, MLS conferences) |
+| 6 | pre-season tournament | `C900xx` | blank | confed; children are **groups directly** (no stages) |
+
+**CONFIRMED rules**
+- **IDs are 0..N-1, sequential, no gaps, in depth-first tree order** (parent before children, children in order). The stock file is exactly DFS order. This is why adding anything renumbers everything after it.
+- A blank long name is stored as a **single space** (`G1, ,8`). Preserve it.
+- Competition `short_name` = `C` + asset id. Long name = `TrophyName_Abbr15_` + asset id.
+- Groups hold the teams; stages hold the rules. A group's slot count comes from `standings.txt`.
+
+### 4.2 settings.txt — key/value rules (CONFIRMED format)
+
+Columns: `id, key, value`. A key can repeat (lists, e.g. `standings_sort` order, `info_slot_releg` per slot). **Row order matters** for repeated keys. Preserve it.
+
+INFERRED: settings inherit downward. The root (id 0) holds global defaults (points 3/1/0, sub rules, end rules, transfer windows); nations, competitions, stages and groups override.
+
+Keys seen in stock FC 27, grouped. Level = where they appear; L5 = group.
+- **Identity:** `asset_id` (L3; the same number is the "league id" used by tasks), `comp_type` (L3: `LEAGUE` `CUP` `SUPERCUP` `PLAYOFF` `INTERCUP` `INTERQUAL` `INTERFRIENDLY`), `league_type` (`APERTURA`/`CLAUSURA`), `nation_id` (L2/L3), `confederation_id` (L1), `is_women_competition`.
+- **Stage type:** `match_stagetype` (L4: `SETUP` `LEAGUE` `KO1LEG` `KO2LEGS` `FRIENDLY`), `match_matchsituation` (L4: `LEAGUE` `GROUP` `QUALIFY` `ROUNDX` `ROUND64/32/16` `QUARTER` `SEMI` `THIRDPLACE` `FINAL` `PLAYOFF`), `match_matchsituation_round`.
+- **Group:** `num_games` (L5: times each pair meets; 1, 2, 3 or 4), `num_limited_games` + `schedule_matchup_behavior` (`UEFA` league phase, `BASIC`, `LIMITED_SHUFFLED_ROUND_ROBIN`, `CUSTOM` + `schedule_custom_matchup_behavior` list).
+- **Table/slots (L5):** `info_slot_champ`, `info_slot_promo`, `info_slot_promo_poss` (play-off spots), `info_slot_releg`, `info_slot_releg_poss`, `info_uecl_cup_slot`. Labels: `info_label_slot_*` (`champ`, `promo`, `promo_playoff`, `releg`, `releg_playoff`, `adv_group`, `adv_playoff`, `uel`, `acl`) + `info_override_slot_labels`.
+- **Pyramid links (L3):** `info_league_promo` (asset id of the league above), `info_league_releg` (asset id below; `0` = none), `info_prize_money_promo`, `schedule_forcecomp` (**compobj id** of the play-off comp that must run).
+- **Advancement helpers:** `advance_pointskeep` / `advance_standingskeep` (**compobj id** of the earlier stage whose points or table carry over; split leagues), `advance_pointskeeppercentage`, `advance_pointskeeprounding` (`UP`/`DOWN`), `advance_randomdraw`, `advance_random_draw_event`, `advance_calccompavgs`, `advance_maxteamsassoc` (max clubs per country), `advance_maxteamsgroup` + `advance_maxteamsstageref`, `advance_teamcompdependency` (**compobj id**: UEL depends on UCL), `advance_lsp_force_stage_logic` (**compobj id**), `advance_standingsrank`, `standings_checkrank` (**compobj id**), `advance_does_not_adv_further`, `advance_2026_wc_third_place_setup`.
+- **Sorting:** `standings_sort` list (`POINTS` `GOALDIFF` `GOALSFOR` `GOALSAWAY` `WINS` `H2HPOINTS` `H2HGOALDIFF` `H2HGOALSFOR` `H2HGOALSAWAY` `UEFACOEF` `TEAMRATING` `PREVRANK` `COUNTRY`), `standings_use_shadow_table`.
+- **Schedule:** `schedule_seasonstartmonth`, `schedule_year_start`, `schedule_year_offset`, `schedule_year_real`, `schedule_year_real_version`, `schedule_internationaldependency` (`MEN`/`WOMEN`/`NONE`), `schedule_checkconflict`, `schedule_stage_draw_date`, `schedule_redo_matchups`, `schedule_use_dates_comp` (**compobj id**), `schedule_refcomp` (L6, **league asset ids**), `schedule_preseason_invite_date`, `schedule_push_jan_season_year`.
+- **Rules:** `rule_*` (subs, bench, yellows stored, bans, `rule_suspension` = **compobj id**, usually the nation's own id), `rule_fixedmatchesdates`, `rule_allowadditionalsub`, `match_endrule*` (`END` `ET` `PENS` `AGG`), `match_matchimportance`, `match_canusefancards`, `match_celebrationlevel`, `match_stadium`.
+- **Money:** `info_prize_money`, `info_prize_money_drop`.
+- **Seeding:** `uefa_seeded_slots`, `uefa_seeded_slots_special_teams`, `women_uefa_*`, `conmebol_*`, `info_special_team_id` (team ids).
+
+**Keys whose VALUE is a compobj id and must be remapped on renumber (CONFIRMED by the stock files validating):**
+`rule_suspension, advance_standingskeep, advance_pointskeep, schedule_forcecomp, advance_teamcompdependency, advance_lsp_force_stage_logic, advance_maxteamsstageref, standings_checkrank, advance_standingsrank, schedule_use_dates_comp, advance_2026_wc_third_place_setup`
+
+**Keys whose value is an asset/league id (NOT remapped):** `info_league_promo`, `info_league_releg`, `schedule_refcomp`, `asset_id`.
+
+**Unknown keys:** preserve them verbatim, never drop them. If a new key shows up, add it to the catalog and ask whether its value is an id.
+
+### 4.3 standings.txt — group slots (CONFIRMED)
+Columns: `group_id, position`. Position is **0-based** and contiguous (`820,0` … `820,19` = 20 slots). Row count per group = how many teams the group holds.
+
+### 4.4 advancement.txt — who goes where (CONFIRMED format)
+Columns: `from_group, position, to_group, slot`.
+- `position` and `slot` are **1-based** (unlike standings).
+- Both ends are **groups** (level 5), including across competitions (e.g. Championship group 823 positions 5/8 → play-off comp eliminator group 834).
+- **CONFIRMED (Samer):** `position = 0` means "draw a random team from this group/pot". It appears 934 times, always from pot-like SETUP groups into draw groups (World Cup, EURO, UEFA pots). The Bracket screen shows these as draws, and the simulator picks randomly with a seeded RNG.
+- Example, FC 27 Championship play-offs: `823,5,834,1  823,8,834,2` (5 v 8), `823,6,835,1  823,7,835,2` (6 v 7), `823,3,837,1`, `823,4,838,1` (3rd and 4th wait in the semis).
+
+### 4.5 tasks.txt — what runs at season start/end (CONFIRMED format)
+Columns: `comp_id, when(start|end), action, target_id, p1, p2, p3`.
+
+| action | target level | params | id params to remap |
+|---|---|---|---|
+| `FillFromLeague` | group | p1 = league asset id | — |
+| `FillFromLeagueInOrder` | group | p1 = league asset id | — |
+| `FillFromLeagueMaxFromCountry` | group | p1 league asset, p2, p3 (counts; ask) | — |
+| `FillWithTeam` | group | p1 = slot, p2 = team id | — |
+| `FillFromCompTable` | group | p1 = **comp id**, p2 = position | p1 |
+| `FillFromCompTableBackupLeague` | group | p1 = **comp id**, p2 = backup league asset, p3 | p1 |
+| `FillFromCompTablePosBackupSameLeague` | group | p1 = **comp id** | p1 |
+| `FillFromTopCoefficientCountry` / `FillFromTopYear5CoefficientCountry` | group | country rank, count, league tier | — |
+| `FillFromSpecialTeamsWithNation` | group | count, nation | — |
+| `ClearLeagueStats` / `UpdateLeagueStats` / `UpdateMultiGroupLeagueStats` | **stage** | p1 = league asset id | — |
+| `UpdateTable` | **comp** | p1 = **group id**, p2 = position, p3 = slot in history table | p1 |
+
+`comp_id` and `target_id` are always remapped.
+
+### 4.6 schedule.txt — fixtures calendar (format CONFIRMED, meaning partly INFERRED)
+Columns: `id, day, round, min_games, max_games, time`. `id` is usually a **stage** (6,436 rows), sometimes a **group** (1,006 rows, e.g. World Cup groups). `time` is `HHMM`.
+- **Day numbers (CONFIRMED from data):** `day` counts days on one continuous calendar (range 13–625 in stock). Weekday = `day % 7` with **6 = Saturday, 0 = Sunday, 5 = Friday**: Premier League rows are 93× Saturday and 65× Sunday, and the PL opener (day 236) is a Friday night. January-start leagues (MLS, K League) use the **same** counting.
+- **Day 0 (CONFIRMED):** Samer saw the Premier League start on **Sun 23 Aug 2026**. In stock, PL round 1 is day 236 (one Friday 20:00 game), 237 (Saturday) and 238 (Sunday). So day 238 = 23 Aug 2026, which makes **day 0 = Sunday 28 Dec 2025** for the 2026/27 season. That agrees with the weekday rule above.
+- INFERRED general rule: day 0 = the Sunday on or before 1 Jan of the season-start year. Re-check it if the game rolls into the next season and days look shifted.
+- Generated fixtures should land on the weekdays the real league uses (weekends, plus midweek rounds where the stock schedule has them).
+
+### 4.7 The other files
+- **compids.txt:** one compobj id per line, **every level-3 and level-6 competition**. CONFIRMED: all 93 level-3 comps are listed. Remap.
+- **objectives.txt:** `group_id, OBJECTIVE, position`. Board objectives (`CHAMPION`, `PROMOTION`, `AVOID_RELEGATION`, `MID_TABLE`, `REACH_QUARTER_FINALS`, …; 18 types). Remap col 0.
+- **initteams.txt (CONFIRMED, Samer):** `comp_id, index, team_id` = **previous season's final standings**. Index 0 = champion, 1 = runner-up, and so on (`-1` = empty). Remap col 0. New competitions get this filled from the scraper's last-season table.
+- **weather.txt:** keyed by root, confed or nation compobj id (remap col 0), 12 rows per nation (one per month). Stock rows have **9 columns**: `obj_id, month, p1, p2, p3, p4, p5, sunset_time, dark_time` (`HHMM`).
+  - Samer's notes: dry, rain, snow, plus one unknown (maybe overcast), then sunset time and dark-night time. Those notes describe 8 fields; the files have 9 (five percentages).
+  - Seen in the data: p1–p5 always sum to 100. p1 peaks in summer (dry/sunny). p4 is nonzero only in winter months (snow). The exact order of p2/p3/p5 is **INFERRED**.
+  - For a new nation, copy the 12 rows of the most similar-climate nation and adjust. Never invent a column.
+- **activeteams.txt (CONFIRMED, Samer):** rows `0..63` define how many teams can be in a league at once. **Hard limit: 64 teams per league.** Pass the file through untouched. The validator flags any league group with more than 64 slots as an error.
+
+### 4.8 Common real patterns (use as templates, all CONFIRMED in stock)
+- **Plain league** (Premier League, comp 818): comp → S1 (`LEAGUE`) → G1 (`num_games 2`, 20 standings). Tasks: `FillFromLeague` (G1), `ClearLeagueStats` (S1), `UpdateLeagueStats` (S1), `UpdateTable` per history slot.
+- **League + play-off comp** (Championship 821 + C414 830): the league sets `schedule_forcecomp` → the play-off comp; the play-off comp is `PLAYOFF` with SETUP stages + `advance_calccompavgs`, then KO stages; advancement crosses comps.
+- **Split league** (Scotland 1307, Austria 440, Belgium 475, Denmark 497, Korea 1709): S1 regular season, S2 with Championship/Relegation groups using `advance_pointskeep`/`advance_standingskeep` (+ percentage + rounding).
+- **Apertura/Clausura** (Mexico 1529/1547, Argentina 1849/1872): two LEAGUE comps with `league_type`, each with its own play-off tree.
+- **Domestic cup with draws** (FA Cup 511): alternating SETUP stages (`advance_randomdraw 1`) and KO stages (`advance_random_draw_event 1`), entry by tier via `FillFromLeagueInOrder` into different early stages.
+- **UEFA league phase** (UCL 135, UEL 234, UECL 313): qualifying KO2LEGS, LEAGUE stage with `schedule_matchup_behavior UEFA` + `num_limited_games 8`, slot labels, knockout play-off pots, R16 pots, `advance_lsp_force_stage_logic`.
+- **Pre-season tournament** (level 6, C900xx): groups directly under the comp, `schedule_refcomp` + `LIMITED_SHUFFLED_ROUND_ROBIN`.
+
+### 4.9 Names come from the language DB (CONFIRMED)
+- Display names live in `LanguageStrings1.txt` + `LanguageStrings2.txt` (columns `stringid, sourcetext, hashid`). FET split the export because of a **65,536-line cap**: file 1 is exactly 65,536 lines. **Treat the two as one table.**
+- Keys: `TrophyName_Abbr15_<asset_id>` (competition, 177 present, e.g. `TrophyName_Abbr15_201` = "Emirates FA Cup"), `LeagueName_*`, `NationName_<nation_id>` (e.g. `NationName_111` = Egypt), stage/group keys like `FCE_Round_of_16`, `FCE_Group_A`, `TeamName_<teamid>` + `TeamName_Abbr15_/Abbr10_/Abbr3_<teamid>`, `StadiumName_*`.
+- The GUI must read names from here, never from a hard-coded list. Samer: some strings aren't accurate, so allow a **local name override** in the project file. That fixes display only, not the game.
+- A **new competition** needs a new `TrophyName_Abbr15_<asset_id>` string (and `LeagueName_` for leagues). **New stage labels** reuse existing `FCE_*` keys where one fits.
+- **Adding strings (CONFIRMED, Samer): new rows go into `LanguageStrings2.txt`, formatted exactly like the existing rows.** Rules from the stock files:
+  - three tab-separated columns `stringid, sourcetext, hashid`; UTF-8, no BOM, CRLF.
+  - Rows across file1 + file2 are **sorted ascending by `hashid`** (a signed 32-bit int) and every `hashid` is unique. Insert new rows in sorted position, not at the end.
+  - Keep file 1 at its 65,536-line cap. New rows go to file 2 even if their hash sorts earlier. Ask Samer if a new row's hash would fall before file 2's first hash.
+  - **`hashid` is generated by FET, not by us (CONFIRMED).** Samer added "Egyptian Premier League" in FET by hand, and FET gave it `hashid 1126293094` (it sorts into file 2). Neither that hash nor the stock rows match any algorithm tested (crc32 incl. MPEG-2/BZIP2, FNV-1/1a 32/64, djb2, sdbm, Java hashCode, Jenkins one-at-a-time, Murmur2/3, Adler, MD5 prefix; raw/lower/upper case; UTF-8/UTF-16; on stringid and on text).
+  - **Rule: never compute or invent a `hashid`.** CompForge exports new strings as a `strings_to_add.txt` (`stringid`, `sourcetext`, one per line, same encoding/line endings) for Samer to add in FET. FET assigns the hash and sorts the row. Afterwards, re-import LanguageStrings1+2 so the app sees the real hashes.
+  - Reserved by Samer's test: asset id **9001** = Egyptian Premier League (`TrophyName_Abbr15_9001`). Use it for that league; don't reallocate it.
+
+### 4.10 Adding a nation (e.g. Egypt — CAF currently has zero nations)
+Samer's rule: **look at the existing nations and copy what they have.** Concretely:
+1. Diff three existing nations of similar shape (`SARB` 1715, `AUST` 421, `SCOT` 1288). List every row in every file that hangs off the nation id. Build the new nation from that list. Don't add a key that none of them use without asking.
+2. compobj: level-2 row `<4-letter code>, NationName_<nation_id>, parent = confed` (Egypt: `nationid 111`, confederation 3 = CAF in `nations.txt`).
+3. settings on the nation: at minimum `nation_id`, `rule_suspension` = the nation's own compobj id, `schedule_seasonstartmonth`; plus whatever the reference nations carry (yellow-card rules, `schedule_internationaldependency`, seeding keys for UEFA/CONMEBOL only).
+4. weather: 12 rows (§4.7).
+5. Its leagues must also exist in **`leagues.txt`** (DB, §4B): `leagueid` = the comp's `asset_id`, `countryid` = nation id, `level` = tier. Without that, `FillFromLeague` has nothing to fill from.
+
+---
+
+## 4B. FET DATABASE TABLES (team side, read from `reference/db/`)
+
+Format (CONFIRMED): tab-separated, **header row**, UTF-8 with no BOM, CRLF. The same golden round-trip rule as compdata applies: load → save unchanged → byte-identical.
+
+| table | key | what it holds / why we touch it |
+|---|---|---|
+| `teams` | `teamid` | 110 columns: name, colours (`teamcolor1r/g/b`…), ratings, prestige, `rivalteam`, `cityid`, lat/long, `favoriteteamsheetid`… 870 teams, ids 1–132891 |
+| `leagues` | `leagueid` | `leagueid` = comp `asset_id`; `countryid`, `level`, `leaguename`, `iswomencompetition`, `isinternationalleague` |
+| `leagueteamlinks` | `artificialkey` | team ↔ league for the current season, plus `previousyeartableposition`, `prevleagueid`, `currenttableposition`, `champion`, form/stats columns |
+| `teamnationlinks` | — | only national / special / CONMEBOL-placeholder teams (leagues 76, 78, 1003, 1014, 2136, 2226). Normal clubs get their country from their league |
+| `nations` | `nationid` | `confederation`, `isocountrycode`, name (Egypt = 111, CAF) |
+| `teamstadiumlinks` | `teamid` | team → `stadiumid` (generic stadiums are shared across many clubs) |
+| `stadiums` | `stadiumid` | 181 stadiums, 88 columns |
+| `teamkits` | `teamkitid` | 72 columns per kit; `teamtechid` = team, `teamkittypetechid` = kit slot (**CONFIRMED: 0 = home, 1 = away, 2 = GK**; 3+ seen in stock, meaning unconfirmed), `year`, colours (`teamcolorprim/sec/ter r,g,b`), templates, fonts, badges. Kit ids are shared with textures (§10) |
+| `formations`, `default_mentalities`, `default_teamsheets`, `defaultteamdata` | `teamid` | **one row per team**: tactics, line-up, set-piece takers (player ids) |
+| `teamplayerlinks` | `artificialkey` | squad: team ↔ player, `jerseynumber`, `position` |
+| `players` | `playerid` | 152 columns (attributes, appearance, contract…); names via `firstnameid`/`lastnameid`/`commonnameid`/`playerjerseynameid` → `playernames` |
+| `playernames` | `nameid` | name strings (43k) |
+| `editedplayernames` | `playerid` | name overrides (empty in stock) |
+| `LanguageStrings1/2` | `stringid` | §4.9 |
+
+**Creating a new club (CONFIRMED approach, Samer: "through FET's db"):**
+1. Clone a template club of similar level from the same country (or nearest). New `teamid`, new names, colours from the scraper, stadium link.
+2. Every table keyed by team gets a row: `teams`, `leagueteamlinks`, `teamstadiumlinks`, `teamkits` (all kit slots the template has), `formations`, `default_mentalities`, `default_teamsheets`, `defaultteamdata`, `teamplayerlinks` (+ `players`/`playernames` for the squad), plus `TeamName_*` strings.
+3. **Referential check** before export: no player in two squads; every teamsheet/mentality/set-piece player id is in that team's squad; every `teamid` that compdata references (`FillWithTeam`, `info_special_team_id`, initteams) exists in `teams`.
+4. **Team id range for new clubs (CONFIRMED rule, Samer: "use the biggest free space").** Scanning every table that holds a team id (teams, teamkits, leagueteamlinks, teamstadiumlinks, teamplayerlinks, defaultteamdata, formations, plus compdata FillWithTeam / info_special_team_id / initteams), the largest unused block is **16832–100080**. Allocate new clubs from **20000 upward** (margin on both ends). Before each export, check that the id is unused in *every* table: `teamkits` alone references 1,633 team ids, more than the 870 teams.
+
+---
+
+## 5. Validator rules (engine must implement; severity in brackets)
+
+Structure: [E] ids sequential 0..N-1 · [E] unique ids · [E] parent exists · [E] stage parent is a comp · [E] group parent is stage/group/level-6 · [W] file order ≠ DFS (export will renumber).
+References: [E] every id column in every file points at an existing object · [E] every remapped settings value exists · [E] every remapped task param exists.
+Advancement: [E] slot > target group's standings count · [E] position > source group's team count · [W] same target slot filled twice.
+Standings: [W] positions not 0..n-1.
+Competitions: [I] comp missing from compids · [W] non-SETUP stage with no schedule rows (itself or its groups).
+Limits: [E] any league group with more than **64** slots (activeteams.txt hard limit, CONFIRMED) · [E] competition with no `TrophyName_Abbr15_<asset>` string (W if a local override exists) · [E] league asset id missing from `leagues.txt` · [E] compdata team id missing from `teams`.
+Add as we learn: [E] team-count mismatch (teams sent in ≠ slots), [E] asset id reused, [W] KO stage with an odd number of teams and no bye rule, [E] promo/releg counts don't balance across tiers (§8).
+
+## 6. Engine requirements
+
+- `parse(files) → Model`, `serialize(model) → files`, `validate(model) → Issue[]`, `renumber()` (DFS order, remap everything per §4), `addCompetition(parent, spec)`, `removeNode(id)` (cascades every row that points into the subtree), `diff(a, b)`.
+- Model keeps **unknown columns and keys** (compobj `extra` columns, unknown settings) and **original row order**.
+- Templates (§4.8) as typed specs: League, League + play-offs (FC 27 3rd–8th format and the classic 3rd–6th), Split league, Apertura/Clausura, Cup with draws (byes or preliminary round for non-power-of-2 counts), Groups + KO, Pre-season tournament.
+- Tests: golden round-trip; renumber after insert/delete keeps the validator clean; every template validates; property tests over random specs.
+- CLI: `compforge validate <dir>`, `compforge export <project> <outdir>`.
+
+## 7. GUI screens (match the design canvas)
+
+Global: top nav (World · Competition · Bracket · Simulate season · Builder), validator status (errors/warnings, click to jump), **Export to FET** (refuses while errors exist; confirms when there are warnings).
+
+1. **World:** confed → nation sidebar with search; empty nations flagged ("build it"). Nation pyramid: tiers stacked with team-count dots coloured by zone, promo/releg arrows with counts between tiers, cups column with tier-entry bars, Europe strip on top. Click opens a comp. **Done when** England, Spain, Scotland and Mexico render correctly from stock data.
+2. **Competition:** league table (fan view) with zones from `info_slot_*`; "Where the season leads" panel built from advancement + play-off comps; feeds-in panel. Toggle **Compdata view** shows the exact lines grouped by file. Groups/split leagues show one table per group.
+3. **Bracket:** KO stages as a TV bracket; "road so far" strip of every round with entry tiers; draws marked; "Redraw" uses the simulator.
+4. **Simulate season:** week stepper and timeline with markers; live mini panels; a **"What the dry run caught"** list (§8). Runs fully offline in the engine.
+5. **Builder:** block palette (Entry from league, Entry fixed clubs, League table, Groups, Knockout round, Two-leg tie, Draw/pots, Exit promotion, Exit continental); wires = advancement; inspector (clubs, legs, tiebreakers, zones); a "writes on export" counter. The board must **live-rebuild with animation** as settings change. That's the "see it being built" feel Samer asked for.
+Also keep the prototype's **stage-column board** (stages as columns, groups as cards, animated edges) as the "Structure" sub-view of Competition.
+
+## 8. Season simulator (engine)
+
+Approximate, not FC's real engine. Say so in the UI. Fill groups via tasks, play fixtures with ratings-weighted random results (seeded RNG for repeatable runs), apply advancement, draws, play-offs and end-of-season tasks, then roll into next season. Checks to report: every comp finished; every slot filled exactly once; no club in two places at once; tier sizes stay balanced after promo/releg; cup winner/Europe fallbacks; fixture clashes on the same day for one club. Two seasons in a row must also pass.
+
+## 9. Transfermarkt scraper (Python, `tools/scraper`)
+
+Goal: **all of Transfermarkt** into `data/world.db`. That's countries, competitions (tier, format, number of teams, promo/releg counts, cup entry rounds), clubs (name, short name, colours, stadium, country, TM id), and optionally squads. **The game will not hold all of it.** The app shows a **"game budget" meter** and Samer picks which leagues get imported.
+- Polite crawling: on-disk cache, resumable, rate-limited with backoff, a clear user agent. No parallel hammering. Respect robots.txt and the site's terms. If a page blocks, stop and report; don't escalate evasion without asking Samer.
+- Schema: `countries, competitions, seasons, clubs, club_competition(season), formats(json)`, plus `fc_team_map(tm_club_id → fc_team_id | NULL)`.
+- Mapping to FC: compdata only references **team ids**. Existing FC clubs are matched by name/city to `teams` (manual review for fuzzy matches). Clubs that don't exist are **created through FET's database tables** (§4B, CONFIRMED).
+- The scraper also stores each league's **last-season final table** (feeds `initteams.txt`, §4.7) and kit colours (feeds §10).
+
+## 10. Kit maker (Python, `tools/kits`, build last)
+
+**Sample set (CONFIRMED, in `reference/kits/`):** Egypt national team (`teamid 111130`) **away** kit. File names are `<part>_<teamid>_<kittype>_<year>_<map>.png`, where kittype is 0/1/2 = home/away/GK and `year` matches `teamkits.year` (0 here). The DB row for it (`teamkitid 4667`, `teamcolorprim 221,221,221`) matches the texture's base colour, so the **texture and the `teamkits` row must agree**.
+
+| part | map | size / mode | what it is |
+|---|---|---|---|
+| `jersey` | `color` | **2048×2048 RGB** | the design itself: UV layout with torso front/back, both sleeves, collar, side panels, hem label (FC logo) |
+| `jersey` | `normal` | 1024×1024 RGBA | seams/stitching normal map (design-independent) |
+| `jersey` | `coeff` | 1024×1024 RGB | material/region coefficients; the dark-red blocks mark sleeve/panel regions (exact channel meaning INFERRED) |
+| `jersey` | `taa` | 1024×1024 RGBA | near-white with alpha 0–4. Purpose unknown; **copy it unchanged** |
+| `crest` | `color` / `normal` / `coeff` | 256² RGBA / 256² / 128² | chest badge (here the Egypt flag) with alpha |
+| `brand_jersey` | `color` / `normal` / `coeff` | 256² RGBA / 256² / 128² | kit-maker logo |
+| `weave_jersey` | `coeff_array_000–003`, `normal_array_000–003` | 128² RGBA tiles | fabric weave layers (design-independent) |
+
+Generator plan:
+1. **Region map once:** build a UV mask of the jersey regions (torso, sleeves, cuffs, collar, side panels, hem) from the stock `normal`/`coeff` seams. Samer approves it by eye.
+2. **Per kit:** paint `jersey_color` at 2048² from a pattern (plain, stripes, hoops, halves, sash, chevron, sleeves/panels in a second colour) + club colours from `world.db`. Reuse the stock `normal`, `coeff`, `taa` and weave files unchanged, and the crest + brand logo that Samer supplies.
+3. Write the matching `teamkits` row (clone the template kit's row, set colours, `teamtechid`, `teamkittypetechid`, `year`).
+4. Preview in the app as a flat UV view plus a simple shirt mock. Batch everything, then let Samer touch up the big clubs by hand.
+
+Still open (§12): whether shorts/socks have their own texture sets, whether FET imports PNG directly or needs DDS, and which `jerseytemplateindex`/`renderingmaterialtype` a generated kit should use. Personal use only.
+
+## 11. Milestones
+
+- **M0** Port engine to TS + golden test + validator + CLI.
+- **M1** App shell + World + Competition (read-only, stock data).
+- **M2** Bracket + Structure board + Compdata view.
+- **M3** Builder + templates + export (validator-gated).
+- **M4** Simulator + dry-run checks.
+- **M5** Scraper → world.db + game-budget picker → "import a league" flow into Builder.
+- **M6** Kit maker.
+Each milestone ends with: tests green, golden test green, a short summary for Samer, and one screenshot.
+
+## 12. Questions log
+
+**Answered by Samer (now CONFIRMED above):**
+- advancement position 0 = random draw from the pot (§4.4)
+- initteams = previous season standings, index 0 = champion (§4.7)
+- weather = dry / rain / snow / unknown, then sunset and dark-night times (§4.7; field count still differs, see open item 2)
+- activeteams = max 64 teams in a league (§4.7, §5)
+- competition names are in the language DB, sometimes inaccurate (§4.9)
+- new nations: copy what existing nations have (§4.10)
+- new clubs are created through FET's DB tables (§4B)
+- stack: your call (§2)
+
+- schedule day 0: PL starts Sun 23 Aug 2026 → day 0 = Sun 28 Dec 2025 (§4.6)
+- team ids for new clubs: largest free block, use 20000+ (§4B)
+- new strings go into LanguageStrings2, formatted exactly like the existing rows (§4.9)
+- kit slots 0 home / 1 away / 2 GK; sample kit set received (§10)
+- string hashes come from FET (test row: Egyptian Premier League → 1126293094); we never compute them (§4.9)
+
+**Still OPEN — ask, don't guess:**
+1. **Hard limits** other than 64 teams per league: unknown. Keep them in `limits.json` (known: `maxTeamsPerLeague: 64`; everything else `null`). When testing hits one, record it and tell Samer.
+2. **weather.txt:** order of p2/p3/p5 (Samer's notes list one fewer field than the files have).
+3. **Bulk strings:** can FET import a list of new strings at once (and hash them), or must each be added by hand? This decides how `strings_to_add.txt` is delivered (§4.9).
+4. **Kits:** shorts/socks textures? PNG vs DDS import? Template/material index for generated kits? Kit slots 3+?

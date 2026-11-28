@@ -1,0 +1,7 @@
+# Source files: normalise line endings.
+* text=auto
+
+# Golden fixtures must stay byte-exact (stock compdata and DB exports are CRLF).
+# Never let git convert them, or the golden tests and checksums stop meaning anything.
+reference/** -text
+*.png binary
