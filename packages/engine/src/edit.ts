@@ -158,7 +158,7 @@ export function checkCompetitionSpec(model: Model, parentId: number, spec: Compe
       break;
     case 'cup':
       if (!isPowerOfTwo(spec.teams)) {
-        fail(`the prototype cup needs 2, 4, 8, 16… teams, got ${spec.teams} (byes and preliminary rounds come with the M3 templates)`);
+        fail(`the prototype cup needs 2, 4, 8, 16... teams, got ${spec.teams} (byes and preliminary rounds come with the M3 templates)`);
       }
       if (spec.koLegs !== 1 && spec.koLegs !== 2) fail(`koLegs must be 1 or 2, got ${String(spec.koLegs)}`);
       break;
@@ -170,7 +170,7 @@ export function checkCompetitionSpec(model: Model, parentId: number, spec: Compe
         fail(`advance must be 1 to groupSize (${spec.groupSize}), got ${spec.advance}`);
       }
       if (!isPowerOfTwo(spec.groups * spec.advance)) {
-        fail(`groups x advance must be 2, 4, 8, 16… to fill a knockout, got ${spec.groups * spec.advance}`);
+        fail(`groups x advance must be 2, 4, 8, 16... to fill a knockout, got ${spec.groups * spec.advance}`);
       }
       if (spec.koLegs !== 1 && spec.koLegs !== 2) fail(`koLegs must be 1 or 2, got ${String(spec.koLegs)}`);
       break;

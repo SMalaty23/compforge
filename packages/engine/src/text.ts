@@ -25,7 +25,7 @@ export interface TextMeta {
 /** Stock FC 27 files: CRLF, trailing CRLF, no BOM (CLAUDE.md §4). Used for files that are created new. */
 export const DEFAULT_TEXT_META: Readonly<TextMeta> = { eol: '\r\n', trailing: true, bom: false, mixedEol: false };
 
-const BOM = '﻿';
+const BOM = String.fromCharCode(0xfeff);
 
 function count(haystack: string, needle: string): number {
   let n = 0;

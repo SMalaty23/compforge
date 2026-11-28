@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { joinLines, splitLines } from '../src/index.ts';
 
+/** The byte-order mark, built from its code so no invisible character sits in this file. */
+const BOM = String.fromCharCode(0xfeff);
+
 const roundTrip = (text: string): string => {
   const { lines, meta } = splitLines(text);
   return joinLines(lines, meta);
@@ -22,7 +25,7 @@ describe('splitLines / joinLines', () => {
   it('gives back the exact text for every uniform file', () => {
     const cases = [
       '', 'a', 'a\r\n', 'a\n', 'a\r\nb', 'a\r\nb\r\n', 'a\nb\n', 'a\n\nb\n', 'a\r\n\r\n', '\r\n', '\n', '\r\n\r\n',
-      '﻿', '﻿a\r\nb\r\n', '﻿a\n', 'a,b , c\r\n ,\r\n',
+      BOM, `${BOM}a\r\nb\r\n`, `${BOM}a\n`, 'a,b , c\r\n ,\r\n',
     ];
     for (const text of cases) expect(roundTrip(text), JSON.stringify(text)).toBe(text);
   });
@@ -39,10 +42,12 @@ describe('splitLines / joinLines', () => {
   });
 
   it('remembers a byte-order mark and writes it back', () => {
-    const { lines, meta } = splitLines('﻿0\r\n1\r\n');
+    expect(BOM.length).toBe(1);
+    const { lines, meta } = splitLines(`${BOM}0\r\n1\r\n`);
     expect(lines).toEqual(['0', '1']);
     expect(meta.bom).toBe(true);
-    expect(joinLines(lines, meta)).toBe('﻿0\r\n1\r\n');
+    expect(joinLines(lines, meta)).toBe(`${BOM}0\r\n1\r\n`);
+    expect(splitLines('0\r\n1\r\n').meta.bom).toBe(false);
   });
 
   it('flags mixed line endings and normalises them to the more common one', () => {

@@ -155,9 +155,9 @@ describe('validate: references', () => {
     ['objectives', '99,CHAMPION,1', 'ref.missing', 99, "Line 2: group 99 doesn't exist in compobj"],
     ['weather', '99,1,80,10,5,0,5,1600,1900', 'ref.missing', 99, "Line 2: nation 99 doesn't exist in compobj"],
     ['compids', '99', 'ref.missing', 99, "Line 3: competition 99 doesn't exist in compobj"],
-    ['settings', '3,schedule_forcecomp,99', 'ref.setting-target', 3, "Line 11: schedule_forcecomp → 99 doesn't exist in compobj"],
-    ['tasks', '3,start,FillFromCompTable,5,99,1,0', 'ref.task-param', 3, "Line 5: FillFromCompTable parameter 1 → 99 doesn't exist in compobj"],
-    ['tasks', '3,end,UpdateTable,3,99,1,1', 'ref.task-param', 3, "Line 5: UpdateTable parameter 1 → 99 doesn't exist in compobj"],
+    ['settings', '3,schedule_forcecomp,99', 'ref.setting-target', 3, "Line 11: schedule_forcecomp -> 99 doesn't exist in compobj"],
+    ['tasks', '3,start,FillFromCompTable,5,99,1,0', 'ref.task-param', 3, "Line 5: FillFromCompTable parameter 1 -> 99 doesn't exist in compobj"],
+    ['tasks', '3,end,UpdateTable,3,99,1,1', 'ref.task-param', 3, "Line 5: UpdateTable parameter 1 -> 99 doesn't exist in compobj"],
     ['standings', 'abc,0', 'ref.missing', null, 'Line 7: group "abc" is not an id'],
   ];
   for (const [file, line, code, id, msg] of cases) {

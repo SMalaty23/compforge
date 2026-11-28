@@ -229,9 +229,9 @@ function checkReferences(model: Model, add: AddIssue): void {
         const isTaskParam = f === 'tasks' && col > TASK_COL.target;
         const problem = Number.isNaN(v) ? `"${text}" is not an id` : `${text} doesn't exist in compobj`;
         if (isSettingValue) {
-          add('error', 'ref.setting-target', f, ownerId, `Line ${fmt(line)}: ${row[1]} → ${problem}`, line);
+          add('error', 'ref.setting-target', f, ownerId, `Line ${fmt(line)}: ${row[1]} -> ${problem}`, line);
         } else if (isTaskParam) {
-          add('error', 'ref.task-param', f, ownerId, `Line ${fmt(line)}: ${row[TASK_COL.action]} parameter ${col - TASK_COL.target} → ${problem}`, line);
+          add('error', 'ref.task-param', f, ownerId, `Line ${fmt(line)}: ${row[TASK_COL.action]} parameter ${col - TASK_COL.target} -> ${problem}`, line);
         } else {
           add('error', 'ref.missing', f, Number.isNaN(v) ? null : v, `Line ${fmt(line)}: ${refLabel(f, col, row)} ${problem}`, line);
         }
