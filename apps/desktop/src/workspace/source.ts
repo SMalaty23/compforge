@@ -45,6 +45,19 @@ const devServerSource: DataSource = {
   },
 };
 
+/**
+ * The address the desktop app was asked to open on (the `COMPFORGE_START` environment
+ * variable, e.g. `#/bracket/UEFA/C223`), or null. A browser tab has its own address bar.
+ */
+export async function startRoute(): Promise<string | null> {
+  if (!isTauri()) return null;
+  try {
+    return (await invoke<string | null>('start_route')) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function currentSource(): DataSource {
   if (isTauri()) return tauriSource;
   if (import.meta.env.DEV) return devServerSource;

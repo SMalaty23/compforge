@@ -4,6 +4,7 @@
   (CLAUDE.md section 11); this takes it from the real desktop window, not from a browser tab.
 
 .EXAMPLE
+  $env:COMPFORGE_START = '#/bracket/UEFA/C223'  # optional: the screen to open on
   npm run app                                   # in one terminal: start the app
   powershell -File apps/desktop/scripts/capture-window.ps1 -OutFile m1-world.png
 #>

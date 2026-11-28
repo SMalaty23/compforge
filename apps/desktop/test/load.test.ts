@@ -3,6 +3,7 @@ import path from 'node:path';
 import { FILES, serialize } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
 import { buildWorkspace, decodeBytes } from '../src/workspace/load.ts';
+import { startRoute } from '../src/workspace/source.ts';
 import { STOCK_DIR, stockWorkspace } from './helpers.ts';
 
 describe('decodeBytes', () => {
@@ -55,5 +56,12 @@ describe('the stock workspace', () => {
     const ws2 = buildWorkspace({ compobj: '0,0,FIFA,FIFA,-1\r\n' }, [], { source: 'test', compdataDir: '', dbDir: '' });
     expect(ws2.missingFiles).toContain('settings');
     expect(ws2.counts.errors).toBeGreaterThan(0);
+  });
+});
+
+describe('the start address', () => {
+  it('belongs to the desktop app: anywhere else there is none', async () => {
+    // The app asks Rust for COMPFORGE_START; a browser tab or a test has its own address.
+    expect(await startRoute()).toBeNull();
   });
 });

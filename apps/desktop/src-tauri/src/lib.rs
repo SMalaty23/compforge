@@ -145,9 +145,21 @@ async fn read_data_file(kind: String, name: String) -> Result<Response, String> 
     Ok(Response::new(bytes))
 }
 
+/// An address inside the app, as the router writes it: `#/bracket/UEFA/C223?round=S16`.
+fn is_route(value: &str) -> bool {
+    value.starts_with("#/") && value.len() <= 256 && value.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// The screen to open on, from `COMPFORGE_START`. It lets a shortcut (or the screenshot
+/// script) open the app straight on one competition. Anything that is not an address is ignored.
+#[tauri::command]
+fn start_route() -> Option<String> {
+    std::env::var("COMPFORGE_START").ok().filter(|value| is_route(value))
+}
+
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![list_data, read_data_file])
+        .invoke_handler(tauri::generate_handler![list_data, read_data_file, start_route])
         .run(tauri::generate_context!())
         .expect("error while running CompForge");
 }
@@ -169,6 +181,16 @@ mod tests {
             assert!(!is_safe_name(bad), "{bad:?} should be refused");
         }
         assert!(!is_safe_name(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn a_start_address_must_look_like_one() {
+        assert!(is_route("#/bracket/UEFA/C223?round=S16"));
+        assert!(is_route("#/competition/UEFA/ENGL/C201?view=structure&focus=S6/G1"));
+        for bad in ["", "#", "bracket", "https://example.com", "#/a b", "#/a\nb", "#/é"] {
+            assert!(!is_route(bad), "{bad:?} should be refused");
+        }
+        assert!(!is_route(&format!("#/{}", "a".repeat(300))));
     }
 
     #[test]

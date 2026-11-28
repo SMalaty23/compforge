@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { loadWorkspace, type Workspace } from './workspace/load.ts';
-import { currentSource } from './workspace/source.ts';
+import { currentSource, startRoute } from './workspace/source.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
@@ -87,6 +87,18 @@ export function App(): ReactNode {
         if (!cancelled) setLoad({ state: 'failed', message: e instanceof Error ? e.message : String(e) });
       }
     })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Started with an address to open on, and none in the address bar yet: go there.
+  useEffect(() => {
+    if (window.location.hash !== '' && window.location.hash !== '#') return undefined;
+    let cancelled = false;
+    void startRoute().then((address) => {
+      if (!cancelled && address !== null) window.location.hash = address;
+    });
     return () => {
       cancelled = true;
     };
