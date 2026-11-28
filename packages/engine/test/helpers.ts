@@ -1,7 +1,23 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse, type CompdataFiles, type Model } from '../src/index.ts';
+import { DATA_FILES, isInOrder, parse, refColumns, toInt, type CompdataFiles, type Model } from '../src/index.ts';
 import { loadCompdataDir, type LoadedCompdata } from '../src/node.ts';
+
+/** Canonical form: ids are 0..N-1 in file order and every file is in stock row order. */
+export function isCanonical(m: Model): boolean {
+  return m.nodeList.every((n, i) => n.id === i) && DATA_FILES.every((f) => isInOrder(f, m.rows[f]));
+}
+
+/** Id cells that point at no object, as readable lines. */
+export function unresolved(m: Model): string[] {
+  const out: string[] = [];
+  for (const f of DATA_FILES) {
+    for (const row of m.rows[f]) {
+      for (const c of refColumns(f, row)) if (!m.nodes.has(toInt(row[c]))) out.push(`${f}: ${row.join(',')}`);
+    }
+  }
+  return out;
+}
 
 export const REPO = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 export const REFERENCE_DIR = path.join(REPO, 'reference');

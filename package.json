@@ -3,7 +3,6 @@
   "version": "0.0.0",
   "private": true,
   "description": "CompForge: FC 27 competition designer (personal-use modding tool).",
-  "type": "module",
   "workspaces": [
     "packages/*",
     "apps/*"

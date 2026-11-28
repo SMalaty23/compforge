@@ -7,4 +7,6 @@
 export * from './schema.ts';
 export * from './text.ts';
 export * from './model.ts';
+export * from './renumber.ts';
+export * from './edit.ts';
 export { toInt } from './util.ts';

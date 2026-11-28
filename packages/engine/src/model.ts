@@ -5,7 +5,7 @@
  * read, in the order they were read, so unknown columns and unknown keys survive
  * and an untouched model serializes back to the same bytes (CLAUDE.md §0.3, §6).
  */
-import { DATA_FILES, FILES, LEVEL, orderKey, type DataFile, type FileName } from './schema.ts';
+import { DATA_FILES, FILES, LEVEL, orderKey, refColumns, type DataFile, type FileName } from './schema.ts';
 import { DEFAULT_TEXT_META, joinLines, splitLines, type TextMeta } from './text.ts';
 import { groupByInt, toInt } from './util.ts';
 
@@ -69,6 +69,12 @@ export interface Model {
   nodeList: CompNode[];
   rootId: number;
   rows: Record<DataFile, Row[]>;
+  /**
+   * The id the next new object gets. Higher than every id in use AND every id that
+   * any row mentions, so a new object can never land on the number a stale
+   * reference happens to hold.
+   */
+  nextId: number;
   /** Lookup tables, built on first use. Call `touch` after changing rows or nodes. */
   _idx: Indexes | null;
 }
@@ -149,8 +155,8 @@ function findRoot(model: Model): number {
   return root ? root.id : -1;
 }
 
-/** (Re)build `children` from `parent`, in file order. */
-export function linkChildren(model: Model): void {
+/** Build `children` from `parent`, in file order. Only for a freshly parsed model. */
+function linkChildren(model: Model): void {
   for (const n of model.nodes.values()) n.children = [];
   for (const n of model.nodeList) {
     if (!isLiveNode(model, n)) continue;
@@ -182,7 +188,7 @@ export function parse(files: CompdataFiles): Model {
     }
   }
 
-  const model: Model = { meta, nodes: new Map(), nodeList: [], rootId: -1, rows, _idx: null };
+  const model: Model = { meta, nodes: new Map(), nodeList: [], rootId: -1, rows, nextId: 0, _idx: null };
   for (const line of compobjLines) {
     const node = parseNode(line.split(','));
     model.nodeList.push(node);
@@ -190,7 +196,23 @@ export function parse(files: CompdataFiles): Model {
   }
   linkChildren(model);
   model.rootId = findRoot(model);
+  model.nextId = highestIdInUse(model) + 1;
   return model;
+}
+
+/** The highest id any object has or any row mentions (-1 when there is none). */
+export function highestIdInUse(model: Model): number {
+  let max = -1;
+  for (const id of model.nodes.keys()) if (id > max) max = id;
+  for (const f of DATA_FILES) {
+    for (const row of model.rows[f]) {
+      for (const c of refColumns(f, row)) {
+        const id = toInt(row[c]);
+        if (id > max) max = id;
+      }
+    }
+  }
+  return max;
 }
 
 /**
@@ -223,7 +245,7 @@ export function cloneModel(model: Model): Model {
   for (const f of DATA_FILES) rows[f] = [...model.rows[f]];
   const meta = {} as Record<FileName, FileMeta>;
   for (const f of FILES) meta[f] = { ...model.meta[f] };
-  return { meta, nodes, nodeList, rootId: model.rootId, rows, _idx: null };
+  return { meta, nodes, nodeList, rootId: model.rootId, rows, nextId: model.nextId, _idx: null };
 }
 
 /** Forget the lookup tables. Every function that changes rows or nodes calls this. */
