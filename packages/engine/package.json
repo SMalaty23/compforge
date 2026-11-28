@@ -15,7 +15,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "cli": "node src/cli.ts",
+    "cli": "node bin/compforge.mjs",
     "fixtures:check": "node scripts/fixture-manifest.mjs",
     "fixtures:update": "node scripts/fixture-manifest.mjs --update"
   }

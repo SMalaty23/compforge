@@ -13,7 +13,7 @@
   "scripts": {
     "test": "npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "compforge": "node packages/engine/src/cli.ts"
+    "compforge": "node packages/engine/bin/compforge.mjs"
   },
   "devDependencies": {
     "@types/node": "^25.0.0",

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "compdata": "../reference/stock",
+  "db": "../reference/db",
+  "nameOverrides": {
+    "TrophyName_Abbr15_9992": "CompForge Test Cup"
+  },
+  "operations": [
+    {
+      "op": "addCompetition",
+      "parent": "UEFA/ENGL",
+      "spec": { "kind": "cup", "assetId": 9992, "teams": 16, "koLegs": 2, "feedAsset": 13 }
+    }
+  ]
+}

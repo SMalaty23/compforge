@@ -1,0 +1,352 @@
+/**
+ * The command line (CLAUDE.md §6):
+ *
+ *   compforge validate <compdata-dir>
+ *   compforge export <project> <out-dir>
+ *
+ * `runCli` takes the arguments and returns the exit code, so the tests can call it
+ * directly. Nothing here ever writes into a source folder (CLAUDE.md §0.2).
+ */
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import {
+  countIssues, DEFAULT_LIMITS, diffFiles, FILES, fmt, LEVEL, parse, parseLimits, plural, prepareExport, totalLinesChanged,
+  validate, type Db, type Issue, type Limits, type Model, type Severity,
+} from './index.ts';
+import { encodeText, isValidatorTable, loadCompdataDir, loadDbDir, writeCompdataDir } from './node.ts';
+import {
+  applyOperations, formatStringsToAdd, parseProject, stringsToAdd, type AppliedOperation, type Project,
+} from './project.ts';
+
+export const VERSION = '0.1.0';
+export const STRINGS_TO_ADD = 'strings_to_add.txt';
+
+/** 0 fine, 1 errors found or export refused, 2 could not run, 3 export held until warnings are accepted. */
+export const EXIT = { OK: 0, ERRORS: 1, USAGE: 2, WARNINGS_HELD: 3 } as const;
+
+export interface CliIo {
+  out: (line: string) => void;
+  err: (line: string) => void;
+  cwd: string;
+}
+
+const HELP = `CompForge ${VERSION} - FC 27 compdata engine
+
+Usage
+  compforge validate <compdata-dir> [options]
+  compforge export <project> <out-dir> [options]
+
+  validate   Check a folder with the 11 compdata files against every rule.
+  export     Load a project, apply its changes to a copy, renumber, validate,
+             and write the result to <out-dir>. The source files are never changed.
+             <project> is a project .json file, or just a compdata folder.
+
+Options
+  --db <dir>          FET database exports (teams, leagues, LanguageStrings...).
+                      Default: a "db" folder next to the compdata folder, if there is one.
+  --no-db             Skip the name, league and team checks.
+  --limits <file>     Hard limits. Default: limits.json in the current folder, else built in.
+  --all               Show every issue (default: the first 15 of each kind).
+  --json              Print the result as JSON.
+  --accept-warnings   export: write even though there are warnings.
+  --overwrite         export: replace compdata files already in <out-dir>.
+
+Exit codes
+  0 fine   1 errors (nothing exported)   2 could not run   3 export held: warnings need --accept-warnings`;
+
+class UsageError extends Error {}
+
+const VALUE_FLAGS = new Set(['--db', '--limits']);
+const BOOL_FLAGS = new Set(['--no-db', '--all', '--json', '--accept-warnings', '--overwrite', '--help', '-h', '--version']);
+
+interface Args {
+  positional: string[];
+  values: Map<string, string>;
+  flags: Set<string>;
+}
+
+function parseArgs(argv: readonly string[]): Args {
+  const args: Args = { positional: [], values: new Map(), flags: new Set() };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (VALUE_FLAGS.has(a)) {
+      const value = argv[++i];
+      if (value === undefined) throw new UsageError(`${a} needs a value`);
+      args.values.set(a, value);
+    } else if (BOOL_FLAGS.has(a)) args.flags.add(a);
+    else if (a.startsWith('-')) throw new UsageError(`unknown option ${a}`);
+    else args.positional.push(a);
+  }
+  return args;
+}
+
+const isDir = (p: string): boolean => existsSync(p) && statSync(p).isDirectory();
+
+function samePath(a: string, b: string): boolean {
+  const norm = (p: string): string => {
+    const real = existsSync(p) ? realpathSync.native(p) : path.resolve(p);
+    return process.platform === 'win32' ? real.toLowerCase() : real;
+  };
+  return norm(a) === norm(b);
+}
+
+function show(io: CliIo, p: string): string {
+  const rel = path.relative(io.cwd, p);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : p;
+}
+
+interface DbChoice {
+  db?: Db;
+  dir?: string;
+  note: string;
+}
+
+function chooseDb(args: Args, compdataDir: string, fromProject: string | undefined, io: CliIo): DbChoice {
+  if (args.flags.has('--no-db')) return { note: 'skipped (--no-db): name, league and team checks not run' };
+  const given = args.values.get('--db');
+  const explicit = given !== undefined ? path.resolve(io.cwd, given) : fromProject;
+  if (explicit !== undefined) {
+    if (!isDir(explicit)) throw new UsageError(`database folder not found: ${explicit}`);
+    return describeDb(explicit, '', io);
+  }
+  const sibling = path.join(path.dirname(compdataDir), 'db');
+  if (isDir(sibling) && readdirSync(sibling).some((e) => /^(leagues|teams)\.txt$/i.test(e))) {
+    return describeDb(sibling, ' (found next to the compdata folder)', io);
+  }
+  return { note: 'none given (--db <dir>): name, league and team checks not run' };
+}
+
+function describeDb(dir: string, how: string, io: CliIo): DbChoice {
+  const { db } = loadDbDir(dir, isValidatorTable);
+  const parts = [
+    db.strings ? `${fmt(db.strings.size)} strings` : 'no LanguageStrings',
+    db.leagueIds ? plural(db.leagueIds.size, 'league') : 'no leagues.txt',
+    db.teamIds ? plural(db.teamIds.size, 'team') : 'no teams.txt',
+  ];
+  return { db, dir, note: `${show(io, dir)}${how}: ${parts.join(', ')}` };
+}
+
+function chooseLimits(args: Args, io: CliIo): { limits: Limits; note?: string } {
+  const given = args.values.get('--limits');
+  const file = given !== undefined ? path.resolve(io.cwd, given) : path.join(io.cwd, 'limits.json');
+  if (given === undefined && !existsSync(file)) return { limits: { ...DEFAULT_LIMITS } };
+  if (!existsSync(file)) throw new UsageError(`limits file not found: ${file}`);
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new UsageError(`${show(io, file)} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return { limits: parseLimits(json), note: show(io, file) };
+}
+
+function describeModel(model: Model): string {
+  const files = FILES.filter((f) => !model.meta[f].missing).length;
+  let comps = 0;
+  let special = 0;
+  for (const n of model.nodes.values()) {
+    if (n.level === LEVEL.COMP) comps++;
+    else if (n.level === LEVEL.SPECIAL) special++;
+  }
+  return `${plural(files, 'file')}, ${plural(model.nodes.size, 'object')}, ${plural(comps, 'competition')} + ${plural(special, 'pre-season tournament')}`;
+}
+
+const SEVERITY_LABEL: Record<Severity, string> = { error: 'ERROR', warn: 'WARN ', info: 'NOTE ' };
+
+function summaryLine(issues: readonly Issue[]): string {
+  const c = countIssues(issues);
+  return `${plural(c.errors, 'error')}, ${plural(c.warnings, 'warning')}, ${plural(c.infos, 'note')}`;
+}
+
+function printIssues(io: CliIo, issues: readonly Issue[], all: boolean): void {
+  const PER_KIND = 15;
+  for (const sev of ['error', 'warn', 'info'] as const) {
+    const ofSev = issues.filter((i) => i.sev === sev);
+    for (const code of new Set(ofSev.map((i) => i.code))) {
+      const ofKind = ofSev.filter((i) => i.code === code);
+      const shown = all ? ofKind : ofKind.slice(0, PER_KIND);
+      for (const i of shown) io.out(`  ${SEVERITY_LABEL[sev]}  ${`[${i.file}]`.padEnd(14)} ${i.msg}`);
+      if (shown.length < ofKind.length) io.out(`         ... and ${fmt(ofKind.length - shown.length)} more like this (--all shows every one)`);
+    }
+  }
+}
+
+function cmdValidate(args: Args, io: CliIo): number {
+  const dirArg = args.positional[1];
+  if (dirArg === undefined || args.positional.length > 2) throw new UsageError('usage: compforge validate <compdata-dir>');
+  const dir = path.resolve(io.cwd, dirArg);
+  if (!isDir(dir)) throw new UsageError(`compdata folder not found: ${dir}`);
+
+  const model = parse(loadCompdataDir(dir).files);
+  const dbChoice = chooseDb(args, dir, undefined, io);
+  const { limits, note: limitsNote } = chooseLimits(args, io);
+  const issues = validate(model, { db: dbChoice.db, limits });
+  const counts = countIssues(issues);
+
+  if (args.flags.has('--json')) {
+    io.out(JSON.stringify({ command: 'validate', compdata: dir, db: dbChoice.dir ?? null, ...counts, issues }, null, 2));
+  } else {
+    io.out(`CompForge validate: ${show(io, dir)}`);
+    io.out(`  ${describeModel(model)}`);
+    io.out(`  Database: ${dbChoice.note}`);
+    if (limitsNote !== undefined) io.out(`  Limits: ${limitsNote}`);
+    io.out('');
+    io.out(`  ${summaryLine(issues)}`);
+    if (issues.length > 0) io.out('');
+    printIssues(io, issues, args.flags.has('--all'));
+  }
+  return counts.errors > 0 ? EXIT.ERRORS : EXIT.OK;
+}
+
+function loadProject(projectPath: string): { project: Project; baseDir: string } {
+  if (isDir(projectPath)) {
+    return { project: { version: 1, compdata: projectPath, nameOverrides: {}, operations: [] }, baseDir: projectPath };
+  }
+  if (!existsSync(projectPath)) throw new UsageError(`project not found: ${projectPath}`);
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(projectPath, 'utf8'));
+  } catch (e) {
+    throw new UsageError(`${projectPath} is not valid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    return { project: parseProject(json), baseDir: path.dirname(projectPath) };
+  } catch (e) {
+    throw new UsageError(e instanceof Error ? e.message : String(e));
+  }
+}
+
+function cmdExport(args: Args, io: CliIo): number {
+  const [, projectArg, outArg] = args.positional;
+  if (projectArg === undefined || outArg === undefined || args.positional.length > 3) {
+    throw new UsageError('usage: compforge export <project> <out-dir>');
+  }
+  const json = args.flags.has('--json');
+  const { project, baseDir } = loadProject(path.resolve(io.cwd, projectArg));
+  const srcDir = path.resolve(baseDir, project.compdata);
+  const outDir = path.resolve(io.cwd, outArg);
+  if (!isDir(srcDir)) throw new UsageError(`compdata folder not found: ${srcDir}`);
+
+  const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io);
+  // The originals are read-only: an export never lands in the folder it was read from.
+  if (samePath(outDir, srcDir)) throw new UsageError(`refusing to export into the source folder ${show(io, srcDir)}: pick a new folder`);
+  if (dbChoice.dir !== undefined && samePath(outDir, dbChoice.dir)) throw new UsageError(`refusing to export into the database folder ${show(io, dbChoice.dir)}: pick a new folder`);
+
+  const { limits, note: limitsNote } = chooseLimits(args, io);
+  const loaded = loadCompdataDir(srcDir);
+  const model = parse(loaded.files);
+  const sourceSummary = describeModel(model);
+
+  let applied: AppliedOperation[];
+  try {
+    applied = applyOperations(model, project.operations);
+  } catch (e) {
+    throw new UsageError(e instanceof Error ? e.message : String(e));
+  }
+
+  const result = prepareExport(model, { db: dbChoice.db, limits, nameOverrides: project.nameOverrides });
+  const strings = stringsToAdd(dbChoice.db, project.nameOverrides);
+  const lineDiff = result.files ? diffFiles(loaded.files, result.files) : null;
+  const changedFiles = lineDiff ? FILES.filter((f) => lineDiff[f].added.length + lineDiff[f].removed.length > 0) : [];
+  const linesAdded = lineDiff ? FILES.reduce((n, f) => n + lineDiff[f].added.length, 0) : 0;
+  const linesRemoved = lineDiff ? FILES.reduce((n, f) => n + lineDiff[f].removed.length, 0) : 0;
+
+  let exit: number = EXIT.OK;
+  let outcome: string;
+  let written: string[] = [];
+  const existing = [...FILES.map((f) => `${f}.txt`), STRINGS_TO_ADD].filter((name) => existsSync(path.join(outDir, name)));
+
+  if (!result.ok || result.files === null) {
+    exit = EXIT.ERRORS;
+    outcome = `Export refused: ${plural(result.errors, 'error')} to fix first. Nothing was written.`;
+  } else if (result.warnings > 0 && !args.flags.has('--accept-warnings')) {
+    exit = EXIT.WARNINGS_HELD;
+    outcome = `Export held: ${plural(result.warnings, 'warning')}. Read them, then run again with --accept-warnings. Nothing was written.`;
+  } else if (existing.length > 0 && !args.flags.has('--overwrite')) {
+    exit = EXIT.USAGE;
+    outcome = `Export stopped: ${show(io, outDir)} already has ${existing.join(', ')}. Pick an empty folder or pass --overwrite. Nothing was written.`;
+  } else {
+    written = writeCompdataDir(outDir, result.files, loaded.encodings);
+    if (strings.length > 0) {
+      const target = path.join(outDir, STRINGS_TO_ADD);
+      writeFileSync(target, encodeText(formatStringsToAdd(strings), 'utf8'));
+      written.push(target);
+    }
+    outcome = `Wrote ${plural(written.length, 'file')} to ${show(io, outDir)}`;
+  }
+
+  if (json) {
+    io.out(JSON.stringify({
+      command: 'export', compdata: srcDir, out: outDir, db: dbChoice.dir ?? null,
+      operations: applied.map((a) => a.text),
+      renumbered: result.renumber.nodesRenumbered, refsChanged: result.renumber.refsChanged,
+      linesAdded, linesRemoved, filesChanged: changedFiles,
+      errors: result.errors, warnings: result.warnings, infos: result.infos, issues: result.issues,
+      stringsToAdd: strings.map(([id, text]) => ({ id, text })), written, outcome, exit,
+    }, null, 2));
+    return exit;
+  }
+
+  io.out(`CompForge export: ${show(io, path.resolve(io.cwd, projectArg))} -> ${show(io, outDir)}`);
+  io.out(`  Source: ${show(io, srcDir)} (read only, never changed): ${sourceSummary}`);
+  io.out(`  Database: ${dbChoice.note}`);
+  if (limitsNote !== undefined) io.out(`  Limits: ${limitsNote}`);
+  if (applied.length > 0) {
+    io.out(`  Changes: ${plural(applied.length, 'operation')}`);
+    for (const a of applied) io.out(`    - ${a.text}`);
+    if (applied.some((a) => a.op.op === 'addCompetition')) {
+      io.out('    Note: added competitions use the prototype templates, not the stock patterns of CLAUDE.md section 4.8 yet (M3). Good for testing, not for the game.');
+    }
+  }
+  if (result.renumber.changed) {
+    io.out(`  Renumbered ${plural(result.renumber.nodesRenumbered, 'object')}: ${plural(totalLinesChanged(result.renumber), 'line')} rewritten in ${plural(Object.keys(result.renumber.linesChanged).length, 'file')}`);
+  }
+  if (lineDiff) {
+    io.out(changedFiles.length === 0
+      ? '  Result: byte-for-byte the same lines as the source'
+      : `  Result: +${fmt(linesAdded)} / -${fmt(linesRemoved)} lines against the source, in ${changedFiles.join(', ')}`);
+  }
+  io.out('');
+  io.out(`  ${summaryLine(result.issues)}`);
+  if (result.issues.length > 0) io.out('');
+  printIssues(io, result.issues, args.flags.has('--all'));
+  if (strings.length > 0) {
+    io.out('');
+    io.out(`  ${plural(strings.length, 'string')} to add in FET (${STRINGS_TO_ADD}; FET assigns the hash): ${strings.map(([id]) => id).join(', ')}`);
+  }
+  io.out('');
+  io.out(`  ${outcome}`);
+  return exit;
+}
+
+/** Run the CLI. Returns the exit code; never calls process.exit. */
+export function runCli(argv: readonly string[], io: Partial<CliIo> = {}): number {
+  const full: CliIo = {
+    out: io.out ?? ((line) => console.log(line)),
+    err: io.err ?? ((line) => console.error(line)),
+    cwd: io.cwd ?? process.cwd(),
+  };
+  try {
+    const args = parseArgs(argv);
+    if (args.flags.has('--version')) {
+      full.out(VERSION);
+      return EXIT.OK;
+    }
+    const command = args.positional[0];
+    if (args.flags.has('--help') || args.flags.has('-h') || command === undefined || command === 'help') {
+      full.out(HELP);
+      return command === undefined && !args.flags.has('--help') && !args.flags.has('-h') ? EXIT.USAGE : EXIT.OK;
+    }
+    if (command === 'validate') return cmdValidate(args, full);
+    if (command === 'export') return cmdExport(args, full);
+    throw new UsageError(`unknown command "${command}" (known: validate, export)`);
+  } catch (e) {
+    if (e instanceof UsageError) {
+      full.err(`compforge: ${e.message}`);
+      full.err('Run "compforge --help" for usage.');
+      return EXIT.USAGE;
+    }
+    full.err(`compforge: unexpected failure: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+    return EXIT.USAGE;
+  }
+}

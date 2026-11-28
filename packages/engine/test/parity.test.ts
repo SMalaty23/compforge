@@ -26,6 +26,8 @@ interface Prototype {
   addCompetition(m: unknown, parentId: number, spec: unknown): { comp: number; stages: number[] };
   removeNode(m: unknown, id: number): number;
 }
+// The prototype is a plain script (CommonJS / browser global). It loads that way only while the
+// root package.json has no "type": "module"; keep that setting in the packages, not at the root.
 const proto = createRequire(import.meta.url)(path.join(REFERENCE_DIR, 'compdata.js')) as Prototype;
 
 const lines = (text: string | undefined): string[] => (text ?? '').split('\r\n').filter((l) => l !== '');

@@ -1,0 +1,147 @@
+/**
+ * The project file: where the source compdata is, plus what to change in it.
+ * The originals are never edited (CLAUDE.md §0.2); a project is "stock + these
+ * changes", applied to a copy and written to a new folder on export.
+ *
+ * Version 1 is deliberately small. The Builder (M3) will store its competition
+ * specs here; for now the only operations are the engine's own add and remove.
+ */
+import { addCompetition, removeNode, type CompetitionSpec } from './edit.ts';
+import { nodePath, resolvePath, type Model, type Row } from './model.ts';
+import type { DataFile } from './schema.ts';
+import { plural } from './util.ts';
+import type { DbLookup } from './validate-db.ts';
+
+export const PROJECT_VERSION = 1;
+
+export type Operation =
+  /** Add a competition from a (prototype) template under `parent`, a path such as "UEFA/ENGL" ("" is the root). */
+  | { op: 'addCompetition'; parent: string; spec: CompetitionSpec }
+  /** Remove an object and its whole branch. `node` is a path such as "UEFA/ENGL/C202". */
+  | { op: 'removeNode'; node: string };
+
+export interface Project {
+  version: typeof PROJECT_VERSION;
+  /** Folder with the 11 source compdata files. Read only. Relative paths are relative to the project file. */
+  compdata: string;
+  /** Folder with the FET database exports. Optional; without it the name, league and team checks are skipped. */
+  db?: string;
+  /**
+   * Local display names by string id, e.g. { "TrophyName_Abbr15_9001": "Egyptian Premier League" }.
+   * Display only: the game shows a name only once the string exists in FET (CLAUDE.md §4.9).
+   */
+  nameOverrides: Record<string, string>;
+  /** Changes applied to the source compdata, in order. */
+  operations: Operation[];
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Check the shape of a parsed project file. Throws with a message that says what to fix. */
+export function parseProject(json: unknown): Project {
+  const fail = (msg: string): never => {
+    throw new Error(`project file: ${msg}`);
+  };
+  if (!isRecord(json)) return fail('must be a JSON object');
+  if (json.version !== PROJECT_VERSION) fail(`"version" must be ${PROJECT_VERSION}, got ${JSON.stringify(json.version)}`);
+  if (typeof json.compdata !== 'string' || json.compdata === '') fail('"compdata" must be the path of the folder with the 11 compdata files');
+  if (json.db !== undefined && typeof json.db !== 'string') fail('"db" must be a folder path');
+
+  const nameOverrides: Record<string, string> = {};
+  if (json.nameOverrides !== undefined) {
+    if (!isRecord(json.nameOverrides)) return fail('"nameOverrides" must be an object of string id -> name');
+    for (const [key, value] of Object.entries(json.nameOverrides)) {
+      if (typeof value !== 'string') fail(`nameOverrides["${key}"] must be text`);
+      nameOverrides[key] = value as string;
+    }
+  }
+
+  const operations: Operation[] = [];
+  if (json.operations !== undefined) {
+    if (!Array.isArray(json.operations)) return fail('"operations" must be a list');
+    json.operations.forEach((raw: unknown, i: number) => {
+      const at = `operations[${i}]`;
+      if (!isRecord(raw)) return fail(`${at} must be an object`);
+      if (raw.op === 'addCompetition') {
+        if (typeof raw.parent !== 'string') fail(`${at}: "parent" must be a path such as "UEFA/ENGL" ("" for the root)`);
+        if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
+        operations.push({ op: 'addCompetition', parent: raw.parent as string, spec: raw.spec as CompetitionSpec });
+      } else if (raw.op === 'removeNode') {
+        if (typeof raw.node !== 'string' || raw.node === '') fail(`${at}: "node" must be a path such as "UEFA/ENGL/C202"`);
+        operations.push({ op: 'removeNode', node: raw.node as string });
+      } else {
+        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addCompetition, removeNode)`);
+      }
+      return undefined;
+    });
+  }
+
+  const project: Project = { version: PROJECT_VERSION, compdata: json.compdata as string, nameOverrides, operations };
+  if (typeof json.db === 'string') project.db = json.db;
+  return project;
+}
+
+export interface AppliedOperation {
+  op: Operation;
+  /** One line for a log: what was done. */
+  text: string;
+  /** Objects added or removed. */
+  objects: number;
+  /** For removals: rows of other objects that had to go too (see RemoveResult.collateral). */
+  collateral: { file: DataFile; row: Row }[];
+}
+
+/** Apply operations to a model, in place and in order. Throws on the first one that cannot be applied. */
+export function applyOperations(model: Model, operations: readonly Operation[]): AppliedOperation[] {
+  const log: AppliedOperation[] = [];
+  operations.forEach((op, i) => {
+    try {
+      if (op.op === 'addCompetition') {
+        const parent = resolvePath(model, op.parent);
+        if (parent === undefined) throw new Error(`there is no object at "${op.parent}"`);
+        const before = model.nodes.size;
+        const created = addCompetition(model, parent, op.spec);
+        const objects = model.nodes.size - before;
+        log.push({
+          op,
+          objects,
+          collateral: [],
+          text: `added ${op.spec.kind} ${nodePath(model, created.comp)} (${plural(objects, 'object')}, prototype template)`,
+        });
+      } else {
+        const id = resolvePath(model, op.node);
+        if (id === undefined) throw new Error(`there is no object at "${op.node}"`);
+        const result = removeNode(model, id);
+        const also = result.collateral.length > 0 ? `; also removed ${plural(result.collateral.length, 'row')} of other objects that pointed at it` : '';
+        log.push({
+          op,
+          objects: result.removedIds.length,
+          collateral: result.collateral,
+          text: `removed ${op.node} (${plural(result.removedIds.length, 'object')}${also})`,
+        });
+      }
+    } catch (e) {
+      throw new Error(`operation ${i + 1} (${op.op}): ${e instanceof Error ? e.message.replace(/^(addCompetition|removeNode): /, '') : String(e)}`);
+    }
+  });
+  return log;
+}
+
+/**
+ * Strings the game still needs (CLAUDE.md §4.9): every local name whose string id is
+ * not in the language database yet. CompForge never invents a hashid; these go out as
+ * `strings_to_add.txt` for Samer to add in FET, which assigns the hash.
+ */
+export function stringsToAdd(db: DbLookup | undefined, nameOverrides: Readonly<Record<string, string>>): [stringId: string, text: string][] {
+  const known = db?.strings;
+  if (!known) return [];
+  return Object.entries(nameOverrides).filter(([key]) => !known.has(key));
+}
+
+/** `stringid<TAB>sourcetext`, one per line, CRLF, like the rows of LanguageStrings2 without the hash column. */
+export function formatStringsToAdd(entries: readonly (readonly [string, string])[]): string {
+  for (const [key, text] of entries) {
+    if (/[\t\r\n]/.test(key) || /[\t\r\n]/.test(text)) throw new Error(`string "${key}" contains a tab or a line break, which the language tables cannot hold`);
+  }
+  return entries.map(([key, text]) => `${key}\t${text}\r\n`).join('');
+}

@@ -1,0 +1,231 @@
+/**
+ * The command line, run in-process against the real stock files. Exports go to a
+ * fresh temp folder each time; the reference fixtures are only ever read.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { EXIT, runCli, STRINGS_TO_ADD, VERSION } from '../src/cli.ts';
+import { FILES, parse, resolvePath, subtreeIds, validate } from '../src/index.ts';
+import { loadCompdataDir } from '../src/node.ts';
+import { crlf, DB_DIR, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
+
+const scratch = mkdtempSync(path.join(tmpdir(), 'compforge-cli-'));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+let counter = 0;
+const freshDir = (): string => path.join(scratch, `out-${++counter}`);
+
+function run(...argv: string[]): { code: number; out: string; err: string } {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = runCli(argv, { out: (l) => out.push(l), err: (l) => err.push(l), cwd: REPO });
+  return { code, out: out.join('\n'), err: err.join('\n') };
+}
+
+function writeProject(project: unknown): string {
+  const file = path.join(scratch, `project-${++counter}.json`);
+  writeFileSync(file, JSON.stringify(project, null, 2));
+  return file;
+}
+
+function writeCompdata(files: Record<string, string>): string {
+  const dir = freshDir();
+  mkdirSync(dir, { recursive: true });
+  for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, `${name}.txt`), text);
+  return dir;
+}
+
+const sameBytes = (a: string, b: string): boolean => readFileSync(a).equals(readFileSync(b));
+
+describe('compforge validate', () => {
+  it('stock with its database: no errors, no warnings, three notes', () => {
+    const r = run('validate', 'reference/stock');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.err).toBe('');
+    expect(r.out).toContain('CompForge validate: reference');
+    expect(r.out).toContain('11 files, 1,925 objects, 93 competitions + 11 pre-season tournaments');
+    expect(r.out).toContain('(found next to the compdata folder): 117,094 strings, 57 leagues, 870 teams');
+    expect(r.out).toContain('Limits: limits.json');
+    expect(r.out).toContain('0 errors, 0 warnings, 3 notes');
+    expect(r.out.match(/NOTE {3}\[settings\]/g)?.length).toBe(3);
+  });
+
+  it('--no-db skips the database checks and says so', () => {
+    const r = run('validate', 'reference/stock', '--no-db');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('Database: skipped (--no-db)');
+    expect(r.out).toContain('0 errors, 0 warnings, 0 notes');
+  });
+
+  it('--json gives the same result for tools', () => {
+    const r = run('validate', 'reference/stock', '--json', '--db', 'reference/db');
+    const json = JSON.parse(r.out) as { errors: number; warnings: number; infos: number; issues: { code: string }[] };
+    expect(json).toMatchObject({ command: 'validate', errors: 0, warnings: 0, infos: 3 });
+    expect(json.issues.map((i) => i.code)).toEqual(['team.missing-special', 'team.missing-special', 'team.missing-special']);
+  });
+
+  it('exits 1 and lists the problems when there are errors', () => {
+    const files = tinyFiles();
+    files.standings += '99,0\r\n';
+    files.advancement = '7,1,5,1\r\n7,2,5,1\r\n';
+    const dir = writeCompdata(files);
+    const r = run('validate', dir);
+    expect(r.code).toBe(EXIT.ERRORS);
+    expect(r.out).toContain('1 error, 1 warning, 0 notes');
+    expect(r.out).toContain("ERROR  [standings]    Line 7: group 99 doesn't exist in compobj");
+    expect(r.out).toContain('WARN   [advancement]  Slot 1 of C13/S1/G1 is filled twice (lines 1 and 2)');
+    expect(r.out).toContain('Database: none given');
+  });
+
+  it('shows 15 issues of a kind unless --all is given', () => {
+    const files = tinyFiles();
+    files.standings += Array.from({ length: 40 }, (_, i) => `${100 + i},0\r\n`).join('');
+    const dir = writeCompdata(files);
+    const short = run('validate', dir);
+    expect(short.out.match(/ERROR/g)?.length).toBe(15);
+    expect(short.out).toContain('... and 25 more like this (--all shows every one)');
+    expect(run('validate', dir, '--all').out.match(/ERROR/g)?.length).toBe(40);
+  });
+
+  it('explains wrong usage and exits 2', () => {
+    expect(run('validate').code).toBe(EXIT.USAGE);
+    expect(run('validate', 'no/such/folder').err).toContain('compdata folder not found');
+    expect(run('frobnicate').err).toContain('unknown command "frobnicate"');
+    expect(run('validate', 'reference/stock', '--wat').err).toContain('unknown option --wat');
+    expect(run('validate', 'reference/stock', '--db').err).toContain('--db needs a value');
+    expect(run('--help').out).toContain('compforge export <project> <out-dir>');
+    expect(run('--version').out).toBe(VERSION);
+  });
+});
+
+describe('compforge export', () => {
+  it('a compdata folder with no changes exports as a byte-identical copy', () => {
+    const out = freshDir();
+    const r = run('export', 'reference/stock', out);
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('Result: byte-for-byte the same lines as the source');
+    expect(r.out).toContain('Wrote 11 files');
+    expect(readdirSync(out).sort()).toEqual(FILES.map((f) => `${f}.txt`).sort());
+    for (const f of FILES) expect(sameBytes(path.join(out, `${f}.txt`), path.join(STOCK_DIR, `${f}.txt`)), f).toBe(true);
+  });
+
+  it('applies project operations, renumbers and writes a set that validates clean', () => {
+    const project = writeProject({
+      version: 1,
+      compdata: STOCK_DIR,
+      db: DB_DIR,
+      operations: [
+        { op: 'addCompetition', parent: 'UEFA/ENGL', spec: { kind: 'cup', assetId: 201, teams: 16, koLegs: 2, feedAsset: 13 } },
+      ],
+    });
+    // asset id 201 is the FA Cup: refused before anything is built
+    const clash = run('export', project, freshDir());
+    expect(clash.code).toBe(EXIT.USAGE);
+    expect(clash.err).toContain('operation 1 (addCompetition): asset id 201 is already used');
+
+    const good = writeProject({
+      version: 1,
+      compdata: STOCK_DIR,
+      db: DB_DIR,
+      nameOverrides: { TrophyName_Abbr15_9992: 'Test Cup' },
+      operations: [
+        { op: 'addCompetition', parent: 'UEFA/ENGL', spec: { kind: 'cup', assetId: 9992, teams: 16, koLegs: 2, feedAsset: 13 } },
+        { op: 'removeNode', node: 'UEFA/ENGL/C414' },
+      ],
+    });
+    const out = freshDir();
+
+    // the new cup has no string in the language DB, only a local name: a warning, so the export waits
+    const held = run('export', good, out);
+    expect(held.code).toBe(EXIT.WARNINGS_HELD);
+    expect(held.out).toContain('Export held: 1 warning');
+    expect(existsSync(out)).toBe(false);
+
+    const r = run('export', good, out, '--accept-warnings');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('added cup UEFA/ENGL/C9992 (22 objects, prototype template)');
+    expect(r.out).toContain('removed UEFA/ENGL/C414');
+    expect(r.out).toContain('rows of other objects that pointed at it');
+    expect(r.out).toContain('prototype templates');
+    expect(r.out).toMatch(/Renumbered [\d,]+ objects: [\d,]+ lines rewritten in 10 files/);
+    expect(r.out).toContain('0 errors, 1 warning, 3 notes');
+    expect(r.out).toContain(`1 string to add in FET (${STRINGS_TO_ADD}; FET assigns the hash): TrophyName_Abbr15_9992`);
+    expect(r.out).toContain('Wrote 12 files');
+
+    // what was written is a complete, canonical, clean set
+    const written = parse(loadCompdataDir(out).files);
+    expect(validate(written)).toEqual([]);
+    const stock = parse(loadCompdataDir(STOCK_DIR).files);
+    const playoffObjects = subtreeIds(stock, resolvePath(stock, 'UEFA/ENGL/C414')!).length;
+    expect(playoffObjects).toBe(11);
+    expect(written.nodes.size).toBe(1925 + 22 - playoffObjects);
+    expect(resolvePath(written, 'UEFA/ENGL/C9992/S5/G1')).toBeDefined();
+    expect(resolvePath(written, 'UEFA/ENGL/C414')).toBeUndefined();
+    expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8')).toBe('TrophyName_Abbr15_9992\tTest Cup\r\n');
+    expect(readFileSync(path.join(out, 'compobj.txt'), 'latin1').endsWith('\r\n')).toBe(true);
+    // activeteams is passed through untouched
+    expect(sameBytes(path.join(out, 'activeteams.txt'), path.join(STOCK_DIR, 'activeteams.txt'))).toBe(true);
+
+    // a second run into the same folder needs --overwrite
+    const again = run('export', good, out, '--accept-warnings');
+    expect(again.code).toBe(EXIT.USAGE);
+    expect(again.out).toContain('already has');
+    expect(run('export', good, out, '--accept-warnings', '--overwrite').code).toBe(EXIT.OK);
+  });
+
+  it('refuses to export while there are errors, and writes nothing', () => {
+    const files = tinyFiles();
+    files.standings += '99,0\r\n';
+    const src = writeCompdata(files);
+    const out = freshDir();
+    const r = run('export', src, out);
+    expect(r.code).toBe(EXIT.ERRORS);
+    expect(r.out).toContain('Export refused: 1 error to fix first. Nothing was written.');
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('never writes into the source or database folder', () => {
+    const stock = run('export', 'reference/stock', 'reference/stock', '--overwrite');
+    expect(stock.code).toBe(EXIT.USAGE);
+    expect(stock.err).toContain('refusing to export into the source folder');
+    const db = run('export', 'reference/stock', 'reference/db', '--overwrite');
+    expect(db.code).toBe(EXIT.USAGE);
+    expect(db.err).toContain('refusing to export into the database folder');
+    // same folder through another spelling
+    expect(run('export', 'reference/stock', path.join('reference', 'db', '..', 'STOCK')).code).toBe(EXIT.USAGE);
+  });
+
+  it('keeps LF line endings and files without a trailing newline as they were', () => {
+    const files = tinyFiles();
+    const lf: Record<string, string> = {};
+    for (const [name, text] of Object.entries(files)) lf[name] = text.replaceAll('\r\n', '\n').replace(/\n$/, '');
+    lf.compids = crlf('3', '6');
+    const src = writeCompdata(lf);
+    const out = freshDir();
+    expect(run('export', src, out, '--no-db').code).toBe(EXIT.OK);
+    for (const name of Object.keys(lf)) expect(sameBytes(path.join(out, `${name}.txt`), path.join(src, `${name}.txt`)), name).toBe(true);
+  });
+
+  it('reports a broken project file plainly', () => {
+    expect(run('export', writeProject({ version: 7, compdata: 'x' }), freshDir()).err).toContain('"version" must be 1');
+    expect(run('export', writeProject({ version: 1 }), freshDir()).err).toContain('"compdata" must be the path');
+    expect(run('export', writeProject({ version: 1, compdata: STOCK_DIR, operations: [{ op: 'explode' }] }), freshDir()).err)
+      .toContain('unknown op "explode"');
+    expect(run('export', writeProject({ version: 1, compdata: STOCK_DIR, operations: [{ op: 'removeNode', node: 'UEFA/NOPE' }] }), freshDir()).err)
+      .toContain('operation 1 (removeNode): there is no object at "UEFA/NOPE"');
+    expect(run('export', 'no-such-project.json', freshDir()).err).toContain('project not found');
+  });
+});
+
+describe('the compforge command itself', () => {
+  it('runs from the command line through bin/compforge.mjs', () => {
+    const bin = path.join(REPO, 'packages', 'engine', 'bin', 'compforge.mjs');
+    const r = spawnSync(process.execPath, [bin, 'validate', 'reference/stock', '--no-db'], { cwd: REPO, encoding: 'utf8' });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('0 errors, 0 warnings, 0 notes');
+  });
+});
