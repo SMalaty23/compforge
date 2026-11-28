@@ -1,19 +1,21 @@
 /**
  * Competition screen (CLAUDE.md section 7.2): the fan view of one competition, with a
- * toggle to the exact compdata lines behind it.
+ * toggle to its Structure board and to the exact compdata lines behind it.
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { resolvePath } from '@compforge/engine';
 import { hasBracket } from '../model/bracket.ts';
-import { compdataView, type CompdataFile } from '../model/compdata.ts';
+import { compdataView } from '../model/compdata.ts';
 import {
   competitionView,
   type CompetitionVM, type FeedItem, type GroupTable, type LeadCard, type StageVM, type TableRow, type Tie, type TieSide,
 } from '../model/competition.ts';
 import type { Ctx } from '../model/context.ts';
 import { ordinal, plural } from '../model/format.ts';
-import { bracketHref, competitionHref, worldHref } from '../router.ts';
+import { bracketHref, competitionHref, worldHref, type CompetitionViewName } from '../router.ts';
 import { Dotted, KitBadge } from './bits.tsx';
+import { FileCard } from './FileCard.tsx';
+import { StructureView } from './Structure.tsx';
 
 // ---------------------------------------------------------------------------
 // fan view
@@ -283,36 +285,6 @@ function FanView({ vm }: { vm: CompetitionVM }): ReactNode {
 // compdata view
 // ---------------------------------------------------------------------------
 
-const LINES_SHOWN = 14;
-
-function FileCard({ file }: { file: CompdataFile }): ReactNode {
-  const [all, setAll] = useState(false);
-  const lines = all ? file.lines : file.lines.slice(0, LINES_SHOWN);
-  const width = String(file.lines[file.lines.length - 1]?.line ?? 0).length;
-  return (
-    <section className="file-card" aria-label={`${file.file}.txt`}>
-      <div className="file-head">
-        <span className="file-name">{file.file}.txt</span>
-        <span className="file-why"><Dotted parts={[file.why, plural(file.lines.length, 'line')]} /></span>
-      </div>
-      <pre className="file-lines">
-        {lines.map((l) => (
-          <span key={l.line} className={l.pointsHere ? 'file-line is-pointer' : 'file-line'} title={l.pointsHere ? 'A row of another object that points at this competition' : undefined}>
-            <span className="file-no">{String(l.line).padStart(width, ' ')}</span>
-            {l.text}
-            {'\n'}
-          </span>
-        ))}
-      </pre>
-      {file.lines.length > LINES_SHOWN && (
-        <button type="button" className="more" onClick={() => setAll(!all)} aria-expanded={all}>
-          {all ? 'Show fewer lines' : `Show all ${file.lines.length.toLocaleString('en-GB')} lines`}
-        </button>
-      )}
-    </section>
-  );
-}
-
 function DataView({ ctx, path }: { ctx: Ctx; path: string }): ReactNode {
   const files = useMemo(() => {
     const id = resolvePath(ctx.model, path);
@@ -335,7 +307,13 @@ function DataView({ ctx, path }: { ctx: Ctx; path: string }): ReactNode {
 // the screen
 // ---------------------------------------------------------------------------
 
-export function CompetitionScreen({ ctx, path, view }: { ctx: Ctx; path: string | null; view: 'fan' | 'data' }): ReactNode {
+const VIEWS: readonly { view: CompetitionViewName; label: string }[] = [
+  { view: 'fan', label: 'Fan view' },
+  { view: 'structure', label: 'Structure' },
+  { view: 'data', label: 'Compdata view' },
+];
+
+export function CompetitionScreen({ ctx, path, view, focus = null }: { ctx: Ctx; path: string | null; view: CompetitionViewName; focus?: string | null }): ReactNode {
   const vm = path === null ? null : competitionView(ctx, path);
   if (!vm || path === null) {
     return (
@@ -362,11 +340,14 @@ export function CompetitionScreen({ ctx, path, view }: { ctx: Ctx; path: string 
         <p className="page-sub">{vm.subtitle.join(' · ')}</p>
         {hasBracket(ctx, path) && <a className="head-link" href={bracketHref(path)}>Bracket</a>}
         <div className="view-toggle" role="group" aria-label="View">
-          <a href={competitionHref(path, 'fan')} className={view === 'fan' ? 'is-on' : ''} aria-current={view === 'fan' ? 'true' : undefined}>Fan view</a>
-          <a href={competitionHref(path, 'data')} className={view === 'data' ? 'is-on' : ''} aria-current={view === 'data' ? 'true' : undefined}>Compdata view</a>
+          {VIEWS.map((v) => (
+            <a key={v.view} href={competitionHref(path, v.view)} className={view === v.view ? 'is-on' : ''} aria-current={view === v.view ? 'true' : undefined}>{v.label}</a>
+          ))}
         </div>
       </header>
-      {view === 'fan' ? <FanView vm={vm} /> : <DataView ctx={ctx} path={path} />}
+      {view === 'fan' && <FanView vm={vm} />}
+      {view === 'structure' && <StructureView key={path} ctx={ctx} path={path} focus={focus} />}
+      {view === 'data' && <DataView ctx={ctx} path={path} />}
     </main>
   );
 }

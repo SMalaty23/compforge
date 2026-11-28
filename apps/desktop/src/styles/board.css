@@ -1,0 +1,480 @@
+/*
+ * Structure board: stages as columns, groups as cards, advancement as lines, and the
+ * inspector beside it. The card's inner sizes match BOARD in src/model/board-layout.ts,
+ * which is what places the cards and the lines.
+ */
+
+.structure {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.structure-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.board-scroll {
+  overflow: auto;
+  padding: 12px 14px 18px;
+  background: var(--panel-deep);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+}
+
+.board {
+  position: relative;
+}
+
+.board-edges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* ---- lines ---- */
+
+.bedge {
+  fill: none;
+  stroke: var(--coral);
+  stroke-width: 1.6;
+  opacity: 0.75;
+  /* Each line is one unit long (pathLength), so the same animation draws every one of them. */
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: board-draw 700ms ease-out both;
+  animation-delay: calc(var(--i) * 70ms + 260ms);
+  transition: opacity 160ms;
+}
+
+/* A draw, and a line back to an earlier stage, are dashed; they fade in instead of being drawn. */
+.bedge.is-drawn,
+.bedge.is-back {
+  stroke-dasharray: 5 5;
+  animation-name: board-fade;
+}
+
+.bedge.is-drawn {
+  stroke: var(--amber);
+}
+
+.bedge.is-back {
+  stroke-dasharray: 2 5;
+}
+
+.bedge.is-on {
+  opacity: 1;
+  stroke-width: 2.2;
+}
+
+.bedge.is-dim {
+  opacity: 0.12;
+}
+
+.bedge-count {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--panel-deep);
+  color: var(--coral-soft);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  box-shadow: inset 0 0 0 1px #5a2e24;
+  white-space: nowrap;
+  animation: board-fade 500ms ease-out 700ms both;
+}
+
+.bedge-count.is-dim {
+  opacity: 0.25;
+}
+
+/* ---- stage headers ---- */
+
+.bcol-head {
+  position: absolute;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  color: var(--ink);
+  overflow: hidden;
+  animation: board-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i) * 70ms);
+}
+
+a.bcol-head:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.bcol-head.is-picked {
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--coral);
+}
+
+.bcol-name {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 17px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bcol-tags {
+  display: flex;
+  gap: 4px;
+  height: 18px;
+  overflow: hidden;
+}
+
+.btag {
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--line-soft);
+  color: var(--muted);
+  font: 10px/18px var(--font-mono);
+  white-space: nowrap;
+}
+
+/* ---- group cards ---- */
+
+.bcard {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  overflow: hidden;
+  animation: board-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: calc(var(--i) * 70ms);
+  transition: opacity 160ms, border-color 160ms;
+}
+
+.bcard:hover {
+  border-color: var(--pitch);
+  color: var(--ink);
+}
+
+/* What kind of group it is, as a stripe down the left edge. */
+.bcard.is-table { box-shadow: inset 3px 0 0 var(--pitch); }
+.bcard.is-tie { box-shadow: inset 3px 0 0 var(--zone-playoff); }
+.bcard.is-pot { box-shadow: inset 3px 0 0 var(--amber); }
+.bcard.is-group { box-shadow: inset 3px 0 0 var(--line); }
+
+.bcard.is-picked {
+  border-color: var(--coral);
+  background: #1a2b23;
+}
+
+.bcard.is-linked {
+  border-color: var(--coral-soft);
+}
+
+.bcard.is-faded {
+  opacity: 0.45;
+}
+
+.bcard-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  height: 20px;
+  line-height: 20px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bcard-code {
+  flex: none;
+  font: 11px/20px var(--font-mono);
+  color: var(--muted);
+}
+
+.bcard-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bcard-name.is-quiet {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bcard-detail {
+  height: 16px;
+  line-height: 16px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bcard-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.bdot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.bcard-chips {
+  height: 18px;
+  margin-top: 6px;
+  line-height: 18px;
+  font-size: 11px;
+  color: var(--coral-soft);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bcard.is-mini {
+  justify-content: center;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+
+.bcard.is-mini .bcard-title {
+  font-size: 12px;
+}
+
+/* ---- inspector ---- */
+
+.inspector {
+  flex: 0 0 360px;
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.inspector h2 {
+  margin: 0;
+  font-family: var(--font-title);
+  font-size: 24px;
+  line-height: 1.1;
+}
+
+.inspector h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.inspector h3 .muted {
+  margin-left: 6px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.insp-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.insp-code {
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--line-soft);
+  color: var(--coral-soft);
+  font: 12px/20px var(--font-mono);
+}
+
+.insp-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 18px;
+}
+
+.insp-close:hover {
+  background: var(--line-soft);
+  color: var(--ink);
+}
+
+.insp-missing {
+  color: var(--coral-soft);
+}
+
+.insp-block {
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.insp-flow {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+}
+
+.insp-flow a {
+  color: var(--ink);
+  border-bottom: 1px dotted var(--muted);
+}
+
+.insp-flow a:hover {
+  color: var(--pitch-soft);
+}
+
+.insp-settings {
+  width: 100%;
+  border-collapse: collapse;
+  font: 12px/1.5 var(--font-mono);
+}
+
+.insp-settings th {
+  padding: 1px 10px 1px 0;
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink-soft);
+  vertical-align: top;
+}
+
+.insp-settings td {
+  padding: 1px 0;
+  color: var(--pitch-soft);
+  word-break: break-word;
+}
+
+.insp-refers {
+  font-family: var(--font);
+  color: var(--muted);
+}
+
+.insp-refers::before {
+  content: '= ';
+}
+
+.insp-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.insp-files .file-card {
+  padding: 8px 10px;
+  background: var(--panel-deep);
+}
+
+.board-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.bkind {
+  display: inline-block;
+  width: 4px;
+  height: 14px;
+  margin-right: 7px;
+  border-radius: 2px;
+  vertical-align: -2px;
+}
+
+.bkind.is-table { background: var(--pitch); }
+.bkind.is-tie { background: var(--zone-playoff); }
+.bkind.is-pot { background: var(--amber); }
+
+.bedge-key {
+  display: inline-block;
+  width: 34px;
+  margin-right: 8px;
+  vertical-align: middle;
+  border-top: 2px solid var(--coral);
+}
+
+.bedge-key.is-drawn {
+  border-top: 2px dashed var(--amber);
+}
+
+.bedge-key.is-back {
+  border-top: 2px dotted var(--coral);
+}
+
+/* ---- the build: columns rise one after another, then the lines are drawn ---- */
+
+@keyframes board-rise {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+
+@keyframes board-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes board-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bcard,
+  .bcol-head,
+  .bedge,
+  .bedge-count {
+    animation: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .structure {
+    flex-direction: column;
+  }
+
+  .inspector {
+    position: static;
+    flex: none;
+    width: 100%;
+    max-height: none;
+  }
+}

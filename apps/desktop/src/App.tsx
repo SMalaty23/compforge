@@ -57,7 +57,7 @@ export function Screens({ ws, ctx, route, memory }: { ws: Workspace; ctx: Ctx; r
       page = <WorldScreen ctx={ctx} selected={world} />;
       break;
     case 'competition':
-      page = <CompetitionScreen ctx={ctx} path={competition} view={route.view} />;
+      page = <CompetitionScreen ctx={ctx} path={competition} view={route.view} focus={route.focus} />;
       break;
     case 'bracket':
       page = <BracketScreen ctx={ctx} path={bracket} round={route.round} />;
@@ -107,8 +107,13 @@ export function App(): ReactNode {
       if (next !== prev) writeMemory(next);
       return next;
     });
-    window.scrollTo(0, 0);
   }, [route]);
+
+  // A new place starts at the top. Picking a round or an object on the board is not a new place.
+  const place = route.screen === 'world' ? `world:${route.key}` : route.screen === 'competition' || route.screen === 'bracket' ? `${route.screen}:${route.path}` : route.screen;
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [place]);
 
   const ws = load.state === 'ready' ? load.ws : null;
   const ctx = useMemo(() => (ws ? createCtx(ws.model, ws.db) : null), [ws]);

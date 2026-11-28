@@ -71,10 +71,10 @@ describe('shell', () => {
     const hashes: string[] = [];
     for (const node of ws.model.nodes.values()) {
       const p = nodePath(ws.model, node.id);
-      if (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL) hashes.push(competitionHref(p), competitionHref(p, 'data'), bracketHref(p));
+      if (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL) hashes.push(competitionHref(p), competitionHref(p, 'structure'), competitionHref(p, 'data'), bracketHref(p));
       else if (node.level === LEVEL.NATION || node.level === LEVEL.CONFED) hashes.push(worldHref(p));
     }
-    expect(hashes).toHaveLength(104 * 3 + 27 + 7);
+    expect(hashes).toHaveLength(104 * 4 + 27 + 7);
     for (const hash of hashes) expect(text(hash), hash).not.toMatch(/undefined|NaN|\[object/);
   });
 });

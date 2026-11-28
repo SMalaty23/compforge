@@ -12,6 +12,7 @@ import './styles/shell.css';
 import './styles/world.css';
 import './styles/competition.css';
 import './styles/bracket.css';
+import './styles/board.css';
 import { App } from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(

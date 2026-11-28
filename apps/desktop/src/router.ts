@@ -5,7 +5,9 @@
  *   #/world/UEFA                 a confederation
  *   #/world/db:111               a nation that is only in the database
  *   #/world/~international       competitions under the root
- *   #/competition/UEFA/ENGL/C13  a competition, `?view=data` for the Compdata view
+ *   #/competition/UEFA/ENGL/C13  a competition; `?view=structure` for the Structure board (with
+ *                                `&focus=S3/G1` for the stage or group that is picked) and
+ *                                `?view=data` for the Compdata view
  *   #/bracket/UEFA/ENGL/C201     a competition's knockout rounds, `?round=S7` to start at a round
  *
  * Paths, not ids: ids change whenever the tree is renumbered (CLAUDE.md section 4.1).
@@ -14,9 +16,12 @@ export { INTERNATIONAL } from './model/world.ts';
 
 export type Screen = 'world' | 'competition' | 'bracket' | 'simulate' | 'builder';
 
+export type CompetitionViewName = 'fan' | 'structure' | 'data';
+
 export type Route =
   | { screen: 'world'; key: string | null }
-  | { screen: 'competition'; path: string | null; view: 'fan' | 'data' }
+  /** `focus` is a stage or group inside the competition (`S3/G1`), picked on the Structure board. */
+  | { screen: 'competition'; path: string | null; view: CompetitionViewName; focus: string | null }
   /** `round` is a stage's short name (`S7`): the round the bracket starts at. */
   | { screen: 'bracket'; path: string | null; round: string | null }
   | { screen: 'simulate' | 'builder' };
@@ -28,8 +33,12 @@ export function parseHash(hash: string): Route {
   const tail = rest.length > 0 ? rest.join('/') : null;
   const params = new URLSearchParams(query);
   switch (screen) {
-    case 'competition':
-      return { screen, path: tail, view: params.get('view') === 'data' ? 'data' : 'fan' };
+    case 'competition': {
+      const asked = params.get('view');
+      const view: CompetitionViewName = asked === 'data' || asked === 'structure' ? asked : 'fan';
+      const focus = params.get('focus');
+      return { screen, path: tail, view, focus: view === 'structure' && focus !== null && focus !== '' ? focus : null };
+    }
     case 'bracket':
       return { screen, path: tail, round: params.get('round') };
     case 'simulate':
@@ -46,9 +55,10 @@ export function worldHref(key: string | null): string {
   return key === null || key === '' ? '#/world' : `#/world/${encodePath(key)}`;
 }
 
-export function competitionHref(path: string | null, view: 'fan' | 'data' = 'fan'): string {
+export function competitionHref(path: string | null, view: CompetitionViewName = 'fan', focus: string | null = null): string {
   if (path === null) return '#/competition';
-  return `#/competition/${encodePath(path)}${view === 'data' ? '?view=data' : ''}`;
+  const query = view === 'fan' ? '' : `?view=${view}${view === 'structure' && focus !== null && focus !== '' ? `&focus=${encodePath(focus)}` : ''}`;
+  return `#/competition/${encodePath(path)}${query}`;
 }
 
 export function bracketHref(path: string | null, round: string | null = null): string {
