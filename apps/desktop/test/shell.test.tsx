@@ -1,0 +1,70 @@
+/** The whole app for a route: shell, navigation, validator status, and every screen in stock. */
+import { LEVEL, nodePath } from '@compforge/engine';
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { Screens } from '../src/App.tsx';
+import { competitionHref, parseHash, worldHref } from '../src/router.ts';
+import { issueHref } from '../src/ui/Shell.tsx';
+import { stockCtx, stockWorkspace } from './helpers.ts';
+import { visibleText } from './render.ts';
+
+const ws = stockWorkspace();
+const ctx = stockCtx();
+const NONE: { world: string | null; competition: string | null } = { world: null, competition: null };
+const html = (hash: string, memory = NONE): string => renderToString(<Screens ws={ws} ctx={ctx} route={parseHash(hash)} memory={memory} />);
+const text = (hash: string, memory = NONE): string => visibleText(html(hash, memory));
+
+describe('shell', () => {
+  it('has the five screens in the top nav and marks the current one', () => {
+    const page = text('#/world/UEFA/ENGL');
+    for (const label of ['World', 'Competition', 'Bracket', 'Simulate season', 'Builder']) expect(page).toContain(label);
+    expect(html('#/world/UEFA/ENGL')).toMatch(/<a href="#\/world\/UEFA\/ENGL" class="is-on" aria-current="page">World<\/a>/);
+    expect(html('#/competition/UEFA/ENGL/C13')).toMatch(/class="is-on" aria-current="page">Competition<\/a>/);
+  });
+
+  it('shows the validator result for the stock data', () => {
+    expect(text('#/world')).toContain('0 errors · 3 notes · 1,925 objects');
+  });
+
+  it('keeps Export to FET switched off in the read-only milestone', () => {
+    expect(html('#/world')).toMatch(/<button type="button" class="export" disabled=""/);
+  });
+
+  it('says which milestone brings the three later screens', () => {
+    expect(text('#/bracket')).toContain('Arrives with M2');
+    expect(text('#/simulate')).toContain('Arrives with M4');
+    expect(text('#/builder')).toContain('Arrives with M3');
+  });
+
+  it('sends a click on an issue to the competition it is about', () => {
+    const issue = ws.issues[0]!;
+    expect(issue.code).toBe('team.missing-special');
+    expect(issueHref(ws.model, issue)).toBe('#/competition/UEFA/C224?view=data');
+    expect(issueHref(ws.model, { ...issue, id: null })).toBeNull();
+    expect(issueHref(ws.model, { ...issue, id: 507 })).toBe('#/world/UEFA/ENGL');
+  });
+
+  it('opens on the richest nation and on one of its leagues when nothing was chosen', () => {
+    expect(text('#/world')).toContain('5 leagues · 4 cups · 3 play-offs · 106 clubs');
+    expect(html('#/world')).toContain('href="#/competition/UEFA/ENGL/C13"');
+    expect(text('#/competition')).toContain('Premier League');
+  });
+
+  it('goes back to what was open last', () => {
+    const memory = { world: 'UEFA/SCOT', competition: null };
+    expect(text('#/world', memory)).toContain('Scottish Cup');
+    expect(text('#/competition', memory)).toContain('Scottish Prem');
+    expect(html('#/bracket', { world: 'UEFA/SPAN', competition: 'UEFA/SPAN/C53' })).toContain('<a href="#/competition/UEFA/SPAN/C53" class="">Competition</a>');
+  });
+
+  it('every nation, confederation and competition in stock renders without "undefined" or "NaN" on it', () => {
+    const hashes: string[] = [];
+    for (const node of ws.model.nodes.values()) {
+      const p = nodePath(ws.model, node.id);
+      if (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL) hashes.push(competitionHref(p), competitionHref(p, 'data'));
+      else if (node.level === LEVEL.NATION || node.level === LEVEL.CONFED) hashes.push(worldHref(p));
+    }
+    expect(hashes).toHaveLength(104 * 2 + 27 + 7);
+    for (const hash of hashes) expect(text(hash), hash).not.toMatch(/undefined|NaN|\[object/);
+  });
+});

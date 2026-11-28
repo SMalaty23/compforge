@@ -13,7 +13,9 @@
   "scripts": {
     "test": "npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "compforge": "node packages/engine/bin/compforge.mjs"
+    "compforge": "node packages/engine/bin/compforge.mjs",
+    "app": "npm run app --workspace @compforge/desktop",
+    "ui": "npm run dev --workspace @compforge/desktop"
   },
   "devDependencies": {
     "@types/node": "^25.0.0",
