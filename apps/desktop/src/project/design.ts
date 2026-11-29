@@ -10,7 +10,7 @@ import {
   cupFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, playoffFromOptions, preseasonFromOptions,
   relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
   type CompetitionSpec, type CupOptions, type GroupsKnockoutOptions, type Half, type HalfSeasonFinals, type LeagueOptions, type Model,
-  type PlayoffOptions, type PreseasonOptions, type RelegationPlayoffOptions, type SplitLeagueOptions, type SuperCupOptions,
+  type NationSpec, type PlayoffOptions, type PreseasonOptions, type RelegationPlayoffOptions, type SplitLeagueOptions, type SuperCupOptions,
 } from '@compforge/engine';
 
 interface DesignBase {
@@ -61,12 +61,87 @@ export const DESIGN_KINDS: readonly DesignKind[] = [
   'league', 'aperturaClausura', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'superCup', 'preseason',
 ];
 
+/**
+ * A nation added to the tree (CLAUDE.md section 4.10): which one, under which
+ * confederation, and which existing nation it is made like.
+ */
+export interface NationDesign {
+  /** Stable handle inside the project (`n1`). Not written to compdata. */
+  id: string;
+  /** Path of the confederation it goes under: `CAF`. */
+  confed: string;
+  spec: NationSpec;
+}
+
 export interface ProjectState {
   version: 1;
   designs: Design[];
+  /** Nations added to the tree. They are built first, so competitions can go under them. */
+  nations?: NationDesign[];
 }
 
 export const EMPTY_PROJECT: ProjectState = { version: 1, designs: [] };
+
+/** Where an added nation sits in the tree: `CAF/EGYP`. */
+export function nationPath(nation: NationDesign): string {
+  return `${nation.confed}/${nation.spec.code}`;
+}
+
+/** The next free nation handle: `n1`, `n2`... */
+export function nextNationId(state: ProjectState): string {
+  const used = (state.nations ?? []).map((n) => Number(n.id.slice(1))).filter((n) => Number.isInteger(n));
+  return `n${Math.max(0, ...used) + 1}`;
+}
+
+/** A path that starts at one of the `moves` goes with it. */
+function moved(value: string, moves: readonly (readonly [from: string, to: string])[]): string {
+  for (const [from, to] of moves) {
+    if (value === from) return to;
+    if (value.startsWith(`${from}/`)) return `${to}${value.slice(from.length)}`;
+  }
+  return value;
+}
+
+/** Every path a design holds (where it sits, and what a play-off or a super cup points at), put through `follow`. */
+function withPaths(design: Design, follow: (path: string) => string): Design {
+  const d = { ...design, parent: follow(design.parent) } as Design;
+  switch (d.kind) {
+    case 'playoff':
+      return { ...d, options: { ...d.options, table: follow(d.options.table) } };
+    case 'relegationPlayoff':
+      return { ...d, options: { ...d.options, upper: { ...d.options.upper, table: follow(d.options.upper.table) }, lower: { ...d.options.lower, table: follow(d.options.lower.table) } } };
+    case 'superCup':
+      return { ...d, options: { ...d.options, from: d.options.from.map((s) => ({ ...s, comp: follow(s.comp) })) } };
+    default:
+      return d;
+  }
+}
+
+/** Change an added nation. When its code or confederation changes, the competitions under it go with it. */
+export function updateNation(state: ProjectState, id: string, change: (nation: NationDesign) => NationDesign): ProjectState {
+  const nations = state.nations ?? [];
+  const before = nations.find((n) => n.id === id);
+  if (!before) return state;
+  const after = change(before);
+  const moves = nationPath(before) === nationPath(after) ? [] : [[nationPath(before), nationPath(after)] as const];
+  return {
+    ...state,
+    nations: nations.map((n) => (n.id === id ? after : n)),
+    designs: moves.length === 0 ? state.designs : state.designs.map((d) => withPaths(d, (p) => moved(p, moves))),
+  };
+}
+
+/** The designs that sit under an added nation. It cannot be taken out while there are any. */
+export function designsUnder(state: ProjectState, nation: NationDesign): Design[] {
+  const path = nationPath(nation);
+  return state.designs.filter((d) => d.parent === path || d.parent.startsWith(`${path}/`));
+}
+
+export function removeNation(state: ProjectState, id: string): ProjectState {
+  const nations = (state.nations ?? []).filter((n) => n.id !== id);
+  const { nations: _dropped, ...rest } = state;
+  return nations.length > 0 ? { ...rest, nations } : rest;
+}
 
 /** One competition a design makes: most designs make one, an Apertura/Clausura makes two. */
 export interface DesignPart {
@@ -169,26 +244,12 @@ export function updateDesign(state: ProjectState, id: string, change: (design: D
   const after = change(before);
   const next = pathsOf(after);
   const moves = pathsOf(before).map((from, i) => [from, next[i] ?? from] as const).filter(([from, to]) => from !== to);
-  const follow = (value: string): string => {
-    for (const [from, to] of moves) {
-      if (value === from) return to;
-      if (value.startsWith(`${from}/`)) return `${to}${value.slice(from.length)}`;
-    }
-    return value;
-  };
   const designs = state.designs.map((d): Design => {
     if (d.id === id) return after;
     if (moves.length === 0) return d;
-    switch (d.kind) {
-      case 'playoff':
-        return { ...d, options: { ...d.options, table: follow(d.options.table) } };
-      case 'relegationPlayoff':
-        return { ...d, options: { ...d.options, upper: { ...d.options.upper, table: follow(d.options.upper.table) }, lower: { ...d.options.lower, table: follow(d.options.lower.table) } } };
-      case 'superCup':
-        return { ...d, options: { ...d.options, from: d.options.from.map((s) => ({ ...s, comp: follow(s.comp) })) } };
-      default:
-        return d;
-    }
+    // Only what points INTO the moved competition follows: where another design sits does not change.
+    const pointers = withPaths(d, (p) => moved(p, moves));
+    return { ...pointers, parent: d.parent } as Design;
   });
   return { ...state, designs };
 }
@@ -220,5 +281,13 @@ export function parseProjectState(json: unknown): ProjectState {
     seen.add(raw.id);
     designs.push(raw as unknown as Design);
   }
-  return { version: 1, designs };
+  const nations: NationDesign[] = [];
+  for (const raw of Array.isArray(json.nations) ? (json.nations as unknown[]) : []) {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || !/^n\d+$/.test(raw.id) || nations.some((n) => n.id === raw.id)) continue;
+    if (typeof raw.confed !== 'string' || !isRecord(raw.spec)) continue;
+    const { code, nationId, like } = raw.spec;
+    if (typeof code !== 'string' || typeof nationId !== 'number' || typeof like !== 'string') continue;
+    nations.push(raw as unknown as NationDesign);
+  }
+  return nations.length > 0 ? { version: 1, designs, nations } : { version: 1, designs };
 }

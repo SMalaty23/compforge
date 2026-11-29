@@ -65,8 +65,8 @@ function builderHome(world: string | null): string {
 export interface ProjectProps {
   state: ProjectState;
   working: Working;
-  /** A new project state and, when given, the design to open next. */
-  onChange: (next: ProjectState, open?: string | null) => void;
+  /** A new project state and, when given, where to go next: a design to open in the Builder, or any address (`#/world/CAF/EGYP`). */
+  onChange: (next: ProjectState, open?: string | null, address?: string) => void;
   phase: ExportPhase;
   onExport: () => void;
 }
@@ -89,6 +89,7 @@ export function Screens({ ws, ctx, route, memory, project }: { ws: Workspace; ct
   const exportUi: ExportUi = {
     blocked: exportBlocker(working),
     designs: state.designs.length,
+    nations: (state.nations ?? []).length,
     files: exportFileCount(working),
     added: working.added,
     strings: working.strings.length,
@@ -99,7 +100,7 @@ export function Screens({ ws, ctx, route, memory, project }: { ws: Workspace; ct
   let page: ReactNode;
   switch (route.screen) {
     case 'world':
-      page = <WorldScreen ctx={ctx} selected={world} />;
+      page = <WorldScreen ctx={ctx} selected={world} {...(project ? { project: { state, working, onChange: project.onChange } } : {})} />;
       break;
     case 'competition':
       page = <CompetitionScreen ctx={ctx} path={competition} view={route.view} focus={route.focus} />;
@@ -187,11 +188,12 @@ export function App(): ReactNode {
   );
   const ctx = useMemo(() => (base && working ? createCtx(working.model, base.db, working.nameOverrides) : null), [base, working]);
 
-  const onChange = useCallback((next: ProjectState, open?: string | null): void => {
+  const onChange = useCallback((next: ProjectState, open?: string | null, address?: string): void => {
     setProject(next);
     store(PROJECT_KEY, next);
     setPhase(NOT_EXPORTING);
-    if (open !== undefined) window.location.hash = builderHref(open);
+    if (address !== undefined) window.location.hash = address;
+    else if (open !== undefined) window.location.hash = builderHref(open);
   }, []);
 
   const onExport = useCallback((): void => {

@@ -39,6 +39,8 @@ export function exportFolder(when: Date): string {
 
 /** Why nothing can be exported right now, or null when an export can go ahead. */
 export function exportBlocker(working: Working): string | null {
+  const lost = working.nations.filter((n) => n.error !== null).length;
+  if (lost > 0) return `${lost === 1 ? 'One country' : `${lost} countries`} cannot be added yet. Open ${lost === 1 ? 'it' : 'them'} on the World screen to see why.`;
   const broken = working.designs.filter((d) => d.error !== null).length;
   if (broken > 0) return `${broken === 1 ? 'One competition' : `${broken} competitions`} cannot be built yet. Open ${broken === 1 ? 'it' : 'them'} in the Builder to see why.`;
   if (working.counts.errors > 0 || working.files === null) {

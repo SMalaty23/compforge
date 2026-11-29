@@ -24,12 +24,20 @@ export type ExportPhase =
   | { step: 'done'; dir: string; files: number }
   | { step: 'failed'; message: string };
 
+/** What the project adds, in words: "1 country and 2 competitions". Null when it adds nothing. */
+export function yours(ui: Pick<ExportUi, 'designs' | 'nations'>): string | null {
+  const parts = [(ui.nations ?? 0) > 0 && plural(ui.nations ?? 0, 'country', 'countries'), ui.designs > 0 && plural(ui.designs, 'competition')].filter((p): p is string => typeof p === 'string');
+  return parts.length === 0 ? null : parts.join(' and ');
+}
+
 /** Everything the Export to FET button needs to know. The writing itself is done by whoever owns the data source. */
 export interface ExportUi {
   /** Why an export is not possible right now, or null. */
   blocked: string | null;
   /** Competitions in the project. */
   designs: number;
+  /** Countries the project adds. */
+  nations?: number;
   /** Files an export writes. */
   files: number;
   /** Lines the project adds to each compdata file. */
@@ -173,7 +181,7 @@ function Export({ ws, ui }: { ws: Workspace; ui: ExportUi }): ReactNode {
             <>
               <p>
                 Writes {plural(ui.files, 'file')} to a new folder under <code>exports/</code>.{' '}
-                {ui.designs === 0 ? 'Nothing was added, so the compdata comes out exactly as it went in.' : `It holds the stock data and your ${plural(ui.designs, 'competition')}.`}
+                {yours(ui) === null ? 'Nothing was added, so the compdata comes out exactly as it went in.' : `It holds the stock data and your ${yours(ui)}.`}
               </p>
               {ui.added.length > 0 && <p className="export-added">{ui.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}</p>}
               {ui.strings > 0 && <p className="muted">{plural(ui.strings, 'name')} to add in FET {ui.strings === 1 ? 'goes' : 'go'} into strings_to_add.txt.</p>}
@@ -225,7 +233,7 @@ export function Shell({ ws, screen, nav, exportUi, children }: { ws: Workspace; 
       </header>
       {children}
       <footer className="footbar">
-        <span>{exportUi.designs === 0 ? 'Stock FC 27 data, nothing added' : `Stock FC 27 data and ${plural(exportUi.designs, 'competition')} of yours (not written anywhere until you export)`}</span>
+        <span>{yours(exportUi) === null ? 'Stock FC 27 data, nothing added' : `Stock FC 27 data and ${yours(exportUi)} of yours (not written anywhere until you export)`}</span>
         <span title={ws.origin.compdataDir}>compdata: {ws.origin.compdataDir}</span>
         <span title={ws.origin.dbDir}>database: {ws.origin.dbDir}</span>
         <span>via {ws.origin.source}</span>

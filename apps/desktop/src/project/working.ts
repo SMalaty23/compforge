@@ -8,7 +8,7 @@
  * export would write. The source model is never changed (CLAUDE.md section 0.2).
  */
 import {
-  addCompetition, cloneModel, DATA_FILES, nodePath, prepareExport, resolvePath, serialize, stringsToAdd, totalLinesChanged,
+  addCompetition, addNation, cloneModel, DATA_FILES, nodePath, prepareExport, resolvePath, serialize, stringsToAdd, totalLinesChanged,
   type CompdataFiles, type FileName, type Issue, type IssueCounts, type Model, type Operation,
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
@@ -24,11 +24,20 @@ export interface BuiltDesign {
   error: string | null;
 }
 
+export interface BuiltNation {
+  id: string;
+  /** Path of the nation in the working model (`CAF/EGYP`), or null when it could not be added. */
+  path: string | null;
+  error: string | null;
+}
+
 export interface Working {
   model: Model;
   issues: Issue[];
   counts: IssueCounts;
   designs: BuiltDesign[];
+  /** The nations the project adds, in order. */
+  nations: BuiltNation[];
   /** Local names of the designed competitions, by string id. */
   nameOverrides: ReadonlyMap<string, string>;
   /** What an export would write, or null while the validator has errors. */
@@ -42,17 +51,17 @@ export interface Working {
   strings: [stringId: string, text: string][];
 }
 
-const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^addCompetition: /, '');
+const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^(addCompetition|addNation): /, '');
 
 /** With nothing designed the working model is the loaded one. Kept per model, so asking again costs nothing. */
 const untouched = new WeakMap<Model, Working>();
 
 export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | 'counts'>, state: ProjectState): Working {
-  if (state.designs.length === 0) {
+  if (state.designs.length === 0 && (state.nations ?? []).length === 0) {
     let same = untouched.get(base.model);
     if (!same) {
       same = {
-        model: base.model, issues: base.issues, counts: base.counts, designs: [], nameOverrides: new Map(),
+        model: base.model, issues: base.issues, counts: base.counts, designs: [], nations: [], nameOverrides: new Map(),
         files: base.counts.errors === 0 ? serialize(base.model) : null,
         added: [], renumbered: { objects: 0, lines: 0 }, operations: [], strings: [],
       };
@@ -63,8 +72,22 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
 
   let model = cloneModel(base.model);
   const designs: BuiltDesign[] = [];
+  const nations: BuiltNation[] = [];
   const operations: Operation[] = [];
   const names = new Map<string, string>();
+  // Nations first: competitions go under them.
+  for (const nation of state.nations ?? []) {
+    try {
+      const confed = resolvePath(model, nation.confed);
+      if (confed === undefined) throw new Error(`there is no confederation at "${nation.confed}"`);
+      // addNation checks everything before it changes anything, so a nation that fails leaves nothing behind.
+      const id = addNation(model, confed, nation.spec);
+      nations.push({ id: nation.id, path: nodePath(model, id), error: null });
+      operations.push({ op: 'addNation', parent: nation.confed, spec: nation.spec });
+    } catch (e) {
+      nations.push({ id: nation.id, path: null, error: clean(e) });
+    }
+  }
   for (const design of state.designs) {
     // Built on a copy, so a design that fails half-way (the second of a pair, say) leaves nothing behind.
     const trial = cloneModel(model);
@@ -102,6 +125,7 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     issues: result.issues,
     counts: { errors: result.errors, warnings: result.warnings, infos: result.infos },
     designs,
+    nations,
     nameOverrides: names,
     files: result.files,
     added,

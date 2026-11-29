@@ -12,8 +12,10 @@ import {
   confedView, nationView, worldView,
   type ConfedEntry, type CupCard, type LeagueCard, type NationEntry, type NationVM, type Tier, type TierLink, type WorldVM,
 } from '../model/world.ts';
+import { builtNationKey, projectNationAt } from '../model/nation-build.ts';
 import { bracketHref, competitionHref, INTERNATIONAL, worldHref } from '../router.ts';
 import { Dotted, Legend, ToneDot } from './bits.tsx';
+import { BuildNationPanel, ProjectNationPanel, type ProjectHandle } from './NationBuild.tsx';
 
 // ---------------------------------------------------------------------------
 // sidebar
@@ -197,8 +199,11 @@ function CompGrid({ comps }: { comps: readonly CompRef[] }): ReactNode {
 
 const LEGEND_ORDER: readonly Tone[] = ['champion', 'promotion', 'playoff', 'knockout', 'knockout-soft', 'continental-1', 'continental-2', 'relegation-playoff', 'relegation'];
 
-function NationPage({ nation, knockoutHref }: { nation: NationVM; knockoutHref: KnockoutHref }): ReactNode {
+function NationPage({ ctx, nation, knockoutHref, project }: { ctx: Ctx; nation: NationVM; knockoutHref: KnockoutHref; project: ProjectHandle | undefined }): ReactNode {
   const { counts } = nation;
+  // A country the project added has its panel here: how it is made, and the way on to the Builder.
+  const own = project ? projectNationAt(project.state, nation.entry.key) : null;
+  const ownPanel = project && own ? <ProjectNationPanel ctx={ctx} nation={own} project={project} /> : null;
   if (!nation.entry.inCompdata || nation.entry.empty) {
     return (
       <main className="world-main">
@@ -215,11 +220,15 @@ function NationPage({ nation, knockoutHref }: { nation: NationVM; knockoutHref: 
               {nation.entry.name} is in the database (nation id {nation.entry.nationId}{nation.iso ? `, ${nation.iso}` : ''}) but not in compdata.
             </p>
           )}
-          <p>
-            Building a nation comes with the Builder in M3. It takes a nation row under {nation.confed.code || 'its confederation'} in compobj,
-            the nation settings the existing nations carry, 12 weather rows, and its leagues in leagues.txt.
-          </p>
+          {!nation.entry.inCompdata && (
+            <p>
+              Building it takes a nation row under {nation.confed.code || 'its confederation'} in compobj, the settings the existing nations carry
+              and 12 weather rows. Its leagues must also be in leagues.txt before a competition can be filled from them.
+            </p>
+          )}
         </div>
+        {!nation.entry.inCompdata && project && nation.entry.nationId !== null && <BuildNationPanel ctx={ctx} nationId={nation.entry.nationId} project={project} />}
+        {ownPanel}
       </main>
     );
   }
@@ -284,6 +293,7 @@ function NationPage({ nation, knockoutHref }: { nation: NationVM; knockoutHref: 
           </span>
         </Legend>
       )}
+      {ownPanel}
     </main>
   );
 }
@@ -350,8 +360,10 @@ function InternationalPage({ comps }: { comps: readonly CompRef[] }): ReactNode 
   );
 }
 
-export function WorldScreen({ ctx, selected }: { ctx: Ctx; selected: string | null }): ReactNode {
+export function WorldScreen({ ctx, selected: asked, project }: { ctx: Ctx; selected: string | null; project?: ProjectHandle }): ReactNode {
   const world = useMemo(() => worldView(ctx), [ctx]);
+  // A country that was only in the database when it was opened, and has been built since, is shown as built.
+  const selected = asked !== null && asked.startsWith('db:') ? (builtNationKey(ctx, Number(asked.slice(3))) ?? asked) : asked;
   let page: ReactNode;
   if (selected === INTERNATIONAL) {
     page = <InternationalPage comps={world.international} />;
@@ -360,7 +372,7 @@ export function WorldScreen({ ctx, selected }: { ctx: Ctx; selected: string | nu
     const nation = selected === null || confed ? null : nationView(ctx, selected);
     if (confed) page = <ConfedPage confed={confed} />;
     // A cup or a play-off opens on its bracket; one without knockout rounds opens on its Competition screen.
-    else if (nation) page = <NationPage nation={nation} knockoutHref={(p) => (hasBracket(ctx, p) ? bracketHref(p) : competitionHref(p))} />;
+    else if (nation) page = <NationPage key={nation.entry.key} ctx={ctx} nation={nation} project={project} knockoutHref={(p) => (hasBracket(ctx, p) ? bracketHref(p) : competitionHref(p))} />;
     else {
       page = (
         <main className="world-main">

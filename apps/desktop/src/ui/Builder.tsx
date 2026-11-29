@@ -82,7 +82,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-function NumberField({ label, value, min, max, hint, onChange }: {
+export function NumberField({ label, value, min, max, hint, onChange }: {
   label: string; value: number; min?: number; max?: number; hint?: string; onChange: (value: number) => void;
 }): ReactNode {
   // What is being typed, while it is not a whole number yet (an emptied field, a lone minus). It is never passed on.
@@ -107,7 +107,7 @@ function NumberField({ label, value, min, max, hint, onChange }: {
   );
 }
 
-function TextField({ label, value, hint, onChange }: { label: string; value: string; hint?: string; onChange: (value: string) => void }): ReactNode {
+export function TextField({ label, value, hint, onChange }: { label: string; value: string; hint?: string; onChange: (value: string) => void }): ReactNode {
   return (
     <Field label={label} {...(hint !== undefined ? { hint } : {})}>
       <input type="text" value={value} spellCheck={false} onChange={(e) => onChange(e.currentTarget.value)} />
@@ -115,7 +115,7 @@ function TextField({ label, value, hint, onChange }: { label: string; value: str
   );
 }
 
-function SelectField<T extends string | number>({ label, value, choices, hint, onChange }: {
+export function SelectField<T extends string | number>({ label, value, choices, hint, onChange }: {
   label: string; value: T; choices: readonly Choice<T>[]; hint?: string; onChange: (value: T) => void;
 }): ReactNode {
   const known = choices.some((c) => c.value === value);
@@ -591,7 +591,7 @@ export interface BuilderProps {
   /** Where a new competition goes unless told otherwise: the country that is open in World. */
   home: string;
   /** A new project state, and (when given) the design to open next: an id, or null for none. */
-  onChange: (next: ProjectState, open?: string | null) => void;
+  onChange: (next: ProjectState, open?: string | null, address?: string) => void;
 }
 
 function Palette({ vm, ctx, state, openId, home, onChange }: { vm: BuilderVM } & Pick<BuilderProps, 'ctx' | 'state' | 'openId' | 'home' | 'onChange'>): ReactNode {
