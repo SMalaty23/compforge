@@ -228,7 +228,12 @@ function BlockForm(props: EditProps & { block: Block }): ReactNode {
             <NumberField label="Ties" value={block.ties} min={1} hint={`${plural(2 * Math.max(0, block.ties), 'club')} play.`} onChange={(ties) => set({ ties })} />
             <SelectField label="Each tie is" value={block.legs} choices={LEGS} onChange={(legs) => set({ legs })} />
           </div>
-          <SelectField label="Who meets whom" value={block.pairing} choices={PAIRINGS} hint="Counted in the order the clubs come in (below)." onChange={(pairing) => set({ pairing: pairing as KnockoutPairing })} />
+          <SelectField
+            label="Who meets whom" value={block.pairing} choices={PAIRINGS}
+            // The first club of a pair takes slot 1 of the tie. In stock that is the home side of a one-game tie (CLAUDE.md section 4.4).
+            hint={`Counted in the order the clubs come in (below). ${block.legs === 1 ? 'The first club of each pair is at home.' : 'Which of the two is at home first is not known: stock has it both ways.'}`}
+            onChange={(pairing) => set({ pairing: pairing as KnockoutPairing })}
+          />
           <SelectField
             label="Which round it is" value={block.round ?? ''} choices={ROUND_CHOICES}
             hint="The final is the last tie whose winner goes nowhere else; the rounds before it follow."

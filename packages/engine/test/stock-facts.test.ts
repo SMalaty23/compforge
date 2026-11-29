@@ -105,4 +105,48 @@ describe('stock FC 27 facts the engine relies on', () => {
     }
     expect(m.rows.advancement.filter((r) => r[1] === '0').length).toBe(934);
   });
+
+  // Samer pointed at the World Cup for which slot of a tie is which (CLAUDE.md §4.4): its ties are the real
+  // match list of 2026, each written with the first-named club in slot 1.
+  describe('slot 1 of a one-game tie is the home side', () => {
+    /** Who goes into each slot of a two-club group, as "stage/group position". */
+    const tie = (path: string): Record<number, string> => {
+      const id = resolvePath(m, path)!;
+      const out: Record<number, string> = {};
+      for (const r of m.rows.advancement.filter((x) => toInt(x[2]) === id)) {
+        const from = m.nodes.get(toInt(r[0]))!;
+        out[toInt(r[3])] = `${m.nodes.get(from.parent)!.short}/${from.short} ${r[1]}`;
+      }
+      return out;
+    };
+
+    it('the World Cup round of 32: every group winner is in slot 1, the runner-up or third-placed club in slot 2', () => {
+      const ties = Array.from({ length: 16 }, (_, i) => tie(`C1991/S6/G${i + 1}`));
+      // Match 73 of the real list is runners-up A v B; match 74 the winners of E against a third-placed club.
+      expect(ties[0]).toEqual({ 1: 'S4/G1 2', 2: 'S4/G2 2' });
+      expect(ties[1]).toEqual({ 1: 'S4/G5 1', 2: 'S5B/G1 4' });
+      const winners = ties.filter((t) => Object.values(t).some((who) => /^S4\/G\d+ 1$/.test(who)));
+      expect(winners.length).toBe(12);
+      for (const t of winners) expect(t[1]).toMatch(/^S4\/G\d+ 1$/);
+      // The four ties without a group winner are runner-up against runner-up.
+      for (const t of ties.filter((x) => !winners.includes(x))) expect(Object.values(t).every((who) => /^S4\/G\d+ 2$/.test(who))).toBe(true);
+    });
+
+    it('one-game play-offs: the better-placed club, who is at home in real life, is in slot 1', () => {
+      // Championship eliminators: 5th v 8th and 6th v 7th.
+      expect(tie('UEFA/ENGL/C414/S3/G1')).toEqual({ 1: 'S1/G1 5', 2: 'S1/G1 8' });
+      expect(tie('UEFA/ENGL/C414/S3/G2')).toEqual({ 1: 'S1/G1 6', 2: 'S1/G1 7' });
+      // Liga MX play-in: 7th v 8th and 9th v 10th, then the loser of the first at home to the winner of the second.
+      expect(tie('CCAF/MEXI/C84/S2/G1')).toEqual({ 1: 'S1/G1 7', 2: 'S1/G1 8' });
+      expect(tie('CCAF/MEXI/C84/S2/G2')).toEqual({ 1: 'S1/G1 9', 2: 'S1/G1 10' });
+      expect(tie('CCAF/MEXI/C84/S3/G1')).toEqual({ 1: 'S2/G1 2', 2: 'S2/G2 1' });
+    });
+
+    it('two legs are not settled by stock: England has the club that is at home first in slot 1, Liga MX the club that is at home second', () => {
+      // League One play-off semi-final: 6th v 3rd. In real life the first leg is at the 6th.
+      expect(tie('UEFA/ENGL/C360/S3/G1')).toEqual({ 1: 'S1/G1 6', 2: 'S1/G1 3' });
+      // Liga MX quarter-final: 4th v 5th. In real life the first leg is at the 5th.
+      expect(tie('CCAF/MEXI/C84/S4/G2')).toEqual({ 1: 'S1/G1 4', 2: 'S1/G1 5' });
+    });
+  });
 });
