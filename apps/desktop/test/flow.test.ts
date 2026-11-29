@@ -2,7 +2,7 @@
 import { LEVEL, nodePath } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
 import { flowView, type FlowVM } from '../src/model/flow.ts';
-import { blockHeight, FLOW, FLOW_DOTS_PER_ROW, layoutFlow } from '../src/model/flow-layout.ts';
+import { blockHeight, fitScale, FLOW, FLOW_DOTS_PER_ROW, FLOW_MIN_SCALE, layoutFlow } from '../src/model/flow-layout.ts';
 import { stockCtx } from './helpers.ts';
 import { built, options } from './project-helpers.ts';
 
@@ -210,5 +210,27 @@ describe('the board of a competition that is being designed', () => {
     // 12 clubs: the bottom eight play the first round, the top four wait for the quarter-finals.
     expect(vm.wires.map((w) => `${w.from} > ${w.to} x${w.count}`)).toEqual(expect.arrayContaining(['pots:S1 > ko:S2 x8', 'pots:S1 > ko:S3 x4', 'ko:S2 > ko:S3 x4']));
     expect(vm.wires.some((w) => w.drawn)).toBe(false);
+  });
+});
+
+describe('fitting a board into its place', () => {
+  it('draws it smaller when it is wider than the room, but never below half size', () => {
+    expect(fitScale(800, 1000)).toBe(1);
+    expect(fitScale(1000, 1000)).toBe(1);
+    expect(fitScale(1250, 1000)).toBe(0.8);
+    // Rounded down, so the board never ends up a pixel too wide.
+    expect(fitScale(1868, 800)).toBe(0.5);
+    expect(fitScale(1500, 1000)).toBe(0.66);
+    expect(fitScale(5000, 1000)).toBe(FLOW_MIN_SCALE);
+    // Before the place is measured (and when it is drawn to a string) it is full size.
+    expect(fitScale(5000, null)).toBe(1);
+    expect(fitScale(5000, 0)).toBe(1);
+  });
+
+  it('is what the Liga MX format needs: seven columns at half size are 934 pixels', () => {
+    const { ctx: c } = built([['aperturaClausura', 'CCAF/MEXI', options({ finals: 'playIn' })]]);
+    const layout = layoutFlow(flowView(c, 'CCAF/MEXI/C9002')!);
+    expect(layout.width).toBe(7 * (FLOW.width + FLOW.gapX) - FLOW.gapX);
+    expect(Math.round(layout.width * fitScale(layout.width, 900))).toBeLessThanOrEqual(934);
   });
 });

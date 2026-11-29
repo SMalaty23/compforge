@@ -7,12 +7,12 @@
  * made of rows FC 27 itself uses. The screen holds no compdata knowledge of its own: it
  * edits a design (src/project/design.ts) and shows the model the engine makes of it.
  */
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_SORT, HALF_SEASON_SORT, SEASON, SORT_RULES, type CupEntry, type SeasonWindow, type ZoneCounts } from '@compforge/engine';
 import { builderView, FORMATS, sortLabel, type BuilderVM, type Choice, type OpenDesign } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
 import type { FlowBlock, FlowVM } from '../model/flow.ts';
-import { layoutFlow } from '../model/flow-layout.ts';
+import { fitScale, layoutFlow } from '../model/flow-layout.ts';
 import { plural } from '../model/format.ts';
 import { newDesign } from '../project/defaults.ts';
 import { partsOf, removeDesign, updateDesign, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
@@ -39,14 +39,47 @@ function Block({ block, x, y, width, height }: { block: FlowBlock; x: number; y:
   );
 }
 
-export function FlowBoard({ vm }: { vm: FlowVM }): ReactNode {
+/** The padding of `.flow-scroll` on each side, which is not room for the board. */
+const FLOW_SCROLL_PAD = 28;
+
+export function FlowBoard({ vm, wide = false, onWide }: { vm: FlowVM; wide?: boolean; onWide?: (wide: boolean) => void }): ReactNode {
   const layout = layoutFlow(vm);
   const boxes = new Map(layout.boxes.map((b) => [b.key, b]));
   const wires = new Map(vm.wires.map((w) => [`${w.from}>${w.to}`, w]));
   const isExit = new Set(vm.blocks.filter((b) => b.band === 'exit').map((b) => b.key));
+  // A board that is wider than its place is drawn smaller, down to half size; beyond that it scrolls.
+  const scroll = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState<number | null>(null);
+  const [fit, setFit] = useState(true);
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el) return undefined;
+    const measure = (): void => setRoom(el.clientWidth - 2 * FLOW_SCROLL_PAD);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const scale = fit ? fitScale(layout.width, room) : 1;
+  const tooWide = room !== null && layout.width > room;
   return (
-    <div className="flow-scroll">
-      <div className="flow" style={{ width: layout.width, height: layout.height }}>
+    <div className="flow-frame">
+      {(tooWide || wide) && (
+        <div className="flow-tools">
+          {tooWide && (
+            <button type="button" className={`flow-tool${fit ? ' is-on' : ''}`} aria-pressed={fit} onClick={() => setFit(!fit)}>
+              {fit ? `Fitted to the width (${Math.round(scale * 100)}%)` : 'Fit to the width'}
+            </button>
+          )}
+          {onWide && (
+            <button type="button" className={`flow-tool${wide ? ' is-on' : ''}`} aria-pressed={wide} onClick={() => onWide(!wide)}>
+              {wide ? 'Show the side panels' : 'Use the whole window'}
+            </button>
+          )}
+        </div>
+      )}
+    <div className="flow-scroll" ref={scroll}>
+      <div className="flow" style={{ width: layout.width, height: layout.height, zoom: scale }}>
         <svg className="flow-wires" width={layout.width} height={layout.height} aria-hidden="true">
           {layout.paths.map((p) => {
             const wire = wires.get(`${p.from}>${p.to}`)!;
@@ -64,6 +97,7 @@ export function FlowBoard({ vm }: { vm: FlowVM }): ReactNode {
           return <Block key={block.key} block={block} x={box.x} y={box.y} width={box.width} height={box.height} />;
         })}
       </div>
+    </div>
     </div>
   );
 }
@@ -657,8 +691,10 @@ const BLOCK_WORDS: Readonly<Record<FlowBlock['kind'], string>> = {
 export function BuilderScreen({ ctx, state, working, openId, home, onChange }: BuilderProps): ReactNode {
   const vm = builderView(ctx, state, working, openId);
   const { open } = vm;
+  // A long cup needs the room: the side panels can be folded away while looking at the board.
+  const [wide, setWide] = useState(false);
   return (
-    <main className="builder">
+    <main className={`builder${wide && open?.flow ? ' is-wide' : ''}`}>
       <Palette vm={vm} ctx={ctx} state={state} openId={openId} home={home} onChange={onChange} />
       <section className="bmain">
         {open ? (
@@ -676,7 +712,7 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
                 </span>
               ))}
             </header>
-            {open.flow ? <FlowBoard vm={open.flow} /> : (
+            {open.flow ? <FlowBoard vm={open.flow} wide={wide} onWide={setWide} /> : (
               <div className="berror" role="alert">
                 <b>This cannot be built yet.</b>
                 <span>{open.built.error}</span>

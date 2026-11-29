@@ -243,6 +243,43 @@
   color: #fff;
 }
 
+/* The board and the two buttons over its top right corner. */
+.flow-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.flow-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.flow-tool {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--panel-deep);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.flow-tool:hover,
+.flow-tool.is-on {
+  border-color: var(--pitch);
+  color: var(--ink);
+}
+
+/* "Use the whole window": the formats and the inspector step aside for the board. */
+.builder.is-wide .bpalette,
+.builder.is-wide .binspector {
+  display: none;
+}
+
 .flow-scroll {
   overflow: auto;
   padding: 26px 28px;

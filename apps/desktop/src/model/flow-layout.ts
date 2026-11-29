@@ -26,6 +26,18 @@ export const FLOW = {
   dotsTop: 6,
 } as const;
 
+/** A board is never drawn smaller than this: below it the block titles stop being readable. */
+export const FLOW_MIN_SCALE = 0.5;
+
+/**
+ * How much to shrink a board of `width` pixels so that it fits into `room` pixels. 1 when it
+ * fits as it is or when the room is not known (before the first measurement, and in tests).
+ */
+export function fitScale(width: number, room: number | null): number {
+  if (room === null || room <= 0 || width <= room) return 1;
+  return Math.max(FLOW_MIN_SCALE, Math.floor((room / width) * 100) / 100);
+}
+
 export const FLOW_DOTS_PER_ROW = Math.floor((FLOW.width - 2 * (FLOW.pad + FLOW.border) + FLOW.dotGap) / (FLOW.dot + FLOW.dotGap));
 
 export interface FlowBox {
