@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bracketHref, competitionHref, INTERNATIONAL, parseHash, worldHref } from '../src/router.ts';
+import { bracketHref, builderHref, competitionHref, INTERNATIONAL, parseHash, screenHref, worldHref } from '../src/router.ts';
 
 describe('router', () => {
   it('reads every kind of address', () => {
@@ -18,7 +18,12 @@ describe('router', () => {
     expect(parseHash('#/bracket')).toEqual({ screen: 'bracket', path: null, round: null });
     expect(parseHash('#/bracket/UEFA/ENGL/C201')).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round: null });
     expect(parseHash('#/bracket/UEFA/ENGL/C201?round=S7')).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round: 'S7' });
-    expect(parseHash('#/builder')).toEqual({ screen: 'builder' });
+    expect(parseHash('#/builder')).toEqual({ screen: 'builder', design: null });
+    expect(parseHash('#/builder/d3')).toEqual({ screen: 'builder', design: 'd3' });
+    // Only a design id opens a design: anything else is the Builder with nothing open.
+    expect(parseHash('#/builder/UEFA')).toEqual({ screen: 'builder', design: null });
+    expect(parseHash('#/builder/d')).toEqual({ screen: 'builder', design: null });
+    expect(parseHash('#/simulate')).toEqual({ screen: 'simulate' });
     expect(parseHash('#/something-else')).toEqual({ screen: 'world', key: null });
   });
 
@@ -41,5 +46,9 @@ describe('router', () => {
     // A focus means nothing outside the Structure view, so it is not written.
     expect(competitionHref('UEFA/ENGL/C201', 'data', 'S6/G1')).toBe('#/competition/UEFA/ENGL/C201?view=data');
     expect(bracketHref(null)).toBe('#/bracket');
+    expect(builderHref()).toBe('#/builder');
+    expect(builderHref(null)).toBe('#/builder');
+    expect(parseHash(builderHref('d12'))).toEqual({ screen: 'builder', design: 'd12' });
+    expect(screenHref('simulate')).toBe('#/simulate');
   });
 });

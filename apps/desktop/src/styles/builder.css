@@ -1,0 +1,684 @@
+/*
+ * Builder: formats on the left, the board in the middle, the inspector on the right.
+ * A block's inner sizes match FLOW in src/model/flow-layout.ts, which is what places the
+ * blocks and the wires. Blocks and wires move with transitions, so a change in the
+ * inspector is seen as the board rebuilding, not as a new picture.
+ */
+
+.builder {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.builder input[type='text'],
+.builder input[type='number'],
+.builder select {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.builder input:hover,
+.builder select:hover {
+  border-color: #35503f;
+}
+
+.builder input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--pitch);
+}
+
+/* ---------------------------------------------------------------- palette */
+
+.bpalette {
+  flex: 0 0 236px;
+  position: sticky;
+  top: 59px;
+  align-self: flex-start;
+  max-height: calc(100vh - 59px);
+  overflow-y: auto;
+  padding: 16px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bpalette h2,
+.binspector h2 {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 22px;
+  line-height: 1.1;
+}
+
+.bpalette h2:not(:first-child) {
+  margin-top: 10px;
+}
+
+.bformats {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.bformat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  text-align: left;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.bformat:hover {
+  border-color: var(--pitch);
+  background: var(--pitch-deep);
+}
+
+/* The small square that says what kind of thing a block or a format is. */
+.fswatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--swatch, var(--ink-soft));
+}
+
+.fswatch.is-league,
+.fswatch.is-splitLeague,
+.fswatch.is-table,
+.fblock.is-table { --swatch: var(--pitch); }
+
+.fswatch.is-groupsKnockout,
+.fswatch.is-groups,
+.fblock.is-groups { --swatch: var(--zone-ucl); }
+
+.fswatch.is-cup,
+.fswatch.is-pots,
+.fblock.is-pots { --swatch: var(--amber); }
+
+.fswatch.is-playoff,
+.fswatch.is-knockout,
+.fswatch.is-two-leg,
+.fblock.is-knockout,
+.fblock.is-two-leg { --swatch: var(--zone-playoff); }
+
+.fswatch.is-relegationPlayoff { --swatch: var(--zone-releg); }
+.fswatch.is-superCup { --swatch: var(--zone-champ); }
+
+.fswatch.is-preseason,
+.fswatch.is-entry,
+.fblock.is-entry { --swatch: var(--ink-soft); }
+
+.fswatch.is-exit { --swatch: var(--coral); }
+.fblock.is-exit { --swatch: var(--tone, var(--coral)); }
+
+/* A split league is two tables, a two-leg tie two games: the square is cut in two. */
+.fswatch.is-splitLeague,
+.fswatch.is-two-leg,
+.fblock.is-two-leg .fswatch {
+  background: linear-gradient(90deg, var(--swatch) 0 4px, transparent 4px 6px, var(--swatch) 6px);
+}
+
+.bdesigns {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bdesign {
+  display: flex;
+  flex-direction: column;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  color: var(--ink-soft);
+}
+
+.bdesign:hover {
+  background: var(--pitch-deep);
+  color: #fff;
+}
+
+.bdesign.is-open {
+  background: var(--panel);
+  border-color: var(--coral);
+  color: var(--ink);
+}
+
+.bdesign-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bdesign-where {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bdesign.is-broken .bdesign-where {
+  color: var(--coral-soft);
+}
+
+/* ---------------------------------------------------------------- middle */
+
+.bmain {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 20px 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bhead {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+}
+
+.bhead h1,
+.bwelcome h1 {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 44px;
+  line-height: 1;
+}
+
+.bhead-links {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+
+.bhead-links a {
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--panel-deep);
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.bhead-links a:hover {
+  border-color: var(--pitch);
+  color: #fff;
+}
+
+.flow-scroll {
+  overflow: auto;
+  padding: 26px 28px;
+  min-height: 260px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background-color: var(--panel-deep);
+  background-image: radial-gradient(circle, #1f3329 1px, transparent 1.5px);
+  background-size: 22px 22px;
+}
+
+.flow {
+  position: relative;
+  transition: width 420ms cubic-bezier(0.2, 0.8, 0.2, 1), height 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.flow-wires {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.fwire {
+  fill: none;
+  stroke: var(--tone, var(--coral));
+  stroke-width: 1.8;
+  opacity: 0.8;
+  /* The path itself is animated: every wire is one curve, so one shape can turn into the next. */
+  transition: d 420ms cubic-bezier(0.2, 0.8, 0.2, 1), stroke 200ms;
+  animation: flow-fade 420ms ease-out both;
+}
+
+.fwire.tone-neutral {
+  stroke: #46614f;
+}
+
+.fwire.is-drawn {
+  stroke: var(--amber);
+  stroke-dasharray: 5 5;
+}
+
+.fwire-count {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--panel-deep);
+  color: var(--coral-soft);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  box-shadow: inset 0 0 0 1px #5a2e24;
+  white-space: nowrap;
+  transition: left 420ms cubic-bezier(0.2, 0.8, 0.2, 1), top 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: flow-fade 420ms ease-out both;
+}
+
+.fblock {
+  position: absolute;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 28%);
+  transition:
+    left 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: flow-pop 360ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.fblock.is-exit {
+  border-color: color-mix(in srgb, var(--tone, var(--line)) 55%, var(--line));
+}
+
+.fblock-head {
+  height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  background: var(--panel-deep);
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.fblock-head b {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fblock-body {
+  padding: 10px;
+}
+
+.fblock-title {
+  height: 20px;
+  line-height: 20px;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fblock-sub {
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fblock-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-top: 6px;
+}
+
+.fdot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tone, var(--dot));
+  transition: background-color 200ms;
+}
+
+/* A place that only MAY go down is a ring, as on every other screen. */
+.fdot.tone-relegation-playoff {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--zone-releg);
+}
+
+.bwrites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  align-items: baseline;
+  font-size: 13px;
+}
+
+.bwrite {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--pitch-soft);
+  white-space: nowrap;
+}
+
+.bissues {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bissue {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  font-size: 14px;
+}
+
+.bissue .issue-sev {
+  flex: none;
+}
+
+.berror {
+  max-width: 70ch;
+  padding: 16px 18px;
+  border: 1px dashed var(--coral);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.berror b {
+  font-family: var(--font-title);
+  font-size: 22px;
+  color: var(--coral-soft);
+}
+
+.bwelcome {
+  max-width: 72ch;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--ink-soft);
+}
+
+.bwelcome h1 {
+  color: var(--ink);
+}
+
+.bproject {
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  font-size: 13px;
+}
+
+.bproject b {
+  color: var(--ink);
+}
+
+.blegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.blegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* ---------------------------------------------------------------- inspector */
+
+.binspector {
+  flex: 0 0 348px;
+  position: sticky;
+  top: 59px;
+  align-self: flex-start;
+  min-height: calc(100vh - 59px);
+  max-height: calc(100vh - 59px);
+  overflow-y: auto;
+  padding: 16px;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bfield {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bfield-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bfield-hint {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.bgrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.bgroup {
+  margin: 0;
+  min-width: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bgroup legend {
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.bcheck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.bchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bchip {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--panel-deep);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bchip:hover {
+  border-color: var(--zone-releg);
+}
+
+.bchip span {
+  color: var(--muted);
+}
+
+.builder select.bchip-add {
+  width: auto;
+  padding: 3px 6px;
+  border-radius: 99px;
+  font-size: 12px;
+  color: var(--pitch-soft);
+}
+
+.bentry {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+}
+
+.bentry > .bfield {
+  flex: 0 0 62px;
+}
+
+.bentry > .bfield:first-child {
+  flex: 1 1 0;
+}
+
+.bentry > .bfield:has(select):not(:first-child) {
+  flex-basis: 108px;
+}
+
+.bremove {
+  flex: none;
+  width: 28px;
+  height: 35px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.bremove:hover:not(:disabled) {
+  border-color: var(--zone-releg);
+  color: #ff8b8e;
+}
+
+.bremove:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.badd {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--pitch-soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.badd:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.bnote {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.bdelete {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.bdelete:hover,
+.bdelete.is-armed {
+  border-color: var(--zone-releg);
+  color: #ff8b8e;
+}
+
+/* ---------------------------------------------------------------- the rebuild */
+
+@keyframes flow-pop {
+  from {
+    opacity: 0;
+    scale: 0.94;
+  }
+}
+
+@keyframes flow-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fblock,
+  .fwire,
+  .fwire-count {
+    animation: none;
+  }
+}
+
+@media (max-width: 1180px) {
+  .builder {
+    flex-direction: column;
+  }
+
+  .bpalette,
+  .binspector {
+    position: static;
+    flex: none;
+    min-height: 0;
+    max-height: none;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .bformats {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}

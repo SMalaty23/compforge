@@ -1,17 +1,43 @@
 /**
  * The global shell (CLAUDE.md section 7): top navigation, the validator status with its
- * click-through list, and Export to FET (which arrives with the Builder in M3).
+ * click-through list, and Export to FET, which refuses while there are errors and asks
+ * first when there are warnings.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { compOf, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
-import { bracketHref, competitionHref, screenHref, worldHref, type Screen } from '../router.ts';
+import type { FileName } from '@compforge/engine';
+import { bracketHref, builderHref, competitionHref, screenHref, worldHref, type Screen } from '../router.ts';
 
 export interface NavTargets {
   world: string | null;
   competition: string | null;
   bracket: string | null;
+  /** The design that is open in the Builder, by id. */
+  builder: string | null;
+}
+
+export type ExportPhase =
+  | { step: 'idle' }
+  | { step: 'writing' }
+  | { step: 'done'; dir: string; files: number }
+  | { step: 'failed'; message: string };
+
+/** Everything the Export to FET button needs to know. The writing itself is done by whoever owns the data source. */
+export interface ExportUi {
+  /** Why an export is not possible right now, or null. */
+  blocked: string | null;
+  /** Competitions in the project. */
+  designs: number;
+  /** Files an export writes. */
+  files: number;
+  /** Lines the project adds to each compdata file. */
+  added: { file: FileName; lines: number }[];
+  /** Names that have to be added in FET. */
+  strings: number;
+  phase: ExportPhase;
+  onConfirm: () => void;
 }
 
 const SEVERITY_WORDS: Readonly<Record<Issue['sev'], string>> = { error: 'Error', warn: 'Warning', info: 'Note' };
@@ -102,6 +128,69 @@ function Status({ ws }: { ws: Workspace }): ReactNode {
   );
 }
 
+function Export({ ws, ui }: { ws: Workspace; ui: ExportUi }): ReactNode {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const onDown = (e: MouseEvent): void => {
+      if (box.current && e.target instanceof Node && !box.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [open]);
+
+  const { warnings } = ws.counts;
+  const { phase } = ui;
+  return (
+    <div className="status-wrap" ref={box}>
+      <button type="button" className={`export${ui.blocked !== null ? ' is-blocked' : ''}`} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog">
+        Export to FET
+      </button>
+      {open && (
+        <div className="issues-panel export-panel" role="dialog" aria-label="Export to FET">
+          <div className="issues-head"><b>Export to FET</b></div>
+          {phase.step === 'done' ? (
+            <>
+              <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
+              <p className="export-path">{phase.dir}</p>
+              <p className="muted">
+                {ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (FET gives each its hash), then `}
+                {ui.strings > 0 ? 'import' : 'Import'} the compdata files from that folder. project.json in it is this project: the command line can build the same files again from it.
+              </p>
+              <button type="button" className="export-again" onClick={ui.onConfirm}>Export again, to another new folder</button>
+            </>
+          ) : ui.blocked !== null ? (
+            <p className="export-blocked">{ui.blocked}</p>
+          ) : (
+            <>
+              <p>
+                Writes {plural(ui.files, 'file')} to a new folder under <code>exports/</code>.{' '}
+                {ui.designs === 0 ? 'Nothing was added, so the compdata comes out exactly as it went in.' : `It holds the stock data and your ${plural(ui.designs, 'competition')}.`}
+              </p>
+              {ui.added.length > 0 && <p className="export-added">{ui.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}</p>}
+              {ui.strings > 0 && <p className="muted">{plural(ui.strings, 'name')} to add in FET {ui.strings === 1 ? 'goes' : 'go'} into strings_to_add.txt.</p>}
+              {warnings > 0 && <p className="export-warn">{plural(warnings, 'warning')}. Read {warnings === 1 ? 'it' : 'them'} in the validator list before you export.</p>}
+              {phase.step === 'failed' && <p className="export-blocked">The export stopped: {phase.message}</p>}
+              <button type="button" className="export" disabled={phase.step === 'writing'} onClick={ui.onConfirm}>
+                {phase.step === 'writing' ? 'Writing...' : warnings > 0 ? `Export with ${plural(warnings, 'warning')}` : 'Export now'}
+              </button>
+            </>
+          )}
+          <p className="issues-foot">The stock files are only ever read. Every export goes to a new folder.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const NAV: readonly { screen: Screen; label: string }[] = [
   { screen: 'world', label: 'World' },
   { screen: 'competition', label: 'Competition' },
@@ -110,11 +199,12 @@ const NAV: readonly { screen: Screen; label: string }[] = [
   { screen: 'builder', label: 'Builder' },
 ];
 
-export function Shell({ ws, screen, nav, children }: { ws: Workspace; screen: Screen; nav: NavTargets; children: ReactNode }): ReactNode {
+export function Shell({ ws, screen, nav, exportUi, children }: { ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; children: ReactNode }): ReactNode {
   const href = (s: Screen): string => {
     if (s === 'world') return worldHref(nav.world);
     if (s === 'competition') return competitionHref(nav.competition);
     if (s === 'bracket') return bracketHref(nav.bracket);
+    if (s === 'builder') return builderHref(nav.builder);
     return screenHref(s);
   };
   return (
@@ -130,14 +220,12 @@ export function Shell({ ws, screen, nav, children }: { ws: Workspace; screen: Sc
         </nav>
         <div className="topbar-right">
           <Status ws={ws} />
-          <button type="button" className="export" disabled title="Export arrives with the Builder (M3). M1 is a read-only view of the stock data.">
-            Export to FET
-          </button>
+          <Export ws={ws} ui={exportUi} />
         </div>
       </header>
       {children}
       <footer className="footbar">
-        <span>Read-only view of stock FC 27 data</span>
+        <span>{exportUi.designs === 0 ? 'Stock FC 27 data, nothing added' : `Stock FC 27 data and ${plural(exportUi.designs, 'competition')} of yours (not written anywhere until you export)`}</span>
         <span title={ws.origin.compdataDir}>compdata: {ws.origin.compdataDir}</span>
         <span title={ws.origin.dbDir}>database: {ws.origin.dbDir}</span>
         <span>via {ws.origin.source}</span>

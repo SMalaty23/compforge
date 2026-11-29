@@ -1,4 +1,4 @@
-/** The two screens that come in later milestones (CLAUDE.md section 7 and 11). They say so plainly. */
+/** The screen that comes in a later milestone (CLAUDE.md section 7 and 11). It says so plainly. */
 import type { ReactNode } from 'react';
 
 const SCREENS = {
@@ -10,17 +10,7 @@ const SCREENS = {
       'Promotion, relegation, draws, play-offs and the end-of-season tasks applied.',
       'A "What the dry run caught" list before you ever launch FC.',
     ],
-    meanwhile: 'Until then, tables show the standings that are in the FET database.',
-  },
-  builder: {
-    title: 'Builder',
-    milestone: 'M3',
-    points: [
-      'Blocks for entries, tables, groups, knockout rounds, draws and exits, wired together.',
-      'The board rebuilds as you change a setting.',
-      'Export to FET, gated by the validator.',
-    ],
-    meanwhile: 'Until then, everything here is read-only.',
+    meanwhile: 'Until then, tables show the standings that are in the FET database, and what you build is checked by the validator only.',
   },
 } as const;
 

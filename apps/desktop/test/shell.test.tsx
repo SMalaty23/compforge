@@ -26,13 +26,26 @@ describe('shell', () => {
     expect(text('#/world')).toContain('0 errors · 3 notes · 1,925 objects');
   });
 
-  it('keeps Export to FET switched off in the read-only milestone', () => {
-    expect(html('#/world')).toMatch(/<button type="button" class="export" disabled=""/);
+  it('offers Export to FET on the stock data: it has no errors, so nothing is in the way', () => {
+    expect(html('#/world')).toMatch(/<button type="button" class="export" aria-expanded="false" aria-haspopup="dialog">Export to FET<\/button>/);
+    // The panel opens on a click; until then nothing of it is on the page.
+    expect(html('#/world')).not.toContain('export-panel');
   });
 
-  it('says which milestone brings the two later screens', () => {
+  it('says what is on screen: the stock data, with nothing added', () => {
+    expect(text('#/world')).toContain('Stock FC 27 data, nothing added');
+  });
+
+  it('says which milestone brings the screen that is still to come', () => {
     expect(text('#/simulate')).toContain('Arrives with M4');
-    expect(text('#/builder')).toContain('Arrives with M3');
+    expect(text('#/builder')).not.toContain('Arrives with');
+  });
+
+  it('opens the Builder with its formats', () => {
+    expect(html('#/builder')).toMatch(/<a href="#\/builder" class="is-on" aria-current="page">Builder<\/a>/);
+    expect(text('#/builder')).toContain('Pick a format on the left to start a competition.');
+    // A design that is not in the project opens nothing.
+    expect(text('#/builder/d7')).toContain('Pick a format on the left to start a competition.');
   });
 
   it('opens the Bracket tab on a competition that has knockout rounds', () => {

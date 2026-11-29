@@ -189,6 +189,67 @@ a.issue:hover {
   cursor: not-allowed;
 }
 
+/* It can still be pressed while an export is not possible: the panel then says why. */
+.export.is-blocked {
+  background: transparent;
+  color: var(--coral-soft);
+  box-shadow: inset 0 0 0 1px var(--coral);
+}
+
+.export-panel {
+  width: min(440px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.export-panel .issues-head,
+.export-panel .issues-foot {
+  margin: 0;
+}
+
+.export-panel code,
+.export-added,
+.export-path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.export-added,
+.export-path {
+  color: var(--pitch-soft);
+  word-break: break-word;
+}
+
+.export-done {
+  font-weight: 600;
+  color: var(--pitch-soft);
+}
+
+.export-warn {
+  color: var(--amber);
+}
+
+.export-blocked {
+  color: #ff8b8e;
+}
+
+.export-again {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pitch-soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.export-again:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
 .footbar {
   margin-top: auto;
   display: flex;

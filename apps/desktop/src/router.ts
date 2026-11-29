@@ -9,6 +9,7 @@
  *                                `&focus=S3/G1` for the stage or group that is picked) and
  *                                `?view=data` for the Compdata view
  *   #/bracket/UEFA/ENGL/C201     a competition's knockout rounds, `?round=S7` to start at a round
+ *   #/builder/d3                 the Builder, with one of the project's designs open
  *
  * Paths, not ids: ids change whenever the tree is renumbered (CLAUDE.md section 4.1).
  */
@@ -24,7 +25,9 @@ export type Route =
   | { screen: 'competition'; path: string | null; view: CompetitionViewName; focus: string | null }
   /** `round` is a stage's short name (`S7`): the round the bracket starts at. */
   | { screen: 'bracket'; path: string | null; round: string | null }
-  | { screen: 'simulate' | 'builder' };
+  /** `design` is the id of the design that is open (`d3`). */
+  | { screen: 'builder'; design: string | null }
+  | { screen: 'simulate' };
 
 export function parseHash(hash: string): Route {
   const [rawPath = '', query = ''] = hash.replace(/^#\/?/, '').split('?');
@@ -41,8 +44,9 @@ export function parseHash(hash: string): Route {
     }
     case 'bracket':
       return { screen, path: tail, round: params.get('round') };
-    case 'simulate':
     case 'builder':
+      return { screen, design: rest[0] !== undefined && /^d\d+$/.test(rest[0]) ? rest[0] : null };
+    case 'simulate':
       return { screen };
     default:
       return { screen: 'world', key: tail };
@@ -66,6 +70,10 @@ export function bracketHref(path: string | null, round: string | null = null): s
   return `#/bracket/${encodePath(path)}${round === null ? '' : `?round=${encodeURIComponent(round)}`}`;
 }
 
-export function screenHref(screen: 'simulate' | 'builder'): string {
+export function builderHref(design: string | null = null): string {
+  return design === null ? '#/builder' : `#/builder/${encodeURIComponent(design)}`;
+}
+
+export function screenHref(screen: 'simulate'): string {
   return `#/${screen}`;
 }

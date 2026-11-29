@@ -1,15 +1,19 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, startRoute } from './workspace/source.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
 import { defaultNationKey } from './model/world.ts';
-import { parseHash, type Route } from './router.ts';
+import { EMPTY_PROJECT, parseProjectState, type ProjectState } from './project/design.ts';
+import { exportBlocker, exportFileCount, planExport } from './project/export.ts';
+import { buildWorking, type Working } from './project/working.ts';
+import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
+import { BuilderScreen } from './ui/Builder.tsx';
 import { CompetitionScreen } from './ui/Competition.tsx';
 import { Placeholder } from './ui/Placeholder.tsx';
-import { Shell } from './ui/Shell.tsx';
+import { Shell, type ExportPhase, type ExportUi } from './ui/Shell.tsx';
 import { WorldScreen } from './ui/World.tsx';
 
 /** What the World and Competition tabs go back to. Remembered across launches. */
@@ -19,6 +23,7 @@ interface Memory {
 }
 
 const MEMORY_KEY = 'compforge.selection.v1';
+const PROJECT_KEY = 'compforge.project.v1';
 
 function readMemory(): Memory {
   try {
@@ -32,24 +37,63 @@ function readMemory(): Memory {
   }
 }
 
-function writeMemory(memory: Memory): void {
+/** The project that was open last time. It is kept in the app's own storage; an export also writes it out as project.json. */
+function readProject(): ProjectState {
   try {
-    window.localStorage.setItem(MEMORY_KEY, JSON.stringify(memory));
+    return parseProjectState(JSON.parse(window.localStorage.getItem(PROJECT_KEY) ?? 'null'));
+  } catch {
+    return EMPTY_PROJECT;
+  }
+}
+
+function store(key: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Storage can be unavailable. The app works the same without it.
   }
 }
 
+const NOT_EXPORTING: ExportPhase = { step: 'idle' };
+
+/** The country a new competition goes to by default: the one open in World, when it is in the compdata tree. */
+function builderHome(world: string | null): string {
+  return world !== null && !world.startsWith('db:') && !world.startsWith('~') && world.includes('/') ? world : 'UEFA/ENGL';
+}
+
+export interface ProjectProps {
+  state: ProjectState;
+  working: Working;
+  /** A new project state and, when given, the design to open next. */
+  onChange: (next: ProjectState, open?: string | null) => void;
+  phase: ExportPhase;
+  onExport: () => void;
+}
+
 /**
  * One screen for a workspace and a route. No effects and no globals, so the tests can
- * render any screen straight to a string.
+ * render any screen straight to a string. `ws` and `ctx` are the working data: the stock
+ * files plus whatever the project adds. Without `project` there is nothing added.
  */
-export function Screens({ ws, ctx, route, memory }: { ws: Workspace; ctx: Ctx; route: Route; memory: Memory }): ReactNode {
+export function Screens({ ws, ctx, route, memory, project }: { ws: Workspace; ctx: Ctx; route: Route; memory: Memory; project?: ProjectProps }): ReactNode {
   const world = route.screen === 'world' && route.key !== null ? route.key : (memory.world ?? defaultNationKey(ctx));
   // Competition and Bracket follow the same "current competition": opening one in either moves both.
   const opened = (route.screen === 'competition' || route.screen === 'bracket') && route.path !== null ? route.path : null;
   const competition = opened ?? memory.competition ?? defaultCompetitionPath(ctx, world);
   const bracket = route.screen === 'bracket' && route.path !== null ? route.path : defaultBracketPath(ctx, competition, world);
+
+  const state = project?.state ?? EMPTY_PROJECT;
+  const working = project?.working ?? buildWorking(ws, state);
+  const builder = route.screen === 'builder' ? route.design : null;
+  const exportUi: ExportUi = {
+    blocked: exportBlocker(working),
+    designs: state.designs.length,
+    files: exportFileCount(working),
+    added: working.added,
+    strings: working.strings.length,
+    phase: project?.phase ?? NOT_EXPORTING,
+    onConfirm: project?.onExport ?? (() => {}),
+  };
 
   let page: ReactNode;
   switch (route.screen) {
@@ -62,10 +106,13 @@ export function Screens({ ws, ctx, route, memory }: { ws: Workspace; ctx: Ctx; r
     case 'bracket':
       page = <BracketScreen ctx={ctx} path={bracket} round={route.round} />;
       break;
+    case 'builder':
+      page = <BuilderScreen ctx={ctx} state={state} working={working} openId={route.design} home={builderHome(world)} onChange={project?.onChange ?? (() => {})} />;
+      break;
     default:
       page = <Placeholder screen={route.screen} />;
   }
-  return <Shell ws={ws} screen={route.screen} nav={{ world, competition, bracket }}>{page}</Shell>;
+  return <Shell ws={ws} screen={route.screen} nav={{ world, competition, bracket, builder }} exportUi={exportUi}>{page}</Shell>;
 }
 
 type Load = { state: 'loading'; step: string } | { state: 'ready'; ws: Workspace } | { state: 'failed'; message: string };
@@ -74,6 +121,8 @@ export function App(): ReactNode {
   const [load, setLoad] = useState<Load>({ state: 'loading', step: 'Starting' });
   const [route, setRoute] = useState<Route>(() => parseHash(window.location.hash));
   const [memory, setMemory] = useState<Memory>(readMemory);
+  const [project, setProject] = useState<ProjectState>(readProject);
+  const [phase, setPhase] = useState<ExportPhase>(NOT_EXPORTING);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,7 +165,7 @@ export function App(): ReactNode {
       let next = prev;
       if (route.screen === 'world' && route.key !== null && route.key !== prev.world) next = { ...next, world: route.key };
       if ((route.screen === 'competition' || route.screen === 'bracket') && route.path !== null && route.path !== prev.competition) next = { ...next, competition: route.path };
-      if (next !== prev) writeMemory(next);
+      if (next !== prev) store(MEMORY_KEY, next);
       return next;
     });
   }, [route]);
@@ -127,8 +176,46 @@ export function App(): ReactNode {
     window.scrollTo(0, 0);
   }, [place]);
 
-  const ws = load.state === 'ready' ? load.ws : null;
-  const ctx = useMemo(() => (ws ? createCtx(ws.model, ws.db) : null), [ws]);
+  const base = load.state === 'ready' ? load.ws : null;
+  // Typing in the Builder stays quick: the fields follow `project` at once, the rebuild follows a moment later.
+  const settled = useDeferredValue(project);
+  const working = useMemo(() => (base ? buildWorking(base, settled) : null), [base, settled]);
+  const ws = useMemo<Workspace | null>(
+    () => (base && working ? { ...base, model: working.model, issues: working.issues, counts: working.counts } : null),
+    [base, working],
+  );
+  const ctx = useMemo(() => (base && working ? createCtx(working.model, base.db, working.nameOverrides) : null), [base, working]);
+
+  const onChange = useCallback((next: ProjectState, open?: string | null): void => {
+    setProject(next);
+    store(PROJECT_KEY, next);
+    setPhase(NOT_EXPORTING);
+    if (open !== undefined) window.location.hash = builderHref(open);
+  }, []);
+
+  const onExport = useCallback((): void => {
+    if (!base || !working) return;
+    const check = planExport(base, settled, working, new Date());
+    if (!check.ok) {
+      setPhase({ step: 'failed', message: check.reason });
+      return;
+    }
+    setPhase({ step: 'writing' });
+    void (async () => {
+      try {
+        const source = currentSource();
+        let dir = '';
+        // One file after the other, so a failure says which file it stopped at.
+        for (const file of check.plan.files) {
+          const written = await source.write(check.plan.folder, file.name, file.bytes);
+          dir = written.slice(0, Math.max(written.lastIndexOf('/'), written.lastIndexOf('\\')));
+        }
+        setPhase({ step: 'done', dir, files: check.plan.files.length });
+      } catch (e) {
+        setPhase({ step: 'failed', message: e instanceof Error ? e.message : String(e) });
+      }
+    })();
+  }, [base, settled, working]);
 
   if (load.state === 'failed') {
     return (
@@ -142,7 +229,7 @@ export function App(): ReactNode {
       </div>
     );
   }
-  if (!ws || !ctx) {
+  if (!ws || !ctx || !working) {
     return (
       <div className="boot" role="status" aria-live="polite">
         <div className="boot-card">
@@ -152,5 +239,5 @@ export function App(): ReactNode {
       </div>
     );
   }
-  return <Screens ws={ws} ctx={ctx} route={route} memory={memory} />;
+  return <Screens ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport }} />;
 }
