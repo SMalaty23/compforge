@@ -9,7 +9,9 @@ import { built, named, options } from './project-helpers.ts';
 describe('the formats', () => {
   it('are one for every kind of design, each saying which stock competition it is copied from', () => {
     expect(FORMATS.map((f) => f.kind)).toEqual([...DESIGN_KINDS]);
-    for (const f of FORMATS) expect(f.about, f.label).toMatch(/^.+ As .+\.$|\(.+\)\.$/);
+    // The last one is copied from none: it is put together by hand, from blocks.
+    for (const f of FORMATS.filter((x) => x.kind !== 'blocks')) expect(f.about, f.label).toMatch(/^.+ As .+\.$|\(.+\)\.$/);
+    expect(FORMATS.at(-1)).toMatchObject({ kind: 'blocks', label: 'From blocks' });
   });
 });
 

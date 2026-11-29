@@ -7,9 +7,9 @@
  * about React or the disk.
  */
 import {
-  cupFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, playoffFromOptions, preseasonFromOptions,
+  blocksFromOptions, cupFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, playoffFromOptions, preseasonFromOptions,
   relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
-  type CompetitionSpec, type CupOptions, type GroupsKnockoutOptions, type Half, type HalfSeasonFinals, type LeagueOptions, type Model,
+  type BlocksOptions, type CompetitionSpec, type CupOptions, type GroupsKnockoutOptions, type Half, type HalfSeasonFinals, type LeagueOptions, type Model,
   type NationSpec, type PlayoffOptions, type PreseasonOptions, type RelegationPlayoffOptions, type SplitLeagueOptions, type SuperCupOptions,
 } from '@compforge/engine';
 
@@ -53,12 +53,14 @@ export type Design =
   | (DesignBase & { kind: 'cup'; options: CupOptions })
   | (DesignBase & { kind: 'groupsKnockout'; options: GroupsKnockoutOptions })
   | (DesignBase & { kind: 'superCup'; options: SuperCupOptions })
-  | (DesignBase & { kind: 'preseason'; options: PreseasonOptions });
+  | (DesignBase & { kind: 'preseason'; options: PreseasonOptions })
+  /** Put together by hand from blocks and wires (CLAUDE.md section 7.5). */
+  | (DesignBase & { kind: 'blocks'; options: BlocksOptions });
 
 export type DesignKind = Design['kind'];
 
 export const DESIGN_KINDS: readonly DesignKind[] = [
-  'league', 'aperturaClausura', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'superCup', 'preseason',
+  'league', 'aperturaClausura', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'superCup', 'preseason', 'blocks',
 ];
 
 /**
@@ -210,6 +212,7 @@ export function specOf(model: Model, design: Design, part = 0): CompetitionSpec 
     case 'groupsKnockout': return groupsKnockoutFromOptions(design.options);
     case 'superCup': return superCupFromOptions(model, design.options);
     case 'preseason': return preseasonFromOptions(design.options);
+    case 'blocks': return blocksFromOptions(design.options);
   }
 }
 

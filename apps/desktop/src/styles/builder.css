@@ -738,3 +738,253 @@
     flex-wrap: wrap;
   }
 }
+
+/* ---------------------------------------------------------------- a board put together by hand */
+
+.bblocks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* A block of the palette is picked up, not just clicked. */
+.bblock {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+/* What follows the pointer while a block is carried from the palette to the board. */
+.bghost {
+  position: fixed;
+  z-index: 50;
+  padding: 6px 12px;
+  border: 1px solid var(--coral);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 45%);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.flow-scroll.is-editable .fblock {
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.flow-scroll.is-dragging,
+.flow-scroll.is-dragging .fblock {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.fblock.has-problem {
+  border-color: color-mix(in srgb, var(--amber) 60%, var(--line));
+}
+
+.fblock.is-picked {
+  border-color: var(--coral);
+  box-shadow: 0 0 0 2px rgb(255 107 74 / 35%), 0 6px 16px rgb(0 0 0 / 28%);
+}
+
+/* The block a wire that is being dragged would land on. */
+.fblock.is-target {
+  border-color: var(--pitch-soft);
+  box-shadow: 0 0 0 3px rgb(63 164 111 / 45%), 0 6px 16px rgb(0 0 0 / 28%);
+}
+
+.fblock.is-moving {
+  opacity: 0.5;
+}
+
+.fblock-problem {
+  height: 18px;
+  line-height: 18px;
+  font-size: 12px;
+  color: var(--amber);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The dot on a block's edge that a wire is pulled out of. */
+.fport {
+  position: absolute;
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--coral);
+  border-radius: 50%;
+  background: var(--panel-deep);
+  cursor: crosshair;
+  touch-action: none;
+  transition:
+    left 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background 120ms,
+    scale 120ms;
+}
+
+.fport:hover,
+.flow-scroll.is-dragging .fport {
+  background: var(--coral);
+  scale: 1.25;
+}
+
+.fwire-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 18;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.fwire.is-picked {
+  stroke-width: 3.4;
+  opacity: 1;
+}
+
+.fwire.is-broken {
+  stroke: var(--amber);
+  stroke-dasharray: 2 5;
+}
+
+/* The wire that is being pulled: it follows the pointer, so it must not ease behind it. */
+.fwire.is-new {
+  stroke: var(--coral);
+  stroke-dasharray: 5 5;
+  transition: none;
+  animation: none;
+}
+
+/* Where a stage that is being dropped or moved would go. */
+.fmarker {
+  position: absolute;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--coral);
+  box-shadow: 0 0 10px var(--coral);
+  pointer-events: none;
+}
+
+.bwhy,
+.bopen {
+  max-width: 78ch;
+  padding: 8px 12px;
+  border-left: 3px solid var(--amber);
+  background: rgb(245 183 67 / 8%);
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.bopen b {
+  color: var(--ink);
+}
+
+.bback {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pitch-soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.bback:hover,
+.blink:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.blink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pitch-soft);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.btodo {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-left: 16px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--amber);
+}
+
+.btodo .blink {
+  color: var(--amber);
+}
+
+/* One wire into a block: what it carries, earlier, later, out. */
+.bwire {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bwire-text {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  color: var(--ink-soft);
+  font-size: 13px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bwire-text:hover {
+  border-color: var(--pitch);
+}
+
+.bwire-text b {
+  color: var(--ink);
+}
+
+.bstep {
+  flex: none;
+  width: 26px;
+  height: 31px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.bstep:hover:not(:disabled) {
+  border-color: var(--pitch);
+  color: #fff;
+}
+
+.bstep:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.bwire .bremove {
+  height: 31px;
+}
+
+.bfound {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.bfound .bchip:hover {
+  border-color: var(--pitch);
+}

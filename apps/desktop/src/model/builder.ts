@@ -37,6 +37,7 @@ export const FORMATS: readonly FormatInfo[] = [
   { kind: 'groupsKnockout', label: 'Groups, then knockout', about: 'Groups, top two go through. As the Swedish cup.' },
   { kind: 'superCup', label: 'Super cup', about: 'One game between the winners of last season. As the Community Shield.' },
   { kind: 'preseason', label: 'Pre-season tournament', about: '8 clubs, 3 games each. As the stock tournaments.' },
+  { kind: 'blocks', label: 'From blocks', about: 'Put it together yourself: drag blocks onto the board and wire them. Rows as stock writes them.' },
 ];
 
 /** The tie-breakers in words. The compdata value itself stays in sight as the chip's tooltip. */

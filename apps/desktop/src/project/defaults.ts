@@ -26,6 +26,7 @@ const DEFAULT_NAMES: Readonly<Record<DesignKind, string>> = {
   groupsKnockout: 'New group cup',
   superCup: 'New super cup',
   preseason: 'Pre-season tournament',
+  blocks: 'New competition',
 };
 
 /** The first `count` numbers from `start` that no competition in the model and no design uses. */
@@ -186,6 +187,32 @@ export function newDesign(ctx: Ctx, state: ProjectState, kind: DesignKind, paren
       const [a, b] = withTable.length >= 2 ? withTable : comps;
       const from = a && b ? [{ comp: nodePath(ctx.model, a.id), places: 1 }, { comp: nodePath(ctx.model, b.id), places: 1 }] : [];
       return { id, kind, parent, name, options: { assetId, from } };
+    }
+    case 'blocks': {
+      // Something that already builds, to add to: in a country with a league, its clubs in one table with a champion;
+      // anywhere else an empty cup, which says on the board what it still needs.
+      if (top) {
+        return {
+          id, kind, parent, name,
+          options: {
+            assetId, compType: 'LEAGUE', leagueId: top.id, season, yearReal: seasonYear(ctx),
+            blocks: [
+              { id: 'b1', type: 'entryLeague', league: top.id, clubs },
+              { id: 'b2', type: 'table', clubs, games: 2 },
+              { id: 'b3', type: 'exit', exit: 'champion' },
+            ],
+            wires: [{ id: 'w1', from: 'b1', to: 'b2' }, { id: 'w2', from: 'b2', to: 'b3', first: 1, count: 1 }],
+          },
+        };
+      }
+      return {
+        id, kind, parent, name,
+        options: {
+          assetId, compType: 'CUP', season, yearReal: seasonYear(ctx),
+          blocks: [{ id: 'b1', type: 'pot', clubs: 8, drawn: false }, { id: 'b2', type: 'knockout', ties: 4, legs: 1, pairing: 'seeded' }],
+          wires: [{ id: 'w1', from: 'b1', to: 'b2', first: 1, count: 8 }],
+        },
+      };
     }
     case 'preseason': {
       // A pre-season tournament hangs off a confederation, whatever was open when it was added.

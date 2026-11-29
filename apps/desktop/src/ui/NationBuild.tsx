@@ -11,7 +11,7 @@ import { nationBuildView, previewNation, type NationBuildVM } from '../model/nat
 import { designsUnder, nationPath, nextNationId, removeNation, updateNation, type NationDesign, type ProjectState } from '../project/design.ts';
 import type { Working } from '../project/working.ts';
 import { builderHref, worldHref } from '../router.ts';
-import { NumberField, SelectField, TextField } from './Builder.tsx';
+import { NumberField, SelectField, TextField } from './fields.tsx';
 
 /** What a screen needs to change the project and go somewhere afterwards. */
 export interface ProjectHandle {

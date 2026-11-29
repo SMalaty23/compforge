@@ -1,0 +1,324 @@
+/**
+ * Putting a competition together from blocks (CLAUDE.md section 7.5): the editing steps
+ * behind the board (add, wire, move, take out) and what the board then shows. What a
+ * finished board becomes in compdata is in the engine's own tests.
+ */
+import { blocksFromOptions, inspectBlocks, SEASON, type Block, type BlocksOptions } from '@compforge/engine';
+import { describe, expect, it } from 'vitest';
+import { blocksFlow, takeWords } from '../src/model/blocks-flow.ts';
+import { builderView } from '../src/model/builder.ts';
+import { blockHeight, columnUnder, FLOW, insertColumnAt, layoutFlow } from '../src/model/flow-layout.ts';
+import {
+  addBlock, BLOCK_PALETTE, connect, makeBlock, moveBlock, moveWire, nextBlockId, nextWireId, removeBlock, removeWire, roomIn, setBlock, setWire,
+  type PaletteKind,
+} from '../src/project/blocks.ts';
+import { stockCtx } from './helpers.ts';
+import { built, named } from './project-helpers.ts';
+
+const ctx = stockCtx();
+const DEFAULTS = { league: 50, clubs: 12 };
+
+/** What a new "From blocks" design in Scotland starts as: the league's clubs in one table, with a champion. */
+const start = (): BlocksOptions => ({
+  assetId: 9002, compType: 'LEAGUE', leagueId: 50, season: SEASON.JUL, yearReal: 2026,
+  blocks: [{ id: 'b1', type: 'entryLeague', league: 50, clubs: 12 }, { id: 'b2', type: 'table', clubs: 12, games: 2 }, { id: 'b3', type: 'exit', exit: 'champion' }],
+  wires: [{ id: 'w1', from: 'b1', to: 'b2' }, { id: 'w2', from: 'b2', to: 'b3', first: 1, count: 1 }],
+});
+
+/** Add a block of a palette kind, as a click on the palette does. */
+const add = (o: BlocksOptions, kind: PaletteKind, column?: number): BlocksOptions => addBlock(o, makeBlock(o, kind, DEFAULTS), column);
+const wires = (o: BlocksOptions): string[] => o.wires.map((w) => `${w.from}>${w.to}${w.first === undefined ? '' : ` ${w.first}+${w.count}`}`);
+const order = (o: BlocksOptions): string[] => o.blocks.map((b) => b.id);
+
+describe('a new design from blocks', () => {
+  it('starts as something that already builds: a league\'s clubs in one table, with a champion', () => {
+    const { state, working } = built([['blocks', 'UEFA/SCOT', named('Hand-built league')]]);
+    const design = state.designs[0]!;
+    expect(design.kind).toBe('blocks');
+    if (design.kind !== 'blocks') return;
+    expect(design.options).toEqual(start());
+    expect(inspectBlocks(design.options).ok).toBe(true);
+    expect(working.designs[0]).toMatchObject({ path: 'UEFA/SCOT/C9002', error: null });
+    expect(working.counts.errors).toBe(0);
+  });
+
+  it('under a confederation is an empty cup that says what it still needs', () => {
+    const { state, working } = built([['blocks', 'CAF']]);
+    const design = state.designs[0]!;
+    if (design.kind !== 'blocks') throw new Error('not blocks');
+    expect(design.options.compType).toBe('CUP');
+    expect(working.designs[0]!.error).toMatch(/nothing comes in yet: it has 8 places to fill/);
+  });
+});
+
+describe('adding blocks', () => {
+  it('gives every block and wire the next free number', () => {
+    expect(nextBlockId(start())).toBe('b4');
+    expect(nextWireId(start())).toBe('w3');
+    expect(nextBlockId({ ...start(), blocks: [] })).toBe('b1');
+  });
+
+  it('sizes a new block from what is on the board', () => {
+    const o = start();
+    expect(makeBlock(o, 'entryLeague', DEFAULTS)).toEqual({ id: 'b4', type: 'entryLeague', league: 50, clubs: 12 });
+    expect(makeBlock(o, 'table', DEFAULTS)).toEqual({ id: 'b4', type: 'table', clubs: 12, games: 2 });
+    // After a table the next knockout block is a final; after a round of four ties it is one of two.
+    expect(makeBlock(o, 'knockout', DEFAULTS)).toEqual({ id: 'b4', type: 'knockout', ties: 1, legs: 1, pairing: 'seeded' });
+    expect(makeBlock(o, 'twoLeg', DEFAULTS)).toMatchObject({ type: 'knockout', legs: 2 });
+    const four = addBlock(o, { id: 'q', type: 'knockout', ties: 4, legs: 1, pairing: 'seeded' });
+    expect(makeBlock(four, 'knockout', DEFAULTS)).toMatchObject({ ties: 2, pairing: 'inOrder' });
+    // A pot takes the clubs of the entries that are not wired yet.
+    const loose = add({ ...o, wires: [] }, 'entryClubs');
+    expect(makeBlock(loose, 'pot', DEFAULTS)).toMatchObject({ type: 'pot', clubs: 12, drawn: false });
+    expect(makeBlock(o, 'pot', DEFAULTS)).toMatchObject({ clubs: 16 });
+    expect(makeBlock(o, 'relegation', DEFAULTS)).toEqual({ id: 'b4', type: 'exit', exit: 'relegation' });
+  });
+
+  it('puts a stage where it is dropped, and keeps entries and exits out of the stage order', () => {
+    const first = add(start(), 'pot', 0);
+    expect(order(first)).toEqual(['b1', 'b4', 'b2', 'b3']);
+    const last = add(first, 'knockout');
+    expect(order(last)).toEqual(['b1', 'b4', 'b2', 'b3', 'b5']);
+    expect(order(add(last, 'knockout', 1))).toEqual(['b1', 'b4', 'b6', 'b2', 'b3', 'b5']);
+    expect(order(add(last, 'champion', 0))).toEqual(['b1', 'b4', 'b2', 'b3', 'b5', 'b6']);
+  });
+
+  it('wires the next round of a bracket by itself', () => {
+    let o = addBlock(start(), { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'seeded' });
+    expect(wires(o)).toEqual(['b1>b2', 'b2>b3 1+1']);
+    o = add(o, 'knockout');
+    // Half the ties, and the winners of the round before it.
+    expect(o.blocks.at(-1)).toMatchObject({ type: 'knockout', ties: 1, pairing: 'inOrder' });
+    expect(wires(o).at(-1)).toBe('sf>b4 1+2');
+  });
+
+  it('offers a league table in a league and groups in a cup', () => {
+    const offered = (type: 'LEAGUE' | 'CUP'): string[] => BLOCK_PALETTE.filter((i) => i.only === undefined || i.only === type).map((i) => i.kind);
+    expect(offered('LEAGUE')).toEqual(['entryLeague', 'entryClubs', 'table', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation']);
+    expect(offered('CUP')).toEqual(['entryLeague', 'entryClubs', 'groups', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation']);
+  });
+});
+
+describe('wiring two blocks', () => {
+  const withFinals = (): BlocksOptions => {
+    let o = addBlock(start(), { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'seeded' });
+    o = addBlock(o, { id: 'third', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' });
+    return { ...o, wires: o.wires.filter((w) => w.to !== 'third') };
+  };
+
+  it('takes the clubs nothing takes yet, as many as the target has room for', () => {
+    const o = withFinals();
+    const a = connect(o, 'b2', 'sf');
+    expect(a).toMatchObject({ wire: 'w3', why: null });
+    expect(wires(a.options).at(-1)).toBe('b2>sf 1+4');
+    expect(roomIn(a.options, 'sf')).toBe(0);
+    // The winners first; wired again, the same round gives what is left: its losers.
+    const b = connect(a.options, 'sf', 'third');
+    expect(wires(b.options).at(-1)).toBe('sf>third 1+2');
+    const final = addBlock(b.options, { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' });
+    expect(wires(connect(final, 'sf', 'f').options).at(-1)).toBe('sf>f 3+2');
+    // A second wire from the table carries on after the first.
+    const more = connect(setBlock(a.options, 'sf', (x) => ({ ...x, ties: 4 }) as Block), 'b2', 'sf');
+    expect(wires(more.options).at(-1)).toBe('b2>sf 5+4');
+  });
+
+  it('gives an exit the places its kind is about', () => {
+    let o = start();
+    const exit = (kind: PaletteKind): string => {
+      o = add(o, kind);
+      const made = connect(o, 'b2', o.blocks.at(-1)!.id);
+      o = made.options;
+      return wires(o).at(-1)!;
+    };
+    // Promotion starts at the top (the champion's place can be a promotion place too, as in stock), relegation at the bottom.
+    expect(exit('promotion')).toBe('b2>b4 1+2');
+    expect(exit('relegation')).toBe('b2>b5 10+3');
+    // More of the same carries on from there: the play-off below the promoted, "may go down" above the relegated.
+    o = setBlock(add(o, 'promotion'), 'b6', (b) => ({ ...b, exit: 'promotionPlayoff' }) as Block);
+    expect(wires(connect(o, 'b2', 'b6').options).at(-1)).toBe('b2>b6 3+4');
+    o = setBlock(add(connect(o, 'b2', 'b6').options, 'relegation'), 'b7', (b) => ({ ...b, exit: 'relegationPlayoff' }) as Block);
+    expect(wires(connect(o, 'b2', 'b7').options).at(-1)).toBe('b2>b7 9+1');
+    // Of a knockout round: the winners for the title, the losers for relegation.
+    const ko = addBlock(start(), { id: 'f', type: 'knockout', ties: 1, legs: 2, pairing: 'seeded' });
+    expect(wires(connect(ko, 'f', 'b3').options).at(-1)).toBe('f>b3 1+1');
+    const down = add(ko, 'relegation');
+    expect(wires(connect(down, 'f', 'b4').options).at(-1)).toBe('f>b4 2+1');
+  });
+
+  it('moves an entry instead of wiring it twice', () => {
+    const o = add(start(), 'pot', 0);
+    const moved = connect(o, 'b1', 'b4');
+    expect(wires(moved.options).filter((w) => w.startsWith('b1>'))).toEqual(['b1>b4']);
+  });
+
+  it('says why two blocks cannot be wired, and changes nothing', () => {
+    const o = withFinals();
+    const no = (from: string, to: string): string | null => {
+      const result = connect(o, from, to);
+      expect(result.options).toBe(o);
+      expect(result.wire).toBeNull();
+      return result.why;
+    };
+    expect(no('b3', 'b2')).toBe('nothing comes out of an exit');
+    expect(no('b2', 'b1')).toBe('nothing goes into an entry');
+    expect(no('b2', 'b2')).toBe('a block cannot feed itself');
+    expect(no('b1', 'sf')).toBe('the clubs of an entry go into a league table or a pot');
+    expect(no('sf', 'b2')).toBe('clubs move from left to right: wire an earlier block to a later one');
+    expect(no('b2', 'nope')).toBe('one of the two blocks is not on the board');
+    const full = connect(connect(o, 'sf', 'third').options, 'sf', 'third').options;
+    expect(connect(full, 'sf', 'third').why).toBe('everything it gives is already wired on');
+  });
+});
+
+describe('changing a board', () => {
+  it('takes a block out with every wire that touches it', () => {
+    expect(wires(removeBlock(start(), 'b2'))).toEqual([]);
+    expect(order(removeBlock(start(), 'b3'))).toEqual(['b1', 'b2']);
+    expect(wires(removeWire(start(), 'w2'))).toEqual(['b1>b2']);
+  });
+
+  it('moves a stage among the stages only', () => {
+    const o = add(add(start(), 'knockout'), 'pot');
+    expect(order(o)).toEqual(['b1', 'b2', 'b3', 'b4', 'b5']);
+    // The pot to the front: the stages change order, the entry and the exit stay where they are in the list.
+    expect(order(moveBlock(o, 'b5', 0))).toEqual(['b1', 'b5', 'b3', 'b2', 'b4']);
+    expect(order(moveBlock(o, 'b2', 9))).toEqual(['b1', 'b4', 'b3', 'b5', 'b2']);
+    expect(moveBlock(o, 'b5', 2)).toBe(o);
+    expect(moveBlock(o, 'b1', 1)).toBe(o);
+  });
+
+  it('changes what a wire takes, and the order wires fill a block in', () => {
+    const o = addBlock(start(), { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' });
+    let w = connect(o, 'b2', 'f').options;
+    w = setWire(w, 'w3', { first: 2, count: 1 });
+    w = connect(w, 'b2', 'f').options;
+    expect(wires(w).slice(2)).toEqual(['b2>f 2+1', 'b2>f 1+1']);
+    // 2nd v 1st becomes 1st v 2nd.
+    const swapped = moveWire(w, 'w4', -1);
+    expect(wires(swapped).slice(2)).toEqual(['b2>f 1+1', 'b2>f 2+1']);
+    expect(moveWire(w, 'w3', -1)).toBe(w);
+    expect(moveWire(w, 'nope', 1)).toBe(w);
+    expect(blocksFromOptions({ ...swapped, wires: [...swapped.wires.filter((x) => x.id !== 'w2'), { id: 'w9', from: 'f', to: 'b3', first: 1, count: 1 }] }).stages[1]!.groups[0]!.from)
+      .toEqual([{ stage: 0, group: 0, position: 1 }, { stage: 0, group: 0, position: 2 }]);
+  });
+});
+
+describe('the board of a hand-built competition', () => {
+  /** A table whose top four play semi-finals and a final, with the bottom two going down, half wired. */
+  const board = (): BlocksOptions => {
+    let o = addBlock(start(), { id: 'sf', type: 'knockout', ties: 2, legs: 2, pairing: 'seeded' });
+    o = add(o, 'knockout');
+    o = connect(o, 'b2', 'sf').options;
+    o = add(o, 'relegation');
+    o = connect(setBlock(o, 'b5', (b) => ({ ...b, league: 14 }) as Block), 'b2', 'b5').options;
+    return o;
+  };
+
+  it('draws every block and wire of the design, finished or not', () => {
+    const { vm, report, links, open } = blocksFlow(ctx, board());
+    expect(vm.columns).toBe(3);
+    expect(vm.blocks.map((b) => `${b.key} ${b.band}@${b.column} ${b.label}: ${b.title} (${b.sub})`)).toEqual([
+      'b1 entry@0 Entry · from league: Scottish Prem (12 clubs)',
+      'b2 stage@0 League table: League (12 clubs · 22 matchdays)',
+      'b3 exit@3 Exit · title: Champion (1st)',
+      'sf stage@1 Two-leg tie: Semi-finals (2 ties · two legs)',
+      'b4 stage@2 Knockout round: Final (1 tie)',
+      'b5 exit@3 Exit · relegation: Relegated to EFL Championship (10th – 12th)',
+    ]);
+    expect(links.map((l) => `${l.from}>${l.to} x${l.wires.length}`)).toEqual(['b1>b2 x1', 'b2>b3 x1', 'sf>b4 x1', 'b2>sf x1', 'b2>b5 x1']);
+    expect(vm.wires.map((w) => `${w.from}>${w.to} ${w.count} ${w.tone ?? '-'}`)).toEqual(['b1>b2 12 -', 'b2>b3 1 champion', 'sf>b4 2 -', 'b2>sf 4 -', 'b2>b5 3 relegation']);
+    // The places of the table by what becomes of them: the champion, three more that play on, three that go down.
+    expect(vm.blocks[1]!.dots).toEqual(['champion', 'knockout', 'knockout', 'knockout', 'neutral', 'neutral', 'neutral', 'neutral', 'neutral', 'relegation', 'relegation', 'relegation']);
+    expect(report.ok).toBe(true);
+    expect(open).toBe(0);
+    expect(vm.blocks.every((b) => !b.problem)).toBe(true);
+  });
+
+  it('says on the block what is still missing', () => {
+    const o = { ...board(), wires: board().wires.filter((w) => w.to !== 'sf') };
+    const { vm, open } = blocksFlow(ctx, o);
+    expect(vm.blocks.find((b) => b.key === 'sf')!.problem).toBe('nothing comes in yet: it has 4 places to fill');
+    expect(open).toBe(1);
+    // The line under the numbers makes the block one line taller.
+    const broken = vm.blocks.find((b) => b.key === 'sf')!;
+    expect(blockHeight(broken)).toBe(blockHeight({ dots: [], problem: null }) + FLOW.sub);
+    // And a wire that cannot work is marked.
+    const bad = blocksFlow(ctx, { ...board(), wires: [...board().wires, { id: 'w99', from: 'b4', to: 'sf', first: 1, count: 1 }] });
+    expect(bad.vm.wires.find((w) => w.from === 'b4' && w.to === 'sf')!.broken).toBe(true);
+    expect(bad.report.wires.w99!.problems).toEqual(['clubs move from left to right: its source must come before its target']);
+    expect(bad.open).toBe(1);
+  });
+
+  it('puts an entry over the block it fills, and a loose one over the first table or pot', () => {
+    const o = add(add(start(), 'pot', 0), 'entryClubs');
+    const { vm } = blocksFlow(ctx, o);
+    expect(vm.blocks.find((b) => b.key === 'b1')).toMatchObject({ band: 'entry', column: 1 });
+    expect(vm.blocks.find((b) => b.key === 'b5')).toMatchObject({ band: 'entry', column: 0, title: '0 named clubs', sub: 'none yet', problem: 'no club is named yet' });
+    const laid = layoutFlow(vm);
+    const box = (key: string) => laid.boxes.find((b) => b.key === key)!;
+    expect(box('b1').x).toBe(box('b2').x);
+    expect(box('b1').y).toBeLessThan(box('b2').y);
+  });
+
+  it('names what a wire carries in football words', () => {
+    const table: Block = { id: 't', type: 'table', clubs: 20, games: 2 };
+    const round: Block = { id: 'k', type: 'knockout', ties: 4, legs: 1, pairing: 'seeded' };
+    const final: Block = { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'seeded' };
+    const groups: Block = { id: 'g', type: 'groups', groups: 4, size: 4, games: 1 };
+    expect(takeWords(table, 3, 6)).toBe('3rd – 8th');
+    expect(takeWords(table, 1, 1)).toBe('1st');
+    expect(takeWords(round, 1, 4)).toBe('the winners');
+    expect(takeWords(round, 5, 4)).toBe('the losers');
+    expect(takeWords(round, 2, 1)).toBe('winner of tie 2');
+    expect(takeWords(round, 4, 2)).toBe('winner of tie 4 and loser of tie 1');
+    expect(takeWords(final, 1, 1)).toBe('the winner');
+    expect(takeWords(final, 2, 1)).toBe('the loser');
+    expect(takeWords(groups, 1, 4)).toBe('the group winners');
+    expect(takeWords(groups, 1, 8)).toBe('top 2 of each group');
+    expect(takeWords(groups, 5, 4)).toBe('2nd of each group');
+    expect(takeWords(groups, 3, 2)).toBe('2 clubs from number 3 of the groups');
+    expect(takeWords({ id: 'e', type: 'entryLeague', league: 50, clubs: 12 }, 1, 12)).toBe('12 clubs');
+  });
+
+  it('knows which column a point of the board is in, and which gap it would drop into', () => {
+    const step = FLOW.width + FLOW.gapX;
+    expect([0, FLOW.width, step - 1, step, 2 * step + 50, 99999].map((x) => columnUnder(x, 3))).toEqual([0, 0, 1, 1, 2, 2]);
+    // Left half of a block: before it. Right half: after it.
+    expect([0, FLOW.width / 2 - 40, FLOW.width / 2 + 40, step + 10, 3 * step, 99999].map((x) => insertColumnAt(x, 3))).toEqual([0, 0, 1, 1, 3, 3]);
+  });
+
+  it('is what the Builder shows for the design, with what it writes once it is finished', () => {
+    const { state, working, ctx: wctx } = built([['blocks', 'UEFA/SCOT', named('Hand-built league')]]);
+    const { open, rows } = builderView(wctx, state, working, 'd1');
+    expect(rows[0]!.where).toBe('From blocks · Scotland');
+    expect(open!.crumbs).toBe('New · European FA › Scotland · From blocks');
+    expect(open!.writes.find((w) => w.file === 'compobj')).toEqual({ file: 'compobj', lines: 3 });
+    expect(open!.issues.map((i) => i.code)).toEqual(['name.missing']);
+  });
+});
+
+describe('wires that skip a stage', () => {
+  it('dip under the blocks in their way, so they do not look like those blocks\' own wires', () => {
+    // A table, semi-finals, a final; the table also sends its bottom place past both rounds to an exit.
+    let o = addBlock(start(), { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'seeded' });
+    o = add(o, 'knockout');
+    o = connect(o, 'b2', 'sf').options;
+    const { vm } = blocksFlow(ctx, { ...o, wires: [...o.wires.filter((w) => w.to !== 'b3'), { id: 'w9', from: 'b2', to: 'b3', first: 1, count: 1 }] });
+    const laid = layoutFlow(vm);
+    const box = (key: string) => laid.boxes.find((b) => b.key === key)!;
+    const wire = (from: string, to: string) => laid.paths.find((p) => p.from === from && p.to === to)!;
+
+    const long = wire('b2', 'b3');
+    const lowestBlock = Math.max(box('sf').y + box('sf').height, box('b4').y + box('b4').height);
+    // Its lowest point (the middle of the curve) is below both rounds, and the board is tall enough to show it.
+    expect(long.labelY).toBeGreaterThan(lowestBlock + 10);
+    expect(laid.height).toBeGreaterThanOrEqual(long.labelY + 14);
+    expect(long.path).toMatch(/^M-?\d+,-?\d+ C-?\d+,-?\d+ -?\d+,-?\d+ -?\d+,-?\d+$/);
+    // Neighbours are wired straight across, at the height of the blocks.
+    const short = wire('b2', 'sf');
+    expect(short.labelY).toBeLessThan(lowestBlock);
+    // With nothing skipped the board is only as tall as its blocks.
+    const plain = layoutFlow(blocksFlow(ctx, start()).vm);
+    expect(plain.height).toBe(plain.stageTop + plain.stageHeight);
+  });
+});

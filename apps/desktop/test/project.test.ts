@@ -54,7 +54,7 @@ describe('a new design', () => {
     expect(working.designs.map((d) => d.path)).toEqual(state.designs.map(pathOf));
     expect(working.counts.errors).toBe(0);
     // One warning each: the name is not in the language database yet. The pre-season tournament has no name, as in stock.
-    expect(working.issues.filter((i) => i.sev === 'warn').map((i) => i.code)).toEqual(Array.from({ length: 7 }, () => 'name.missing'));
+    expect(working.issues.filter((i) => i.sev === 'warn').map((i) => i.code)).toEqual(Array.from({ length: 8 }, () => 'name.missing'));
     expect(working.files).not.toBeNull();
   });
 });

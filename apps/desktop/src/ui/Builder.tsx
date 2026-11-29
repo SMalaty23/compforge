@@ -7,220 +7,22 @@
  * made of rows FC 27 itself uses. The screen holds no compdata knowledge of its own: it
  * edits a design (src/project/design.ts) and shows the model the engine makes of it.
  */
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { DEFAULT_SORT, HALF_SEASON_SORT, SEASON, SORT_RULES, type CupEntry, type SeasonWindow, type ZoneCounts } from '@compforge/engine';
-import { builderView, FORMATS, sortLabel, type BuilderVM, type Choice, type OpenDesign } from '../model/builder.ts';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { DEFAULT_SORT, HALF_SEASON_SORT, isStageBlock, type BlocksOptions, type CupEntry, type ZoneCounts } from '@compforge/engine';
+import { blocksFlow, type BlocksFlow } from '../model/blocks-flow.ts';
+import { builderView, FORMATS, type BuilderVM, type Choice, type OpenDesign } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
-import type { FlowBlock, FlowVM } from '../model/flow.ts';
-import { fitScale, layoutFlow } from '../model/flow-layout.ts';
+import type { FlowBlock } from '../model/flow.ts';
 import { plural } from '../model/format.ts';
+import { addBlock, connect, makeBlock, moveBlock, removeBlock, removeWire, type PaletteKind } from '../project/blocks.ts';
 import { newDesign } from '../project/defaults.ts';
 import { partsOf, removeDesign, updateDesign, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import type { Working } from '../project/working.ts';
 import { bracketHref, builderHref, competitionHref } from '../router.ts';
 import { Guard } from './Crash.tsx';
-
-// ---------------------------------------------------------------------------
-// the board
-// ---------------------------------------------------------------------------
-
-function Block({ block, x, y, width, height }: { block: FlowBlock; x: number; y: number; width: number; height: number }): ReactNode {
-  return (
-    <div className={`fblock is-${block.kind}${block.tone ? ` tone-${block.tone}` : ''}`} style={{ left: x, top: y, width, height }}>
-      <div className="fblock-head"><i className="fswatch" aria-hidden="true" /><b>{block.label}</b></div>
-      <div className="fblock-body">
-        <div className="fblock-title" title={block.title}>{block.title}</div>
-        <div className="fblock-sub" title={block.sub}>{block.sub}</div>
-        {block.dots.length > 0 && (
-          <div className="fblock-dots" aria-hidden="true">{block.dots.map((tone, i) => <span key={i} className={`fdot tone-${tone}`} />)}</div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** The padding of `.flow-scroll` on each side, which is not room for the board. */
-const FLOW_SCROLL_PAD = 28;
-
-export function FlowBoard({ vm, wide = false, onWide }: { vm: FlowVM; wide?: boolean; onWide?: (wide: boolean) => void }): ReactNode {
-  const layout = layoutFlow(vm);
-  const boxes = new Map(layout.boxes.map((b) => [b.key, b]));
-  const wires = new Map(vm.wires.map((w) => [`${w.from}>${w.to}`, w]));
-  const isExit = new Set(vm.blocks.filter((b) => b.band === 'exit').map((b) => b.key));
-  // A board that is wider than its place is drawn smaller, down to half size; beyond that it scrolls.
-  const scroll = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState<number | null>(null);
-  const [fit, setFit] = useState(true);
-  useLayoutEffect(() => {
-    const el = scroll.current;
-    if (!el) return undefined;
-    const measure = (): void => setRoom(el.clientWidth - 2 * FLOW_SCROLL_PAD);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  const scale = fit ? fitScale(layout.width, room) : 1;
-  const tooWide = room !== null && layout.width > room;
-  return (
-    <div className="flow-frame">
-      {(tooWide || wide) && (
-        <div className="flow-tools">
-          {tooWide && (
-            <button type="button" className={`flow-tool${fit ? ' is-on' : ''}`} aria-pressed={fit} onClick={() => setFit(!fit)}>
-              {fit ? `Fitted to the width (${Math.round(scale * 100)}%)` : 'Fit to the width'}
-            </button>
-          )}
-          {onWide && (
-            <button type="button" className={`flow-tool${wide ? ' is-on' : ''}`} aria-pressed={wide} onClick={() => onWide(!wide)}>
-              {wide ? 'Show the side panels' : 'Use the whole window'}
-            </button>
-          )}
-        </div>
-      )}
-    <div className="flow-scroll" ref={scroll}>
-      <div className="flow" style={{ width: layout.width, height: layout.height, zoom: scale }}>
-        <svg className="flow-wires" width={layout.width} height={layout.height} aria-hidden="true">
-          {layout.paths.map((p) => {
-            const wire = wires.get(`${p.from}>${p.to}`)!;
-            return <path key={`${p.from}>${p.to}`} d={p.path} className={`fwire${wire.tone ? ` tone-${wire.tone}` : ''}${wire.drawn ? ' is-drawn' : ''}`} />;
-          })}
-        </svg>
-        {layout.paths.map((p) => {
-          const wire = wires.get(`${p.from}>${p.to}`)!;
-          // An exit says its count itself; between stages the count is the lines of advancement.
-          if (wire.count < 2 || isExit.has(p.to)) return null;
-          return <span key={`${p.from}>${p.to}`} className="fwire-count" style={{ left: p.labelX, top: p.labelY }}>×{wire.count}</span>;
-        })}
-        {vm.blocks.map((block) => {
-          const box = boxes.get(block.key)!;
-          return <Block key={block.key} block={block} x={box.x} y={box.y} width={box.width} height={box.height} />;
-        })}
-      </div>
-    </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// inspector fields
-// ---------------------------------------------------------------------------
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }): ReactNode {
-  return (
-    <label className="bfield">
-      <span className="bfield-label">{label}</span>
-      {children}
-      {hint !== undefined && <span className="bfield-hint">{hint}</span>}
-    </label>
-  );
-}
-
-export function NumberField({ label, value, min, max, hint, onChange }: {
-  label: string; value: number; min?: number; max?: number; hint?: string; onChange: (value: number) => void;
-}): ReactNode {
-  // What is being typed, while it is not a whole number yet (an emptied field, a lone minus). It is never passed on.
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <Field label={label} {...(hint !== undefined ? { hint } : {})}>
-      <input
-        type="number" value={draft ?? (Number.isFinite(value) ? String(value) : '')} min={min} max={max}
-        onChange={(e) => {
-          const text = e.currentTarget.value;
-          const n = Number(text);
-          if (text !== '' && Number.isInteger(n)) {
-            setDraft(null);
-            onChange(n);
-          } else {
-            setDraft(text);
-          }
-        }}
-        onBlur={() => setDraft(null)}
-      />
-    </Field>
-  );
-}
-
-export function TextField({ label, value, hint, onChange }: { label: string; value: string; hint?: string; onChange: (value: string) => void }): ReactNode {
-  return (
-    <Field label={label} {...(hint !== undefined ? { hint } : {})}>
-      <input type="text" value={value} spellCheck={false} onChange={(e) => onChange(e.currentTarget.value)} />
-    </Field>
-  );
-}
-
-export function SelectField<T extends string | number>({ label, value, choices, hint, onChange }: {
-  label: string; value: T; choices: readonly Choice<T>[]; hint?: string; onChange: (value: T) => void;
-}): ReactNode {
-  const known = choices.some((c) => c.value === value);
-  return (
-    <Field label={label} {...(hint !== undefined ? { hint } : {})}>
-      <select
-        value={String(value)}
-        onChange={(e) => {
-          const picked = choices.find((c) => String(c.value) === e.currentTarget.value);
-          if (picked) onChange(picked.value);
-        }}
-      >
-        {/* A value that is not on the list (a saved project, a league that is gone) stays visible instead of silently changing. */}
-        {!known && <option value={String(value)}>{String(value) === '' ? 'Pick one' : `${String(value)} (not found)`}</option>}
-        {choices.map((c) => <option key={String(c.value)} value={String(c.value)}>{c.label}</option>)}
-      </select>
-    </Field>
-  );
-}
-
-function CheckField({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }): ReactNode {
-  return (
-    <label className="bcheck">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.currentTarget.checked)} />
-      <span>{label}</span>
-    </label>
-  );
-}
-
-const GAMES: readonly Choice<number>[] = [
-  { value: 1, label: 'Once' }, { value: 2, label: 'Twice' }, { value: 3, label: '3 times' }, { value: 4, label: '4 times' },
-];
-
-const SEASONS: readonly (Choice & { window: SeasonWindow })[] = [
-  { value: 'JUL', label: 'August to May', window: SEASON.JUL },
-  { value: 'JAN', label: 'February to October', window: SEASON.JAN },
-];
-
-function SeasonField({ value, onChange }: { value: SeasonWindow; onChange: (window: SeasonWindow) => void }): ReactNode {
-  const current = SEASONS.find((s) => s.window.firstDay === value.firstDay && s.window.lastDay === value.lastDay)?.value ?? 'JUL';
-  return (
-    <SelectField
-      label="Season" value={current} choices={SEASONS}
-      hint="Rounds are put on Saturdays across these months, with Wednesdays added when there are too many."
-      onChange={(v) => onChange(SEASONS.find((s) => s.value === v)!.window)}
-    />
-  );
-}
-
-/** Tie-breakers in order: click one to take it out, pick one to add it at the end. */
-function SortField({ value, onChange }: { value: readonly string[]; onChange: (rules: string[]) => void }): ReactNode {
-  const left = SORT_RULES.filter((r) => !value.includes(r));
-  return (
-    <div className="bfield">
-      <span className="bfield-label">Tie-breakers, in order</span>
-      <div className="bchips">
-        {value.map((rule) => (
-          <button key={rule} type="button" className="bchip" title={`${rule}: click to take it out`} onClick={() => onChange(value.filter((r) => r !== rule))}>
-            {sortLabel(rule)} <span aria-hidden="true">×</span>
-          </button>
-        ))}
-        {left.length > 0 && (
-          <select className="bchip-add" value="" aria-label="Add a tie-breaker" onChange={(e) => e.currentTarget.value !== '' && onChange([...value, e.currentTarget.value])}>
-            <option value="">+ add</option>
-            {left.map((rule) => <option key={rule} value={rule}>{sortLabel(rule)}</option>)}
-          </select>
-        )}
-      </div>
-    </div>
-  );
-}
+import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField, TextField } from './fields.tsx';
+import { BlockPalette, BlocksForm, PickedInspector } from './BlocksEditor.tsx';
+import { FlowBoard, type Picked } from './FlowBoard.tsx';
 
 function ZoneFields({ zones, onChange }: { zones: ZoneCounts; onChange: (zones: ZoneCounts) => void }): ReactNode {
   const set = (key: Exclude<keyof ZoneCounts, 'champion'>) => (n: number): void => onChange({ ...zones, [key]: Math.max(0, n) });
@@ -578,7 +380,17 @@ export function BrokenInspector({ message, onRemove }: { message: string; onRemo
   );
 }
 
-function Inspector({ vm, open, state, onChange }: { vm: BuilderVM; open: OpenDesign; state: ProjectState; onChange: BuilderProps['onChange'] }): ReactNode {
+/** What the forms of a hand-built competition need besides the design: its board, and how to change and pick on it. */
+interface BoardEdit {
+  ctx: Ctx;
+  flow: BlocksFlow;
+  setOptions: (next: BlocksOptions) => void;
+  onPick: (picked: Picked) => void;
+}
+
+function Inspector({ vm, open, state, onChange, board }: {
+  vm: BuilderVM; open: OpenDesign; state: ProjectState; onChange: BuilderProps['onChange']; board: BoardEdit | null;
+}): ReactNode {
   const { design } = open;
   const change = (next: (d: Design) => Design): void => onChange(updateDesign(state, design.id, next));
   // Each form edits the options of its own kind; the cast is the one place the kinds meet again.
@@ -606,6 +418,7 @@ function Inspector({ vm, open, state, onChange }: { vm: BuilderVM; open: OpenDes
       {design.kind === 'groupsKnockout' && <GroupsForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'superCup' && <SuperCupForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'preseason' && <PreseasonForm vm={vm} design={design} edit={edit} />}
+      {design.kind === 'blocks' && board && <BlocksForm ctx={board.ctx} vm={vm} options={design.options} flow={board.flow} setOptions={board.setOptions} onPick={board.onPick} />}
       <RemoveButton onRemove={() => onChange(removeDesign(state, design.id), null)} />
     </aside>
   );
@@ -628,7 +441,7 @@ export interface BuilderProps {
   onChange: (next: ProjectState, open?: string | null, address?: string) => void;
 }
 
-function Palette({ vm, ctx, state, openId, home, onChange }: { vm: BuilderVM } & Pick<BuilderProps, 'ctx' | 'state' | 'openId' | 'home' | 'onChange'>): ReactNode {
+function Palette({ vm, ctx, state, openId, home, onChange, blocks }: { vm: BuilderVM; blocks: ReactNode } & Pick<BuilderProps, 'ctx' | 'state' | 'openId' | 'home' | 'onChange'>): ReactNode {
   const [where, setWhere] = useState(home);
   const target = vm.parents.some((p) => p.value === where) ? where : (vm.parents[0]?.value ?? '');
   const add = (kind: DesignKind): void => {
@@ -637,6 +450,12 @@ function Palette({ vm, ctx, state, openId, home, onChange }: { vm: BuilderVM } &
   };
   return (
     <aside className="bpalette" aria-label="Formats and your competitions">
+      {blocks !== null && (
+        <>
+          <h2>Blocks</h2>
+          {blocks}
+        </>
+      )}
       <h2>Formats</h2>
       <label className="bfield">
         <span className="bfield-label">Add to</span>
@@ -693,9 +512,55 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
   const { open } = vm;
   // A long cup needs the room: the side panels can be folded away while looking at the board.
   const [wide, setWide] = useState(false);
+
+  // A competition put together from blocks: its board is drawn from the design itself, so it is there while it is not finished.
+  const hand = open?.design.kind === 'blocks' ? open.design : null;
+  const handOptions = hand?.options ?? null;
+  const flow = useMemo(() => (handOptions ? blocksFlow(ctx, handOptions) : null), [ctx, handOptions]);
+  const [picked, setPicked] = useState<Picked>(null);
+  const [dropColumn, setDropColumn] = useState<number | null>(null);
+  /** Why the last wire that was tried could not be made. */
+  const [whyNot, setWhyNot] = useState<string | null>(null);
+  const handId = hand?.id ?? null;
+  useEffect(() => {
+    setPicked(null);
+    setWhyNot(null);
+  }, [handId]);
+  const setOptions = (next: BlocksOptions): void => {
+    if (hand) onChange(updateDesign(state, hand.id, (d) => ({ ...d, options: next }) as Design));
+  };
+  const board: BoardEdit | null = flow ? { ctx, flow, setOptions, onPick: setPicked } : null;
+  const addFromPalette = (kind: PaletteKind, column?: number): void => {
+    if (!hand) return;
+    const top = vm.leagues[0];
+    const block = makeBlock(hand.options, kind, { league: hand.options.leagueId ?? top?.value ?? 0, clubs: top?.clubs ?? 16 });
+    setOptions(addBlock(hand.options, block, column));
+    setPicked({ kind: 'block', id: block.id });
+  };
+  // Delete takes out what is picked, unless something is being typed.
+  useEffect(() => {
+    if (!hand || picked === null) return undefined;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      if (e.target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      e.preventDefault();
+      if (picked.kind === 'block') setOptions(removeBlock(hand.options, picked.id));
+      else setOptions(hand.options.wires.filter((w) => w.from === picked.from && w.to === picked.to).reduce((o, w) => removeWire(o, w.id), hand.options));
+      setPicked(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+  const pickedInspector = hand && flow && picked !== null
+    ? <PickedInspector ctx={ctx} vm={vm} options={hand.options} flow={flow} setOptions={setOptions} onPick={setPicked} picked={picked} />
+    : null;
+
   return (
-    <main className={`builder${wide && open?.flow ? ' is-wide' : ''}`}>
-      <Palette vm={vm} ctx={ctx} state={state} openId={openId} home={home} onChange={onChange} />
+    <main className={`builder${wide && (open?.flow || flow) ? ' is-wide' : ''}`}>
+      <Palette
+        vm={vm} ctx={ctx} state={state} openId={openId} home={home} onChange={onChange}
+        blocks={hand ? <BlockPalette compType={hand.options.compType} onAdd={addFromPalette} onDragOver={setDropColumn} /> : null}
+      />
       <section className="bmain">
         {open ? (
           <>
@@ -712,7 +577,34 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
                 </span>
               ))}
             </header>
-            {open.flow ? <FlowBoard vm={open.flow} wide={wide} onWide={setWide} /> : (
+            {hand && flow ? (
+              <>
+                <FlowBoard
+                  vm={flow.vm} wide={wide} onWide={setWide}
+                  edit={{
+                    picked, onPick: setPicked, dropColumn,
+                    onConnect: (from, to) => {
+                      const made = connect(hand.options, from, to);
+                      setOptions(made.options);
+                      setWhyNot(made.why);
+                      if (made.wire !== null) setPicked({ kind: 'link', from, to });
+                    },
+                    onMove: (id, column) => setOptions(moveBlock(hand.options, id, column)),
+                    movable: new Set(hand.options.blocks.filter(isStageBlock).map((b) => b.id)),
+                    giving: new Set(hand.options.blocks.filter((b) => b.type !== 'exit').map((b) => b.id)),
+                  }}
+                />
+                {whyNot !== null && <p className="bwhy" role="status">Those two cannot be wired: {whyNot}.</p>}
+                {flow.open > 0 && (
+                  <p className="bopen" role="status">
+                    <b>Not finished: {plural(flow.open, 'thing')} to put right.</b> They are marked on the board and listed on the right. It is built as soon as every place is filled.
+                  </p>
+                )}
+                {flow.open === 0 && open.built.error !== null && (
+                  <div className="berror" role="alert"><b>This cannot be built yet.</b><span>{open.built.error}</span></div>
+                )}
+              </>
+            ) : open.flow ? <FlowBoard vm={open.flow} wide={wide} onWide={setWide} /> : (
               <div className="berror" role="alert">
                 <b>This cannot be built yet.</b>
                 <span>{open.built.error}</span>
@@ -756,7 +648,7 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
       </section>
       {open && (
         <Guard key={open.design.id} fallback={(message) => <BrokenInspector message={message} onRemove={() => onChange(removeDesign(state, open.design.id), null)} />}>
-          <Inspector vm={vm} open={open} state={state} onChange={onChange} />
+          {pickedInspector ?? <Inspector vm={vm} open={open} state={state} onChange={onChange} board={board} />}
         </Guard>
       )}
     </main>

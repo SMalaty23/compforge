@@ -62,10 +62,30 @@ export interface FlowLayout {
   height: number;
   boxes: FlowBox[];
   paths: FlowPath[];
+  /** Where the stage band starts and how tall it is: the room a new stage column would take. */
+  stageTop: number;
+  stageHeight: number;
 }
 
-export function blockHeight(block: Pick<FlowBlock, 'dots'>): number {
+/** The left edge of stage column `column`. */
+export function columnLeft(column: number): number {
+  return column * (FLOW.width + FLOW.gapX);
+}
+
+/** The stage column that holds a point `x` pixels into the board (the gap before a column counts as that column). */
+export function columnUnder(x: number, columns: number): number {
+  return Math.max(0, Math.min(columns - 1, Math.floor((x + FLOW.gapX / 2) / (FLOW.width + FLOW.gapX))));
+}
+
+/** The stage column a point `x` pixels into the board would insert at: between two columns, before the first or after the last. */
+export function insertColumnAt(x: number, columns: number): number {
+  return Math.max(0, Math.min(columns, Math.round((x + FLOW.gapX / 2) / (FLOW.width + FLOW.gapX))));
+}
+
+export function blockHeight(block: Pick<FlowBlock, 'dots' | 'problem'>): number {
   let height = 2 * FLOW.border + FLOW.header + 2 * FLOW.pad + FLOW.title + FLOW.sub;
+  // What is still wrong with a hand-built block is one more line under its numbers.
+  if (block.problem) height += FLOW.sub;
   if (block.dots.length > 0) {
     const rows = Math.ceil(block.dots.length / FLOW_DOTS_PER_ROW);
     height += FLOW.dotsTop + rows * (FLOW.dot + FLOW.dotGap) - FLOW.dotGap;
@@ -109,6 +129,9 @@ export function layoutFlow(vm: FlowVM): FlowLayout {
   for (const list of entries.values()) list.forEach((b, i) => entryRank.set(b.key, [i, list.length]));
 
   const paths: FlowPath[] = [];
+  /** How far down the lowest wire goes: a wire that has to pass under blocks needs room below them. */
+  let lowest = 0;
+  let dips = 0;
   for (const wire of vm.wires) {
     const from = at.get(wire.from);
     const to = at.get(wire.to);
@@ -126,7 +149,22 @@ export function layoutFlow(vm: FlowVM): FlowLayout {
       const y1 = Math.round(from.y + from.height / 2);
       const y2 = Math.round(to.y + to.height / 2);
       const right = from.x + from.width;
-      if (to.x > from.x) {
+      // Blocks that stand between the two ends, in the way of a straight run: the wire dips under them,
+      // or it would come out on their far side looking like a wire of theirs.
+      const between = to.x > from.x
+        ? boxes.filter((b) => b.x > from.x && b.x < to.x && b.y < Math.max(y1, y2) + 6 && b.y + b.height > Math.min(y1, y2) - 6)
+        : [];
+      if (between.length > 0) {
+        const floor = Math.max(...between.map((b) => b.y + b.height)) + 12 + 12 * dips++;
+        // Measured from the higher of its two ends: by the time the curve is over the first block it has done
+        // about 0.6 of its dip, so the dip is made that much deeper.
+        const from0 = Math.min(y1, y2);
+        const lane = Math.round(from0 + (floor - from0) / 0.6);
+        const pull = Math.round((8 * lane - y1 - y2) / 6);
+        const lean = Math.round((to.x - right) * 0.06);
+        points = [right, y1, right + lean, pull, to.x - lean, pull, to.x, y2];
+        lowest = Math.max(lowest, lane + 14);
+      } else if (to.x > from.x) {
         const bend = Math.max(28, Math.round((to.x - right) / 2));
         points = [right, y1, right + bend, y1, to.x - bend, y2, to.x, y2];
       } else if (to.x < from.x) {
@@ -152,8 +190,10 @@ export function layoutFlow(vm: FlowVM): FlowLayout {
   const columns = Math.max(vm.columns + (exits.size > 0 ? 1 : 0), 1);
   return {
     width: columns * (FLOW.width + FLOW.gapX) - FLOW.gapX,
-    height: Math.round(stageTop + bandHeight),
+    height: Math.max(Math.round(stageTop + bandHeight), lowest),
     boxes,
     paths,
+    stageTop: Math.round(stageTop),
+    stageHeight: Math.round(bandHeight),
   };
 }

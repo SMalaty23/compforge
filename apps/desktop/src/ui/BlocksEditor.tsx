@@ -1,0 +1,435 @@
+/**
+ * Putting a competition together from blocks (CLAUDE.md section 7.5): the palette of
+ * blocks, and the inspector of whatever is picked on the board (a block, the wires
+ * between two blocks, or nothing: then the competition itself).
+ *
+ * Nothing here knows compdata. The board is a list of blocks and wires (the engine's
+ * `BlocksOptions`), changed through `project/blocks.ts`; what it means and what is still
+ * wrong with it is the engine's word (`model/blocks-flow.ts`).
+ */
+import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import {
+  blockOutputs, DEFAULT_SORT, isEntryBlock, isStageBlock,
+  type Block, type BlocksOptions, type BlockWire, type ExitKind, type KnockoutPairing,
+} from '@compforge/engine';
+import { EXIT_WORDS, ROUND_CHOICES, takeWords, type BlocksFlow, type FlowLink } from '../model/blocks-flow.ts';
+import type { BuilderVM, Choice } from '../model/builder.ts';
+import type { Ctx } from '../model/context.ts';
+import { fold, plural } from '../model/format.ts';
+import { teamName } from '../model/names.ts';
+import {
+  blockOf, BLOCK_PALETTE, connect, moveBlock, moveWire, removeBlock, removeWire, setBlock, setWire, stagesOf, type PaletteKind,
+} from '../project/blocks.ts';
+import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField } from './fields.tsx';
+import { boardColumnAt, type Picked } from './FlowBoard.tsx';
+
+// ---------------------------------------------------------------------------
+// the palette
+// ---------------------------------------------------------------------------
+
+const STAGE_KINDS: ReadonlySet<PaletteKind> = new Set(['table', 'groups', 'knockout', 'twoLeg', 'pot']);
+
+/**
+ * The blocks that can be put on the board. Click one to add it at the end, or drag it
+ * onto the board: a stage lands in the gap it is dropped on.
+ */
+export function BlockPalette({ compType, onAdd, onDragOver }: {
+  compType: BlocksOptions['compType'];
+  /** `column` is where a stage block was dropped; left out, it goes last. */
+  onAdd: (kind: PaletteKind, column?: number) => void;
+  /** The column a dragged stage block is over, for the board's marker; null when it is not over the board. */
+  onDragOver: (column: number | null) => void;
+}): ReactNode {
+  const [ghost, setGhost] = useState<{ label: string; x: number; y: number } | null>(null);
+  const press = (kind: PaletteKind, label: string) => (e: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let moved = false;
+    const move = (ev: PointerEvent): void => {
+      moved ||= Math.hypot(ev.clientX - startX, ev.clientY - startY) > 6;
+      if (!moved) return;
+      setGhost({ label, x: ev.clientX, y: ev.clientY });
+      onDragOver(STAGE_KINDS.has(kind) ? boardColumnAt(ev.clientX, ev.clientY) : null);
+    };
+    const up = (ev: PointerEvent): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      setGhost(null);
+      onDragOver(null);
+      if (ev.type === 'pointercancel') return;
+      if (!moved) return onAdd(kind);
+      const column = boardColumnAt(ev.clientX, ev.clientY);
+      // Let go anywhere else and nothing is added.
+      if (column !== null) onAdd(kind, STAGE_KINDS.has(kind) ? column : undefined);
+      return undefined;
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+  return (
+    <div className="bblocks" aria-label="Blocks">
+      {BLOCK_PALETTE.filter((item) => item.only === undefined || item.only === compType).map((item) => (
+        <button
+          key={item.kind} type="button" className="bformat bblock" title={`${item.about} Click to add it, or drag it onto the board.`} data-block-kind={item.kind}
+          onPointerDown={press(item.kind, item.label)}
+          // The pointer is handled above; this is the keyboard's way in (a click that no pointer made).
+          onClick={(e) => e.detail === 0 && onAdd(item.kind)}
+        >
+          <i className={`fswatch is-${item.swatch}`} aria-hidden="true" />
+          <span>{item.label}</span>
+        </button>
+      ))}
+      {ghost && <span className="bghost" style={{ left: ghost.x + 12, top: ghost.y + 12 }} aria-hidden="true">{ghost.label}</span>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// the inspector
+// ---------------------------------------------------------------------------
+
+interface EditProps {
+  ctx: Ctx;
+  vm: BuilderVM;
+  options: BlocksOptions;
+  flow: BlocksFlow;
+  setOptions: (next: BlocksOptions) => void;
+  onPick: (picked: Picked) => void;
+}
+
+/** A block as the board names it: "League", "Semi-finals", "Draw". */
+function blockName(flow: BlocksFlow, id: string): string {
+  const b = flow.vm.blocks.find((x) => x.key === id);
+  return b ? b.title : id;
+}
+
+function wireWords(options: BlocksOptions, wire: BlockWire): string {
+  const source = blockOf(options, wire.from);
+  if (!source) return '';
+  return takeWords(source, wire.first ?? 1, wire.count ?? blockOutputs(source) - (wire.first ?? 1) + 1);
+}
+
+const PAIRINGS: readonly Choice[] = [
+  { value: 'seeded', label: 'First against last: 1 v 8, 2 v 7...' },
+  { value: 'halves', label: 'First half against second: 1 v 5, 2 v 6...' },
+  { value: 'inOrder', label: 'As they come: 1 v 2, 3 v 4...' },
+];
+const LEGS: readonly Choice<number>[] = [{ value: 1, label: 'One game' }, { value: 2, label: 'Two legs' }];
+const EXITS: readonly Choice[] = (['champion', 'promotion', 'promotionPlayoff', 'relegationPlayoff', 'relegation'] as const).map((value) => ({ value, label: EXIT_WORDS[value].label.replace('Exit · ', '') }));
+
+/** Named clubs: the ones chosen, and a search over the database to add more. */
+function ClubPicker({ ctx, teams, onChange }: { ctx: Ctx; teams: readonly number[]; onChange: (teams: number[]) => void }): ReactNode {
+  const [query, setQuery] = useState('');
+  const needle = fold(query.trim());
+  const found = needle.length < 2 ? [] : [...ctx.teams.keys()]
+    .filter((id) => !teams.includes(id))
+    .map((id) => ({ id, name: teamName(ctx, id) }))
+    .filter((t) => fold(t.name).includes(needle) || String(t.id) === needle)
+    .sort((a, b) => a.name.localeCompare(b.name, 'en'))
+    .slice(0, 8);
+  return (
+    <div className="bfield">
+      <span className="bfield-label">Clubs, in the order they take their places</span>
+      <div className="bchips">
+        {teams.map((id) => (
+          <button key={id} type="button" className="bchip" title={`Team ${id}: click to take it out`} onClick={() => onChange(teams.filter((t) => t !== id))}>
+            {teamName(ctx, id)} <span aria-hidden="true">×</span>
+          </button>
+        ))}
+        {teams.length === 0 && <span className="muted">None yet.</span>}
+      </div>
+      <input type="text" value={query} spellCheck={false} placeholder="Find a club by name" aria-label="Find a club by name" onChange={(e) => setQuery(e.currentTarget.value)} />
+      {found.length > 0 && (
+        <div className="bfound">
+          {found.map((t) => <button key={t.id} type="button" className="bchip" onClick={() => onChange([...teams, t.id])}>+ {t.name}</button>)}
+        </div>
+      )}
+      {needle.length >= 2 && found.length === 0 && <span className="bfield-hint">No club of the database has that in its name.</span>}
+    </div>
+  );
+}
+
+/** The wires that fill a block, in the order they fill it. */
+function ComesIn({ options, flow, block, setOptions, onPick }: EditProps & { block: Block }): ReactNode {
+  const into = options.wires.filter((w) => w.to === block.id);
+  if (block.type !== 'exit' && !isStageBlock(block)) return null;
+  const status = flow.report.blocks[block.id];
+  return (
+    <fieldset className="bgroup">
+      <legend>{block.type === 'exit' ? 'What it is about' : `Comes in${status ? `: ${status.filled} of ${status.slots} places` : ''}`}</legend>
+      {into.length === 0 && <p className="bnote">Nothing yet. Drag from the dot on another block onto this one.</p>}
+      {into.map((w, i) => (
+        <div className="bwire" key={w.id}>
+          <button type="button" className="bwire-text" title="Open these wires" onClick={() => onPick({ kind: 'link', from: w.from, to: w.to })}>
+            <b>{wireWords(options, w)}</b> of {blockName(flow, w.from)}
+          </button>
+          {isStageBlock(block) && (
+            <>
+              <button type="button" className="bstep" aria-label="Earlier" title="Earlier" disabled={i === 0} onClick={() => setOptions(moveWire(options, w.id, -1))}>↑</button>
+              <button type="button" className="bstep" aria-label="Later" title="Later" disabled={i === into.length - 1} onClick={() => setOptions(moveWire(options, w.id, 1))}>↓</button>
+            </>
+          )}
+          <button type="button" className="bremove" aria-label="Take this wire out" title="Take this wire out" onClick={() => setOptions(removeWire(options, w.id))}>×</button>
+        </div>
+      ))}
+      {block.type === 'knockout' && into.length > 1 && <p className="bnote">The order matters: the clubs are paired as they are counted here, from the top.</p>}
+    </fieldset>
+  );
+}
+
+function BlockForm(props: EditProps & { block: Block }): ReactNode {
+  const { ctx, vm, options, block, setOptions } = props;
+  const set = (change: object): void => setOptions(setBlock(options, block.id, (b) => ({ ...b, ...change }) as Block));
+  switch (block.type) {
+    case 'table':
+      return (
+        <div className="bgrid">
+          <NumberField label="Clubs" value={block.clubs} min={2} max={64} onChange={(clubs) => set({ clubs })} />
+          <SelectField label="Play each other" value={block.games} choices={GAMES} onChange={(games) => set({ games })} />
+        </div>
+      );
+    case 'groups':
+      return (
+        <div className="bgrid">
+          <NumberField label="Groups" value={block.groups} min={1} onChange={(groups) => set({ groups })} />
+          <NumberField label="Clubs per group" value={block.size} min={2} onChange={(size) => set({ size })} />
+          <SelectField label="Play each other" value={block.games} choices={GAMES} onChange={(games) => set({ games })} />
+        </div>
+      );
+    case 'knockout':
+      return (
+        <>
+          <div className="bgrid">
+            <NumberField label="Ties" value={block.ties} min={1} hint={`${plural(2 * Math.max(0, block.ties), 'club')} play.`} onChange={(ties) => set({ ties })} />
+            <SelectField label="Each tie is" value={block.legs} choices={LEGS} onChange={(legs) => set({ legs })} />
+          </div>
+          <SelectField label="Who meets whom" value={block.pairing} choices={PAIRINGS} hint="Counted in the order the clubs come in (below)." onChange={(pairing) => set({ pairing: pairing as KnockoutPairing })} />
+          <SelectField
+            label="Which round it is" value={block.round ?? ''} choices={ROUND_CHOICES}
+            hint="The final is the last tie whose winner goes nowhere else; the rounds before it follow."
+            onChange={(round) => setOptions(setBlock(options, block.id, (b) => {
+              const { round: _old, ...rest } = b as Extract<Block, { type: 'knockout' }>;
+              return round === '' ? rest : { ...rest, round };
+            }))}
+          />
+        </>
+      );
+    case 'pot':
+      return (
+        <>
+          <NumberField label="Clubs" value={block.clubs} min={1} onChange={(clubs) => set({ clubs })} />
+          <CheckField label="Shuffled before its places are read: a draw" checked={block.drawn} onChange={(drawn) => set({ drawn })} />
+        </>
+      );
+    case 'entryLeague':
+      return (
+        <>
+          <SelectField
+            label="League" value={block.league} choices={vm.leagues}
+            hint="Every club of this league in the database comes in."
+            onChange={(league) => set({ league, clubs: Math.max(1, vm.leagues.find((l) => l.value === league)?.clubs ?? block.clubs) })}
+          />
+          <NumberField label="Clubs it brings" value={block.clubs} min={1} hint="How many places it takes. It must be the number of clubs the league has in the game." onChange={(clubs) => set({ clubs })} />
+        </>
+      );
+    case 'entryClubs':
+      return <ClubPicker ctx={ctx} teams={block.teams} onChange={(teams) => set({ teams })} />;
+    case 'exit': {
+      const moves = block.exit === 'promotion' || block.exit === 'promotionPlayoff' || block.exit === 'relegation' || block.exit === 'relegationPlayoff';
+      const up = block.exit === 'promotion' || block.exit === 'promotionPlayoff';
+      return (
+        <>
+          <SelectField label="What happens to these clubs" value={block.exit} choices={EXITS} onChange={(exit) => set({ exit: exit as ExitKind })} />
+          {moves && (
+            <SelectField
+              label={up ? 'The league above' : 'The league below'} value={block.league ?? 0} choices={[{ value: 0, label: 'Not said' }, ...vm.leagues]}
+              onChange={(league) => setOptions(setBlock(options, block.id, (b) => {
+                const { league: _old, ...rest } = b as Extract<Block, { type: 'exit' }>;
+                return league === 0 ? rest : { ...rest, league };
+              }))}
+            />
+          )}
+          <p className="bnote">Continental places are not offered: where a league&apos;s European places come from is not known yet, so nothing can be written for them.</p>
+        </>
+      );
+    }
+  }
+}
+
+const BLOCK_TITLES: Readonly<Record<Block['type'], string>> = {
+  table: 'League table', groups: 'Groups', knockout: 'Knockout round', pot: 'Draw / pots', entryLeague: 'Entry from a league', entryClubs: 'Entry of fixed clubs', exit: 'Exit',
+};
+
+function Problems({ list }: { list: readonly string[] }): ReactNode {
+  if (list.length === 0) return null;
+  return <ul className="btodo" role="alert">{list.map((p, i) => <li key={i}>{p.charAt(0).toUpperCase() + p.slice(1)}.</li>)}</ul>;
+}
+
+function PickedBlock(props: EditProps & { block: Block }): ReactNode {
+  const { options, flow, block, setOptions, onPick } = props;
+  const stages = stagesOf(options);
+  const column = isStageBlock(block) ? stages.indexOf(block) : -1;
+  return (
+    <aside className="binspector" aria-label="Inspector">
+      <button type="button" className="bback" onClick={() => onPick(null)}>‹ The competition</button>
+      <h2>{block.type === 'knockout' && block.legs === 2 ? 'Two-leg tie' : BLOCK_TITLES[block.type]}</h2>
+      <Problems list={flow.report.blocks[block.id]?.problems ?? []} />
+      <BlockForm {...props} />
+      <ComesIn {...props} />
+      {column !== -1 && stages.length > 1 && (
+        <div className="bgrid">
+          <button type="button" className="badd" disabled={column === 0} onClick={() => setOptions(moveBlock(options, block.id, column - 1))}>‹ Earlier</button>
+          <button type="button" className="badd" disabled={column === stages.length - 1} onClick={() => setOptions(moveBlock(options, block.id, column + 1))}>Later ›</button>
+        </div>
+      )}
+      <button
+        type="button" className="bdelete"
+        onClick={() => {
+          setOptions(removeBlock(options, block.id));
+          onPick(null);
+        }}
+      >
+        Remove this block and its wires
+      </button>
+    </aside>
+  );
+}
+
+/** What the numbers of a wire count, by the kind of block it comes out of. */
+function countingHint(source: Block): string {
+  switch (source.type) {
+    case 'knockout': return `A round gives its ${plural(source.ties, 'winner')} first (1 to ${source.ties}), then its losers (${source.ties + 1} to ${2 * source.ties}).`;
+    case 'groups': return `Groups give the winners of all ${source.groups} groups first, then the runners-up, and so on.`;
+    case 'pot': return source.drawn ? 'The pot is shuffled first, so its places are a draw.' : 'The places of the pot, in the order it was filled.';
+    default: return 'The places of the table, from the top.';
+  }
+}
+
+function PickedLink(props: EditProps & { link: FlowLink }): ReactNode {
+  const { options, flow, link, setOptions, onPick } = props;
+  const source = blockOf(options, link.from);
+  const target = blockOf(options, link.to);
+  if (!source || !target) return null;
+  const outputs = blockOutputs(source);
+  return (
+    <aside className="binspector" aria-label="Inspector">
+      <button type="button" className="bback" onClick={() => onPick(null)}>‹ The competition</button>
+      <h2>Wire</h2>
+      <p className="bnote">
+        From <button type="button" className="blink" onClick={() => onPick({ kind: 'block', id: source.id })}>{blockName(flow, source.id)}</button> to{' '}
+        <button type="button" className="blink" onClick={() => onPick({ kind: 'block', id: target.id })}>{blockName(flow, target.id)}</button>.
+      </p>
+      {link.wires.map((w) => {
+        const first = w.first ?? 1;
+        const count = w.count ?? outputs - first + 1;
+        return (
+          <fieldset className="bgroup" key={w.id}>
+            <legend>{wireWords(options, w) || 'Nothing'}</legend>
+            <Problems list={flow.report.wires[w.id]?.problems ?? []} />
+            {isEntryBlock(source) ? <p className="bnote">An entry brings all of its clubs.</p> : (
+              <>
+                <div className="bgrid">
+                  <NumberField label="From number" value={first} min={1} max={outputs} onChange={(n) => setOptions(setWire(options, w.id, { first: n, count }))} />
+                  <NumberField label="How many" value={count} min={1} max={outputs} onChange={(n) => setOptions(setWire(options, w.id, { first, count: n }))} />
+                </div>
+                {source.type === 'knockout' && (
+                  <div className="bgrid">
+                    <button type="button" className="badd" onClick={() => setOptions(setWire(options, w.id, { first: 1, count: source.ties }))}>The winners</button>
+                    <button type="button" className="badd" onClick={() => setOptions(setWire(options, w.id, { first: source.ties + 1, count: source.ties }))}>The losers</button>
+                  </div>
+                )}
+              </>
+            )}
+            <button
+              type="button" className="bdelete"
+              onClick={() => {
+                setOptions(removeWire(options, w.id));
+                if (link.wires.length === 1) onPick(null);
+              }}
+            >
+              Take this wire out
+            </button>
+          </fieldset>
+        );
+      })}
+      {!isEntryBlock(source) && (
+        <>
+          <p className="bnote">{countingHint(source)}</p>
+          <button
+            type="button" className="badd"
+            title="Another run of clubs between the same two blocks, for clubs that are not next to each other"
+            onClick={() => setOptions(connect(options, source.id, target.id).options)}
+          >
+            + another run of clubs
+          </button>
+        </>
+      )}
+    </aside>
+  );
+}
+
+/** The inspector of whatever is picked on the board, or null when nothing is: then the competition's own form is shown. */
+export function PickedInspector(props: EditProps & { picked: Picked }): ReactNode {
+  const { picked, options, flow } = props;
+  if (picked?.kind === 'block') {
+    const block = blockOf(options, picked.id);
+    return block ? <PickedBlock {...props} block={block} /> : null;
+  }
+  if (picked?.kind === 'link') {
+    const link = flow.links.find((l) => l.from === picked.from && l.to === picked.to);
+    return link ? <PickedLink {...props} link={link} /> : null;
+  }
+  return null;
+}
+
+const KINDS: readonly Choice[] = [
+  { value: 'LEAGUE', label: 'A league: league tables, with or without rounds after them' },
+  { value: 'CUP', label: 'A cup: pots, groups and knockout rounds' },
+];
+
+/** The competition's own settings, shown while nothing is picked on the board. */
+export function BlocksForm({ vm, options, flow, setOptions, onPick }: EditProps): ReactNode {
+  const todo: { text: string; pick: Picked }[] = [
+    ...flow.report.problems.map((text) => ({ text, pick: null })),
+    ...options.blocks.flatMap((b) => (flow.report.blocks[b.id]?.problems ?? []).map((text) => ({ text: `${blockName(flow, b.id)}: ${text}`, pick: { kind: 'block', id: b.id } as Picked }))),
+    ...options.wires.flatMap((w) => (flow.report.wires[w.id]?.problems ?? []).map((text) => ({ text: `Wire from ${blockName(flow, w.from)}: ${text}`, pick: { kind: 'link', from: w.from, to: w.to } as Picked }))),
+  ];
+  const leagueChoices: Choice<number>[] = [...vm.leagues, { value: -1, label: `A new league, id ${options.assetId} (not in the database yet)` }];
+  return (
+    <>
+      <SelectField
+        label="It is" value={options.compType} choices={KINDS}
+        onChange={(compType) => {
+          const { leagueId: _old, ...rest } = options;
+          setOptions(compType === 'LEAGUE' ? { ...rest, compType: 'LEAGUE', leagueId: options.leagueId ?? vm.leagues[0]?.value ?? options.assetId } : { ...rest, compType: 'CUP' });
+        }}
+      />
+      {options.compType === 'LEAGUE' && (
+        <SelectField
+          label="Played in the league" value={options.leagueId !== undefined && vm.leagues.some((l) => l.value === options.leagueId) ? options.leagueId : -1} choices={leagueChoices}
+          hint="The league of the database whose statistics it keeps (ClearLeagueStats, UpdateLeagueStats)."
+          onChange={(league) => setOptions({ ...options, leagueId: league === -1 ? options.assetId : league })}
+        />
+      )}
+      {todo.length > 0 ? (
+        <fieldset className="bgroup">
+          <legend>To finish: {plural(todo.length, 'thing')}</legend>
+          <ul className="btodo">
+            {todo.map((t, i) => (
+              <li key={i}>{t.pick ? <button type="button" className="blink" onClick={() => onPick(t.pick)}>{t.text}</button> : t.text}</li>
+            ))}
+          </ul>
+        </fieldset>
+      ) : <p className="bnote">Every place is filled: it can be built.</p>}
+      <SortField value={options.sort ?? DEFAULT_SORT} onChange={(sort) => setOptions({ ...options, sort })} />
+      <SeasonField value={options.season} onChange={(season) => setOptions({ ...options, season })} />
+      <p className="bnote">
+        Drag a block from the left onto the board, or click it. Drag from the dot on a block to another block to wire them. Click a block or a wire
+        to change it; drag a stage sideways to move it. Every round of every stage gets a date in order, on Saturdays across the season.
+      </p>
+    </>
+  );
+}

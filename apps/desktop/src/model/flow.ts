@@ -34,6 +34,8 @@ export interface FlowBlock {
   band: 'entry' | 'stage' | 'exit';
   /** Address of the stage or group behind it on the Structure board, or null. */
   focus: string | null;
+  /** A board that is being put together by hand: what is still wrong with this block, in a few words. */
+  problem?: string | null;
 }
 
 export interface FlowWire {
@@ -44,6 +46,8 @@ export interface FlowWire {
   drawn: boolean;
   /** Lines of advancement (or fill tasks) behind the wire. */
   count: number;
+  /** A board that is being put together by hand: the wire cannot work as it is. */
+  broken?: boolean;
 }
 
 export interface FlowVM {

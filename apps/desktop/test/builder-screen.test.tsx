@@ -1,12 +1,18 @@
 /** The Builder screen and the working model behind every other screen (CLAUDE.md sections 7 and 7.5). */
+import type { BlocksOptions } from '@compforge/engine';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Screens, type ProjectProps } from '../src/App.tsx';
+import { blocksFlow } from '../src/model/blocks-flow.ts';
+import { builderView } from '../src/model/builder.ts';
 import { FLOW } from '../src/model/flow-layout.ts';
+import { addBlock, connect } from '../src/project/blocks.ts';
 import { DESIGN_KINDS, EMPTY_PROJECT, type ProjectState } from '../src/project/design.ts';
 import { buildWorking, type Working } from '../src/project/working.ts';
 import { parseHash } from '../src/router.ts';
+import { PickedInspector } from '../src/ui/BlocksEditor.tsx';
 import { BuilderScreen } from '../src/ui/Builder.tsx';
+import type { Picked } from '../src/ui/FlowBoard.tsx';
 import type { Workspace } from '../src/workspace/load.ts';
 import { stockCtx, stockWorkspace } from './helpers.ts';
 import { built, named, options, workingCtx } from './project-helpers.ts';
@@ -165,5 +171,92 @@ describe('the app with a project', () => {
     expect(app('#/builder', clean.state, clean.working)).toMatch(/<button type="button" class="export" aria-expanded="false" aria-haspopup="dialog">Export to FET<\/button>/);
     expect(renderToString(<Screens ws={base} ctx={stockCtx()} route={parseHash('#/builder')} memory={{ world: null, competition: null }} />))
       .toMatch(/<button type="button" class="export" aria-expanded="false"/);
+  });
+});
+
+describe('a competition put together from blocks', () => {
+  const hand = built([['blocks', 'UEFA/SCOT', named('Hand-built league')]]);
+  const design = hand.state.designs[0]!;
+  if (design.kind !== 'blocks') throw new Error('not a blocks design');
+  /** The same project with the design's blocks and wires changed. */
+  const changed = (change: (o: BlocksOptions) => BlocksOptions): { state: ProjectState; working: Working } => {
+    const state: ProjectState = { ...hand.state, designs: [{ ...design, options: change(design.options) }] };
+    return { state, working: buildWorking(base, state) };
+  };
+
+  it('shows the blocks to add, a board with dots to pull wires from, and the competition\'s own settings', () => {
+    const html = builder(hand.state, hand.working, 'd1');
+    const page = visibleText(html);
+    for (const label of ['Blocks', 'Entry · from league', 'Entry · fixed clubs', 'League table', 'Knockout round', 'Two-leg tie', 'Draw / pots', 'Exit · title', 'Exit · promotion', 'Exit · relegation']) {
+      expect(page).toContain(label);
+    }
+    // A league has tables, a cup has groups: the palette offers the one that fits.
+    expect(html).toContain('data-block-kind="table"');
+    expect(html).not.toContain('data-block-kind="groups"');
+    // Every block is there to be picked; the entry and the table have clubs to give, the exit has none.
+    expect([...html.matchAll(/data-block="(b\d)"/g)].map((m) => m[1])).toEqual(['b1', 'b2', 'b3']);
+    expect([...html.matchAll(/data-port="(b\d)"/g)].map((m) => m[1])).toEqual(['b1', 'b2']);
+    expect([...html.matchAll(/class="fwire-hit" data-link="([^"]+)"/g)].map((m) => m[1])).toEqual(['b1&gt;b2', 'b2&gt;b3']);
+    expect(html).toContain('class="flow-scroll is-editable"');
+    expect(page).toContain('Every place is filled: it can be built.');
+    expect(page).toContain('Writes on export: +3 compobj +13 settings +12 standings +22 schedule +7 tasks +1 objectives +1 compids');
+    expect(page).toContain('Drag a block from the left onto the board, or click it.');
+    expect(html).toMatch(/<option value="LEAGUE" selected="">A league/);
+    expect(html).toMatch(/<option value="50" selected="">Scottish Prem/);
+    expect(page).not.toMatch(/undefined|NaN|\[object/);
+  });
+
+  it('keeps the board on screen while it is not finished, and says what is missing', () => {
+    const { state, working } = changed((o) => ({ ...o, wires: [] }));
+    const html = builder(state, working, 'd1');
+    const page = visibleText(html);
+    expect(html).toContain('class="flow"');
+    expect(page).toContain('Not finished: 3 things to put right.');
+    expect(page).toContain('To finish: 3 things');
+    for (const line of ['Scottish Prem: it is not wired to a table or a pot yet', 'League: nothing comes in yet: it has 12 places to fill', 'Champion: nothing is wired into it yet']) {
+      expect(page).toContain(line);
+    }
+    expect(html.match(/class="fblock-problem"/g)).toHaveLength(3);
+    expect(page).not.toContain('Writes on export');
+    // Nothing of it is in the working model, and nothing is exported until it is finished.
+    expect(working.designs[0]).toMatchObject({ path: null });
+    expect(app('#/builder/d1', state, working)).toMatch(/<button type="button" class="export is-blocked"/);
+  });
+
+  it('opens what is picked on the board: a block with what comes into it, or a wire with what it takes', () => {
+    const { state, working } = changed((o) => {
+      const withFinal = addBlock(o, { id: 'f', type: 'knockout', ties: 1, legs: 2, pairing: 'seeded' });
+      return connect(withFinal, 'b2', 'f').options;
+    });
+    const wctx = workingCtx(working);
+    const vm = builderView(wctx, state, working, 'd1');
+    const options = (state.designs[0] as typeof design).options;
+    const flow = blocksFlow(wctx, options);
+    const inspector = (picked: Picked): string => visibleText(renderToString(
+      <PickedInspector ctx={wctx} vm={vm} options={options} flow={flow} setOptions={() => {}} onPick={() => {}} picked={picked} />,
+    ));
+
+    const final = inspector({ kind: 'block', id: 'f' });
+    expect(final).toContain('‹ The competition Two-leg tie');
+    for (const text of ['Ties', '2 clubs play.', 'Each tie is', 'Who meets whom', 'First against last: 1 v 8, 2 v 7...', 'Which round it is', 'Comes in: 2 of 2 places', '1st – 2nd of League', 'Remove this block and its wires']) {
+      expect(final).toContain(text);
+    }
+
+    const table = inspector({ kind: 'block', id: 'b2' });
+    expect(table).toContain('League table');
+    expect(table).toContain('Comes in: 12 of 12 places');
+    expect(table).toContain('12 clubs of Scottish Prem');
+
+    const wire = inspector({ kind: 'link', from: 'b2', to: 'f' });
+    expect(wire).toContain('Wire From League to Final');
+    for (const text of ['1st – 2nd', 'From number', 'How many', 'Take this wire out', 'The places of the table, from the top.', '+ another run of clubs']) {
+      expect(wire).toContain(text);
+    }
+    expect(inspector({ kind: 'link', from: 'b1', to: 'b2' })).toContain('An entry brings all of its clubs.');
+    const exit = inspector({ kind: 'block', id: 'b3' });
+    expect(exit).toContain('What happens to these clubs');
+    expect(exit).toContain('Continental places are not offered');
+    // Something that is not on the board any more opens nothing.
+    expect(inspector({ kind: 'block', id: 'gone' })).toBe('');
   });
 });
