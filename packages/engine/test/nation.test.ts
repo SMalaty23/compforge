@@ -8,7 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addCompetition, addNation, applyOperations, checkNation, cloneModel, indexes, leagueFromOptions, LEVEL, nodePath, NO_ZONES, parseProject,
-  prepareExport, renumber, resolvePath, SEASON, seasonStartOf, serialize, setting, shiftClock, validate,
+  prepareExport, removeNode, renumber, resolvePath, SEASON, seasonStartOf, serialize, setting, shiftClock, validate,
   type Model, type NationSpec,
 } from '../src/index.ts';
 import { isCanonical, loadStockDb, stockModel, unresolved } from './helpers.ts';
@@ -84,6 +84,29 @@ describe('a nation made like an existing one', () => {
       'nation_id=50', 'rule_numyellowstored=4', 'rule_suspension=SELF', 'uefa_seeded_slots=2', 'uefa_seeded_slots=3', 'uefa_seeded_slots=4', 'uefa_seeded_slots=0',
     ]);
     expect(rowsOf(model, addNation(model, uefa, { code: 'FINL', nationId: 17, like: 'UEFA/SCOT', seasonStart: 'JAN' })).settings).toContain('schedule_seasonstartmonth=JAN');
+  });
+
+  it('goes after the confederation\'s last nation, where stock keeps its nations', () => {
+    // Under every stock confederation: its own competitions, then its nations, then its pre-season tournaments.
+    const order = (m: Model, path: string): string => m.nodes.get(resolvePath(m, path)!)!.children
+      .map((id) => m.nodes.get(id)!.level).map((l) => (l === LEVEL.NATION ? 'N' : l === LEVEL.COMP ? 'c' : 'p')).join('');
+    expect(order(stock, 'UEFA')).toBe(`${'c'.repeat(7)}${'N'.repeat(18)}${'p'.repeat(6)}`);
+    expect(order(stock, 'AFC')).toBe('cNNNNNpp');
+    const model = cloneModel(stock);
+    const wales = addNation(model, resolvePath(model, 'UEFA')!, { code: 'WALE', nationId: 50, like: 'UEFA/SCOT' });
+    expect(order(model, 'UEFA')).toBe(`${'c'.repeat(7)}${'N'.repeat(19)}${'p'.repeat(6)}`);
+    const kids = model.nodes.get(resolvePath(model, 'UEFA')!)!.children;
+    expect(kids.indexOf(wales)).toBe(25);
+    // With no nation there yet it goes before the pre-season tournaments, or simply last.
+    const bare = cloneModel(stock);
+    for (const path of ['CCAF/MEXI', 'CCAF/UNIT']) removeNode(bare, resolvePath(bare, path)!);
+    addNation(bare, resolvePath(bare, 'CCAF')!, { code: 'CANA', nationId: 70, like: 'UEFA/SCOT' });
+    expect(order(bare, 'CCAF')).toBe('Npp');
+    addNation(bare, resolvePath(bare, 'CAF')!, { code: 'EGYP', nationId: 111, like: 'AFC/SARB' });
+    expect(order(bare, 'CAF')).toBe('N');
+    // A place can still be given.
+    const first = addNation(bare, resolvePath(bare, 'CAF')!, { code: 'TUNI', nationId: 145, like: 'AFC/SARB' }, 0);
+    expect(bare.nodes.get(resolvePath(bare, 'CAF')!)!.children[0]).toBe(first);
   });
 
   it('can take its weather from another nation, and move sunset and dark', () => {

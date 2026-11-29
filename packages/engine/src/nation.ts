@@ -122,12 +122,26 @@ export function checkNation(model: Model, confedId: number, spec: NationSpec): v
 }
 
 /**
- * Add a nation under a confederation, at `index` among its children (default: last).
- * Returns its working id; `renumber` puts ids in file order before anything is written.
+ * Where a new nation goes among a confederation's children. Stock keeps one order under
+ * every confederation: its own competitions, then its nations, then its pre-season
+ * tournaments. So: after the last nation, or before the first pre-season tournament.
+ */
+function nationIndex(model: Model, confedId: number): number {
+  const levels = (model.nodes.get(confedId)?.children ?? []).map((id) => model.nodes.get(id)?.level);
+  const lastNation = levels.lastIndexOf(LEVEL.NATION);
+  if (lastNation !== -1) return lastNation + 1;
+  const firstPreseason = levels.indexOf(LEVEL.SPECIAL);
+  return firstPreseason === -1 ? levels.length : firstPreseason;
+}
+
+/**
+ * Add a nation under a confederation, at `index` among its children (default: after the
+ * confederation's last nation, as stock orders them). Returns its working id; `renumber`
+ * puts ids in file order before anything is written.
  */
 export function addNation(model: Model, confedId: number, spec: NationSpec, index?: number): number {
   const p = plan(model, confedId, spec);
-  const id = addNode(model, { level: LEVEL.NATION, short: spec.code, long: `NationName_${spec.nationId}`, parent: confedId, ...(index === undefined ? {} : { index }) });
+  const id = addNode(model, { level: LEVEL.NATION, short: spec.code, long: `NationName_${spec.nationId}`, parent: confedId, index: index ?? nationIndex(model, confedId) });
   const rows: (string | number)[][] = [[id, 'nation_id', spec.nationId], [id, 'rule_suspension', id]];
   if (p.writeSeasonStart) rows.push([id, 'schedule_seasonstartmonth', p.seasonStart]);
   for (const [key, value] of p.carried) rows.push([id, key, value]);

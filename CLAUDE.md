@@ -225,6 +225,7 @@ Samer's rule: **look at the existing nations and copy what they have.** Concrete
 
 What the 27 stock nations have (M3 gaps; CONFIRMED from data, and what `addNation` copies):
 - Only three files point at a nation: `compobj`, `settings` and `weather`.
+- Under every confederation the children come in one order: its own competitions, then its nations, then its pre-season tournaments (UEFA: 7, 18, 6). A new nation is put after the last nation. (A competition designed under a confederation is still added at the end, after the pre-season tournaments; whether the order matters to the game is not known.)
 - Every nation has `nation_id` and `rule_suspension` = its own object id.
 - `schedule_seasonstartmonth` is on every nation outside UEFA (`JUL` or `JAN`). In UEFA it is only on the three that start in January (Ireland, Norway, Sweden), because the UEFA object itself says `JUL`.
 - Seeding rows are on UEFA nations (`uefa_seeded_slots` ×4 on all 18, `women_uefa_seeded_slots` ×2 on four) and on Argentina (`conmebol_seeded_slots` ×2). What the numbers mean is not known; a new nation copies them only from a nation of its own confederation.
