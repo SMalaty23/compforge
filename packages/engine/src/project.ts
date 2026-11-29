@@ -7,6 +7,7 @@
  * shapes and is no longer read.
  */
 import { removeNode } from './edit.ts';
+import { addNation, type NationSpec } from './nation.ts';
 import { addCompetition, type CompetitionSpec } from './templates/index.ts';
 import { nodePath, resolvePath, type Model, type Row } from './model.ts';
 import type { DataFile } from './schema.ts';
@@ -16,6 +17,8 @@ import type { DbLookup } from './validate-db.ts';
 export const PROJECT_VERSION = 2;
 
 export type Operation =
+  /** Add a nation under the confederation at `parent` ("CAF"), made like an existing nation (CLAUDE.md §4.10). */
+  | { op: 'addNation'; parent: string; spec: NationSpec }
   /** Add a competition from a template under `parent`, a path such as "UEFA/ENGL" ("" is the root). */
   | { op: 'addCompetition'; parent: string; spec: CompetitionSpec }
   /** Remove an object and its whole branch. `node` is a path such as "UEFA/ENGL/C202". */
@@ -73,11 +76,15 @@ export function parseProject(json: unknown): Project {
         if (typeof raw.parent !== 'string') fail(`${at}: "parent" must be a path such as "UEFA/ENGL" ("" for the root)`);
         if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
         operations.push({ op: 'addCompetition', parent: raw.parent as string, spec: raw.spec as CompetitionSpec });
+      } else if (raw.op === 'addNation') {
+        if (typeof raw.parent !== 'string' || raw.parent === '') fail(`${at}: "parent" must be the path of a confederation such as "CAF"`);
+        if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
+        operations.push({ op: 'addNation', parent: raw.parent as string, spec: raw.spec as unknown as NationSpec });
       } else if (raw.op === 'removeNode') {
         if (typeof raw.node !== 'string' || raw.node === '') fail(`${at}: "node" must be a path such as "UEFA/ENGL/C202"`);
         operations.push({ op: 'removeNode', node: raw.node as string });
       } else {
-        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addCompetition, removeNode)`);
+        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addCompetition, removeNode)`);
       }
       return undefined;
     });
@@ -116,6 +123,11 @@ export function applyOperations(model: Model, operations: readonly Operation[]):
           collateral: [],
           text: `added ${op.spec.kind} ${nodePath(model, created.comp)} (${plural(objects, 'object')})`,
         });
+      } else if (op.op === 'addNation') {
+        const parent = resolvePath(model, op.parent);
+        if (parent === undefined) throw new Error(`there is no object at "${op.parent}"`);
+        const nation = addNation(model, parent, op.spec);
+        log.push({ op, objects: 1, collateral: [], text: `added nation ${nodePath(model, nation)}, made like ${op.spec.like}` });
       } else {
         const id = resolvePath(model, op.node);
         if (id === undefined) throw new Error(`there is no object at "${op.node}"`);
@@ -129,7 +141,7 @@ export function applyOperations(model: Model, operations: readonly Operation[]):
         });
       }
     } catch (e) {
-      throw new Error(`operation ${i + 1} (${op.op}): ${e instanceof Error ? e.message.replace(/^(addCompetition|removeNode): /, '') : String(e)}`);
+      throw new Error(`operation ${i + 1} (${op.op}): ${e instanceof Error ? e.message.replace(/^(addCompetition|addNation|removeNode): /, '') : String(e)}`);
     }
   });
   return log;
