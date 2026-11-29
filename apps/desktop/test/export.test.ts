@@ -4,15 +4,15 @@
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { applyOperations, FILES, parse, parseProject, prepareExport } from '@compforge/engine';
+import { applyOperations, cloneModel, FILES, parse, parseProject, prepareExport, removeNode, resolvePath } from '@compforge/engine';
 import { loadCompdataDir } from '@compforge/engine/node';
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PROJECT } from '../src/project/design.ts';
+import { EMPTY_PROJECT, type NationDesign, type ProjectState } from '../src/project/design.ts';
 import { exportBlocker, exportFileCount, exportFolder, planExport, PROJECT_FILE, STRINGS_TO_ADD } from '../src/project/export.ts';
 import { buildWorking } from '../src/project/working.ts';
 import { decodeBytes } from '../src/workspace/load.ts';
 import { STOCK_DIR, stockWorkspace } from './helpers.ts';
-import { built, named, options } from './project-helpers.ts';
+import { built, named, options, projectOf } from './project-helpers.ts';
 
 const ws = stockWorkspace();
 const WHEN = new Date(2026, 10, 28, 15, 42, 10);
@@ -92,5 +92,41 @@ describe('an export', () => {
     const model = parse(loadCompdataDir(project.compdata).files);
     applyOperations(model, project.operations);
     expect(prepareExport(model, { db: ws.db, nameOverrides: project.nameOverrides }).files).toEqual(working.files);
+  });
+
+  it('holds everything the Builder can make: a new country, a hand-built competition, a pair of tournaments', () => {
+    // In Mexico's place, where the league of an Apertura and Clausura (341) is in the database: the stock pair is taken out first.
+    const model = cloneModel(ws.model);
+    for (const p of ['CCAF/MEXI/C84', 'CCAF/MEXI/C85']) removeNode(model, resolvePath(model, p)!);
+    const base = { ...ws, model };
+    const egypt: NationDesign = { id: 'n1', confed: 'CAF', spec: { code: 'EGYP', nationId: 111, like: 'AFC/SARB', sunsetShift: 60 } };
+    const designs = projectOf([
+      ['aperturaClausura', 'CCAF/MEXI', named('Liga Nueva', { finals: 'playIn' })],
+      ['blocks', 'UEFA/SCOT', named('Hand-built league')],
+    ], base).designs;
+    const state: ProjectState = { version: 1, designs, nations: [egypt] };
+    const working = buildWorking(base, state);
+    expect(working.designs.map((d) => d.error)).toEqual([null, null]);
+    expect(working.nations.map((n) => n.error)).toEqual([null]);
+    expect(exportBlocker(working)).toBeNull();
+    const check = planExport(base, state, working, WHEN);
+    if (!check.ok) throw new Error(check.reason);
+
+    const project = parseProject(JSON.parse(decodeBytes(file(check.plan.files, PROJECT_FILE))));
+    expect(project.operations.map((op) => (op.op === 'addCompetition' ? `${op.op} ${op.spec.kind}` : op.op))).toEqual([
+      'addNation', 'addCompetition custom', 'addCompetition custom', 'addCompetition custom',
+    ]);
+    expect(project.builder).toEqual(JSON.parse(JSON.stringify(state)));
+    // The league's own name is in the game already; the two tournaments and the hand-built league are to be added.
+    expect(decodeBytes(file(check.plan.files, STRINGS_TO_ADD))).toBe(
+      'TrophyName_Abbr15_9002\tLiga Nueva Apertura\r\nTrophyName_Abbr15_9003\tLiga Nueva Clausura\r\nTrophyName_Abbr15_9004\tHand-built league\r\n',
+    );
+    // Applied again to the same starting files, the operations give the same compdata, line for line.
+    const again = cloneModel(model);
+    applyOperations(again, project.operations);
+    expect(prepareExport(again, { db: ws.db, nameOverrides: project.nameOverrides }).files).toEqual(working.files);
+    // Egypt's weather is Saudi Arabia's, an hour later.
+    const egyptId = resolvePath(working.model, 'CAF/EGYP')!;
+    expect(decodeBytes(file(check.plan.files, 'weather.txt'))).toContain(`${egyptId},1,70,10,10,0,10,1515,1615\r\n`);
   });
 });

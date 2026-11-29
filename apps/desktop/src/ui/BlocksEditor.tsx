@@ -385,6 +385,13 @@ export function PickedInspector(props: EditProps & { picked: Picked }): ReactNod
   return null;
 }
 
+/** How many final places are kept for next season. -1 leaves it to the engine, which does what stock does. */
+const KEPT: readonly Choice<number>[] = [
+  { value: -1, label: 'As stock: the finalists of a cup, the champion of a league with a final, the top four of a table' },
+  { value: 0, label: 'Nothing' },
+  ...[1, 2, 3, 4, 5, 6, 8, 10].map((n) => ({ value: n, label: n === 1 ? '1 place' : `${n} places` })),
+];
+
 const KINDS: readonly Choice[] = [
   { value: 'LEAGUE', label: 'A league: league tables, with or without rounds after them' },
   { value: 'CUP', label: 'A cup: pots, groups and knockout rounds' },
@@ -425,6 +432,14 @@ export function BlocksForm({ vm, options, flow, setOptions, onPick }: EditProps)
         </fieldset>
       ) : <p className="bnote">Every place is filled: it can be built.</p>}
       <SortField value={options.sort ?? DEFAULT_SORT} onChange={(sort) => setOptions({ ...options, sort })} />
+      <SelectField
+        label="Final places kept for next season" value={options.recordPlaces ?? -1} choices={KEPT}
+        hint="What a super cup or another competition can read next season (UpdateTable). They are read from the final when there is one, else from the first table."
+        onChange={(places) => {
+          const { recordPlaces: _old, ...rest } = options;
+          setOptions(places === -1 ? rest : { ...rest, recordPlaces: places });
+        }}
+      />
       <SeasonField value={options.season} onChange={(season) => setOptions({ ...options, season })} />
       <p className="bnote">
         Drag a block from the left onto the board, or click it. Drag from the dot on a block to another block to wire them. Click a block or a wire

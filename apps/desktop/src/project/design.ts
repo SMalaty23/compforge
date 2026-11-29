@@ -281,6 +281,8 @@ export function parseProjectState(json: unknown): ProjectState {
     if (!isRecord(raw) || typeof raw.id !== 'string' || !/^d\d+$/.test(raw.id) || seen.has(raw.id)) continue;
     if (typeof raw.parent !== 'string' || typeof raw.name !== 'string' || !isRecord(raw.options)) continue;
     if (!(DESIGN_KINDS as readonly unknown[]).includes(raw.kind)) continue;
+    // A board of blocks is drawn straight from the design, so its two lists have to be lists.
+    if (raw.kind === 'blocks' && (!Array.isArray(raw.options.blocks) || !Array.isArray(raw.options.wires))) continue;
     seen.add(raw.id);
     designs.push(raw as unknown as Design);
   }

@@ -12,6 +12,7 @@ import {
   addBlock, BLOCK_PALETTE, connect, makeBlock, moveBlock, moveWire, nextBlockId, nextWireId, removeBlock, removeWire, roomIn, setBlock, setWire,
   type PaletteKind,
 } from '../src/project/blocks.ts';
+import { parseProjectState } from '../src/project/design.ts';
 import { stockCtx } from './helpers.ts';
 import { built, named } from './project-helpers.ts';
 
@@ -48,6 +49,15 @@ describe('a new design from blocks', () => {
     if (design.kind !== 'blocks') throw new Error('not blocks');
     expect(design.options.compType).toBe('CUP');
     expect(working.designs[0]!.error).toMatch(/nothing comes in yet: it has 8 places to fill/);
+  });
+});
+
+describe('a saved board', () => {
+  it('is read back as it was, and one whose lists are not lists is dropped', () => {
+    const { state } = built([['blocks', 'UEFA/SCOT']]);
+    expect(parseProjectState(JSON.parse(JSON.stringify(state)))).toEqual(state);
+    const broken = { ...state.designs[0]!, options: { ...state.designs[0]!.options, wires: 'none' } };
+    expect(parseProjectState({ version: 1, designs: [broken] }).designs).toEqual([]);
   });
 });
 
