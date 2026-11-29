@@ -4,7 +4,7 @@
  */
 import { compOf, LEVEL, nodePath, resolvePath, subtreeIds, type CompNode, type FileName, type Issue } from '@compforge/engine';
 import { leaguesAt, leagueTablesAt } from '../project/defaults.ts';
-import { numberOf, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
+import { partsOf, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import type { BuiltDesign, Working } from '../project/working.ts';
 import { linesAbout } from './compdata.ts';
 import type { Ctx } from './context.ts';
@@ -29,6 +29,7 @@ export interface FormatInfo {
 /** The formats the Builder offers, each a template copied from a stock competition (CLAUDE.md section 4.8). */
 export const FORMATS: readonly FormatInfo[] = [
   { kind: 'league', label: 'League', about: 'One table. As the Premier League is built.' },
+  { kind: 'aperturaClausura', label: 'Apertura / Clausura', about: 'Two tournaments a year, each a table and then rounds for the title. As Liga MX.' },
   { kind: 'splitLeague', label: 'Split league', about: 'A season, then a top and a bottom table. As the Scottish Premiership.' },
   { kind: 'playoff', label: 'Promotion play-off', about: 'Four or six clubs of a league table. As the EFL play-offs.' },
   { kind: 'relegationPlayoff', label: 'Relegation play-off', about: 'One tie between two leagues. As in Germany.' },
@@ -71,6 +72,9 @@ export interface OpenDesign {
   built: BuiltDesign;
   /** "New · UEFA › Scotland · Split league". */
   crumbs: string;
+  /** The competitions it made, each with what tells it apart ("Apertura", "Clausura"; empty for a single one). */
+  parts: { label: string; path: string }[];
+  /** The board of the first competition. A pair's second one is built the same way. */
   flow: FlowVM | null;
   /** Lines an export writes for this competition, per file (its own, and other objects' lines that point at it). */
   writes: { file: FileName; lines: number }[];
@@ -116,7 +120,7 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
   const formatLabel = new Map(FORMATS.map((f) => [f.kind, f.label]));
   const rows: DesignRow[] = state.designs.map((design) => ({
     design,
-    built: builtById.get(design.id) ?? { id: design.id, path: null, error: 'not built' },
+    built: builtById.get(design.id) ?? { id: design.id, path: null, paths: [], error: 'not built' },
     where: `${formatLabel.get(design.kind) ?? design.kind} · ${placeLabel(ctx, design.parent)}`,
   }));
 
@@ -124,17 +128,19 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
   let open: OpenDesign | null = null;
   if (row) {
     const { design, built } = row;
-    const compId = built.path === null ? undefined : resolvePath(ctx.model, built.path);
-    const comp: CompNode | undefined = compId === undefined ? undefined : ctx.model.nodes.get(compId);
-    const inside = comp ? new Set(subtreeIds(ctx.model, comp.id)) : new Set<number>();
+    const comps = built.paths.map((p) => ctx.model.nodes.get(resolvePath(ctx.model, p) ?? -1)).filter((n): n is CompNode => n !== undefined);
+    const compIds = new Set(comps.map((c) => c.id));
+    const inside = new Set(comps.flatMap((c) => subtreeIds(ctx.model, c.id)));
     const trail = design.parent === '' ? ['International'] : design.parent.split('/').map((_, i, parts) => placeLabel(ctx, parts.slice(0, i + 1).join('/')));
+    const labels = partsOf(design).map((p) => p.label);
     open = {
       design,
       built,
       crumbs: ['New', trail.join(' › '), formatLabel.get(design.kind) ?? design.kind].join(' · '),
+      parts: built.paths.map((path, i) => ({ label: labels[i] ?? '', path })),
       flow: built.path === null ? null : flowView(ctx, built.path),
-      writes: comp ? linesAbout(ctx, inside).map((f) => ({ file: f.file, lines: f.lines.length })) : [],
-      issues: working.issues.filter((issue) => issue.id !== null && (inside.has(issue.id) || compOf(ctx.model, issue.id)?.id === comp?.id)),
+      writes: comps.length > 0 ? linesAbout(ctx, inside).map((f) => ({ file: f.file, lines: f.lines.length })) : [],
+      issues: working.issues.filter((issue) => issue.id !== null && (inside.has(issue.id) || compIds.has(compOf(ctx.model, issue.id)?.id ?? -1))),
     };
   }
 
@@ -155,7 +161,7 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
     .map((c) => ctx.model.nodes.get(c))
     .filter((n): n is CompNode => n !== undefined && n.level === LEVEL.COMP)
     // A super cup cannot read itself.
-    .filter((n) => !(row && n.short === `C${numberOf(row.design)}`))
+    .filter((n) => !(row && partsOf(row.design).some((p) => n.short === `C${p.number}`)))
     .map((n) => ({ value: nodePath(ctx.model, n.id), label: compName(ctx, n) }));
 
   return {

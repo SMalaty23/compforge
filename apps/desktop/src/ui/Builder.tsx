@@ -8,14 +8,14 @@
  * edits a design (src/project/design.ts) and shows the model the engine makes of it.
  */
 import { useState, type ReactNode } from 'react';
-import { DEFAULT_SORT, SEASON, SORT_RULES, type CupEntry, type SeasonWindow, type ZoneCounts } from '@compforge/engine';
+import { DEFAULT_SORT, HALF_SEASON_SORT, SEASON, SORT_RULES, type CupEntry, type SeasonWindow, type ZoneCounts } from '@compforge/engine';
 import { builderView, FORMATS, sortLabel, type BuilderVM, type Choice, type OpenDesign } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
 import type { FlowBlock, FlowVM } from '../model/flow.ts';
 import { layoutFlow } from '../model/flow-layout.ts';
 import { plural } from '../model/format.ts';
 import { newDesign } from '../project/defaults.ts';
-import { removeDesign, updateDesign, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
+import { partsOf, removeDesign, updateDesign, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import type { Working } from '../project/working.ts';
 import { bracketHref, builderHref, competitionHref } from '../router.ts';
 import { Guard } from './Crash.tsx';
@@ -256,6 +256,46 @@ function LeagueForm({ vm, design, edit }: { vm: BuilderVM; design: Of<'league'>;
         onChange={(recordPlaces) => edit({ recordPlaces })}
       />
       <SeasonField value={o.season} onChange={(season) => edit({ season })} />
+    </>
+  );
+}
+
+const TITLE_ROUNDS: readonly Choice[] = [
+  { value: 'playIn', label: 'Top 10: 7th to 10th play in, then quarter-finals (Liga MX)' },
+  { value: 'top8', label: 'Top 8: quarter-finals, semi-finals, final' },
+  { value: 'top4', label: 'Top 4: semi-finals and a final' },
+  { value: 'top2', label: 'Top 2: a final' },
+];
+
+const YEARS: readonly Choice[] = [
+  { value: 'JUL', label: 'Apertura July to December, Clausura January to May (Liga MX)' },
+  { value: 'JAN', label: 'Apertura January to May, Clausura July to December (Argentina)' },
+];
+
+function AperturaClausuraForm({ vm, design, edit }: { vm: BuilderVM; design: Of<'aperturaClausura'>; edit: Edit<Of<'aperturaClausura'>> }): ReactNode {
+  const o = design.options;
+  const league = vm.leagues.find((l) => l.value === o.leagueId);
+  const [apertura, clausura] = partsOf(design);
+  return (
+    <>
+      <NumberField label="Asset id of the Clausura" value={o.clausuraId} min={1} onChange={(clausuraId) => edit({ clausuraId })} />
+      <NumberField
+        label="League both are played in" value={o.leagueId} min={1}
+        hint={`${league ? `${league.label}, ${plural(league.clubs, 'club')} in the database.` : 'Not in the database yet.'} It is the league of the clubs, and has no competition of its own: Liga MX is league 341, played as tournaments 85 and 84.`}
+        onChange={(leagueId) => edit({ leagueId, ...((vm.leagues.find((l) => l.value === leagueId)?.clubs ?? 0) >= 2 ? { teams: vm.leagues.find((l) => l.value === leagueId)!.clubs } : {}) })}
+      />
+      <div className="bgrid">
+        <NumberField label="Clubs" value={o.teams} min={2} max={64} onChange={(teams) => edit({ teams })} />
+        <SelectField label="Play each other" value={o.games} choices={GAMES} onChange={(games) => edit({ games })} />
+      </div>
+      <SelectField label="For the title" value={o.finals} choices={TITLE_ROUNDS} onChange={(finals) => edit({ finals: finals as Of<'aperturaClausura'>['options']['finals'] })} />
+      <CheckField label="Quarter-finals, semi-finals and final over two legs" checked={o.twoLegged} onChange={(twoLegged) => edit({ twoLegged })} />
+      <SortField value={o.sort ?? HALF_SEASON_SORT} onChange={(sort) => edit({ sort })} />
+      <SelectField label="The year" value={o.start} choices={YEARS} onChange={(start) => edit({ start: start as 'JUL' | 'JAN' })} />
+      <p className="bnote">
+        Two competitions are made: {apertura?.name || 'the Apertura'} (C{o.assetId}) and {clausura?.name || 'the Clausura'} (C{o.clausuraId}). The board shows the
+        Apertura; the Clausura is built the same way. The title rounds are played on Thursdays and Sundays at the end of each tournament.
+      </p>
     </>
   );
 }
@@ -519,11 +559,12 @@ function Inspector({ vm, open, state, onChange }: { vm: BuilderVM; open: OpenDes
       <div className="bgrid">
         <SelectField label="Where" value={design.parent} choices={vm.parents} onChange={(parent) => change((d) => ({ ...d, parent }))} />
         <NumberField
-          label={design.kind === 'preseason' ? 'Number (C...)' : 'Asset id'} value={number} min={1}
+          label={design.kind === 'preseason' ? 'Number (C...)' : design.kind === 'aperturaClausura' ? 'Asset id of the Apertura' : 'Asset id'} value={number} min={1}
           onChange={(n) => edit(design.kind === 'preseason' ? { code: n } : { assetId: n })}
         />
       </div>
       {design.kind === 'league' && <LeagueForm vm={vm} design={design} edit={edit} />}
+      {design.kind === 'aperturaClausura' && <AperturaClausuraForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'splitLeague' && <SplitLeagueForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'playoff' && <PlayoffForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'relegationPlayoff' && <RelegationPlayoffForm vm={vm} design={design} edit={edit} />}
@@ -625,14 +666,15 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
             <header className="bhead">
               <h1>{open.design.kind === 'preseason' ? `C${open.design.options.code}` : open.design.name || 'No name yet'}</h1>
               <span className="muted">{open.crumbs}</span>
-              {open.built.path !== null && (
-                <span className="bhead-links">
-                  <a href={competitionHref(open.built.path)}>Tables</a>
-                  <a href={competitionHref(open.built.path, 'structure')}>Structure</a>
-                  <a href={bracketHref(open.built.path)}>Bracket</a>
-                  <a href={competitionHref(open.built.path, 'data')}>Compdata</a>
+              {open.parts.map((part) => (
+                <span className="bhead-links" key={part.path}>
+                  {part.label !== '' && <b>{part.label}</b>}
+                  <a href={competitionHref(part.path)}>Tables</a>
+                  <a href={competitionHref(part.path, 'structure')}>Structure</a>
+                  <a href={bracketHref(part.path)}>Bracket</a>
+                  <a href={competitionHref(part.path, 'data')}>Compdata</a>
                 </span>
-              )}
+              ))}
             </header>
             {open.flow ? <FlowBoard vm={open.flow} /> : (
               <div className="berror" role="alert">

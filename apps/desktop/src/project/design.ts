@@ -7,10 +7,10 @@
  * about React or the disk.
  */
 import {
-  cupFromOptions, groupsKnockoutFromOptions, leagueFromOptions, playoffFromOptions, preseasonFromOptions,
-  relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions,
-  type CompetitionSpec, type CupOptions, type GroupsKnockoutOptions, type LeagueOptions, type Model, type PlayoffOptions,
-  type PreseasonOptions, type RelegationPlayoffOptions, type SplitLeagueOptions, type SuperCupOptions,
+  cupFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, playoffFromOptions, preseasonFromOptions,
+  relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
+  type CompetitionSpec, type CupOptions, type GroupsKnockoutOptions, type Half, type HalfSeasonFinals, type LeagueOptions, type Model,
+  type PlayoffOptions, type PreseasonOptions, type RelegationPlayoffOptions, type SplitLeagueOptions, type SuperCupOptions,
 } from '@compforge/engine';
 
 interface DesignBase {
@@ -22,8 +22,31 @@ interface DesignBase {
   name: string;
 }
 
+/**
+ * An Apertura and a Clausura: one design, two competitions (CLAUDE.md section 4.8). Both
+ * are played in one league of the database, which has no competition of its own.
+ */
+export interface AperturaClausuraOptions {
+  /** Asset id of the Apertura. */
+  assetId: number;
+  /** Asset id of the Clausura. */
+  clausuraId: number;
+  /** The league in the database both are played in (Liga MX: 341, with tournaments 85 and 84). */
+  leagueId: number;
+  teams: number;
+  games: number;
+  finals: HalfSeasonFinals;
+  /** Quarter-finals, semi-finals and final over two legs. */
+  twoLegged: boolean;
+  sort?: readonly string[];
+  /** JUL: Apertura from July, Clausura from January (Liga MX). JAN: both inside one calendar year (Argentina). */
+  start: 'JUL' | 'JAN';
+  yearReal: number;
+}
+
 export type Design =
   | (DesignBase & { kind: 'league'; options: LeagueOptions })
+  | (DesignBase & { kind: 'aperturaClausura'; options: AperturaClausuraOptions })
   | (DesignBase & { kind: 'splitLeague'; options: SplitLeagueOptions })
   | (DesignBase & { kind: 'playoff'; options: PlayoffOptions })
   | (DesignBase & { kind: 'relegationPlayoff'; options: RelegationPlayoffOptions })
@@ -35,7 +58,7 @@ export type Design =
 export type DesignKind = Design['kind'];
 
 export const DESIGN_KINDS: readonly DesignKind[] = [
-  'league', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'superCup', 'preseason',
+  'league', 'aperturaClausura', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'superCup', 'preseason',
 ];
 
 export interface ProjectState {
@@ -45,10 +68,66 @@ export interface ProjectState {
 
 export const EMPTY_PROJECT: ProjectState = { version: 1, designs: [] };
 
-/** The full template spec for a design. Throws with a plain message when the choices cannot work. */
-export function specOf(model: Model, design: Design): CompetitionSpec {
+/** One competition a design makes: most designs make one, an Apertura/Clausura makes two. */
+export interface DesignPart {
+  /** What tells the parts of one design apart: "Apertura", "Clausura". Empty when there is only one. */
+  label: string;
+  /** The number in the competition's short name: its asset id, or a pre-season tournament's code. */
+  number: number;
+  /** The language string that names it, or null (stock gives a pre-season tournament no name). */
+  nameKey: string | null;
+  /** The local name for it. */
+  name: string;
+}
+
+const HALVES: readonly (readonly [half: Half, label: string])[] = [['APERTURA', 'Apertura'], ['CLAUSURA', 'Clausura']];
+
+/** The competitions a design makes, in the order they are built. Read off the design alone. */
+export function partsOf(design: Design): DesignPart[] {
+  const name = design.name.trim();
+  if (design.kind === 'preseason') return [{ label: '', number: design.options.code, nameKey: null, name: '' }];
+  if (design.kind === 'aperturaClausura') {
+    const ids = [design.options.assetId, design.options.clausuraId];
+    return HALVES.map(([, label], i) => ({ label, number: ids[i]!, nameKey: `TrophyName_Abbr15_${ids[i]}`, name: name === '' ? '' : `${name} ${label}` }));
+  }
+  return [{ label: '', number: design.options.assetId, nameKey: `TrophyName_Abbr15_${design.options.assetId}`, name }];
+}
+
+/**
+ * Names a design needs besides its competitions' own. Both stock Apertura/Clausura pairs
+ * also have a `TrophyName_Abbr15_` string for the league they are played in (341 "Liga
+ * BBVA MX", 353 "LPF"), so a pair asks for that one too.
+ */
+export function extraNamesOf(design: Design): [key: string, name: string][] {
+  const name = design.name.trim();
+  return design.kind === 'aperturaClausura' && name !== '' ? [[`TrophyName_Abbr15_${design.options.leagueId}`, name]] : [];
+}
+
+/**
+ * The full template spec for one of the competitions a design makes (`part` counts as
+ * `partsOf` does). `model` is the model so far: a pair's second spec is asked for after
+ * its first is built. Throws with a plain message when the choices cannot work.
+ */
+export function specOf(model: Model, design: Design, part = 0): CompetitionSpec {
   switch (design.kind) {
     case 'league': return leagueFromOptions(design.options);
+    case 'aperturaClausura': {
+      const o = design.options;
+      const [half] = HALVES[part]!;
+      if (o.clausuraId === o.assetId) throw new Error('the Apertura and the Clausura need two different asset ids');
+      if (part === 0) {
+        // The Apertura carries the league's id as a second asset id (as stock does), and an asset id names one competition.
+        const owner = model.rows.settings.find((r) => r[1] === 'asset_id' && r[2] === String(o.leagueId));
+        if (owner) {
+          const short = model.nodes.get(toInt(owner[0]))?.short ?? `object ${owner[0]}`;
+          throw new Error(`league ${o.leagueId} already has a competition of its own (${short}). An Apertura and a Clausura are their league's competitions, so they need a league that has none`);
+        }
+      }
+      return halfSeasonFromOptions({
+        assetId: part === 0 ? o.assetId : o.clausuraId, half, leagueId: o.leagueId, teams: o.teams, games: o.games, finals: o.finals,
+        twoLegged: o.twoLegged, ...(o.sort ? { sort: o.sort } : {}), season: HALF_SEASON[o.start === 'JAN' ? 'JAN' : 'JUL'][half], yearReal: o.yearReal,
+      });
+    }
     case 'splitLeague': return splitLeagueFromOptions(design.options);
     case 'playoff': return playoffFromOptions(model, design.options);
     case 'relegationPlayoff': return relegationPlayoffFromOptions(model, design.options);
@@ -59,20 +138,25 @@ export function specOf(model: Model, design: Design): CompetitionSpec {
   }
 }
 
-/** The number in the competition's short name: its asset id, or a pre-season tournament's code. */
+/** The number in the (first) competition's short name: its asset id, or a pre-season tournament's code. */
 export function numberOf(design: Design): number {
-  return design.kind === 'preseason' ? design.options.code : design.options.assetId;
+  return partsOf(design)[0]!.number;
 }
 
-/** Where the competition will sit in the tree: `UEFA/SCOT/C9002`. */
+/** Every number a design takes: its competitions' and, for an Apertura/Clausura, the league's (it is written as an asset id too). */
+export function numbersOf(design: Design): number[] {
+  const numbers = partsOf(design).map((p) => p.number);
+  return design.kind === 'aperturaClausura' ? [...numbers, design.options.leagueId] : numbers;
+}
+
+/** Where the design's competitions will sit in the tree: `UEFA/SCOT/C9002`. */
+export function pathsOf(design: Design): string[] {
+  return partsOf(design).map((p) => (design.parent === '' ? `C${p.number}` : `${design.parent}/C${p.number}`));
+}
+
+/** Where the (first) competition will sit. */
 export function pathOf(design: Design): string {
-  const short = `C${numberOf(design)}`;
-  return design.parent === '' ? short : `${design.parent}/${short}`;
-}
-
-/** The language string that names it, or null for a pre-season tournament (stock gives those no name). */
-export function nameKeyOf(design: Design): string | null {
-  return design.kind === 'preseason' ? null : `TrophyName_Abbr15_${design.options.assetId}`;
+  return pathsOf(design)[0]!;
 }
 
 /**
@@ -83,12 +167,18 @@ export function updateDesign(state: ProjectState, id: string, change: (design: D
   const before = state.designs.find((d) => d.id === id);
   if (!before) return state;
   const after = change(before);
-  const from = pathOf(before);
-  const to = pathOf(after);
-  const follow = (value: string): string => (value === from ? to : value.startsWith(`${from}/`) ? `${to}${value.slice(from.length)}` : value);
+  const next = pathsOf(after);
+  const moves = pathsOf(before).map((from, i) => [from, next[i] ?? from] as const).filter(([from, to]) => from !== to);
+  const follow = (value: string): string => {
+    for (const [from, to] of moves) {
+      if (value === from) return to;
+      if (value.startsWith(`${from}/`)) return `${to}${value.slice(from.length)}`;
+    }
+    return value;
+  };
   const designs = state.designs.map((d): Design => {
     if (d.id === id) return after;
-    if (from === to) return d;
+    if (moves.length === 0) return d;
     switch (d.kind) {
       case 'playoff':
         return { ...d, options: { ...d.options, table: follow(d.options.table) } };

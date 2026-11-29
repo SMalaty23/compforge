@@ -98,6 +98,7 @@
 }
 
 .fswatch.is-league,
+.fswatch.is-aperturaClausura,
 .fswatch.is-splitLeague,
 .fswatch.is-table,
 .fblock.is-table { --swatch: var(--pitch); }
@@ -126,8 +127,9 @@
 .fswatch.is-exit { --swatch: var(--coral); }
 .fblock.is-exit { --swatch: var(--tone, var(--coral)); }
 
-/* A split league is two tables, a two-leg tie two games: the square is cut in two. */
+/* A split league is two tables, an Apertura/Clausura two tournaments, a two-leg tie two games: the square is cut in two. */
 .fswatch.is-splitLeague,
+.fswatch.is-aperturaClausura,
 .fswatch.is-two-leg,
 .fblock.is-two-leg .fswatch {
   background: linear-gradient(90deg, var(--swatch) 0 4px, transparent 4px 6px, var(--swatch) 6px);
@@ -207,7 +209,24 @@
 .bhead-links {
   margin-left: auto;
   display: flex;
+  align-items: baseline;
   gap: 6px;
+}
+
+/* A pair has one row of links per competition: only the first is pushed to the right, the second wraps under it. */
+.bhead-links + .bhead-links {
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+
+.bhead-links b {
+  font-family: var(--font-title);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 4px;
 }
 
 .bhead-links a {

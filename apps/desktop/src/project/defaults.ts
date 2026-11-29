@@ -9,7 +9,7 @@ import {
 } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { isCompetition, stageKind, stagesOf, teamGroups } from '../model/structure.ts';
-import { nextDesignId, numberOf, type Design, type DesignKind, type ProjectState } from './design.ts';
+import { nextDesignId, numbersOf, type Design, type DesignKind, type ProjectState } from './design.ts';
 
 /** Asset id 9001 is reserved for the Egyptian Premier League (CLAUDE.md section 4.9); new ones start after it. */
 const FIRST_ASSET_ID = 9002;
@@ -18,6 +18,7 @@ const FIRST_PRESEASON_CODE = 90012;
 
 const DEFAULT_NAMES: Readonly<Record<DesignKind, string>> = {
   league: 'New league',
+  aperturaClausura: 'New league',
   splitLeague: 'New split league',
   playoff: 'New play-off',
   relegationPlayoff: 'New relegation play-off',
@@ -27,16 +28,21 @@ const DEFAULT_NAMES: Readonly<Record<DesignKind, string>> = {
   preseason: 'Pre-season tournament',
 };
 
-/** The first number from `start` that no competition in the model and no design uses. */
-export function freeNumber(ctx: Ctx, state: ProjectState, start: number): number {
-  const used = new Set<number>(state.designs.map(numberOf));
+/** The first `count` numbers from `start` that no competition in the model and no design uses. */
+export function freeNumbers(ctx: Ctx, state: ProjectState, start: number, count: number): number[] {
+  const used = new Set<number>(state.designs.flatMap(numbersOf));
   for (const row of ctx.model.rows.settings) if (row[1] === 'asset_id') used.add(toInt(row[2]));
   for (const node of ctx.model.nodes.values()) {
     if (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL) used.add(toInt(node.short.slice(1)));
   }
-  let n = start;
-  while (used.has(n)) n++;
-  return n;
+  const out: number[] = [];
+  for (let n = start; out.length < count; n++) if (!used.has(n)) out.push(n);
+  return out;
+}
+
+/** The first number from `start` that nothing uses. */
+export function freeNumber(ctx: Ctx, state: ProjectState, start: number): number {
+  return freeNumbers(ctx, state, start, 1)[0]!;
 }
 
 /** The nation a path is in (or is), or null for a confederation or the root. */
@@ -119,6 +125,21 @@ export function newDesign(ctx: Ctx, state: ProjectState, kind: DesignKind, paren
           recordPlaces: Math.min(4, clubs), season, yearReal: seasonYear(ctx),
         },
       };
+    case 'aperturaClausura': {
+      // Three numbers: the two tournaments and the league they are played in, which must have no competition of its own.
+      const taken = new Set(ctx.model.rows.settings.filter((r) => r[1] === 'asset_id').map((r) => toInt(r[2])));
+      const league = leagues.find((l) => !taken.has(l.id));
+      const [apertura, clausura, fresh] = freeNumbers(ctx, state, FIRST_ASSET_ID, 3) as [number, number, number];
+      const teams = league && league.clubs >= 2 ? league.clubs : 18;
+      return {
+        id, kind, parent, name,
+        options: {
+          assetId: apertura, clausuraId: clausura, leagueId: league?.id ?? fresh, teams, games: 1,
+          finals: teams >= 8 ? 'top8' : teams >= 4 ? 'top4' : 'top2', twoLegged: true,
+          start: season === SEASON.JAN ? 'JAN' : 'JUL', yearReal: seasonYear(ctx),
+        },
+      };
+    }
     case 'splitLeague': {
       const teams = clubs % 2 === 0 && clubs >= 8 ? clubs : 12;
       return {

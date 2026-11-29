@@ -121,6 +121,41 @@ describe('tie-breakers', () => {
   });
 });
 
+describe('an Apertura and a Clausura in the Builder', () => {
+  const { state, working, ctx } = built([['aperturaClausura', 'CCAF/MEXI', named('Liga Nueva', { finals: 'playIn' })]]);
+  const { open, rows } = builderView(ctx, state, working, 'd1');
+
+  it('are one row and one open design with two competitions', () => {
+    expect(rows.map((r) => [r.where, r.built.paths])).toEqual([['Apertura / Clausura · Mexico', ['CCAF/MEXI/C9002', 'CCAF/MEXI/C9003']]]);
+    expect(open!.parts).toEqual([{ label: 'Apertura', path: 'CCAF/MEXI/C9002' }, { label: 'Clausura', path: 'CCAF/MEXI/C9003' }]);
+    expect(open!.crumbs).toBe('New · CCAF › Mexico · Apertura / Clausura');
+  });
+
+  it('show the Apertura on the board: the table, then the rounds for the title as Liga MX plays them', () => {
+    const blocks = open!.flow!.blocks;
+    expect(blocks.filter((b) => b.band === 'stage').map((b) => `${b.label}: ${b.title} (${b.sub.split(' · ')[0]})`)).toEqual([
+      'League table: League (18 clubs)', 'Knockout round: Play-In (2 ties)', 'Knockout round: 8th Seed (1 tie)',
+      'Two-leg tie: Apertura Quarter-Finals (4 ties)', 'Two-leg tie: Apertura Semi-Finals (2 ties)', 'Two-leg tie: Apertura Finals (1 tie)',
+    ]);
+    expect(blocks.filter((b) => b.band === 'exit').map((b) => `${b.label}: ${b.sub}`)).toEqual(['Exit · title: the winner']);
+    // The table feeds the play-in and the quarter-finals; the play-in feeds the eighth-seed game and the quarter-finals.
+    const wires = open!.flow!.wires.map((w) => `${w.from} > ${w.to} ×${w.count}`);
+    expect(wires).toEqual(expect.arrayContaining([
+      'table:S1/G1 > ko:S2 ×4', 'table:S1/G1 > ko:S4 ×6', 'ko:S2 > ko:S3 ×2', 'ko:S2 > ko:S4 ×1', 'ko:S3 > ko:S4 ×1', 'ko:S4 > ko:S5 ×4', 'ko:S5 > ko:S6 ×2',
+    ]));
+  });
+
+  it('count the lines of both tournaments, and say what is still missing for each', () => {
+    // Twice the objects of Liga MX's Apertura: the competition, 6 stages, 11 groups.
+    expect(open!.writes.find((w) => w.file === 'compobj')).toEqual({ file: 'compobj', lines: 36 });
+    expect(open!.writes.find((w) => w.file === 'advancement')).toEqual({ file: 'advancement', lines: 40 });
+    expect(open!.writes.find((w) => w.file === 'compids')).toEqual({ file: 'compids', lines: 2 });
+    // Liga MX itself (341) belongs to the stock pair, so the new pair starts with a league id the database does not have yet.
+    expect(state.designs[0]).toMatchObject({ options: { leagueId: 9004 } });
+    expect(open!.issues.map((i) => [i.sev, i.code]).sort()).toEqual([['error', 'league.missing'], ['warn', 'name.missing'], ['warn', 'name.missing']]);
+  });
+});
+
 describe('a split league in the Builder', () => {
   it('writes the two tables of its second stage', () => {
     const { state, working, ctx } = built([['splitLeague', 'UEFA/SCOT', options({ relegation: 1, relegationPlayoff: 1 })]]);

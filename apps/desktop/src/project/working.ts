@@ -12,12 +12,14 @@ import {
   type CompdataFiles, type FileName, type Issue, type IssueCounts, type Model, type Operation,
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
-import { nameKeyOf, specOf, type ProjectState } from './design.ts';
+import { extraNamesOf, partsOf, specOf, type ProjectState } from './design.ts';
 
 export interface BuiltDesign {
   id: string;
-  /** Path of the competition in the working model, or null when it could not be built. */
+  /** Path of the competition in the working model (the first one of a pair), or null when it could not be built. */
   path: string | null;
+  /** Every competition the design made, in order: one, or the Apertura and the Clausura. Empty when it could not be built. */
+  paths: string[];
   /** Why it could not be built, in the engine's words. */
   error: string | null;
 }
@@ -64,20 +66,25 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
   const operations: Operation[] = [];
   const names = new Map<string, string>();
   for (const design of state.designs) {
-    // Built on a copy, so a design that fails half-way leaves nothing behind.
+    // Built on a copy, so a design that fails half-way (the second of a pair, say) leaves nothing behind.
     const trial = cloneModel(model);
     try {
       const parent = resolvePath(trial, design.parent);
       if (parent === undefined) throw new Error(`there is nothing at "${design.parent}" to put it under`);
-      const spec = specOf(trial, design);
-      const created = addCompetition(trial, parent, spec);
+      const parts = partsOf(design);
+      const made: { comp: number; op: Operation }[] = [];
+      parts.forEach((_, i) => {
+        const spec = specOf(trial, design, i);
+        made.push({ comp: addCompetition(trial, parent, spec).comp, op: { op: 'addCompetition', parent: design.parent, spec } });
+      });
       model = trial;
-      designs.push({ id: design.id, path: nodePath(model, created.comp), error: null });
-      operations.push({ op: 'addCompetition', parent: design.parent, spec });
-      const key = nameKeyOf(design);
-      if (key !== null && design.name.trim() !== '') names.set(key, design.name.trim());
+      const paths = made.map((m) => nodePath(model, m.comp));
+      designs.push({ id: design.id, path: paths[0] ?? null, paths, error: null });
+      operations.push(...made.map((m) => m.op));
+      for (const part of parts) if (part.nameKey !== null && part.name !== '') names.set(part.nameKey, part.name);
+      for (const [key, name] of extraNamesOf(design)) names.set(key, name);
     } catch (e) {
-      designs.push({ id: design.id, path: null, error: clean(e) });
+      designs.push({ id: design.id, path: null, paths: [], error: clean(e) });
     }
   }
 

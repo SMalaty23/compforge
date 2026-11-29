@@ -2,10 +2,12 @@
  * The project behind the Builder (CLAUDE.md sections 0.2 and 7): designs, and the working
  * model the engine makes of them. What an export writes is in export.test.ts.
  */
-import { LEVEL, nodePath, resolvePath, SEASON, serialize, setting } from '@compforge/engine';
+import { cloneModel, LEVEL, nodePath, removeNode, resolvePath, SEASON, serialize, setting } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
 import { leaguesAt, leagueTablesAt, seasonAt } from '../src/project/defaults.ts';
-import { DESIGN_KINDS, EMPTY_PROJECT, nextDesignId, parseProjectState, pathOf, removeDesign, updateDesign } from '../src/project/design.ts';
+import {
+  DESIGN_KINDS, EMPTY_PROJECT, nextDesignId, numbersOf, parseProjectState, partsOf, pathOf, pathsOf, removeDesign, updateDesign,
+} from '../src/project/design.ts';
 import { buildWorking } from '../src/project/working.ts';
 import { stockCtx, stockWorkspace } from './helpers.ts';
 import { built, options, projectOf } from './project-helpers.ts';
@@ -46,13 +48,86 @@ describe('a new design', () => {
   });
 
   it('of every format builds in England as it comes, with no validator error', () => {
-    const { state, working } = built(DESIGN_KINDS.map((kind) => [kind, 'UEFA/ENGL']));
+    // An Apertura/Clausura needs a league with no competition of its own, which no stock country has to spare: see below.
+    const { state, working } = built(DESIGN_KINDS.filter((kind) => kind !== 'aperturaClausura').map((kind) => [kind, 'UEFA/ENGL']));
     expect(working.designs.map((d) => [d.id, d.error])).toEqual(state.designs.map((d) => [d.id, null]));
     expect(working.designs.map((d) => d.path)).toEqual(state.designs.map(pathOf));
     expect(working.counts.errors).toBe(0);
     // One warning each: the name is not in the language database yet. The pre-season tournament has no name, as in stock.
     expect(working.issues.filter((i) => i.sev === 'warn').map((i) => i.code)).toEqual(Array.from({ length: 7 }, () => 'name.missing'));
     expect(working.files).not.toBeNull();
+  });
+});
+
+describe('an Apertura and a Clausura', () => {
+  it('are one design that makes two competitions, in a league that has none of its own', () => {
+    const { state, working } = built([['aperturaClausura', 'UEFA/ENGL']]);
+    const design = state.designs[0]!;
+    // Three numbers: the two tournaments, and a league id, because every English league already has its competition.
+    expect(design).toMatchObject({ kind: 'aperturaClausura', options: { assetId: 9002, clausuraId: 9003, leagueId: 9004, teams: 18, games: 1, finals: 'top8', twoLegged: true, start: 'JUL' } });
+    expect(pathsOf(design)).toEqual(['UEFA/ENGL/C9002', 'UEFA/ENGL/C9003']);
+    expect(numbersOf(design)).toEqual([9002, 9003, 9004]);
+    expect(partsOf(design).map((p) => [p.label, p.nameKey, p.name])).toEqual([
+      ['Apertura', 'TrophyName_Abbr15_9002', 'New league Apertura'], ['Clausura', 'TrophyName_Abbr15_9003', 'New league Clausura'],
+    ]);
+
+    expect(working.designs).toEqual([{ id: 'd1', path: 'UEFA/ENGL/C9002', paths: ['UEFA/ENGL/C9002', 'UEFA/ENGL/C9003'], error: null }]);
+    expect(working.operations.map((op) => op.op === 'addCompetition' && op.spec.kind)).toEqual(['custom', 'custom']);
+    const get = (path: string, key: string): string[] => working.model.rows.settings.filter((r) => r[0] === String(resolvePath(working.model, path)) && r[1] === key).map((r) => r[2]!);
+    expect(get('UEFA/ENGL/C9002', 'league_type')).toEqual(['APERTURA']);
+    expect(get('UEFA/ENGL/C9003', 'league_type')).toEqual(['CLAUSURA']);
+    // As both stock Aperturas: the tournament's own asset id, then the league's.
+    expect(get('UEFA/ENGL/C9002', 'asset_id')).toEqual(['9002', '9004']);
+    expect(get('UEFA/ENGL/C9003', 'asset_id')).toEqual(['9003']);
+    // Three names for FET: the two tournaments and the league, as stock has for Liga MX (85, 84 and 341).
+    expect(working.strings).toEqual([
+      ['TrophyName_Abbr15_9002', 'New league Apertura'], ['TrophyName_Abbr15_9003', 'New league Clausura'], ['TrophyName_Abbr15_9004', 'New league'],
+    ]);
+    // The league is not in the database yet, and that is the one error: nothing can be filled from it (CLAUDE.md section 12, item 9).
+    expect(working.issues.filter((i) => i.sev === 'error').map((i) => i.code)).toEqual(['league.missing']);
+    expect(working.files).toBeNull();
+  });
+
+  it('take the next free numbers after them, the league id included', () => {
+    const state = projectOf([['aperturaClausura', 'UEFA/ENGL'], ['cup', 'UEFA/ENGL']]);
+    expect(pathOf(state.designs[1]!)).toBe('UEFA/ENGL/C9005');
+  });
+
+  it('export cleanly where the league exists and is free: in Mexico, once the stock pair is out', () => {
+    const base = stockWorkspace();
+    const model = cloneModel(base.model);
+    for (const path of ['CCAF/MEXI/C84', 'CCAF/MEXI/C85']) removeNode(model, resolvePath(model, path)!);
+    const ws2 = { ...base, model };
+    // With Liga MX (341) free again, it is what a new pair in Mexico starts from: its 18 clubs, its kind of year.
+    const state = projectOf([['aperturaClausura', 'CCAF/MEXI']], ws2);
+    expect(state.designs[0]).toMatchObject({ options: { leagueId: 341, teams: 18, start: 'JUL' } });
+    const working = buildWorking(ws2, state);
+    expect(working.designs[0]!.error).toBeNull();
+    expect(working.counts.errors).toBe(0);
+    expect(working.files).not.toBeNull();
+    // Only the two tournaments need a name: the league's own string is already in the game.
+    expect(working.strings.map((s) => s[0])).toEqual(['TrophyName_Abbr15_9002', 'TrophyName_Abbr15_9003']);
+  });
+
+  it('say so when the league already has a competition, or the two share a number', () => {
+    const taken = built([['aperturaClausura', 'UEFA/ENGL', options({ leagueId: 13 })]]).working.designs[0]!;
+    expect(taken).toMatchObject({ path: null, paths: [] });
+    expect(taken.error).toMatch(/league 13 already has a competition of its own \(C13\)/);
+    const same = built([['aperturaClausura', 'UEFA/ENGL', options({ clausuraId: 9002 })]]).working.designs[0]!;
+    expect(same.error).toMatch(/two different asset ids/);
+    // Nothing of a pair that fails half-way is left in the model.
+    const half = built([['aperturaClausura', 'UEFA/ENGL', options({ clausuraId: 13 })]]).working;
+    expect(half.designs[0]!.error).toMatch(/asset id 13 is already used/);
+    expect(resolvePath(half.model, 'UEFA/ENGL/C9002')).toBeUndefined();
+  });
+
+  it('are followed by a super cup that reads one of them when the numbers change', () => {
+    const state = projectOf([
+      ['aperturaClausura', 'UEFA/ENGL'],
+      ['superCup', 'UEFA/ENGL', options({ from: [{ comp: 'UEFA/ENGL/C9002', places: 1 }, { comp: 'UEFA/ENGL/C9003', places: 1 }] })],
+    ]);
+    const changed = updateDesign(state, 'd1', options({ assetId: 9102, clausuraId: 9103 }));
+    expect(changed.designs[1]).toMatchObject({ options: { from: [{ comp: 'UEFA/ENGL/C9102', places: 1 }, { comp: 'UEFA/ENGL/C9103', places: 1 }] } });
   });
 });
 
@@ -74,7 +149,7 @@ describe('the working model', () => {
     expect(ws.model.nodes.size).toBe(1925);
     expect(serialize(ws.model)).toEqual(before);
 
-    expect(working.designs).toEqual([{ id: 'd1', path: 'UEFA/ENGL/C9002', error: null }]);
+    expect(working.designs).toEqual([{ id: 'd1', path: 'UEFA/ENGL/C9002', paths: ['UEFA/ENGL/C9002'], error: null }]);
     expect([...working.model.nodes.keys()].sort((a, b) => a - b)).toEqual(Array.from({ length: 1928 }, (_, i) => i));
     expect(resolvePath(working.model, 'UEFA/ENGL/C9002/S1/G1')).toBeDefined();
     expect(working.added).toEqual([
@@ -103,7 +178,7 @@ describe('the working model', () => {
   it('says so when the place a design was put under is gone', () => {
     const state = projectOf([['league', 'UEFA/ENGL']]);
     const moved = updateDesign(state, 'd1', (d) => ({ ...d, parent: 'UEFA/NOPE' }));
-    expect(buildWorking(ws, moved).designs).toEqual([{ id: 'd1', path: null, error: 'there is nothing at "UEFA/NOPE" to put it under' }]);
+    expect(buildWorking(ws, moved).designs).toEqual([{ id: 'd1', path: null, paths: [], error: 'there is nothing at "UEFA/NOPE" to put it under' }]);
   });
 
   it('has no files to write while the validator has an error', () => {

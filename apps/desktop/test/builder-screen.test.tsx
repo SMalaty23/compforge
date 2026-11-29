@@ -93,6 +93,24 @@ describe('Builder screen', () => {
     expect(page).toContain('League table');
   });
 
+  it('gives an Apertura and a Clausura one board, two sets of links and both numbers in the inspector', () => {
+    const pair = built([['aperturaClausura', 'CCAF/MEXI', named('Liga Nueva')]]);
+    const html = builder(pair.state, pair.working, 'd1');
+    const page = visibleText(html);
+    expect(page).toContain('Liga Nueva New · CCAF › Mexico · Apertura / Clausura');
+    for (const href of ['#/competition/CCAF/MEXI/C9002', '#/bracket/CCAF/MEXI/C9002', '#/competition/CCAF/MEXI/C9003', '#/bracket/CCAF/MEXI/C9003?']) {
+      expect(html).toContain(`href="${href.replace(/\?$/, '')}"`);
+    }
+    expect(page).toContain('Asset id of the Apertura');
+    expect(page).toContain('Asset id of the Clausura');
+    expect(page).toContain('Two competitions are made: Liga Nueva Apertura (C9002) and Liga Nueva Clausura (C9003).');
+    expect(page).toContain('Not in the database yet.');
+    // The league is the error that keeps the export shut; the board is there all the same.
+    expect(page).toMatch(/Error League 9004 is not in leagues\.txt/);
+    expect(html).toContain('class="flow"');
+    expect(html.match(/class="fblock is-two-leg/g)).toHaveLength(3);
+  });
+
   it('renders the settings of every format without "undefined" or "NaN" on them', () => {
     const { state, working } = built(DESIGN_KINDS.map((kind) => [kind, 'UEFA/ENGL']));
     for (const design of state.designs) {
