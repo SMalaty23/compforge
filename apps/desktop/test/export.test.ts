@@ -1,0 +1,96 @@
+/**
+ * What an export writes (CLAUDE.md sections 0.2, 4.9, 7): the compdata of the working
+ * model, the names to add in FET and the project, and what stands in its way.
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { applyOperations, FILES, parse, parseProject, prepareExport } from '@compforge/engine';
+import { loadCompdataDir } from '@compforge/engine/node';
+import { describe, expect, it } from 'vitest';
+import { EMPTY_PROJECT } from '../src/project/design.ts';
+import { exportBlocker, exportFileCount, exportFolder, planExport, PROJECT_FILE, STRINGS_TO_ADD } from '../src/project/export.ts';
+import { buildWorking } from '../src/project/working.ts';
+import { decodeBytes } from '../src/workspace/load.ts';
+import { STOCK_DIR, stockWorkspace } from './helpers.ts';
+import { built, named, options } from './project-helpers.ts';
+
+const ws = stockWorkspace();
+const WHEN = new Date(2026, 10, 28, 15, 42, 10);
+
+describe('what stands in the way of an export', () => {
+  it('is a design that cannot be built', () => {
+    // A confederation has no league table of its own for a play-off to take clubs from.
+    const { state, working } = built([['league', 'UEFA/ENGL'], ['playoff', 'UEFA'], ['playoff', 'CAF']]);
+    expect(exportBlocker(working)).toMatch(/^2 competitions cannot be built yet\. Open them in the Builder to see why\.$/);
+    expect(planExport(ws, state, working, WHEN)).toEqual({ ok: false, reason: exportBlocker(working) });
+
+    const one = built([['league', 'UEFA/ENGL'], ['playoff', 'UEFA']]);
+    expect(exportBlocker(one.working)).toMatch(/^One competition cannot be built yet\. Open it in the Builder to see why\.$/);
+  });
+
+  it('is a validator error', () => {
+    // A league of its own id that the database does not have: FillFromLeague would have nothing to fill from.
+    const { state, working } = built([['league', 'UEFA/ENGL', options({ leagueId: undefined })]]);
+    expect(working.counts.errors).toBeGreaterThan(0);
+    expect(exportBlocker(working)).toMatch(/^The validator has (an error|\d+ errors)\. Nothing is exported until (it is|they are) fixed\.$/);
+    expect(planExport(ws, state, working, WHEN)).toMatchObject({ ok: false });
+  });
+
+  it('is nothing at all for the stock data, and warnings only ask first', () => {
+    expect(exportBlocker(buildWorking(ws, EMPTY_PROJECT))).toBeNull();
+    const { working } = built([['cup', 'UEFA/SCOT']]);
+    expect(working.counts).toMatchObject({ errors: 0, warnings: 1 });
+    expect(exportBlocker(working)).toBeNull();
+  });
+});
+
+describe('an export', () => {
+  const file = (files: { name: string; bytes: Uint8Array }[], name: string): Uint8Array => files.find((f) => f.name === name)!.bytes;
+
+  it('goes to a folder named after the moment it was made', () => {
+    expect(exportFolder(WHEN)).toBe('compforge-20261128-154210');
+    expect(exportFolder(new Date(2027, 0, 5, 7, 3, 9))).toBe('compforge-20270105-070309');
+  });
+
+  it('of an untouched project is the stock compdata byte for byte, and the project file', () => {
+    const working = buildWorking(ws, EMPTY_PROJECT);
+    expect(exportBlocker(working)).toBeNull();
+    expect(exportFileCount(working)).toBe(12);
+    const check = planExport(ws, EMPTY_PROJECT, working, WHEN);
+    if (!check.ok) throw new Error(check.reason);
+    expect(check.plan.folder).toBe('compforge-20261128-154210');
+    expect(check.plan.files.map((f) => f.name)).toEqual([...FILES.map((f) => `${f}.txt`), PROJECT_FILE]);
+    for (const f of FILES) {
+      expect(Buffer.from(file(check.plan.files, `${f}.txt`)).equals(readFileSync(path.join(STOCK_DIR, `${f}.txt`))), `${f}.txt`).toBe(true);
+    }
+    expect(check.plan).toMatchObject({ strings: 0, warnings: 0 });
+  });
+
+  it('writes the compdata, the names to add in FET, and a project the command line builds the same files from', () => {
+    const { state, working } = built([
+      ['league', 'UEFA/ENGL', named('Northern League', { leagueId: 14, teams: 24 })],
+      ['cup', 'UEFA/SCOT', named('  Thistle Cup ')],
+    ]);
+    expect(exportBlocker(working)).toBeNull();
+    expect(exportFileCount(working)).toBe(13);
+    const check = planExport(ws, state, working, WHEN);
+    if (!check.ok) throw new Error(check.reason);
+    const { files } = check.plan;
+    expect(files.map((f) => f.name)).toEqual([...FILES.map((f) => `${f}.txt`), STRINGS_TO_ADD, PROJECT_FILE]);
+    expect(check.plan).toMatchObject({ strings: 2, warnings: 2 });
+
+    // The compdata is what the working model serialises to, in the stock files' own line endings.
+    for (const f of FILES) expect(decodeBytes(file(files, `${f}.txt`)), f).toBe(working.files![f]);
+    expect(decodeBytes(file(files, 'compobj.txt'))).toMatch(/\r\n$/);
+
+    // Names go out without a hash: FET makes that (CLAUDE.md section 4.9).
+    expect(decodeBytes(file(files, STRINGS_TO_ADD))).toBe('TrophyName_Abbr15_9002\tNorthern League\r\nTrophyName_Abbr15_9003\tThistle Cup\r\n');
+
+    const project = parseProject(JSON.parse(decodeBytes(file(files, PROJECT_FILE))));
+    expect(project).toMatchObject({ version: 2, compdata: STOCK_DIR, nameOverrides: { TrophyName_Abbr15_9002: 'Northern League', TrophyName_Abbr15_9003: 'Thistle Cup' } });
+    expect(project.builder).toEqual(JSON.parse(JSON.stringify(state)));
+    const model = parse(loadCompdataDir(project.compdata).files);
+    applyOperations(model, project.operations);
+    expect(prepareExport(model, { db: ws.db, nameOverrides: project.nameOverrides }).files).toEqual(working.files);
+  });
+});

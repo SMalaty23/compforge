@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window gets Tauri's core defaults and the app's own two read-only commands. No plugins: no file system, shell or network access from the webview.",
+  "description": "The main window gets Tauri's core defaults and the app's own commands: they read the reference data and write the files of an export into a new folder. No plugins: no file system, shell or network access from the webview.",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

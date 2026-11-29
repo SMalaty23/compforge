@@ -3,7 +3,8 @@
  *  - the UI never imports the engine's Node-only entry or any Node module;
  *  - the UI makes no network calls: the only `fetch` is the dev-server stand-in for the
  *    Rust commands, behind `import.meta.env.DEV`;
- *  - view models stay free of React, so they run anywhere the engine runs.
+ *  - view models and the project stay free of React, so they run anywhere the engine runs;
+ *  - the Rust side writes in one place only: a new file of an export (CLAUDE.md section 0.2).
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -42,9 +43,10 @@ describe('app source', () => {
     expect(read(path.join(APP_DIR, 'src/workspace/source.ts'))).toMatch(/import\.meta\.env\.DEV/);
   });
 
-  it('keeps the view models free of React and of the browser', () => {
-    const models = code.filter((f) => rel(f).startsWith('src/model/'));
-    expect(models.length).toBeGreaterThan(5);
+  it('keeps the view models and the project free of React and of the browser', () => {
+    const models = code.filter((f) => rel(f).startsWith('src/model/') || rel(f).startsWith('src/project/'));
+    expect(models.length).toBeGreaterThan(9);
+    expect(models.map(rel)).toEqual(expect.arrayContaining(['src/model/flow.ts', 'src/project/working.ts', 'src/project/export.ts']));
     const offenders = models.filter((f) => /from\s+['"]react|\bwindow\.|\bdocument\.|localStorage/.test(read(f)));
     expect(offenders.map(rel)).toEqual([]);
   });
@@ -73,12 +75,27 @@ describe('app source', () => {
 
 describe('the Tauri shell', () => {
   const lib = read(path.join(APP_DIR, 'src-tauri/src/lib.rs'));
+  /** What ships: everything above the Rust tests (those tidy up the folder they write into). */
+  const shipped = lib.slice(0, lib.indexOf('#[cfg(test)]'));
   const conf = JSON.parse(read(path.join(APP_DIR, 'src-tauri/tauri.conf.json'))) as { app: { security: { csp: string } } };
   const capability = JSON.parse(read(path.join(APP_DIR, 'src-tauri/capabilities/default.json'))) as { permissions: string[] };
 
-  it('only reads: no write, create or remove call anywhere in the Rust side', () => {
-    expect(lib).not.toMatch(/fs::write|File::create|OpenOptions|remove_file|remove_dir|rename\(|create_dir/);
-    expect(lib).toMatch(/fs::read\(/);
+  it('writes in one place only: a new file of an export, never over one that is there', () => {
+    expect(shipped.length).toBeGreaterThan(1000);
+    // Nothing that replaces, removes, moves or copies a file.
+    expect(shipped).not.toMatch(/fs::write|File::create|remove_file|remove_dir|rename\(|fs::copy|\.truncate\(|\.append\(|set_len|set_permissions/);
+    // One file is opened for writing, and only as a new one.
+    expect(shipped.match(/OpenOptions/g)).toHaveLength(1);
+    expect(shipped).toMatch(/OpenOptions::new\(\)\s*\.write\(true\)\s*\.create_new\(true\)/);
+    expect(shipped.match(/create_dir/g)).toHaveLength(1);
+    expect(shipped.match(/#\[tauri::command\]/g)).toHaveLength(4);
+    expect(shipped).toMatch(/fs::read\(/);
+  });
+
+  it('never lets an export into the reference data, and takes plain names only', () => {
+    expect(shipped).toMatch(/is inside the reference data, which is never written to/);
+    expect(shipped).toMatch(/fn write_export_file[\s\S]+export_target\(&exports_root\(\)\?, &reference_root\(\), folder, file\)\?;\s+write_new\(&path, bytes\)\?;/);
+    expect(shipped).toMatch(/fn export_target[\s\S]+is_export_folder\(folder\)[\s\S]+is_export_file\(file\)[\s\S]+starts_with\(resolved\(reference\)\)/);
   });
 
   it('gives the webview no plugins and no way to reach the network', () => {

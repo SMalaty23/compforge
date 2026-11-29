@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { FILES, serialize } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
-import { buildWorkspace, decodeBytes } from '../src/workspace/load.ts';
+import { buildWorkspace, decodeBytes, decodeFile, encodeText } from '../src/workspace/load.ts';
 import { startRoute } from '../src/workspace/source.ts';
 import { STOCK_DIR, stockWorkspace } from './helpers.ts';
 
@@ -23,6 +23,28 @@ describe('decodeBytes', () => {
   it('copes with a file larger than one chunk', () => {
     const bytes = new Uint8Array(100_000).fill(0xe9);
     expect(decodeBytes(bytes).length).toBe(100_000);
+  });
+});
+
+describe('encodeText', () => {
+  it('writes a file back the way it was read, whichever way that was', () => {
+    const utf8 = new TextEncoder().encode('Türkiye\r\n');
+    expect(decodeFile(utf8).encoding).toBe('utf8');
+    expect([...encodeText(decodeFile(utf8).text, 'utf8')]).toEqual([...utf8]);
+
+    const odd = new Uint8Array([0x41, 0xe9, 0xff, 0x80, 0x0d, 0x0a]);
+    const read = decodeFile(odd);
+    expect(read.encoding).toBe('latin1');
+    expect([...encodeText(read.text, read.encoding)]).toEqual([...odd]);
+  });
+
+  it('keeps a byte-order mark that was there', () => {
+    const withBom = new Uint8Array([0xef, 0xbb, 0xbf, 0x41]);
+    expect([...encodeText(decodeFile(withBom).text, 'utf8')]).toEqual([...withBom]);
+  });
+
+  it('refuses to put a character into a one-byte file that has no byte for it', () => {
+    expect(() => encodeText('Łódź', 'latin1')).toThrow(/cannot be written to a file that is not UTF-8/);
   });
 });
 

@@ -1,14 +1,16 @@
 //! CompForge desktop shell.
 //!
-//! The webview does all the work with the TypeScript engine. Rust only hands it the raw
-//! bytes of the compdata and database files. Everything here is read-only: nothing is
-//! written, and the originals are never touched (CLAUDE.md section 0.2).
+//! The webview does all the work with the TypeScript engine. Rust hands it the raw bytes
+//! of the compdata and database files, and writes the files of an export into a new
+//! folder. The reference data is only ever read: an export never lands inside it and
+//! never replaces a file that is already there (CLAUDE.md section 0.2).
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use tauri::ipc::Response;
+use tauri::ipc::{InvokeBody, Request, Response};
 
 /// What the app can load: the two folders and the `.txt` files in them (names without `.txt`).
 #[derive(Serialize)]
@@ -31,8 +33,8 @@ fn is_reference_root(dir: &Path) -> bool {
 /// 2. A `reference/` folder next to or above the program or the working directory.
 /// 3. The repository this program was built from.
 ///
-/// M1 is read-only on the stock data, so there is no folder picker yet. The Builder (M3)
-/// brings project files that name their own folders.
+/// There is no folder picker: the app works on the reference data it finds, and a project
+/// is what the Builder adds on top of it.
 fn reference_root() -> PathBuf {
     if let Some(dir) = std::env::var_os("COMPFORGE_REFERENCE") {
         return PathBuf::from(dir);
@@ -145,6 +147,118 @@ async fn read_data_file(kind: String, name: String) -> Result<Response, String> 
     Ok(Response::new(bytes))
 }
 
+/// Where exports go (CLAUDE.md section 3).
+///
+/// 1. `COMPFORGE_EXPORTS`, when it is set.
+/// 2. An `exports/` folder next to `reference/`.
+fn exports_root() -> Result<PathBuf, String> {
+    if let Some(dir) = std::env::var_os("COMPFORGE_EXPORTS") {
+        return Ok(PathBuf::from(dir));
+    }
+    reference_root()
+        .parent()
+        .map(|dir| dir.join("exports"))
+        .ok_or_else(|| "there is no folder next to the reference data to export into; set COMPFORGE_EXPORTS".to_string())
+}
+
+/// The name of one export's folder: letters, digits, `-` and `_`. No dots or slashes, so
+/// it is always exactly one level under the exports folder.
+fn is_export_folder(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// A file an export may hold: a plain name that ends in `.txt` or `.json`.
+fn is_export_file(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(stem, ext)| is_safe_name(stem) && (ext == "txt" || ext == "json"))
+}
+
+/// `path` with links and `..` resolved as far as it exists, and the part that does not
+/// exist yet put back on. It lets two folders be compared before either is made.
+fn resolved(path: &Path) -> PathBuf {
+    let mut at = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map(|dir| dir.join(path)).unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut missing: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(real) = fs::canonicalize(&at) {
+            return missing.iter().rev().fold(real, |dir, part| dir.join(part));
+        }
+        let Some(name) = at.file_name().map(|name| name.to_os_string()) else {
+            return path.to_path_buf();
+        };
+        missing.push(name);
+        if !at.pop() {
+            return path.to_path_buf();
+        }
+    }
+}
+
+/// The file one export call may write: `<exports>/<folder>/<file>`, both names checked,
+/// and never inside the reference data.
+fn export_target(exports: &Path, reference: &Path, folder: &str, file: &str) -> Result<PathBuf, String> {
+    if !is_export_folder(folder) {
+        return Err(format!("\"{folder}\" is not an export folder name"));
+    }
+    if !is_export_file(file) {
+        return Err(format!("\"{file}\" is not an export file name"));
+    }
+    let dir = exports.join(folder);
+    if resolved(&dir).starts_with(resolved(reference)) {
+        return Err(format!("{} is inside the reference data, which is never written to", dir.display()));
+    }
+    Ok(dir.join(file))
+}
+
+/// Write a file that is not there yet. A file that exists is never replaced.
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("could not make the folder {}: {e}", dir.display()))?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("{} is already there, and an export never replaces a file", path.display()),
+            _ => format!("could not write {}: {e}", path.display()),
+        })?;
+    file.write_all(bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
+}
+
+/// A path as people write it: without the `\\?\` Windows puts in front of a resolved one.
+fn plain(path: &Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with(r"UNC\") => rest.to_string(),
+        _ => text,
+    }
+}
+
+fn header<'r>(request: &'r Request<'_>, name: &str) -> Result<&'r str, String> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| format!("the {name} header is missing"))
+}
+
+/// One file of an export. The bytes are the raw body of the call, exactly as they go to
+/// disk; the folder and the file name come in two headers. Returns where the file is.
+#[tauri::command]
+async fn write_export_file(request: Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("an export file is sent as raw bytes".to_string());
+    };
+    let folder = header(&request, "x-export-folder")?;
+    let file = header(&request, "x-export-file")?;
+    let path = export_target(&exports_root()?, &reference_root(), folder, file)?;
+    write_new(&path, bytes)?;
+    Ok(plain(&fs::canonicalize(&path).unwrap_or(path)))
+}
+
 /// An address inside the app, as the router writes it: `#/bracket/UEFA/C223?round=S16`.
 fn is_route(value: &str) -> bool {
     value.starts_with("#/") && value.len() <= 256 && value.bytes().all(|b| b.is_ascii_graphic())
@@ -159,7 +273,7 @@ fn start_route() -> Option<String> {
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![list_data, read_data_file, start_route])
+        .invoke_handler(tauri::generate_handler![list_data, read_data_file, start_route, write_export_file])
         .run(tauri::generate_context!())
         .expect("error while running CompForge");
 }
@@ -191,6 +305,57 @@ mod tests {
             assert!(!is_route(bad), "{bad:?} should be refused");
         }
         assert!(!is_route(&format!("#/{}", "a".repeat(300))));
+    }
+
+    #[test]
+    fn export_names_are_plain() {
+        assert!(is_export_folder("compforge-20261128-154210"));
+        for bad in ["", ".", "..", "a/b", "a\\b", "C:x", "a.b", "a b"] {
+            assert!(!is_export_folder(bad), "{bad:?} should be refused");
+        }
+        assert!(!is_export_folder(&"a".repeat(65)));
+
+        for good in ["compobj.txt", "strings_to_add.txt", "project.json"] {
+            assert!(is_export_file(good), "{good:?} should be allowed");
+        }
+        for bad in ["", "compobj", ".txt", "a.exe", "../a.txt", "a/b.txt", "a\\b.txt", "a.txt.exe", "a..txt", "a.b.txt", "a b.txt", "C:a.txt"] {
+            assert!(!is_export_file(bad), "{bad:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn an_export_never_lands_in_the_reference_data() {
+        let reference = reference_root();
+        assert!(export_target(&reference, &reference, "x", "compobj.txt").is_err());
+        assert!(export_target(&reference.join("stock"), &reference, "x", "compobj.txt").is_err());
+        // A way round through `..` is seen through as well.
+        assert!(export_target(&reference.join("..").join("reference"), &reference, "x", "compobj.txt").is_err());
+
+        let beside = reference.parent().unwrap().join("exports");
+        let target = export_target(&beside, &reference, "compforge-test", "compobj.txt").unwrap();
+        assert!(target.ends_with(Path::new("exports").join("compforge-test").join("compobj.txt")));
+        assert!(export_target(&beside, &reference, "../reference", "compobj.txt").is_err());
+        assert!(export_target(&beside, &reference, "compforge-test", "../compobj.txt").is_err());
+    }
+
+    #[test]
+    fn an_export_file_is_written_once_and_never_replaced() {
+        let dir = std::env::temp_dir().join(format!("compforge-test-{}", std::process::id()));
+        let path = dir.join("one").join("compobj.txt");
+        write_new(&path, b"0,0,FIFA,FIFA,-1\r\n").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"0,0,FIFA,FIFA,-1\r\n");
+
+        let again = write_new(&path, b"changed").unwrap_err();
+        assert!(again.contains("already there"), "{again}");
+        assert_eq!(fs::read(&path).unwrap(), b"0,0,FIFA,FIFA,-1\r\n");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_written_path_is_shown_the_way_people_write_it() {
+        assert_eq!(plain(Path::new(r"\\?\C:\exports\a\compobj.txt")), r"C:\exports\a\compobj.txt");
+        assert_eq!(plain(Path::new(r"\\?\UNC\server\share\a.txt")), r"\\?\UNC\server\share\a.txt");
+        assert_eq!(plain(Path::new("/home/me/exports/a.txt")), "/home/me/exports/a.txt");
     }
 
     #[test]

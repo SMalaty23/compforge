@@ -1,10 +1,11 @@
 /**
  * Where the raw file bytes come from.
  *
- * In the app that is Tauri: two read-only Rust commands (src-tauri/src/lib.rs). The UI
- * makes no network calls (CLAUDE.md section 2). The one `fetch` below exists only in
- * development builds, where `npm run dev` in a plain browser tab asks the local Vite
- * server for the same bytes (dev/reference-data.ts). It is compiled out of the real app.
+ * In the app that is Tauri: Rust commands that read the reference folders and one that
+ * writes a file of an export into a new folder (src-tauri/src/lib.rs). The UI makes no
+ * network calls (CLAUDE.md section 2). The `fetch` calls below exist only in development
+ * builds, where `npm run dev` in a plain browser tab asks the local Vite server for the
+ * same things (dev/reference-data.ts). They are compiled out of the real app.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
@@ -23,12 +24,19 @@ export interface DataSource {
   label: string;
   list(): Promise<DataListing>;
   read(kind: DataKind, name: string): Promise<Uint8Array>;
+  /**
+   * Write one file of an export into `exports/<folder>/`. Never overwrites, and never
+   * writes anywhere else. Returns the full path of the file that was written.
+   */
+  write(folder: string, name: string, bytes: Uint8Array): Promise<string>;
 }
 
 const tauriSource: DataSource = {
   label: 'desktop app',
   list: () => invoke<DataListing>('list_data'),
   read: async (kind, name) => new Uint8Array(await invoke<ArrayBuffer>('read_data_file', { kind, name })),
+  // The bytes travel as the raw body of the call; the two names go in headers.
+  write: (folder, name, bytes) => invoke<string>('write_export_file', bytes, { headers: { 'x-export-folder': folder, 'x-export-file': name } }),
 };
 
 const devServerSource: DataSource = {
@@ -42,6 +50,12 @@ const devServerSource: DataSource = {
     const res = await fetch(`/__reference/${kind}/${encodeURIComponent(name)}`);
     if (!res.ok) throw new Error(`dev server: ${name}.txt: ${res.status} ${res.statusText}`);
     return new Uint8Array(await res.arrayBuffer());
+  },
+  write: async (folder, name, bytes) => {
+    const res = await fetch(`/__export/${encodeURIComponent(folder)}/${encodeURIComponent(name)}`, { method: 'POST', body: bytes as BodyInit });
+    const text = await res.text();
+    if (!res.ok) throw new Error(text || `dev server: ${res.status} ${res.statusText}`);
+    return text;
   },
 };
 
