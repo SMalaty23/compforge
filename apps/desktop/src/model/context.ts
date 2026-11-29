@@ -33,7 +33,11 @@ export interface Team {
 export interface LeagueLink {
   teamId: number;
   leagueId: number;
-  /** `currenttableposition`. Alphabetical before a ball is kicked; the real table once matches are played. */
+  /**
+   * `currenttableposition`: the club's place in its league as FET exported it. It is not always
+   * 1 to n (MLS and Argentina's league count 1 to 15 twice, one run per conference), and before a
+   * league has kicked off it is not alphabetical either.
+   */
   position: number;
   /** `previousyeartableposition`, in the league named by `prevLeagueId`. */
   prevPosition: number;
