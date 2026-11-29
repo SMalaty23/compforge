@@ -14,10 +14,13 @@ import './styles/competition.css';
 import './styles/bracket.css';
 import './styles/board.css';
 import './styles/builder.css';
-import { App } from './App.tsx';
+import { App, PROJECT_KEY } from './App.tsx';
+import { Crash } from './ui/Crash.tsx';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Crash storageKey={PROJECT_KEY}>
+      <App />
+    </Crash>
   </StrictMode>,
 );

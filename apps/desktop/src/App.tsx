@@ -23,7 +23,8 @@ interface Memory {
 }
 
 const MEMORY_KEY = 'compforge.selection.v1';
-const PROJECT_KEY = 'compforge.project.v1';
+/** Where the project is kept between launches. */
+export const PROJECT_KEY = 'compforge.project.v1';
 
 function readMemory(): Memory {
   try {

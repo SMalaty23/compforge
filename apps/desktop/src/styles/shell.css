@@ -320,6 +320,45 @@ a.issue:hover {
   color: var(--muted);
 }
 
+/* When a screen fails: what happened, and the ways out. */
+.crash-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.crash-other,
+.crash-empty {
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.crash-other:hover {
+  border-color: var(--pitch);
+  color: #fff;
+}
+
+.crash-empty:hover,
+.crash-empty.is-armed {
+  border-color: var(--zone-releg);
+  color: #ff8b8e;
+}
+
+.crash-project {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--ground);
+  color: var(--ink-soft);
+  font: 12px/1.4 var(--font-mono);
+  resize: vertical;
+}
+
 .boot-error {
   color: #ff8b8e;
   font-family: var(--font-mono);

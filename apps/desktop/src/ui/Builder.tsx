@@ -18,6 +18,7 @@ import { newDesign } from '../project/defaults.ts';
 import { removeDesign, updateDesign, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import type { Working } from '../project/working.ts';
 import { bracketHref, builderHref, competitionHref } from '../router.ts';
+import { Guard } from './Crash.tsx';
 
 // ---------------------------------------------------------------------------
 // the board
@@ -84,14 +85,23 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 function NumberField({ label, value, min, max, hint, onChange }: {
   label: string; value: number; min?: number; max?: number; hint?: string; onChange: (value: number) => void;
 }): ReactNode {
+  // What is being typed, while it is not a whole number yet (an emptied field, a lone minus). It is never passed on.
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <Field label={label} {...(hint !== undefined ? { hint } : {})}>
       <input
-        type="number" value={Number.isFinite(value) ? value : ''} min={min} max={max}
+        type="number" value={draft ?? (Number.isFinite(value) ? String(value) : '')} min={min} max={max}
         onChange={(e) => {
-          const n = Number(e.currentTarget.value);
-          if (e.currentTarget.value !== '' && Number.isInteger(n)) onChange(n);
+          const text = e.currentTarget.value;
+          const n = Number(text);
+          if (text !== '' && Number.isInteger(n)) {
+            setDraft(null);
+            onChange(n);
+          } else {
+            setDraft(text);
+          }
         }}
+        onBlur={() => setDraft(null)}
       />
     </Field>
   );
@@ -470,9 +480,32 @@ function PreseasonForm({ vm, design, edit }: { vm: BuilderVM; design: Of<'presea
   );
 }
 
+/** Asks twice: the first click arms it, the second removes. Looking away disarms it. */
+function RemoveButton({ onRemove }: { onRemove: () => void }): ReactNode {
+  const [armed, setArmed] = useState(false);
+  return (
+    <button type="button" className={`bdelete${armed ? ' is-armed' : ''}`} onClick={() => (armed ? onRemove() : setArmed(true))} onBlur={() => setArmed(false)}>
+      {armed ? 'Click again to remove it' : 'Remove this competition'}
+    </button>
+  );
+}
+
+/** Shown in place of the inspector when a design's settings cannot be drawn, so it can at least be taken out. */
+export function BrokenInspector({ message, onRemove }: { message: string; onRemove: () => void }): ReactNode {
+  return (
+    <aside className="binspector" aria-label="Inspector">
+      <h2>These settings cannot be shown</h2>
+      <p className="bnote">
+        Something in this competition is not in the shape CompForge expects ({message}). It may have been saved by an older version. The rest
+        of the project is untouched.
+      </p>
+      <RemoveButton onRemove={onRemove} />
+    </aside>
+  );
+}
+
 function Inspector({ vm, open, state, onChange }: { vm: BuilderVM; open: OpenDesign; state: ProjectState; onChange: BuilderProps['onChange'] }): ReactNode {
   const { design } = open;
-  const [armed, setArmed] = useState(false);
   const change = (next: (d: Design) => Design): void => onChange(updateDesign(state, design.id, next));
   // Each form edits the options of its own kind; the cast is the one place the kinds meet again.
   const edit = (options: object): void => change((d) => ({ ...d, options: { ...d.options, ...options } }) as Design);
@@ -498,17 +531,7 @@ function Inspector({ vm, open, state, onChange }: { vm: BuilderVM; open: OpenDes
       {design.kind === 'groupsKnockout' && <GroupsForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'superCup' && <SuperCupForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'preseason' && <PreseasonForm vm={vm} design={design} edit={edit} />}
-      <button
-        type="button" className={`bdelete${armed ? ' is-armed' : ''}`}
-        onClick={() => {
-          if (!armed) return setArmed(true);
-          onChange(removeDesign(state, design.id), null);
-          return undefined;
-        }}
-        onBlur={() => setArmed(false)}
-      >
-        {armed ? 'Click again to remove it' : 'Remove this competition'}
-      </button>
+      <RemoveButton onRemove={() => onChange(removeDesign(state, design.id), null)} />
     </aside>
   );
 }
@@ -653,7 +676,11 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
           </div>
         )}
       </section>
-      {open && <Inspector key={open.design.id} vm={vm} open={open} state={state} onChange={onChange} />}
+      {open && (
+        <Guard key={open.design.id} fallback={(message) => <BrokenInspector message={message} onRemove={() => onChange(removeDesign(state, open.design.id), null)} />}>
+          <Inspector vm={vm} open={open} state={state} onChange={onChange} />
+        </Guard>
+      )}
     </main>
   );
 }
