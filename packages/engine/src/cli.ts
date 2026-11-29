@@ -10,12 +10,12 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  countIssues, DEFAULT_LIMITS, diffFiles, FILES, fmt, LEVEL, parse, parseLimits, plural, prepareExport, totalLinesChanged,
+  changedTables, countIssues, DEFAULT_LIMITS, diffFiles, FILES, fmt, LEVEL, parse, parseLimits, plural, prepareExport, totalLinesChanged,
   validate, type Db, type Issue, type Limits, type Model, type Severity,
 } from './index.ts';
-import { encodeText, isValidatorTable, loadCompdataDir, loadDbDir, writeCompdataDir } from './node.ts';
+import { encodeText, isValidatorTable, loadCompdataDir, loadDbDir, writeCompdataDir, writeTablesDir, type TextEncoding } from './node.ts';
 import {
-  applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, stringsToAdd, type AppliedOperation, type Project,
+  applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, stringsToAdd, type AppliedOperation, type Project,
 } from './project.ts';
 
 export const VERSION = '0.1.0';
@@ -98,6 +98,8 @@ function show(io: CliIo, p: string): string {
 interface DbChoice {
   db?: Db;
   dir?: string;
+  /** How each table's file was decoded, so a table that is written goes out the same way. */
+  encodings?: Map<string, TextEncoding>;
   note: string;
 }
 
@@ -117,13 +119,13 @@ function chooseDb(args: Args, compdataDir: string, fromProject: string | undefin
 }
 
 function describeDb(dir: string, how: string, io: CliIo): DbChoice {
-  const { db } = loadDbDir(dir, isValidatorTable);
+  const { db, encodings } = loadDbDir(dir, isValidatorTable);
   const parts = [
     db.strings ? `${fmt(db.strings.size)} strings` : 'no LanguageStrings',
     db.leagueIds ? plural(db.leagueIds.size, 'league') : 'no leagues.txt',
     db.teamIds ? plural(db.teamIds.size, 'team') : 'no teams.txt',
   ];
-  return { db, dir, note: `${show(io, dir)}${how}: ${parts.join(', ')}` };
+  return { db, dir, encodings, note: `${show(io, dir)}${how}: ${parts.join(', ')}` };
 }
 
 function chooseLimits(args: Args, io: CliIo): { limits: Limits; note?: string } {
@@ -237,15 +239,24 @@ function cmdExport(args: Args, io: CliIo): number {
   const model = parse(loaded.files);
   const sourceSummary = describeModel(model);
 
+  // The project's own database: the one that was read, plus the rows the project writes
+  // (CLAUDE.md §4B). The export is checked against it, and the tables it changed go out too.
+  let db = dbChoice.db;
   let applied: AppliedOperation[];
   try {
-    applied = applyOperations(model, project.operations);
+    const dbSide = applyDbOperations(db, project.operations);
+    db = dbSide.db;
+    const done = new Map([...dbSide.applied, ...applyOperations(model, project.operations)].map((a) => [a.op, a]));
+    // One list, in the project's order.
+    applied = project.operations.flatMap((op) => done.get(op) ?? []);
   } catch (e) {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
+  const tables = dbChoice.db && db ? changedTables(dbChoice.db, db) : [];
+  const tableFiles = tables.map((t) => `${t.name}.txt`);
 
-  const result = prepareExport(model, { db: dbChoice.db, limits, nameOverrides: project.nameOverrides });
-  const strings = stringsToAdd(dbChoice.db, project.nameOverrides);
+  const result = prepareExport(model, { db, limits, nameOverrides: project.nameOverrides });
+  const strings = stringsToAdd(db, project.nameOverrides);
   const lineDiff = result.files ? diffFiles(loaded.files, result.files) : null;
   const changedFiles = lineDiff ? FILES.filter((f) => lineDiff[f].added.length + lineDiff[f].removed.length > 0) : [];
   const linesAdded = lineDiff ? FILES.reduce((n, f) => n + lineDiff[f].added.length, 0) : 0;
@@ -254,7 +265,7 @@ function cmdExport(args: Args, io: CliIo): number {
   let exit: number = EXIT.OK;
   let outcome: string;
   let written: string[] = [];
-  const existing = [...FILES.map((f) => `${f}.txt`), STRINGS_TO_ADD].filter((name) => existsSync(path.join(outDir, name)));
+  const existing = [...FILES.map((f) => `${f}.txt`), ...tableFiles, STRINGS_TO_ADD].filter((name) => existsSync(path.join(outDir, name)));
 
   if (!result.ok || result.files === null) {
     exit = EXIT.ERRORS;
@@ -267,6 +278,7 @@ function cmdExport(args: Args, io: CliIo): number {
     outcome = `Export stopped: ${show(io, outDir)} already has ${existing.join(', ')}. Pick an empty folder or pass --overwrite. Nothing was written.`;
   } else {
     written = writeCompdataDir(outDir, result.files, loaded.encodings);
+    written.push(...writeTablesDir(outDir, tables, dbChoice.encodings));
     if (strings.length > 0) {
       const target = path.join(outDir, STRINGS_TO_ADD);
       writeFileSync(target, encodeText(formatStringsToAdd(strings), 'utf8'));
@@ -282,7 +294,7 @@ function cmdExport(args: Args, io: CliIo): number {
       renumbered: result.renumber.nodesRenumbered, refsChanged: result.renumber.refsChanged,
       linesAdded, linesRemoved, filesChanged: changedFiles,
       errors: result.errors, warnings: result.warnings, infos: result.infos, issues: result.issues,
-      stringsToAdd: strings.map(([id, text]) => ({ id, text })), written, outcome, exit,
+      stringsToAdd: strings.map(([id, text]) => ({ id, text })), tables: tableFiles, written, outcome, exit,
     }, null, 2));
     return exit;
   }
@@ -310,6 +322,10 @@ function cmdExport(args: Args, io: CliIo): number {
   if (strings.length > 0) {
     io.out('');
     io.out(`  ${plural(strings.length, 'string')} to add in FET (${STRINGS_TO_ADD}; FET assigns the hash): ${strings.map(([id]) => id).join(', ')}`);
+  }
+  if (tableFiles.length > 0) {
+    io.out('');
+    io.out(`  ${plural(tableFiles.length, 'database table')} to import in FET, with the project's rows in ${tableFiles.length === 1 ? 'it' : 'them'}: ${tableFiles.join(', ')}`);
   }
   io.out('');
   io.out(`  ${outcome}`);

@@ -8,8 +8,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, blockOutputs, blocksFromOptions, blockSlots, cloneModel, inspectBlocks, pairOf, prepareExport, resolvePath, SEASON, WEEKDAY,
-  type Block, type BlocksOptions, type BlockWire, type CustomSpec, type KnockoutPairing, type Model,
+  addCompetition, addLeague, blockOutputs, blocksFromOptions, blockSlots, cloneModel, columnIndex, inspectBlocks, pairOf, prepareExport, resolvePath, SEASON, WEEKDAY,
+  type Block, type BlocksOptions, type BlockWire, type CustomSpec, type Db, type KnockoutPairing, type Model,
 } from '../src/index.ts';
 import { loadStockDb, pick, randInt, rng, stockModel } from './helpers.ts';
 import { rebuildIn, signature } from './templates-helpers.ts';
@@ -343,10 +343,17 @@ describe('boards made at random', () => {
     return { assetId, compType: 'CUP', blocks, wires, season: pick(rand, [SEASON.JUL, SEASON.JAN]), yearReal: 2026 };
   }
 
+  /** The league a random league is played in. It is new, so the test can give it as many clubs as the table has places. */
+  const NEW_LEAGUE = 9500;
+  const restOfWorld = db.tables.get('leagueteamlinks')!.rows.filter((r) => r[columnIndex(db.tables.get('leagueteamlinks')!, 'leagueid')] === '76')
+    .map((r) => Number(r[columnIndex(db.tables.get('leagueteamlinks')!, 'teamid')]));
+  /** The database with that league in it, `clubs` clubs of the Rest of World league standing in. */
+  const withLeague = (clubs: number): Db => addLeague(db, { leagueId: NEW_LEAGUE, like: 50, countryId: 42, level: 2, name: 'Scotland Random (2)', clubs: restOfWorld.slice(0, clubs) });
+
   /** A league: one table with zones, and sometimes its top 2, 4 or 8 playing for the title. */
   function randomLeague(rand: () => number, assetId: number): BlocksOptions {
     const clubs = randInt(rand, 8, 20);
-    const blocks: Block[] = [{ id: 'clubs', type: 'entryLeague', league: 50, clubs }, { id: 'table', type: 'table', clubs, games: randInt(rand, 1, 2) }];
+    const blocks: Block[] = [{ id: 'clubs', type: 'entryLeague', league: NEW_LEAGUE, clubs }, { id: 'table', type: 'table', clubs, games: randInt(rand, 1, 2) }];
     const wires: BlockWire[] = [{ id: 'w0', from: 'clubs', to: 'table' }];
     let n = 0;
     const link = (from: string, to: string, first: number, count: number): void => void wires.push({ id: `w${++n}`, from, to, first, count });
@@ -365,7 +372,7 @@ describe('boards made at random', () => {
       blocks.push({ id: 'down', type: 'exit', exit: 'relegation', league: 14 });
       link('table', 'down', clubs - down + 1, down);
     }
-    return { assetId, compType: 'LEAGUE', leagueId: 50, blocks, wires, season: pick(rand, [SEASON.JUL, SEASON.JAN]), yearReal: 2026 };
+    return { assetId, compType: 'LEAGUE', leagueId: NEW_LEAGUE, blocks, wires, season: pick(rand, [SEASON.JUL, SEASON.JAN]), yearReal: 2026 };
   }
 
   it('all build, fill every place exactly once and export with nothing but their name missing', () => {
@@ -388,8 +395,17 @@ describe('boards made at random', () => {
           expect((filled.get(group) ?? 0) + byTask, `${what}: group ${group}`).toBe(slots);
         }
       }
-      const result = prepareExport(model, { db, nameOverrides: { [`TrophyName_Abbr15_${options.assetId}`]: 'Random' } });
+      // A league's table is as big as its league (the validator holds it to that), so a random league gets a league of its size.
+      const entry = options.blocks.find((b) => b.type === 'entryLeague') as { league: number; clubs: number };
+      const names = { [`TrophyName_Abbr15_${options.assetId}`]: 'Random' };
+      const result = prepareExport(model, { db: options.compType === 'LEAGUE' ? withLeague(entry.clubs) : db, nameOverrides: names });
       expect(result.issues.filter((x) => x.sev !== 'info').map((x) => `${x.sev} ${x.code}`), what).toEqual(['warn name.missing']);
+      // With one club fewer in the league, that is the one thing wrong; with the league not written at all, it is not there to fill from.
+      if (options.compType === 'LEAGUE') {
+        const errors = (from: Db): string[] => prepareExport(model, { db: from, nameOverrides: names }).issues.filter((x) => x.sev === 'error').map((x) => x.code);
+        expect(errors(withLeague(entry.clubs - 1)), what).toEqual(['league.clubs']);
+        expect(errors(db), what).toEqual(['league.missing']);
+      }
     }
   });
 });

@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addPrototypeCompetition, buildDb, columnIndex, columnValues, parseTable, prepareExport, resolvePath, serializeTable, stringText,
+  addLeague, addPrototypeCompetition, buildDb, columnIndex, columnValues, parseTable, prepareExport, resolvePath, serializeTable, stringText,
   toInt, validate,
 } from '../src/index.ts';
 import { decodeBytes, encodeText, isValidatorTable, loadDbDir } from '../src/node.ts';
@@ -55,7 +55,7 @@ describe('the reference database', () => {
   const db = loadStockDb();
 
   it('loads only what the validator needs when asked to', () => {
-    expect([...db.tables.keys()].sort()).toEqual(['languagestrings1', 'languagestrings2', 'leagues', 'teams']);
+    expect([...db.tables.keys()].sort()).toEqual(['languagestrings1', 'languagestrings2', 'leagues', 'leagueteamlinks', 'teams']);
     expect(isValidatorTable('players')).toBe(false);
   });
 
@@ -131,7 +131,7 @@ describe('validate: stock against the real database', () => {
     expect(stringText(db, 'TeamName_315')).toBe('CSKA Moskva');
   });
 
-  it('a new league needs its name string and its leagues.txt row before it can be exported', () => {
+  it('a new league needs its name string, its leagues.txt row and its clubs before it can be exported', () => {
     const m = stockModel();
     // asset id 9001 is reserved for the Egyptian Premier League; CAF has no nations in stock
     addPrototypeCompetition(m, resolvePath(m, 'CAF')!, { kind: 'league', assetId: 9001, teams: 18, legs: 2 });
@@ -146,15 +146,38 @@ describe('validate: stock against the real database', () => {
     const withName = prepareExport(m, { db, nameOverrides: { TrophyName_Abbr15_9001: 'Egyptian Premier League' } });
     expect(withName.issues.filter((i) => i.sev !== 'info').map((i) => `${i.sev} ${i.code}`)).toEqual(['warn name.missing', 'error league.missing']);
 
-    // once both exist, the export goes through
-    const ready = {
-      ...db,
-      strings: new Map([...db.strings!, ['TrophyName_Abbr15_9001', 'Egyptian Premier League']]),
-      leagueIds: new Set([...db.leagueIds!, 9001]),
-    };
+    // The row alone is not enough: a league with no clubs fills nothing.
+    const errors = (from: typeof db): string[] => prepareExport(m, { db: from, nameOverrides: { TrophyName_Abbr15_9001: 'Egyptian Premier League' } })
+      .issues.filter((i) => i.sev === 'error').map((i) => `${i.code}: ${i.msg}`);
+    const row = { leagueId: 9001, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)' };
+    const restOfWorld = columnValues(db.tables.get('leagueteamlinks')!, 'teamid')
+      .filter((_, i) => db.tables.get('leagueteamlinks')!.rows[i]![columnIndex(db.tables.get('leagueteamlinks')!, 'leagueid')] === '76').map(toInt);
+    const none = errors(addLeague(db, { ...row, clubs: [] }));
+    expect(none.length).toBe(1);
+    expect(none[0]).toContain('league.empty: League 9001 has no clubs in leagueteamlinks.txt, so there is nobody to fill from. Used by: FillFromLeague on C9001/S1/G1 (tasks line');
+    // Nor are 16 clubs for a table of 18.
+    const short = errors(addLeague(db, { ...row, clubs: restOfWorld.slice(0, 16) }));
+    expect(short.length).toBe(1);
+    expect(short[0]).toContain('league.clubs: C9001/S1/G1 has 18 places, and league 9001 has 16 clubs in leagueteamlinks.txt. FillFromLeague brings every club of the league, so the two must be the same');
+
+    // once the string, the row and 18 clubs exist, the export goes through
+    const written = addLeague(db, { ...row, clubs: restOfWorld.slice(0, 18) });
+    const ready = { ...written, strings: new Map([...db.strings!, ['TrophyName_Abbr15_9001', 'Egyptian Premier League']]) };
     const ok = prepareExport(m, { db: ready });
     expect(ok.ok).toBe(true);
     expect(ok.warnings).toBe(0);
     expect(ok.files).not.toBeNull();
+  });
+
+  it('a league table and its league must be the same size, a cup takes what it has room for', () => {
+    // Taking two clubs out of the Scottish Premiership leaves its table of 12 with 10 to fill it.
+    const links = db.tables.get('leagueteamlinks')!;
+    const scots = columnValues(links, 'teamid').filter((_, i) => links.rows[i]![columnIndex(links, 'leagueid')] === '50').map(toInt);
+    const moved = addLeague(db, { leagueId: 9050, like: 50, countryId: 42, level: 2, name: 'Scotland Second (2)', clubs: scots.slice(0, 2) });
+    const issues = validate(stockModel(), { db: moved }).filter((i) => i.sev !== 'info');
+    expect(issues.map((i) => i.code)).toEqual(['league.clubs']);
+    expect(issues[0]!.msg).toContain('C50/S1/G1 has 12 places, and league 50 has 10 clubs');
+    // The Scottish cups take the league's clubs too, and are not held to its size (the Belgian cup takes 16 of 18 in stock).
+    expect(issues[0]!.msg).not.toContain('C219');
   });
 });

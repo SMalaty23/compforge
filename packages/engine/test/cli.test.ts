@@ -8,9 +8,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EXIT, runCli, STRINGS_TO_ADD, VERSION } from '../src/cli.ts';
-import { cupFromOptions, FILES, parse, resolvePath, SEASON, subtreeIds, validate, type CupSpec } from '../src/index.ts';
+import {
+  columnIndex, cupFromOptions, FILES, leagueFromOptions, NO_ZONES, parse, resolvePath, SEASON, subtreeIds, validate, type CupSpec,
+} from '../src/index.ts';
 import { loadCompdataDir } from '../src/node.ts';
-import { crlf, DB_DIR, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
+import { crlf, DB_DIR, loadStockDb, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'compforge-cli-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -177,6 +179,69 @@ describe('compforge export', () => {
     expect(again.code).toBe(EXIT.USAGE);
     expect(again.out).toContain('already has');
     expect(run('export', good, out, '--accept-warnings', '--overwrite').code).toBe(EXIT.OK);
+  });
+
+  it('writes a new country with its league: compdata, and the two database tables with the league in them', () => {
+    const links = loadStockDb().tables.get('leagueteamlinks')!;
+    const restOfWorld = links.rows.filter((r) => r[columnIndex(links, 'leagueid')] === '76').map((r) => Number(r[columnIndex(links, 'teamid')]));
+    const league = { op: 'addLeague', spec: { leagueId: 9001, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 18) } };
+    const egypt = (operations: unknown[]): string => writeProject({
+      version: 2,
+      compdata: STOCK_DIR,
+      db: DB_DIR,
+      nameOverrides: { TrophyName_Abbr15_9001: 'Egyptian Premier League' },
+      operations: [
+        { op: 'addNation', parent: 'CAF', spec: { code: 'EGYP', nationId: 111, like: 'AFC/SARB' } },
+        ...operations,
+        { op: 'addCompetition', parent: 'CAF/EGYP', spec: leagueFromOptions({ assetId: 9001, teams: 18, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 }) },
+      ],
+    });
+
+    // Without its row the league is not in the database, and nothing is written.
+    const without = freshDir();
+    const refused = run('export', egypt([]), without, '--accept-warnings');
+    expect(refused.code).toBe(EXIT.ERRORS);
+    expect(refused.out).toContain('League 9001 is not in leagues.txt');
+    expect(existsSync(without)).toBe(false);
+
+    const out = freshDir();
+    const r = run('export', egypt([league]), out, '--accept-warnings');
+    expect(r.err).toBe('');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('Changes: 3 operations');
+    expect(r.out).toContain('- wrote league 9001 "Egypt Premier League (1)" into leagues.txt, made like league 350, and moved 18 clubs to it in leagueteamlinks.txt');
+    expect(r.out).toContain('0 errors, 1 warning, 3 notes');
+    expect(r.out).toContain("2 database tables to import in FET, with the project's rows in them: leagues.txt, leagueteamlinks.txt");
+    expect(r.out).toContain('Wrote 14 files');
+    expect(readdirSync(out).sort()).toEqual([...FILES.map((f) => `${f}.txt`), 'leagues.txt', 'leagueteamlinks.txt', STRINGS_TO_ADD].sort());
+
+    // leagues.txt is the reference file with one line more; leagueteamlinks.txt the reference file with 18 cells changed.
+    const linesOf = (file: string): string[] => readFileSync(file, 'utf8').split('\r\n');
+    const leaguesOut = linesOf(path.join(out, 'leagues.txt'));
+    const leaguesIn = linesOf(path.join(DB_DIR, 'leagues.txt'));
+    expect(leaguesOut.filter((l) => !leaguesIn.includes(l))).toEqual(['0\t1\t111\t2\t2\t9001\t2\t2\tEgypt Premier League (1)\t7\t0\t0\t0']);
+    expect(leaguesOut.length).toBe(leaguesIn.length + 1);
+    const linksOut = linesOf(path.join(out, 'leagueteamlinks.txt'));
+    const linksIn = linesOf(path.join(DB_DIR, 'leagueteamlinks.txt'));
+    expect(linksOut.length).toBe(linksIn.length);
+    expect(linksOut.filter((l, i) => l !== linksIn[i]).length).toBe(18);
+    // The reference tables themselves are as they were.
+    expect(readFileSync(path.join(DB_DIR, 'leagues.txt'), 'utf8')).not.toContain('9001');
+
+    // What was written checks out against the tables that were written with it.
+    const again = run('validate', out, '--db', out);
+    expect(again.out).toContain('0 errors');
+    expect(again.code).toBe(EXIT.OK);
+
+    // A second run into the same folder is stopped by the tables too.
+    const stopped = run('export', egypt([league]), out, '--accept-warnings');
+    expect(stopped.code).toBe(EXIT.USAGE);
+    expect(stopped.out).toContain('leagues.txt');
+
+    // The rows cannot be written without the tables.
+    const blind = run('export', egypt([league]), freshDir(), '--no-db');
+    expect(blind.code).toBe(EXIT.USAGE);
+    expect(blind.err).toContain('operation 2 (addLeague): it writes the leagues table, and no database tables are loaded');
   });
 
   it('refuses to export while there are errors, and writes nothing', () => {

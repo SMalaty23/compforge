@@ -12,6 +12,7 @@ export * from './edit.ts';
 export * from './prototype.ts';
 export * from './templates/index.ts';
 export * from './nation.ts';
+export * from './league.ts';
 export * from './diff.ts';
 export * from './limits.ts';
 export * from './validate.ts';

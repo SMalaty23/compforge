@@ -6,7 +6,9 @@
  * Version 2 holds template specs (src/templates). Version 1 held the prototype's
  * shapes and is no longer read.
  */
+import type { Db } from './db.ts';
 import { removeNode } from './edit.ts';
+import { addLeague, type LeagueRowSpec } from './league.ts';
 import { addNation, type NationSpec } from './nation.ts';
 import { addCompetition, type CompetitionSpec } from './templates/index.ts';
 import { nodePath, resolvePath, type Model, type Row } from './model.ts';
@@ -19,6 +21,12 @@ export const PROJECT_VERSION = 2;
 export type Operation =
   /** Add a nation under the confederation at `parent` ("CAF"), made like an existing nation (CLAUDE.md §4.10). */
   | { op: 'addNation'; parent: string; spec: NationSpec }
+  /**
+   * Write a league into FET's database tables (CLAUDE.md §4B): its `leagues` row, made like an
+   * existing league's, and its clubs moved to it in `leagueteamlinks`. It changes the database,
+   * not compdata, so it is applied by `applyDbOperations`.
+   */
+  | { op: 'addLeague'; spec: LeagueRowSpec }
   /** Add a competition from a template under `parent`, a path such as "UEFA/ENGL" ("" is the root). */
   | { op: 'addCompetition'; parent: string; spec: CompetitionSpec }
   /** Remove an object and its whole branch. `node` is a path such as "UEFA/ENGL/C202". */
@@ -80,11 +88,14 @@ export function parseProject(json: unknown): Project {
         if (typeof raw.parent !== 'string' || raw.parent === '') fail(`${at}: "parent" must be the path of a confederation such as "CAF"`);
         if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
         operations.push({ op: 'addNation', parent: raw.parent as string, spec: raw.spec as unknown as NationSpec });
+      } else if (raw.op === 'addLeague') {
+        if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
+        operations.push({ op: 'addLeague', spec: raw.spec as unknown as LeagueRowSpec });
       } else if (raw.op === 'removeNode') {
         if (typeof raw.node !== 'string' || raw.node === '') fail(`${at}: "node" must be a path such as "UEFA/ENGL/C202"`);
         operations.push({ op: 'removeNode', node: raw.node as string });
       } else {
-        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addCompetition, removeNode)`);
+        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addCompetition, removeNode)`);
       }
       return undefined;
     });
@@ -106,11 +117,16 @@ export interface AppliedOperation {
   collateral: { file: DataFile; row: Row }[];
 }
 
-/** Apply operations to a model, in place and in order. Throws on the first one that cannot be applied. */
+/**
+ * Apply the compdata operations to a model, in place and in order. Throws on the first one
+ * that cannot be applied. An operation that writes the database (`addLeague`) is not
+ * compdata's and is skipped: `applyDbOperations` applies those.
+ */
 export function applyOperations(model: Model, operations: readonly Operation[]): AppliedOperation[] {
   const log: AppliedOperation[] = [];
   operations.forEach((op, i) => {
     try {
+      if (op.op === 'addLeague') return;
       if (op.op === 'addCompetition') {
         const parent = resolvePath(model, op.parent);
         if (parent === undefined) throw new Error(`there is no object at "${op.parent}"`);
@@ -145,6 +161,41 @@ export function applyOperations(model: Model, operations: readonly Operation[]):
     }
   });
   return log;
+}
+
+/**
+ * The database side of a project: the operations that write FET's tables, in order. Returns
+ * the database an export is checked against and written from (`changedTables` says which
+ * tables that is). The one passed in is not changed. Throws on the first operation that
+ * cannot be applied, and when there is one but no database to apply it to.
+ */
+export function applyDbOperations(db: Db | undefined, operations: readonly Operation[]): { db: Db | undefined; applied: AppliedOperation[] } {
+  const applied: AppliedOperation[] = [];
+  /** Where each club was put: a club plays in one league. */
+  const moved = new Map<number, number>();
+  let next = db;
+  operations.forEach((op, i) => {
+    if (op.op !== 'addLeague') return;
+    try {
+      if (next === undefined) throw new Error('it writes the leagues table, and no database tables are loaded');
+      const clubs = Array.isArray(op.spec.clubs) ? op.spec.clubs : [];
+      for (const club of clubs) {
+        const taken = moved.get(club);
+        if (taken !== undefined) throw new Error(`team ${club} is already put in league ${taken} by an earlier operation; a club plays in one league`);
+      }
+      next = addLeague(next, op.spec);
+      for (const club of clubs) moved.set(club, op.spec.leagueId);
+      applied.push({
+        op,
+        objects: 0,
+        collateral: [],
+        text: `wrote league ${op.spec.leagueId} "${op.spec.name.trim()}" into leagues.txt, made like league ${op.spec.like}${clubs.length > 0 ? `, and moved ${plural(clubs.length, 'club')} to it in leagueteamlinks.txt` : ''}`,
+      });
+    } catch (e) {
+      throw new Error(`operation ${i + 1} (addLeague): ${e instanceof Error ? e.message.replace(/^addLeague: /, '') : String(e)}`);
+    }
+  });
+  return { db: next, applied };
 }
 
 /**

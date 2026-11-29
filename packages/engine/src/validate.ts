@@ -39,7 +39,7 @@ export type IssueCode =
   // things nobody has classified yet
   | 'settings.unknown-key' | 'tasks.unknown-action'
   // database
-  | 'name.missing' | 'league.missing' | 'team.missing' | 'team.missing-special';
+  | 'name.missing' | 'league.missing' | 'league.empty' | 'league.clubs' | 'team.missing' | 'team.missing-special';
 
 export interface Issue {
   sev: Severity;

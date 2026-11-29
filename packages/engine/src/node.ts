@@ -7,7 +7,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { buildDb, parseTable, type Db, type Table } from './db.ts';
+import { buildDb, parseTable, serializeTable, type Db, type Table } from './db.ts';
 import type { CompdataFiles } from './model.ts';
 import { FILES, type FileName } from './schema.ts';
 
@@ -65,9 +65,13 @@ export interface LoadedDb {
   encodings: Map<string, TextEncoding>;
 }
 
-/** The tables the validator needs: names, leagues and teams. Loading only these takes a fraction of a second. */
+/**
+ * The tables the validator needs: names, leagues, teams, and which club is in which league.
+ * Loading only these takes a fraction of a second. They are also the tables a project can
+ * write (`leagues`, `leagueteamlinks`).
+ */
 export function isValidatorTable(name: string): boolean {
-  return /^(languagestrings\d*|leagues|teams)$/i.test(name);
+  return /^(languagestrings\d*|leagues|teams|leagueteamlinks)$/i.test(name);
 }
 
 /**
@@ -86,6 +90,20 @@ export function loadDbDir(dir: string, only?: (tableName: string) => boolean): L
     encodings.set(name.toLowerCase(), encoding);
   }
   return { dir, db: buildDb(tables), encodings };
+}
+
+/**
+ * Write database tables into a folder (created if needed), each as `<name>.txt` in the
+ * form FET exports and imports. Returns the paths written. Never point this at the folder
+ * the tables were read from: the originals are read-only (CLAUDE.md §0.2).
+ */
+export function writeTablesDir(outDir: string, tables: readonly Table[], encodings: ReadonlyMap<string, TextEncoding> = new Map()): string[] {
+  mkdirSync(outDir, { recursive: true });
+  return tables.map((t) => {
+    const target = path.join(outDir, `${t.name}.txt`);
+    writeFileSync(target, encodeText(serializeTable(t), encodings.get(t.name.toLowerCase()) ?? 'utf8'));
+    return target;
+  });
 }
 
 /** Write compdata files into a folder (created if needed). Returns the paths written. */

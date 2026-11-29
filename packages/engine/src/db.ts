@@ -55,6 +55,8 @@ export interface Db extends DbLookup {
   leagueIds?: Set<number>;
   /** teamid column of teams.txt. */
   teamIds?: Set<number>;
+  /** How many clubs each league has: the rows of leagueteamlinks.txt by their `leagueid`. */
+  leagueSizes?: Map<number, number>;
 }
 
 const LANGUAGE_TABLE = /^languagestrings(\d*)$/;
@@ -69,11 +71,8 @@ function intSet(table: Table, column: string): Set<number> | undefined {
   return out;
 }
 
-/** Put loaded tables together into the lookups the validator and the app use. */
-export function buildDb(tables: Iterable<Table>): Db {
-  const db: Db = { tables: new Map() };
-  for (const t of tables) db.tables.set(t.name.toLowerCase(), t);
-
+function indexStrings(db: Db): void {
+  delete db.strings;
   const languageTables = [...db.tables.entries()]
     .map(([name, table]) => ({ table, match: LANGUAGE_TABLE.exec(name) }))
     .filter((x) => x.match !== null)
@@ -85,18 +84,69 @@ export function buildDb(tables: Iterable<Table>): Db {
     db.strings ??= new Map();
     for (const row of table.rows) db.strings.set(row[id] ?? '', row[text] ?? '');
   }
+}
 
+function indexLeagues(db: Db): void {
+  delete db.leagueIds;
   const leagues = db.tables.get('leagues');
-  if (leagues) {
-    const ids = intSet(leagues, 'leagueid');
-    if (ids) db.leagueIds = ids;
-  }
+  const ids = leagues ? intSet(leagues, 'leagueid') : undefined;
+  if (ids) db.leagueIds = ids;
+}
+
+function indexTeams(db: Db): void {
+  delete db.teamIds;
   const teams = db.tables.get('teams');
-  if (teams) {
-    const ids = intSet(teams, 'teamid');
-    if (ids) db.teamIds = ids;
+  const ids = teams ? intSet(teams, 'teamid') : undefined;
+  if (ids) db.teamIds = ids;
+}
+
+function indexLinks(db: Db): void {
+  delete db.leagueSizes;
+  const links = db.tables.get('leagueteamlinks');
+  if (!links || columnIndex(links, 'leagueid') === -1) return;
+  const sizes = new Map<number, number>();
+  for (const v of columnValues(links, 'leagueid')) {
+    const league = toInt(v);
+    if (!Number.isNaN(league)) sizes.set(league, (sizes.get(league) ?? 0) + 1);
   }
+  db.leagueSizes = sizes;
+}
+
+/** Put loaded tables together into the lookups the validator and the app use. */
+export function buildDb(tables: Iterable<Table>): Db {
+  const db: Db = { tables: new Map() };
+  for (const t of tables) db.tables.set(t.name.toLowerCase(), t);
+  indexStrings(db);
+  indexLeagues(db);
+  indexTeams(db);
+  indexLinks(db);
   return db;
+}
+
+/**
+ * A database with some tables put in place of the ones of the same name. The database
+ * passed in is not changed, and every other table is shared with it, so this costs
+ * nothing for the big ones (the language strings are not read again unless one of them
+ * is replaced).
+ */
+export function replaceTables(db: Db, tables: readonly Table[]): Db {
+  const next: Db = { ...db, tables: new Map(db.tables) };
+  const names = new Set<string>();
+  for (const t of tables) {
+    const name = t.name.toLowerCase();
+    next.tables.set(name, t);
+    names.add(name);
+  }
+  if ([...names].some((name) => LANGUAGE_TABLE.test(name))) indexStrings(next);
+  if (names.has('leagues')) indexLeagues(next);
+  if (names.has('teams')) indexTeams(next);
+  if (names.has('leagueteamlinks')) indexLinks(next);
+  return next;
+}
+
+/** The tables of `after` that are not the very tables of `before`: what a project changed, in `after`'s order. */
+export function changedTables(before: Db, after: Db): Table[] {
+  return [...after.tables.entries()].filter(([name, table]) => before.tables.get(name) !== table).map(([, table]) => table);
 }
 
 /** Display text of a language string, or undefined. */
