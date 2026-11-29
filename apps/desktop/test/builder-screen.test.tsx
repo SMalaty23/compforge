@@ -6,7 +6,7 @@ import { Screens, type ProjectProps } from '../src/App.tsx';
 import { blocksFlow } from '../src/model/blocks-flow.ts';
 import { builderView } from '../src/model/builder.ts';
 import { FLOW } from '../src/model/flow-layout.ts';
-import { addBlock, connect } from '../src/project/blocks.ts';
+import { addBlock, connect, moveBlock } from '../src/project/blocks.ts';
 import { DESIGN_KINDS, EMPTY_PROJECT, type ProjectState } from '../src/project/design.ts';
 import { buildWorking, type Working } from '../src/project/working.ts';
 import { parseHash } from '../src/router.ts';
@@ -258,5 +258,24 @@ describe('a competition put together from blocks', () => {
     expect(exit).toContain('Continental places are not offered');
     // Something that is not on the board any more opens nothing.
     expect(inspector({ kind: 'block', id: 'gone' })).toBe('');
+  });
+
+  it('says so in the list when a wire into a block cannot work', () => {
+    // The final is dragged in front of the table it is fed from: its wire now runs right to left.
+    const { state, working } = changed((o) => {
+      const withFinal = addBlock(o, { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'seeded' });
+      return moveBlock(connect(withFinal, 'b2', 'f').options, 'f', 0);
+    });
+    const wctx = workingCtx(working);
+    const options = (state.designs[0] as typeof design).options;
+    const flow = blocksFlow(wctx, options);
+    expect(flow.vm.blocks.find((b) => b.key === 'f')).toMatchObject({ column: 0, problem: 'nothing comes in yet: it has 2 places to fill' });
+    expect(flow.vm.wires.find((w) => w.to === 'f')).toMatchObject({ broken: true });
+    const html = renderToString(
+      <PickedInspector ctx={wctx} vm={builderView(wctx, state, working, 'd1')} options={options} flow={flow} setOptions={() => {}} onPick={() => {}} picked={{ kind: 'block', id: 'f' }} />,
+    );
+    expect(visibleText(html)).toContain('Comes in: 0 of 2 places 1st – 2nd of League (not counted)');
+    expect(html).toContain('title="Not counted: clubs move from left to right: its source must come before its target"');
+    expect(html).toContain('class="bwire-text is-broken"');
   });
 });

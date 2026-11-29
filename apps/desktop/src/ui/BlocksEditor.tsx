@@ -45,14 +45,18 @@ export function BlockPalette({ compType, onAdd, onDragOver }: {
     if (e.button !== 0) return;
     const startX = e.clientX;
     const startY = e.clientY;
+    // Only the pointer that picked the block up carries it.
+    const pointer = e.pointerId;
     let moved = false;
     const move = (ev: PointerEvent): void => {
+      if (ev.pointerId !== pointer) return;
       moved ||= Math.hypot(ev.clientX - startX, ev.clientY - startY) > 6;
       if (!moved) return;
       setGhost({ label, x: ev.clientX, y: ev.clientY });
       onDragOver(STAGE_KINDS.has(kind) ? boardColumnAt(ev.clientX, ev.clientY) : null);
     };
     const up = (ev: PointerEvent): void => {
+      if (ev.pointerId !== pointer) return;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
@@ -161,10 +165,16 @@ function ComesIn({ options, flow, block, setOptions, onPick }: EditProps & { blo
     <fieldset className="bgroup">
       <legend>{block.type === 'exit' ? 'What it is about' : `Comes in${status ? `: ${status.filled} of ${status.slots} places` : ''}`}</legend>
       {into.length === 0 && <p className="bnote">Nothing yet. Drag from the dot on another block onto this one.</p>}
-      {into.map((w, i) => (
+      {into.map((w, i) => {
+        // A wire that cannot work brings nothing in: it says why instead of being counted.
+        const wrong = flow.report.wires[w.id]?.problems[0];
+        return (
         <div className="bwire" key={w.id}>
-          <button type="button" className="bwire-text" title="Open these wires" onClick={() => onPick({ kind: 'link', from: w.from, to: w.to })}>
-            <b>{wireWords(options, w)}</b> of {blockName(flow, w.from)}
+          <button
+            type="button" className={`bwire-text${wrong ? ' is-broken' : ''}`} title={wrong ? `Not counted: ${wrong}` : 'Open these wires'}
+            onClick={() => onPick({ kind: 'link', from: w.from, to: w.to })}
+          >
+            <b>{wireWords(options, w)}</b> of {blockName(flow, w.from)}{wrong ? ' (not counted)' : ''}
           </button>
           {isStageBlock(block) && (
             <>
@@ -174,7 +184,8 @@ function ComesIn({ options, flow, block, setOptions, onPick }: EditProps & { blo
           )}
           <button type="button" className="bremove" aria-label="Take this wire out" title="Take this wire out" onClick={() => setOptions(removeWire(options, w.id))}>×</button>
         </div>
-      ))}
+        );
+      })}
       {block.type === 'knockout' && into.length > 1 && <p className="bnote">The order matters: the clubs are paired as they are counted here, from the top.</p>}
     </fieldset>
   );

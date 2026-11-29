@@ -29,9 +29,10 @@ export interface FlowEdit {
   dropColumn: number | null;
 }
 
+/** `pointer` is the pointer that started the drag: no other pointer (a second finger, a pen) moves or ends it. */
 type Drag =
-  | { kind: 'wire'; from: string; x: number; y: number; over: string | null }
-  | { kind: 'move'; id: string; startX: number; moved: boolean; column: number };
+  | { kind: 'wire'; pointer: number; from: string; x: number; y: number; over: string | null }
+  | { kind: 'move'; pointer: number; id: string; startX: number; moved: boolean; column: number };
 
 function Block({ block, x, y, width, height, state, onPointerDown }: {
   block: FlowBlock; x: number; y: number; width: number; height: number; state: string;
@@ -114,7 +115,7 @@ export function FlowBoard({ vm, wide = false, onWide, edit }: { vm: FlowVM; wide
       (document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-block]') as HTMLElement | null)?.dataset.block ?? null;
     const onMove = (e: PointerEvent): void => {
       const now = live.current.drag;
-      if (!now) return;
+      if (!now || e.pointerId !== now.pointer) return;
       const point = toBoard(e.clientX, e.clientY);
       if (now.kind === 'wire') {
         const over = blockAt(e);
@@ -126,6 +127,7 @@ export function FlowBoard({ vm, wide = false, onWide, edit }: { vm: FlowVM; wide
     };
     const onUp = (e: PointerEvent): void => {
       const now = live.current.drag;
+      if (now && e.pointerId !== now.pointer) return;
       const handlers = live.current.edit;
       setDrag(null);
       if (!now || !handlers) return;
@@ -152,13 +154,13 @@ export function FlowBoard({ vm, wide = false, onWide, edit }: { vm: FlowVM; wide
     e.preventDefault();
     e.stopPropagation();
     const point = toBoard(e.clientX, e.clientY);
-    setDrag({ kind: 'wire', from: key, x: point.x, y: point.y, over: null });
+    setDrag({ kind: 'wire', pointer: e.pointerId, from: key, x: point.x, y: point.y, over: null });
   };
   const pressBlock = (key: string) => (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (!edit || e.button !== 0) return;
     e.stopPropagation();
     edit.onPick({ kind: 'block', id: key });
-    if (edit.movable.has(key)) setDrag({ kind: 'move', id: key, startX: e.clientX, moved: false, column: vm.blocks.find((b) => b.key === key)?.column ?? 0 });
+    if (edit.movable.has(key)) setDrag({ kind: 'move', pointer: e.pointerId, id: key, startX: e.clientX, moved: false, column: vm.blocks.find((b) => b.key === key)?.column ?? 0 });
   };
 
   const marker = drag?.kind === 'move' && drag.moved ? drag.column + (drag.column > (vm.blocks.find((b) => b.key === drag.id)?.column ?? 0) ? 1 : 0) : (edit?.dropColumn ?? null);
