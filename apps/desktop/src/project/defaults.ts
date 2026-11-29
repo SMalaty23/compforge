@@ -1,0 +1,183 @@
+/**
+ * A new design, filled in from what is already there: the country's own top league, how
+ * many clubs it has in the database, when its season runs. The Builder then only has to
+ * be told what should differ.
+ */
+import {
+  indexes, LEVEL, NO_ZONES, nodePath, resolvePath, SEASON, setting, slotCount, toInt,
+  type CompNode, type SeasonWindow,
+} from '@compforge/engine';
+import type { Ctx } from '../model/context.ts';
+import { isCompetition, stageKind, stagesOf, teamGroups } from '../model/structure.ts';
+import { nextDesignId, numberOf, type Design, type DesignKind, type ProjectState } from './design.ts';
+
+/** Asset id 9001 is reserved for the Egyptian Premier League (CLAUDE.md section 4.9); new ones start after it. */
+const FIRST_ASSET_ID = 9002;
+/** Stock pre-season tournaments are C90001 to C90011. */
+const FIRST_PRESEASON_CODE = 90012;
+
+const DEFAULT_NAMES: Readonly<Record<DesignKind, string>> = {
+  league: 'New league',
+  splitLeague: 'New split league',
+  playoff: 'New play-off',
+  relegationPlayoff: 'New relegation play-off',
+  cup: 'New cup',
+  groupsKnockout: 'New group cup',
+  superCup: 'New super cup',
+  preseason: 'Pre-season tournament',
+};
+
+/** The first number from `start` that no competition in the model and no design uses. */
+export function freeNumber(ctx: Ctx, state: ProjectState, start: number): number {
+  const used = new Set<number>(state.designs.map(numberOf));
+  for (const row of ctx.model.rows.settings) if (row[1] === 'asset_id') used.add(toInt(row[2]));
+  for (const node of ctx.model.nodes.values()) {
+    if (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL) used.add(toInt(node.short.slice(1)));
+  }
+  let n = start;
+  while (used.has(n)) n++;
+  return n;
+}
+
+/** The nation a path is in (or is), or null for a confederation or the root. */
+function nationOf(ctx: Ctx, path: string): CompNode | null {
+  let id = resolvePath(ctx.model, path);
+  for (let guard = 0; id !== undefined && guard < 8; guard++) {
+    const node = ctx.model.nodes.get(id);
+    if (!node) return null;
+    if (node.level === LEVEL.NATION) return node;
+    if (node.level < LEVEL.NATION) return null;
+    id = node.parent;
+  }
+  return null;
+}
+
+/** The season window of whatever sits at `path`: its nation's own `schedule_seasonstartmonth` decides. */
+export function seasonAt(ctx: Ctx, path: string): SeasonWindow {
+  const nation = nationOf(ctx, path);
+  return nation && setting(ctx.model, nation.id, 'schedule_seasonstartmonth') === 'JAN' ? SEASON.JAN : SEASON.JUL;
+}
+
+/** Men's leagues of the country at `path`, top tier first. Empty for a country with none in the database. */
+export function leaguesAt(ctx: Ctx, path: string): { id: number; level: number; clubs: number }[] {
+  const nation = nationOf(ctx, path);
+  const nationId = nation ? toInt(setting(ctx.model, nation.id, 'nation_id')) : NaN;
+  if (Number.isNaN(nationId)) return [];
+  return [...ctx.leagues.values()]
+    .filter((l) => l.countryId === nationId && !l.women)
+    .sort((a, b) => a.level - b.level || a.id - b.id)
+    .map((l) => ({ id: l.id, level: l.level, clubs: ctx.links.get(l.id)?.length ?? 0 }));
+}
+
+/** Tables of league stages under `path`, with how many places each has: where a play-off can take clubs from. */
+export function leagueTablesAt(ctx: Ctx, path: string): { path: string; slots: number; comp: CompNode }[] {
+  const id = resolvePath(ctx.model, path);
+  const root = id === undefined ? undefined : ctx.model.nodes.get(id);
+  if (!root) return [];
+  const out: { path: string; slots: number; comp: CompNode }[] = [];
+  for (const childId of root.children) {
+    const comp = ctx.model.nodes.get(childId);
+    if (!comp || !isCompetition(comp) || comp.level !== LEVEL.COMP) continue;
+    for (const stage of stagesOf(ctx, comp)) {
+      if (stageKind(ctx, stage) !== 'league') continue;
+      for (const group of teamGroups(ctx, stage.id)) out.push({ path: nodePath(ctx.model, group.id), slots: slotCount(ctx.model, group.id), comp });
+    }
+  }
+  return out;
+}
+
+/** The year the season starts in, as the root says (`schedule_year_start`). */
+function seasonYear(ctx: Ctx): number {
+  const year = toInt(setting(ctx.model, ctx.model.rootId, 'schedule_year_start'));
+  return Number.isNaN(year) ? 2026 : year;
+}
+
+/**
+ * A new design of `kind` under `parent`. It may not build yet (a play-off in a country
+ * with no league table, say); the Builder then shows why.
+ */
+export function newDesign(ctx: Ctx, state: ProjectState, kind: DesignKind, parent: string): Design {
+  const id = nextDesignId(state);
+  const name = DEFAULT_NAMES[kind];
+  const assetId = freeNumber(ctx, state, FIRST_ASSET_ID);
+  const season = seasonAt(ctx, parent);
+  const leagues = leaguesAt(ctx, parent);
+  const top = leagues[0];
+  const clubs = top && top.clubs >= 2 ? top.clubs : 12;
+  const tables = leagueTablesAt(ctx, parent);
+  const comps = (() => {
+    const node = ctx.model.nodes.get(resolvePath(ctx.model, parent) ?? -1);
+    return (node?.children ?? []).map((c) => ctx.model.nodes.get(c)).filter((n): n is CompNode => n !== undefined && n.level === LEVEL.COMP);
+  })();
+
+  switch (kind) {
+    case 'league':
+      return {
+        id, kind, parent, name,
+        options: {
+          assetId, ...(top ? { leagueId: top.id } : {}), teams: clubs, games: 2, zones: NO_ZONES,
+          recordPlaces: Math.min(4, clubs), season, yearReal: seasonYear(ctx),
+        },
+      };
+    case 'splitLeague': {
+      const teams = clubs % 2 === 0 && clubs >= 8 ? clubs : 12;
+      return {
+        id, kind, parent, name,
+        options: {
+          assetId, ...(top ? { leagueId: top.id } : {}), teams, games: teams <= 12 ? 3 : 2, top: teams / 2, secondGames: 1,
+          relegation: 0, relegationPlayoff: 0, recordPlaces: Math.min(4, teams / 2), season, yearReal: seasonYear(ctx),
+        },
+      };
+    }
+    case 'playoff': {
+      const table = tables.find((t) => t.slots >= 6) ?? tables[0];
+      const league = table ? toInt(setting(ctx.model, table.comp.id, 'info_league_promo')) : NaN;
+      return {
+        id, kind, parent, name,
+        options: { assetId, table: table?.path ?? '', format: 'semis', first: 3, promotesTo: Number.isNaN(league) ? (top?.id ?? 0) : league },
+      };
+    }
+    case 'relegationPlayoff': {
+      const [upper, lower] = [tables[0], tables[1] ?? tables[0]];
+      return {
+        id, kind, parent, name,
+        options: {
+          assetId,
+          upper: { table: upper?.path ?? '', place: upper ? Math.max(1, upper.slots - 2) : 1 },
+          lower: { table: lower?.path ?? '', place: 3 },
+          promotesTo: leagues[0]?.id ?? 0, relegatesTo: leagues[1]?.id ?? 0,
+        },
+      };
+    }
+    case 'cup':
+      return { id, kind, parent, name, options: { assetId, pairing: 'seeded', enter: [[{ league: top?.id ?? 0, clubs }]], season } };
+    case 'groupsKnockout': {
+      const groups = [4, 8, 2].find((g) => clubs % g === 0 && clubs / g >= 3) ?? 4;
+      return {
+        id, kind, parent, name,
+        options: { assetId, enter: [{ league: top?.id ?? 0, clubs }], groups, groupSize: Math.max(3, Math.floor(clubs / groups)), games: 1, season },
+      };
+    }
+    case 'superCup': {
+      const idx = indexes(ctx.model);
+      // Last season's tables are what fills it: prefer competitions that have one.
+      const withTable = comps.filter((c) => (idx.initteams.get(c.id) ?? []).length > 0);
+      const [a, b] = withTable.length >= 2 ? withTable : comps;
+      const from = a && b ? [{ comp: nodePath(ctx.model, a.id), places: 1 }, { comp: nodePath(ctx.model, b.id), places: 1 }] : [];
+      return { id, kind, parent, name, options: { assetId, from } };
+    }
+    case 'preseason': {
+      // A pre-season tournament hangs off a confederation, whatever was open when it was added.
+      const nation = nationOf(ctx, parent);
+      const confed = nation ? nodePath(ctx.model, nation.parent) : parent;
+      const january = season === SEASON.JAN;
+      return {
+        id, kind, parent: confed, name,
+        options: {
+          code: freeNumber(ctx, state, FIRST_PRESEASON_CODE), refLeagues: top ? [top.id] : [],
+          inviteDay: january ? 35 : 190, ...(january ? { seasonStartMonth: 'JAN' } : {}),
+        },
+      };
+    }
+  }
+}
