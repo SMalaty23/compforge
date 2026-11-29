@@ -627,6 +627,10 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
               Pick a format on the left to start a competition. Each format is copied from a real FC 27 competition, so what you build is made of the
               same rows the game&apos;s own competitions use. Set it up on the right and watch the board change.
             </p>
+            <p>
+              For a shape none of them has, pick <b>From blocks</b>: drag blocks onto the board, pull a wire from the dot on one block to the next,
+              and it is built as soon as every place is filled. A country that is not in the game yet is added from its page on the World screen.
+            </p>
             <p className="muted">
               What you build shows up everywhere else too: in its country on the World screen, with its own tables, bracket and Structure board.
               Nothing is written until you press Export to FET, and the stock files are never changed.

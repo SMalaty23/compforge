@@ -34,14 +34,24 @@ type Drag =
   | { kind: 'wire'; pointer: number; from: string; x: number; y: number; over: string | null }
   | { kind: 'move'; pointer: number; id: string; startX: number; moved: boolean; column: number };
 
-function Block({ block, x, y, width, height, state, onPointerDown }: {
+function Block({ block, x, y, width, height, state, onPointerDown, onPick }: {
   block: FlowBlock; x: number; y: number; width: number; height: number; state: string;
   onPointerDown?: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  /** On a board that is being put together: pick this block from the keyboard. */
+  onPick?: () => void;
 }): ReactNode {
   return (
     <div
       className={`fblock is-${block.kind}${block.tone ? ` tone-${block.tone}` : ''}${block.problem ? ' has-problem' : ''}${state}`}
       style={{ left: x, top: y, width, height }} data-block={block.key} onPointerDown={onPointerDown}
+      {...(onPick ? {
+        role: 'button', tabIndex: 0, 'aria-label': `${block.label}: ${block.title}`,
+        onKeyDown: (e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          onPick();
+        },
+      } : {})}
     >
       <div className="fblock-head"><i className="fswatch" aria-hidden="true" /><b>{block.label}</b></div>
       <div className="fblock-body">
@@ -111,8 +121,11 @@ export function FlowBoard({ vm, wide = false, onWide, edit }: { vm: FlowVM; wide
   const dragging = drag !== null;
   useEffect(() => {
     if (!dragging) return undefined;
-    const blockAt = (e: PointerEvent): string | null =>
-      (document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-block]') as HTMLElement | null)?.dataset.block ?? null;
+    // The block under the pointer. Its dot sits on its edge as an element of its own, and counts as the block.
+    const blockAt = (e: PointerEvent): string | null => {
+      const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-block], [data-port]') as HTMLElement | null;
+      return hit?.dataset.block ?? hit?.dataset.port ?? null;
+    };
     const onMove = (e: PointerEvent): void => {
       const now = live.current.drag;
       if (!now || e.pointerId !== now.pointer) return;
@@ -163,7 +176,11 @@ export function FlowBoard({ vm, wide = false, onWide, edit }: { vm: FlowVM; wide
     if (edit.movable.has(key)) setDrag({ kind: 'move', pointer: e.pointerId, id: key, startX: e.clientX, moved: false, column: vm.blocks.find((b) => b.key === key)?.column ?? 0 });
   };
 
-  const marker = drag?.kind === 'move' && drag.moved ? drag.column + (drag.column > (vm.blocks.find((b) => b.key === drag.id)?.column ?? 0) ? 1 : 0) : (edit?.dropColumn ?? null);
+  // Where a stage that is being moved would go: the far edge of the column it is held over. Over its own column, nowhere.
+  const heldFrom = drag?.kind === 'move' ? (vm.blocks.find((b) => b.key === drag.id)?.column ?? 0) : 0;
+  const marker = drag?.kind === 'move'
+    ? (drag.moved && drag.column !== heldFrom ? drag.column + (drag.column > heldFrom ? 1 : 0) : null)
+    : (edit?.dropColumn ?? null);
   const wireFrom = drag?.kind === 'wire' ? boxes.get(drag.from) : undefined;
   const linkPicked = (from: string, to: string): boolean => edit?.picked?.kind === 'link' && edit.picked.from === from && edit.picked.to === to;
 
@@ -219,7 +236,12 @@ export function FlowBoard({ vm, wide = false, onWide, edit }: { vm: FlowVM; wide
             const state = edit
               ? `${edit.picked?.kind === 'block' && edit.picked.id === block.key ? ' is-picked' : ''}${drag?.kind === 'wire' && drag.over === block.key ? ' is-target' : ''}${drag?.kind === 'move' && drag.moved && drag.id === block.key ? ' is-moving' : ''}`
               : '';
-            return <Block key={block.key} block={block} x={box.x} y={box.y} width={box.width} height={box.height} state={state} {...(edit ? { onPointerDown: pressBlock(block.key) } : {})} />;
+            return (
+              <Block
+                key={block.key} block={block} x={box.x} y={box.y} width={box.width} height={box.height} state={state}
+                {...(edit ? { onPointerDown: pressBlock(block.key), onPick: () => edit.onPick({ kind: 'block', id: block.key }) } : {})}
+              />
+            );
           })}
           {edit && vm.blocks.filter((b) => edit.giving.has(b.key)).map((block) => {
             const box = boxes.get(block.key)!;

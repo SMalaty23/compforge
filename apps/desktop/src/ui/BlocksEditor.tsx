@@ -18,7 +18,7 @@ import type { Ctx } from '../model/context.ts';
 import { fold, plural } from '../model/format.ts';
 import { teamName } from '../model/names.ts';
 import {
-  blockOf, BLOCK_PALETTE, connect, moveBlock, moveWire, removeBlock, removeWire, setBlock, setWire, stagesOf, type PaletteKind,
+  blockOf, BLOCK_PALETTE, connect, moveBlock, moveWire, removeBlock, removeWire, setBlock, setLeague, setWire, stagesOf, type PaletteKind,
 } from '../project/blocks.ts';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField } from './fields.tsx';
 import { boardColumnAt, type Picked } from './FlowBoard.tsx';
@@ -428,8 +428,8 @@ export function BlocksForm({ vm, options, flow, setOptions, onPick }: EditProps)
       {options.compType === 'LEAGUE' && (
         <SelectField
           label="Played in the league" value={options.leagueId !== undefined && vm.leagues.some((l) => l.value === options.leagueId) ? options.leagueId : -1} choices={leagueChoices}
-          hint="The league of the database whose statistics it keeps (ClearLeagueStats, UpdateLeagueStats)."
-          onChange={(league) => setOptions({ ...options, leagueId: league === -1 ? options.assetId : league })}
+          hint="The league of the database whose statistics it keeps (ClearLeagueStats, UpdateLeagueStats). The entry that brings its clubs follows."
+          onChange={(league) => setOptions(setLeague(options, league === -1 ? options.assetId : league, vm.leagues.find((l) => l.value === league)?.clubs ?? 0))}
         />
       )}
       {todo.length > 0 ? (

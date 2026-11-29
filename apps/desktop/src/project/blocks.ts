@@ -151,6 +151,19 @@ export function moveBlock(o: BlocksOptions, id: BlockId, column: number): Blocks
   return { ...o, blocks: o.blocks.map((b) => (isStageBlock(b) ? order[n++]! : b)) };
 }
 
+/**
+ * Play a league competition in another league of the database. The entry that brought the
+ * old league's clubs brings the new league's (`clubs` of them, when the database knows how
+ * many); an entry from any other league is left alone.
+ */
+export function setLeague(o: BlocksOptions, league: number, clubs: number): BlocksOptions {
+  return {
+    ...o,
+    leagueId: league,
+    blocks: o.blocks.map((b) => (b.type === 'entryLeague' && b.league === o.leagueId ? { ...b, league, ...(clubs > 0 ? { clubs } : {}) } : b)),
+  };
+}
+
 export function setBlock(o: BlocksOptions, id: BlockId, change: (block: Block) => Block): BlocksOptions {
   return { ...o, blocks: o.blocks.map((b) => (b.id === id ? change(b) : b)) };
 }

@@ -45,6 +45,7 @@ describe('Builder screen', () => {
     }
     expect(page).toContain('Nothing yet. Pick a format above.');
     expect(page).toContain('Each format is copied from a real FC 27 competition');
+    expect(page).toContain('For a shape none of them has, pick From blocks');
     expect(page).toContain('Nothing is written until you press Export to FET, and the stock files are never changed.');
     // New competitions go to the country that is open in World unless told otherwise.
     expect(builder(EMPTY_PROJECT, buildWorking(base, EMPTY_PROJECT), null)).toMatch(/<option value="UEFA\/ENGL" selected="">England<\/option>/);

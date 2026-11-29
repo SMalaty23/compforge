@@ -9,7 +9,7 @@ import { blocksFlow, takeWords } from '../src/model/blocks-flow.ts';
 import { builderView } from '../src/model/builder.ts';
 import { blockHeight, columnUnder, FLOW, insertColumnAt, layoutFlow } from '../src/model/flow-layout.ts';
 import {
-  addBlock, BLOCK_PALETTE, connect, makeBlock, moveBlock, moveWire, nextBlockId, nextWireId, removeBlock, removeWire, roomIn, setBlock, setWire,
+  addBlock, BLOCK_PALETTE, connect, makeBlock, moveBlock, moveWire, nextBlockId, nextWireId, removeBlock, removeWire, roomIn, setBlock, setLeague, setWire,
   type PaletteKind,
 } from '../src/project/blocks.ts';
 import { parseProjectState } from '../src/project/design.ts';
@@ -195,6 +195,21 @@ describe('changing a board', () => {
     expect(order(moveBlock(o, 'b2', 9))).toEqual(['b1', 'b4', 'b3', 'b5', 'b2']);
     expect(moveBlock(o, 'b5', 2)).toBe(o);
     expect(moveBlock(o, 'b1', 1)).toBe(o);
+  });
+
+  it('takes the entry along when the competition is played in another league', () => {
+    const other = add(start(), 'entryLeague');
+    const cup = setBlock(other, 'b4', (b) => ({ ...b, league: 13, clubs: 20 }) as Block);
+    const moved = setLeague(cup, 14, 24);
+    expect(moved.leagueId).toBe(14);
+    // The entry of the old league (50) now brings the Championship's 24; the one from the Premier League is not touched.
+    expect(moved.blocks.filter((b) => b.type === 'entryLeague')).toEqual([
+      { id: 'b1', type: 'entryLeague', league: 14, clubs: 24 }, { id: 'b4', type: 'entryLeague', league: 13, clubs: 20 },
+    ]);
+    // The table still has 12 places, and the board says so rather than changing it by itself.
+    expect(blocksFlow(ctx, moved).vm.blocks.find((b) => b.key === 'b2')!.problem).toBe('24 clubs come in and it has room for 12');
+    // A league the database does not know keeps the number of clubs the entry had.
+    expect(setLeague(start(), 9002, 0).blocks[0]).toEqual({ id: 'b1', type: 'entryLeague', league: 9002, clubs: 12 });
   });
 
   it('changes what a wire takes, and the order wires fill a block in', () => {
