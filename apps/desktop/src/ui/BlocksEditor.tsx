@@ -125,21 +125,28 @@ const LEGS: readonly Choice<number>[] = [{ value: 1, label: 'One game' }, { valu
 const EXITS: readonly Choice[] = (['champion', 'promotion', 'promotionPlayoff', 'relegationPlayoff', 'relegation'] as const).map((value) => ({ value, label: EXIT_WORDS[value].label.replace('Exit · ', '') }));
 
 /** Named clubs: the ones chosen, and a search over the database to add more. */
-function ClubPicker({ ctx, teams, onChange }: { ctx: Ctx; teams: readonly number[]; onChange: (teams: number[]) => void }): ReactNode {
+export function ClubPicker({ ctx, teams, onChange, label = 'Clubs, in the order they take their places', exclude, about }: {
+  ctx: Ctx; teams: readonly number[]; onChange: (teams: number[]) => void;
+  label?: string;
+  /** Clubs that cannot be picked. */
+  exclude?: ReadonlySet<number>;
+  /** A few words on a club, shown with it: where it plays now. */
+  about?: (team: number) => string;
+}): ReactNode {
   const [query, setQuery] = useState('');
   const needle = fold(query.trim());
   const found = needle.length < 2 ? [] : [...ctx.teams.keys()]
-    .filter((id) => !teams.includes(id))
+    .filter((id) => !teams.includes(id) && !exclude?.has(id))
     .map((id) => ({ id, name: teamName(ctx, id) }))
     .filter((t) => fold(t.name).includes(needle) || String(t.id) === needle)
     .sort((a, b) => a.name.localeCompare(b.name, 'en'))
     .slice(0, 8);
   return (
     <div className="bfield">
-      <span className="bfield-label">Clubs, in the order they take their places</span>
+      <span className="bfield-label">{label}</span>
       <div className="bchips">
         {teams.map((id) => (
-          <button key={id} type="button" className="bchip" title={`Team ${id}: click to take it out`} onClick={() => onChange(teams.filter((t) => t !== id))}>
+          <button key={id} type="button" className="bchip" title={`Team ${id}${about ? `, ${about(id)}` : ''}: click to take it out`} onClick={() => onChange(teams.filter((t) => t !== id))}>
             {teamName(ctx, id)} <span aria-hidden="true">×</span>
           </button>
         ))}
@@ -148,7 +155,11 @@ function ClubPicker({ ctx, teams, onChange }: { ctx: Ctx; teams: readonly number
       <input type="text" value={query} spellCheck={false} placeholder="Find a club by name" aria-label="Find a club by name" onChange={(e) => setQuery(e.currentTarget.value)} />
       {found.length > 0 && (
         <div className="bfound">
-          {found.map((t) => <button key={t.id} type="button" className="bchip" onClick={() => onChange([...teams, t.id])}>+ {t.name}</button>)}
+          {found.map((t) => (
+            <button key={t.id} type="button" className="bchip" onClick={() => onChange([...teams, t.id])}>
+              + {t.name}{about && about(t.id) !== '' ? <span> · {about(t.id)}</span> : null}
+            </button>
+          ))}
         </div>
       )}
       {needle.length >= 2 && found.length === 0 && <span className="bfield-hint">No club of the database has that in its name.</span>}
@@ -415,7 +426,11 @@ export function BlocksForm({ vm, options, flow, setOptions, onPick }: EditProps)
     ...options.blocks.flatMap((b) => (flow.report.blocks[b.id]?.problems ?? []).map((text) => ({ text: `${blockName(flow, b.id)}: ${text}`, pick: { kind: 'block', id: b.id } as Picked }))),
     ...options.wires.flatMap((w) => (flow.report.wires[w.id]?.problems ?? []).map((text) => ({ text: `Wire from ${blockName(flow, w.from)}: ${text}`, pick: { kind: 'link', from: w.from, to: w.to } as Picked }))),
   ];
-  const leagueChoices: Choice<number>[] = [...vm.leagues, { value: -1, label: `A new league, id ${options.assetId} (not in the database yet)` }];
+  // Its own new league is the last choice, not one of the leagues of the database.
+  const leagueChoices: Choice<number>[] = [
+    ...vm.leagues.filter((l) => !(l.value === options.assetId && vm.written.has(options.assetId))),
+    { value: -1, label: `A new league, id ${options.assetId} (CompForge writes it into the database)` },
+  ];
   return (
     <>
       <SelectField
@@ -427,7 +442,7 @@ export function BlocksForm({ vm, options, flow, setOptions, onPick }: EditProps)
       />
       {options.compType === 'LEAGUE' && (
         <SelectField
-          label="Played in the league" value={options.leagueId !== undefined && vm.leagues.some((l) => l.value === options.leagueId) ? options.leagueId : -1} choices={leagueChoices}
+          label="Played in the league" value={options.leagueId !== undefined && leagueChoices.some((l) => l.value === options.leagueId) ? options.leagueId : -1} choices={leagueChoices}
           hint="The league of the database whose statistics it keeps (ClearLeagueStats, UpdateLeagueStats). The entry that brings its clubs follows."
           onChange={(league) => setOptions(setLeague(options, league === -1 ? options.assetId : league, vm.leagues.find((l) => l.value === league)?.clubs ?? 0))}
         />

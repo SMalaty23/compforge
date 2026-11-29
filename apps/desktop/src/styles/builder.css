@@ -617,6 +617,28 @@
   color: var(--pitch-soft);
 }
 
+/* The league a competition is played in, when CompForge writes it into the database. */
+.bleague code {
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.bleague-error {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--zone-releg);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.bleague-take {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .bentry {
   display: flex;
   gap: 6px;

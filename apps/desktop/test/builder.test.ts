@@ -154,7 +154,9 @@ describe('an Apertura and a Clausura in the Builder', () => {
     expect(open!.writes.find((w) => w.file === 'compids')).toEqual({ file: 'compids', lines: 2 });
     // Liga MX itself (341) belongs to the stock pair, so the new pair starts with a league id the database does not have yet.
     expect(state.designs[0]).toMatchObject({ options: { leagueId: 9004 } });
-    expect(open!.issues.map((i) => [i.sev, i.code]).sort()).toEqual([['error', 'league.missing'], ['warn', 'name.missing'], ['warn', 'name.missing']]);
+    // CompForge writes that league into the database; until it has clubs there is nobody to fill the tables from.
+    expect(open!.issues.map((i) => [i.sev, i.code]).sort()).toEqual([['error', 'league.empty'], ['warn', 'name.missing'], ['warn', 'name.missing']]);
+    expect(open!.league).toMatchObject({ leagueId: 9004, places: 18, error: null, spec: { like: 341, countryId: 83, level: 1 } });
   });
 });
 

@@ -23,6 +23,7 @@ import { Guard } from './Crash.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField, TextField } from './fields.tsx';
 import { BlockPalette, BlocksForm, PickedInspector } from './BlocksEditor.tsx';
 import { FlowBoard, type Picked } from './FlowBoard.tsx';
+import { LeagueRowForm } from './LeagueRow.tsx';
 
 function ZoneFields({ zones, onChange }: { zones: ZoneCounts; onChange: (zones: ZoneCounts) => void }): ReactNode {
   const set = (key: Exclude<keyof ZoneCounts, 'champion'>) => (n: number): void => onChange({ ...zones, [key]: Math.max(0, n) });
@@ -50,7 +51,8 @@ type Of<K extends DesignKind> = Extract<Design, { kind: K }>;
 const NONE: Choice<number> = { value: 0, label: 'None' };
 
 function leagueChoices(vm: BuilderVM, assetId: number): Choice<number>[] {
-  return [...vm.leagues, { value: -1, label: `A new league, id ${assetId} (not in the database yet)` }];
+  // Its own new league is the last choice, not one of the leagues of the database.
+  return [...vm.leagues.filter((l) => !(l.value === assetId && vm.written.has(assetId))), { value: -1, label: `A new league, id ${assetId} (CompForge writes it into the database)` }];
 }
 
 function LeagueSource({ vm, design, edit }: { vm: BuilderVM; design: Of<'league'> | Of<'splitLeague'>; edit: (o: { leagueId?: number; teams?: number }) => void }): ReactNode {
@@ -117,7 +119,7 @@ function AperturaClausuraForm({ vm, design, edit }: { vm: BuilderVM; design: Of<
       <NumberField label="Asset id of the Clausura" value={o.clausuraId} min={1} onChange={(clausuraId) => edit({ clausuraId })} />
       <NumberField
         label="League both are played in" value={o.leagueId} min={1}
-        hint={`${league ? `${league.label}, ${plural(league.clubs, 'club')} in the database.` : 'Not in the database yet.'} It is the league of the clubs, and has no competition of its own: Liga MX is league 341, played as tournaments 85 and 84.`}
+        hint={`${vm.written.has(o.leagueId) ? 'A new league: CompForge writes it into the database (below).' : league ? `${league.label}, ${plural(league.clubs, 'club')} in the database.` : 'Not in the database yet.'} It is the league of the clubs, and has no competition of its own: Liga MX is league 341, played as tournaments 85 and 84.`}
         onChange={(leagueId) => edit({ leagueId, ...((vm.leagues.find((l) => l.value === leagueId)?.clubs ?? 0) >= 2 ? { teams: vm.leagues.find((l) => l.value === leagueId)!.clubs } : {}) })}
       />
       <div className="bgrid">
@@ -388,8 +390,8 @@ interface BoardEdit {
   onPick: (picked: Picked) => void;
 }
 
-function Inspector({ vm, open, state, onChange, board }: {
-  vm: BuilderVM; open: OpenDesign; state: ProjectState; onChange: BuilderProps['onChange']; board: BoardEdit | null;
+function Inspector({ ctx, vm, open, state, onChange, board }: {
+  ctx: Ctx; vm: BuilderVM; open: OpenDesign; state: ProjectState; onChange: BuilderProps['onChange']; board: BoardEdit | null;
 }): ReactNode {
   const { design } = open;
   const change = (next: (d: Design) => Design): void => onChange(updateDesign(state, design.id, next));
@@ -419,6 +421,9 @@ function Inspector({ vm, open, state, onChange, board }: {
       {design.kind === 'superCup' && <SuperCupForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'preseason' && <PreseasonForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'blocks' && board && <BlocksForm ctx={board.ctx} vm={vm} options={design.options} flow={board.flow} setOptions={board.setOptions} onPick={board.onPick} />}
+      {open.league && (
+        <LeagueRowForm ctx={ctx} row={open.league} choices={design.league ?? {}} onChange={(league) => change((d) => ({ ...d, league }) as Design)} />
+      )}
       <RemoveButton onRemove={() => onChange(removeDesign(state, design.id), null)} />
     </aside>
   );
@@ -652,7 +657,7 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
       </section>
       {open && (
         <Guard key={open.design.id} fallback={(message) => <BrokenInspector message={message} onRemove={() => onChange(removeDesign(state, open.design.id), null)} />}>
-          {pickedInspector ?? <Inspector vm={vm} open={open} state={state} onChange={onChange} board={board} />}
+          {pickedInspector ?? <Inspector ctx={ctx} vm={vm} open={open} state={state} onChange={onChange} board={board} />}
         </Guard>
       )}
     </main>

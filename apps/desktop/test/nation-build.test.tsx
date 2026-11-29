@@ -104,14 +104,18 @@ describe('a project with a nation', () => {
   it('lets a competition go under it, and the Builder offer it as a place', () => {
     const { state, working: both } = egyptWithLeague();
     expect(both.designs).toEqual([{ id: 'd1', path: 'CAF/EGYP/C9001', paths: ['CAF/EGYP/C9001'], error: null }]);
-    expect(both.operations.map((op) => op.op)).toEqual(['addNation', 'addCompetition']);
+    expect(both.operations.map((op) => op.op)).toEqual(['addNation', 'addLeague', 'addCompetition']);
     const vm = builderView(workingCtx(both), state, both, 'd1');
     expect(vm.parents).toContainEqual({ value: 'CAF/EGYP', label: 'Egypt' });
     expect(vm.open!.crumbs).toBe('New · CAF › Egypt · League');
-    // The compdata is sound. The league itself is not in FET's leagues.txt yet (CLAUDE.md section 12, item 9).
-    expect(both.issues.filter((i) => i.sev === 'error').map((i) => i.code)).toEqual(['league.missing']);
-    // 9001 is the asset id kept for it (CLAUDE.md section 4.9). The database export in reference/db does not hold its string, so it is listed for FET.
-    expect(both.strings).toEqual([['TrophyName_Abbr15_9001', 'Egyptian Premier League']]);
+    // The compdata is sound, and CompForge writes the league into FET's leagues table, made like the league of the
+    // country Egypt was made like. It has no clubs yet: that is what still stands in the way (CLAUDE.md section 4B).
+    expect(both.leagues).toMatchObject([{ design: 'd1', leagueId: 9001, error: null, spec: { like: 350, countryId: 111, level: 1, name: 'Egyptian Premier League (1)', clubs: [] } }]);
+    expect(both.issues.filter((i) => i.sev === 'error').map((i) => i.code)).toEqual(['league.empty']);
+    // 9001 is the asset id kept for it (CLAUDE.md section 4.9). The database export in reference/db does not hold its strings, so they are listed for FET.
+    expect(both.strings).toEqual([
+      ['TrophyName_Abbr15_9001', 'Egyptian Premier League'], ['LeagueName_9001', 'Egyptian Premier League'], ['LeagueName_Abbr15_9001', 'Egyptian Premier League'],
+    ]);
   });
 
   it('takes its competitions along when its code changes, and cannot go while it has any', () => {

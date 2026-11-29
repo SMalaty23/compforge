@@ -25,6 +25,8 @@ export interface Workspace {
   missingFiles: string[];
   /** How each compdata file was decoded. A file that is not listed is written as UTF-8. */
   encodings: Partial<Record<FileName, TextEncoding>>;
+  /** How each database table was decoded, by its name in lower case, so a table the project writes goes out the same way. */
+  dbEncodings?: Record<string, TextEncoding>;
 }
 
 /**
@@ -62,6 +64,7 @@ export function encodeText(text: string, encoding: TextEncoding): Uint8Array {
 /** Parse, index and validate. Pure: the tests call this with files read from disk. */
 export function buildWorkspace(
   files: CompdataFiles, tables: Iterable<Table>, origin: Workspace['origin'], encodings: Workspace['encodings'] = {},
+  dbEncodings: NonNullable<Workspace['dbEncodings']> = {},
 ): Workspace {
   const model = parse(files);
   const db = buildDb(tables);
@@ -74,6 +77,7 @@ export function buildWorkspace(
     origin,
     missingFiles: FILES.filter((f) => files[f] === undefined),
     encodings,
+    dbEncodings,
   };
 }
 
@@ -95,8 +99,13 @@ export async function loadWorkspace(source: DataSource, onStep: (step: string) =
 
   onStep('Reading the database');
   const wanted = listing.db.filter((name) => UI_TABLES.test(name));
-  const tables = await Promise.all(wanted.map(async (name) => parseTable(name, decodeBytes(await source.read('db', name)))));
+  const dbEncodings: NonNullable<Workspace['dbEncodings']> = {};
+  const tables = await Promise.all(wanted.map(async (name) => {
+    const { text, encoding } = decodeFile(await source.read('db', name));
+    dbEncodings[name.toLowerCase()] = encoding;
+    return parseTable(name, text);
+  }));
 
   onStep('Checking');
-  return buildWorkspace(files, tables, { source: source.label, compdataDir: listing.compdataDir, dbDir: listing.dbDir }, encodings);
+  return buildWorkspace(files, tables, { source: source.label, compdataDir: listing.compdataDir, dbDir: listing.dbDir }, encodings, dbEncodings);
 }

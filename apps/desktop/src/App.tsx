@@ -6,7 +6,7 @@ import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
 import { defaultNationKey } from './model/world.ts';
 import { EMPTY_PROJECT, parseProjectState, type ProjectState } from './project/design.ts';
-import { exportBlocker, exportFileCount, planExport } from './project/export.ts';
+import { exportBlocker, exportFileCount, planExport, tableFile } from './project/export.ts';
 import { buildWorking, type Working } from './project/working.ts';
 import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
@@ -93,6 +93,7 @@ export function Screens({ ws, ctx, route, memory, project }: { ws: Workspace; ct
     files: exportFileCount(working),
     added: working.added,
     strings: working.strings.length,
+    tables: working.tables.map((t) => tableFile(t.name)),
     phase: project?.phase ?? NOT_EXPORTING,
     onConfirm: project?.onExport ?? (() => {}),
   };
@@ -186,7 +187,8 @@ export function App(): ReactNode {
     () => (base && working ? { ...base, model: working.model, issues: working.issues, counts: working.counts } : null),
     [base, working],
   );
-  const ctx = useMemo(() => (base && working ? createCtx(working.model, base.db, working.nameOverrides) : null), [base, working]);
+  // The screens read the database with the project's leagues written in, as an export would hand it to FET.
+  const ctx = useMemo(() => (base && working ? createCtx(working.model, working.db, working.nameOverrides) : null), [base, working]);
 
   const onChange = useCallback((next: ProjectState, open?: string | null, address?: string): void => {
     setProject(next);

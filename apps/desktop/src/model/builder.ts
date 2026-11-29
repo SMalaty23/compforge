@@ -2,9 +2,10 @@
  * The Builder screen's view model (CLAUDE.md section 7.5): the project's designs, the one
  * that is open with its board and what it writes, and the lists its inspector chooses from.
  */
-import { compOf, LEVEL, nodePath, resolvePath, subtreeIds, type CompNode, type FileName, type Issue } from '@compforge/engine';
+import { compOf, LEVEL, nodePath, resolvePath, subtreeIds, type CompNode, type FileName, type Issue, type LeagueRowSpec } from '@compforge/engine';
 import { leaguesAt, leagueTablesAt } from '../project/defaults.ts';
 import { partsOf, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
+import { leaguePlacesOf, leagueTableName } from '../project/league.ts';
 import type { BuiltDesign, Working } from '../project/working.ts';
 import { linesAbout } from './compdata.ts';
 import type { Ctx } from './context.ts';
@@ -68,9 +69,33 @@ export interface DesignRow {
   where: string;
 }
 
+/** The league the open design is played in, when the database does not have it and CompForge writes it (CLAUDE.md section 4B). */
+export interface LeagueRowVM {
+  leagueId: number;
+  /** The row as it is written. Null when it could not be worked out. */
+  spec: LeagueRowSpec | null;
+  /** Why it is not written, in plain words. */
+  error: string | null;
+  /** How many clubs its table has places for, when the design says. */
+  places: number | null;
+  /** The name it gets in FET's table when none is typed. */
+  defaultName: string;
+  /** The existing leagues its row can be made like. */
+  likes: Choice<number>[];
+  /** Leagues whose clubs can be taken in one go, with how many clubs each has now. */
+  sources: (Choice<number> & { clubs: number })[];
+  /** Clubs another new league of the project has taken. */
+  taken: ReadonlySet<number>;
+  /** Where each of its clubs comes from: "from Rest of World Men". */
+  from: ReadonlyMap<number, string>;
+  /** Where any other club plays now. */
+  home: (team: number) => string;
+}
+
 export interface OpenDesign {
   design: Design;
   built: BuiltDesign;
+  league: LeagueRowVM | null;
   /** "New · UEFA › Scotland · Split league". */
   crumbs: string;
   /** The competitions it made, each with what tells it apart ("Apertura", "Clausura"; empty for a single one). */
@@ -88,8 +113,10 @@ export interface BuilderVM {
   open: OpenDesign | null;
   /** Where a competition can go: countries first, then confederations, then the root. */
   parents: Choice[];
-  /** Every league in the database, the open design's country first. */
+  /** Every league in the database, the open design's country first. The leagues the project writes are among them. */
   leagues: (Choice<number> & { clubs: number })[];
+  /** The leagues the project writes into the database. */
+  written: ReadonlySet<number>;
   /** League tables under the open design's parent: where a play-off takes its clubs from. */
   tables: (Choice & { slots: number })[];
   /** Competitions under the open design's parent: what a super cup can read. */
@@ -125,6 +152,14 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
     where: `${formatLabel.get(design.kind) ?? design.kind} · ${placeLabel(ctx, design.parent)}`,
   }));
 
+  const home = rows.find((r) => r.design.id === openId)?.design.parent ?? '';
+  const local = new Set(leaguesAt(ctx, home).map((l) => l.id));
+  const leagues = [...ctx.leagues.values()]
+    .map((l) => ({ value: l.id, label: `${leagueLabel(ctx, l.id)} (${l.id})`, clubs: ctx.links.get(l.id)?.length ?? 0, here: local.has(l.id), level: l.level }))
+    .sort((a, b) => Number(b.here) - Number(a.here) || (a.here ? a.level - b.level : a.label.localeCompare(b.label)))
+    .map(({ value, label, clubs }) => ({ value, label, clubs }));
+  const written = new Set(working.leagues.filter((l) => l.error === null).map((l) => l.leagueId));
+
   const row = rows.find((r) => r.design.id === openId) ?? null;
   let open: OpenDesign | null = null;
   if (row) {
@@ -134,9 +169,29 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
     const inside = new Set(comps.flatMap((c) => subtreeIds(ctx.model, c.id)));
     const trail = design.parent === '' ? ['International'] : design.parent.split('/').map((_, i, parts) => placeLabel(ctx, parts.slice(0, i + 1).join('/')));
     const labels = partsOf(design).map((p) => p.label);
+    const mine = working.leagues.find((l) => l.design === design.id) ?? null;
+    let league: LeagueRowVM | null = null;
+    if (mine) {
+      const others = working.leagues.filter((l) => l.design !== design.id);
+      const homes = new Map<number, number>();
+      for (const [id, list] of ctx.links) for (const link of list) homes.set(link.teamId, id);
+      league = {
+        leagueId: mine.leagueId,
+        spec: mine.spec,
+        error: mine.error,
+        places: leaguePlacesOf(design),
+        defaultName: mine.spec ? leagueTableName(ctx.nations.get(mine.spec.countryId)?.name ?? '', design.name, mine.leagueId, mine.spec.level) : '',
+        likes: leagues.filter((l) => !working.leagues.some((w) => w.leagueId === l.value)).map(({ value, label }) => ({ value, label })),
+        sources: leagues.filter((l) => l.value !== mine.leagueId && l.clubs > 0),
+        taken: new Set(others.flatMap((l) => l.spec?.clubs ?? [])),
+        from: new Map(mine.from.filter((f) => !Number.isNaN(f.league)).map((f) => [f.team, `from ${leagueLabel(ctx, f.league)}`])),
+        home: (team) => (homes.has(team) ? leagueLabel(ctx, homes.get(team)!) : ''),
+      };
+    }
     open = {
       design,
       built,
+      league,
       crumbs: ['New', trail.join(' › '), formatLabel.get(design.kind) ?? design.kind].join(' · '),
       parts: built.paths.map((path, i) => ({ label: labels[i] ?? '', path })),
       flow: built.path === null ? null : flowView(ctx, built.path),
@@ -144,13 +199,6 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
       issues: working.issues.filter((issue) => issue.id !== null && (inside.has(issue.id) || compIds.has(compOf(ctx.model, issue.id)?.id ?? -1))),
     };
   }
-
-  const home = row?.design.parent ?? '';
-  const local = new Set(leaguesAt(ctx, home).map((l) => l.id));
-  const leagues = [...ctx.leagues.values()]
-    .map((l) => ({ value: l.id, label: `${leagueLabel(ctx, l.id)} (${l.id})`, clubs: ctx.links.get(l.id)?.length ?? 0, here: local.has(l.id), level: l.level }))
-    .sort((a, b) => Number(b.here) - Number(a.here) || (a.here ? a.level - b.level : a.label.localeCompare(b.label)))
-    .map(({ value, label, clubs }) => ({ value, label, clubs }));
 
   const tables = leagueTablesAt(ctx, home).map((t) => {
     const group = ctx.model.nodes.get(resolvePath(ctx.model, t.path)!)!;
@@ -170,6 +218,7 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
     open,
     parents: parents(ctx),
     leagues,
+    written,
     tables,
     comps,
     project: { added: working.added, renumbered: working.renumbered, strings: working.strings.length },

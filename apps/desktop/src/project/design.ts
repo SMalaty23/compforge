@@ -13,6 +13,22 @@ import {
   type NationSpec, type PlayoffOptions, type PreseasonOptions, type RelegationPlayoffOptions, type SplitLeagueOptions, type SuperCupOptions,
 } from '@compforge/engine';
 
+/**
+ * What Samer chooses about a league that FET's database does not have yet (CLAUDE.md
+ * section 4B). CompForge writes its row in `leagues` and moves its clubs to it in
+ * `leagueteamlinks`; whatever is left out here is worked out (`project/league.ts`).
+ */
+export interface LeagueChoices {
+  /** `leagueid` of the existing league its row is copied from. */
+  like?: number;
+  /** Tier inside its country: 1 is the top flight. */
+  level?: number;
+  /** Its `leaguename` in FET's table, when "<Country> <name> (<level>)" is not it. */
+  tableName?: string;
+  /** Team ids of the clubs that play in it. Each leaves the league it is in now. */
+  clubs?: number[];
+}
+
 interface DesignBase {
   /** Stable handle inside the project (`d3`). Not written to compdata. */
   id: string;
@@ -20,6 +36,8 @@ interface DesignBase {
   parent: string;
   /** Its display name. A local name until the string exists in FET (CLAUDE.md section 4.9). */
   name: string;
+  /** The league it is played in, when the database does not have that league yet. */
+  league?: LeagueChoices;
 }
 
 /**
@@ -269,6 +287,17 @@ export function nextDesignId(state: ProjectState): string {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** The league choices of a saved design, keeping only what has the right shape. */
+function readLeagueChoices(raw: unknown): LeagueChoices | null {
+  if (!isRecord(raw)) return null;
+  const out: LeagueChoices = {};
+  if (typeof raw.like === 'number' && Number.isInteger(raw.like)) out.like = raw.like;
+  if (typeof raw.level === 'number' && Number.isInteger(raw.level)) out.level = raw.level;
+  if (typeof raw.tableName === 'string') out.tableName = raw.tableName;
+  if (Array.isArray(raw.clubs)) out.clubs = [...new Set(raw.clubs.filter((c): c is number => typeof c === 'number' && Number.isInteger(c)))];
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 /**
  * Read a saved project. Anything that is not a design of a known kind is dropped rather
  * than trusted; a design whose choices no longer work shows its error in the Builder.
@@ -284,7 +313,9 @@ export function parseProjectState(json: unknown): ProjectState {
     // A board of blocks is drawn straight from the design, so its two lists have to be lists.
     if (raw.kind === 'blocks' && (!Array.isArray(raw.options.blocks) || !Array.isArray(raw.options.wires))) continue;
     seen.add(raw.id);
-    designs.push(raw as unknown as Design);
+    const { league: _league, ...rest } = raw;
+    const league = readLeagueChoices(raw.league);
+    designs.push((league ? { ...rest, league } : rest) as unknown as Design);
   }
   const nations: NationDesign[] = [];
   for (const raw of Array.isArray(json.nations) ? (json.nations as unknown[]) : []) {

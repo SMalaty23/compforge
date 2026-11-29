@@ -223,7 +223,7 @@ function NationPage({ ctx, nation, knockoutHref, project }: { ctx: Ctx; nation: 
           {!nation.entry.inCompdata && (
             <p>
               Building it takes a nation row under {nation.confed.code || 'its confederation'} in compobj, the settings the existing nations carry
-              and 12 weather rows. Its leagues must also be in leagues.txt before a competition can be filled from them.
+              and 12 weather rows. A league you then build under it is written into FET&apos;s leagues table by CompForge, with the clubs you give it.
             </p>
           )}
         </div>

@@ -72,19 +72,22 @@ describe('an Apertura and a Clausura', () => {
     ]);
 
     expect(working.designs).toEqual([{ id: 'd1', path: 'UEFA/ENGL/C9002', paths: ['UEFA/ENGL/C9002', 'UEFA/ENGL/C9003'], error: null }]);
-    expect(working.operations.map((op) => op.op === 'addCompetition' && op.spec.kind)).toEqual(['custom', 'custom']);
+    // The league is new, so its row is written into the database first (CLAUDE.md section 4B).
+    expect(working.operations.map((op) => (op.op === 'addCompetition' ? op.spec.kind : op.op))).toEqual(['addLeague', 'custom', 'custom']);
     const get = (path: string, key: string): string[] => working.model.rows.settings.filter((r) => r[0] === String(resolvePath(working.model, path)) && r[1] === key).map((r) => r[2]!);
     expect(get('UEFA/ENGL/C9002', 'league_type')).toEqual(['APERTURA']);
     expect(get('UEFA/ENGL/C9003', 'league_type')).toEqual(['CLAUSURA']);
     // As both stock Aperturas: the tournament's own asset id, then the league's.
     expect(get('UEFA/ENGL/C9002', 'asset_id')).toEqual(['9002', '9004']);
     expect(get('UEFA/ENGL/C9003', 'asset_id')).toEqual(['9003']);
-    // Three names for FET: the two tournaments and the league, as stock has for Liga MX (85, 84 and 341).
+    // Three names for FET: the two tournaments and the league, as stock has for Liga MX (85, 84 and 341). A new league has its own two names as well.
     expect(working.strings).toEqual([
       ['TrophyName_Abbr15_9002', 'New league Apertura'], ['TrophyName_Abbr15_9003', 'New league Clausura'], ['TrophyName_Abbr15_9004', 'New league'],
+      ['LeagueName_9004', 'New league'], ['LeagueName_Abbr15_9004', 'New league'],
     ]);
-    // The league is not in the database yet, and that is the one error: nothing can be filled from it (CLAUDE.md section 12, item 9).
-    expect(working.issues.filter((i) => i.sev === 'error').map((i) => i.code)).toEqual(['league.missing']);
+    // CompForge writes the league into the database. It has no clubs yet, and that is the one error: there is nobody to fill from.
+    expect(working.leagues).toMatchObject([{ design: 'd1', leagueId: 9004, error: null, spec: { leagueId: 9004, like: 13, countryId: 14, level: 1, name: 'England New league (1)', clubs: [] } }]);
+    expect(working.issues.filter((i) => i.sev === 'error').map((i) => i.code)).toEqual(['league.empty']);
     expect(working.files).toBeNull();
   });
 
@@ -182,10 +185,10 @@ describe('the working model', () => {
   });
 
   it('has no files to write while the validator has an error', () => {
-    // A league of its own id that the database does not have: FillFromLeague would have nothing to fill from.
+    // A league of its own id, which the database does not have: its row is written, and with no clubs in it yet FillFromLeague has nobody to fill from.
     const { working } = built([['league', 'UEFA/ENGL', options({ leagueId: undefined })]]);
     expect(working.designs[0]!.error).toBeNull();
-    expect(working.issues.filter((i) => i.sev === 'error').map((i) => i.code)).toContain('league.missing');
+    expect(working.issues.filter((i) => i.sev === 'error').map((i) => i.code)).toContain('league.empty');
     expect(working.files).toBeNull();
   });
 });

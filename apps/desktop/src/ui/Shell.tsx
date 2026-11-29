@@ -44,11 +44,16 @@ export interface ExportUi {
   added: { file: FileName; lines: number }[];
   /** Names that have to be added in FET. */
   strings: number;
+  /** Database tables the project wrote rows into (`leagues.txt`), to import in FET. */
+  tables?: string[];
   phase: ExportPhase;
   onConfirm: () => void;
 }
 
 const SEVERITY_WORDS: Readonly<Record<Issue['sev'], string>> = { error: 'Error', warn: 'Warning', info: 'Note' };
+
+/** "leagues.txt and leagueteamlinks.txt". */
+const listed = (names: readonly string[]): string => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /** Where a click on an issue goes: the competition it is in, or the nation or confederation it hangs off. */
 export function issueHref(model: Model, issue: Issue): string | null {
@@ -173,6 +178,12 @@ function Export({ ws, ui }: { ws: Workspace; ui: ExportUi }): ReactNode {
                 {ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (FET gives each its hash), then `}
                 {ui.strings > 0 ? 'import' : 'Import'} the compdata files from that folder. project.json in it is this project: the command line can build the same files again from it.
               </p>
+              {(ui.tables ?? []).length > 0 && (
+                <p className="muted">
+                  {listed(ui.tables ?? [])} {ui.tables!.length === 1 ? 'is a database table' : 'are database tables'} with your new league in {ui.tables!.length === 1 ? 'it' : 'them'}:
+                  import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
+                </p>
+              )}
               <button type="button" className="export-again" onClick={ui.onConfirm}>Export again, to another new folder</button>
             </>
           ) : ui.blocked !== null ? (
@@ -185,6 +196,11 @@ function Export({ ws, ui }: { ws: Workspace; ui: ExportUi }): ReactNode {
               </p>
               {ui.added.length > 0 && <p className="export-added">{ui.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}</p>}
               {ui.strings > 0 && <p className="muted">{plural(ui.strings, 'name')} to add in FET {ui.strings === 1 ? 'goes' : 'go'} into strings_to_add.txt.</p>}
+              {(ui.tables ?? []).length > 0 && (
+                <p className="muted">
+                  Your new league and its clubs go into {listed(ui.tables ?? [])}: {ui.tables!.length === 1 ? 'the whole table' : 'the whole tables'}, to import into FET&apos;s database.
+                </p>
+              )}
               {warnings > 0 && <p className="export-warn">{plural(warnings, 'warning')}. Read {warnings === 1 ? 'it' : 'them'} in the validator list before you export.</p>}
               {phase.step === 'failed' && <p className="export-blocked">The export stopped: {phase.message}</p>}
               <button type="button" className="export" disabled={phase.step === 'writing'} onClick={ui.onConfirm}>

@@ -13,7 +13,7 @@ export type Step = [kind: DesignKind, parent: string, change?: (design: Design) 
 
 /** The working model as the screens see it. */
 export function workingCtx(working: Working, base: Workspace = stockWorkspace()): Ctx {
-  return createCtx(working.model, base.db, working.nameOverrides);
+  return createCtx(working.model, working.db, working.nameOverrides);
 }
 
 export function projectOf(steps: readonly Step[], base: Workspace = stockWorkspace()): ProjectState {
