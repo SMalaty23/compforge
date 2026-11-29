@@ -184,6 +184,14 @@ Columns: `id, day, round, min_games, max_games, time`. `id` is usually a **stage
 - **UEFA league phase** (UCL 135, UEL 234, UECL 313): qualifying KO2LEGS, LEAGUE stage with `schedule_matchup_behavior UEFA` + `num_limited_games 8`, slot labels, knockout play-off pots, R16 pots, `advance_lsp_force_stage_logic`.
 - **Pre-season tournament** (level 6, C900xx): groups directly under the comp, `schedule_refcomp` + `LIMITED_SHUFFLED_ROUND_ROBIN`.
 
+Notes from the stock data (M3, found while copying these into templates; all CONFIRMED from data):
+- **A league can name more than one play-off.** `schedule_forcecomp` repeats: the 2. Bundesliga (C20) names C21 and C22. The 3. Liga (C2076) carries the same two rows; why is not known.
+- **A play-off competition opens with SETUP stages that hold no groups.** 8 of the 11 have two, the second with `advance_calccompavgs 1`; Austria (C81), Denmark (C216) and Romania (C5060) have one, with that key. The knockout stages follow.
+- **`schedule.txt` times are plain numbers** with no leading zeros (`0`, `30`, `300`, `1500`). Min/max games are not exact counts (Championship rounds say `13,13` for 12 games).
+- **All 11 pre-season tournaments have one shape:** 8 clubs, `num_limited_games 3`, `LIMITED_SHUFFLED_ROUND_ROBIN`.
+- **Objectives on knockout rounds, the usual rows:** the group of a `FINAL` stage has `CHAMPION 1` and `REACH_FINALS 0` (35 of each); `SEMI` groups `REACH_SEMI_FINALS 0` (69), `QUARTER` groups `REACH_QUARTER_FINALS 0` (124), `ROUND16` groups `REACH_ROUND_OF_16 0` (104).
+- **`standings_sort` sits on competitions (73 rows), stages (117) and groups (153).** The Premier League's six rows are on its stage `S1`.
+
 ### 4.9 Names come from the language DB (CONFIRMED)
 - Display names live in `LanguageStrings1.txt` + `LanguageStrings2.txt` (columns `stringid, sourcetext, hashid`). FET split the export because of a **65,536-line cap**: file 1 is exactly 65,536 lines. **Treat the two as one table.**
 - Keys: `TrophyName_Abbr15_<asset_id>` (competition, 177 present, e.g. `TrophyName_Abbr15_201` = "Emirates FA Cup"), `LeagueName_*`, `NationName_<nation_id>` (e.g. `NationName_111` = Egypt), stage/group keys like `FCE_Round_of_16`, `FCE_Group_A`, `TeamName_<teamid>` + `TeamName_Abbr15_/Abbr10_/Abbr3_<teamid>`, `StadiumName_*`.
@@ -251,6 +259,7 @@ Add as we learn: [E] team-count mismatch (teams sent in ≠ slots), [E] asset id
 - `parse(files) → Model`, `serialize(model) → files`, `validate(model) → Issue[]`, `renumber()` (DFS order, remap everything per §4), `addCompetition(parent, spec)`, `removeNode(id)` (cascades every row that points into the subtree), `diff(a, b)`.
 - Model keeps **unknown columns and keys** (compobj `extra` columns, unknown settings) and **original row order**.
 - Templates (§4.8) as typed specs: League, League + play-offs (FC 27 3rd–8th format and the classic 3rd–6th), Split league, Apertura/Clausura, Cup with draws (byes or preliminary round for non-power-of-2 counts), Groups + KO, Pre-season tournament.
+  - Built in M3 (`packages/engine/src/templates/`): `league`, `splitLeague`, `playoff` (`eliminator` = the FC 27 six-club format, `semis` = the classic four), `relegationPlayoff`, `cup` (`draw` like the FA Cup, `seeded` with byes like the Scottish Cup), `groupsKnockout`, `superCup`, `preseason`. Each is checked by taking the stock competition it is copied from out of the model, building it again from a spec and comparing every row. `options.ts` turns a few choices (clubs, games, zones, season) into a full spec with a calendar. **Not built yet: Apertura/Clausura.**
 - Tests: golden round-trip; renumber after insert/delete keeps the validator clean; every template validates; property tests over random specs.
 - CLI: `compforge validate <dir>`, `compforge export <project> <outdir>`.
 
@@ -264,6 +273,12 @@ Global: top nav (World · Competition · Bracket · Simulate season · Builder),
 4. **Simulate season:** week stepper and timeline with markers; live mini panels; a **"What the dry run caught"** list (§8). Runs fully offline in the engine.
 5. **Builder:** block palette (Entry from league, Entry fixed clubs, League table, Groups, Knockout round, Two-leg tie, Draw/pots, Exit promotion, Exit continental); wires = advancement; inspector (clubs, legs, tiebreakers, zones); a "writes on export" counter. The board must **live-rebuild with animation** as settings change. That's the "see it being built" feel Samer asked for.
 Also keep the prototype's **stage-column board** (stages as columns, groups as cards, animated edges) as the "Structure" sub-view of Competition.
+
+How M3 built the Builder and the export (Claude's design; change it if it is not what Samer wants):
+- **Format-first.** You pick a format (a template of §6), set it up in the inspector, and the board is drawn from the compdata the engine builds from it; it moves as settings change. Blocks cannot be dragged or wired by hand yet.
+- **A project is the stock data plus a list of designs** (`apps/desktop/src/project/`). Every screen shows the working model (stock + designs, already renumbered and validated), so a designed competition has a pyramid place, tables, a bracket and a Structure board. The project lives in the app's own storage until it is exported.
+- **Export to FET** writes the 11 compdata files, `strings_to_add.txt` (§4.9) and `project.json` into a new folder `exports/compforge-<yyyymmdd>-<hhmmss>/`. It never overwrites a file and never writes inside `reference/`. `compforge export <that project.json> <out> --accept-warnings` builds the same files again.
+- New asset ids are handed out from **9002** (9001 stays reserved, §4.9); new pre-season tournaments from C90012.
 
 ## 8. Season simulator (engine)
 
@@ -343,3 +358,5 @@ Each milestone ends with: tests green, golden test green, a short summary for Sa
 6. **Comp-table fills, the cases beyond "first n"** (§4.5): which club does the game put in when a table names one that is already in (double winners; what the backup league supplies)? Do several groups of one competition that each ask the same table for n (the four EURO pots) each take the next n? What does `FillFromCompTablePosBackupSameLeague` do?
 7. **`FillFromLeague` p2** (MLS: `1` and `2`): what decides which clubs go to which conference group (§4.5)?
 8. **Places in a pot that is not drawn** (M2): is a club's place in a setup pot the order the fill tasks put it in? Stock reads such places directly: the Supercopa semi-finals are pot places 1 v 4 and 3 v 2 (the fills are Copa first two, then LaLiga first two, which would give the real pairings), and the Scottish Cup sends pot places 1–4 straight to the quarter-finals after one `FillFromLeague`. For `FillFromLeague` (not `InOrder`), what order is that? Until this is known the Bracket shows "1st of Setup Stage" in those ties and no club. (A pot whose every team goes into one tie needs no answer: the tie is played by the pot's teams whatever their order.)
+9. **New leagues and FET's database** (M3): a designed league whose id is not in `leagues.txt` is a validator error (§5), so it cannot be exported until the league and its clubs exist in FET's DB. Does Samer add the league in FET first and re-export the tables, or should CompForge write the `leagues` / `leagueteamlinks` rows itself (that is M5 work)? The same goes for a new nation (§4.10): the Builder cannot add one yet, so Egypt cannot be started in it.
+10. **Calendar of a generated competition** (M3): the dates come from a rule of Claude's, not from a real league. One row per round that holds all its games (min = max = the games of the round, the shape stock uses for last rounds: Premier League round 38 is one day with 10 games), on Saturdays at 15:00 across the season (days 230–510 for an August start, 55–307 for a January start), with Wednesdays at 19:45 added only when there are more rounds than Saturdays. A cup's final is on the last Saturday of the season and each earlier round four weeks before the next (closer when they do not fit); a play-off starts in the midweek after its league's last round; a super cup is the last Sunday before its source competitions start. Good enough until the scraper brings real calendars, or should it copy the weekdays of a chosen stock league?
