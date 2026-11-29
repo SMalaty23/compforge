@@ -1,0 +1,534 @@
+/**
+ * A competition put together from blocks and wires (CLAUDE.md §7.5), turned into a
+ * spelled-out competition (`custom.ts`).
+ *
+ * Blocks are what the Builder's palette offers: entries (the clubs of a league, named
+ * clubs), stages (a league table, groups, a knockout round, a pot) and exits (the title,
+ * promotion, relegation). A wire carries clubs from one block to the next: it is the
+ * advancement rows between two stages, the fill task of an entry, or the meaning of a
+ * table's places.
+ *
+ * Every block has places to fill and clubs to give, both in a fixed order:
+ *  - a table or a pot gives its places 1, 2, 3...;
+ *  - groups give the winners of every group, then the runners-up, and so on;
+ *  - a knockout round gives its winners tie by tie, then its losers.
+ * A wire takes a run of those (`first`, `count`) and puts them into the next free places
+ * of its target, in the order the wires are listed. Entries take the first places of a
+ * table or a pot, as the fill tasks of a stock cup do.
+ *
+ * What goes where is copied from stock, like the other templates:
+ *  - tables belong to league competitions and groups to cups (no stock cup has a league
+ *    table, no stock league has a group stage);
+ *  - clubs of a league are filled into a table or a pot, never straight into a tie or a
+ *    group (all 148 stock `FillFromLeague` rows);
+ *  - a pot deals its clubs into groups the way the Swedish cup does;
+ *  - a round that is fed from a shuffled pot is marked as drawn, as in the FA Cup;
+ *  - which round a knockout stage is (final, semi-final...) follows from where its
+ *    winners go; a one-tie round fed by the losers of the semi-finals is the third-place
+ *    game (World Cup).
+ */
+import { fail, isInt, type SettingRow, type Zones } from './common.ts';
+import type { CustomGroupSpec, CustomSpec, CustomStageSpec, FillSpec, SlotSource } from './custom.ts';
+import { DEFAULT_SORT, leagueDays, leagueObjectives, leagueRounds, ROUND_OBJECTIVES, wholeRound, type SeasonWindow } from './options.ts';
+
+export type BlockId = string;
+
+export interface TableBlock { id: BlockId; type: 'table'; clubs: number; games: number }
+export interface GroupsBlock { id: BlockId; type: 'groups'; groups: number; size: number; games: number }
+export interface KnockoutBlock {
+  id: BlockId; type: 'knockout'; ties: number; legs: 1 | 2;
+  /**
+   * How the clubs that come in are paired, counted in the order they come in:
+   * `seeded` first against last (1 v 8, 2 v 7...: a table's top eight, a bracket that folds),
+   * `halves` the first half against the second (1 v 5, 2 v 6...: seeds that wait for winners, as in the Scottish Cup),
+   * `inOrder` as they come (1 v 2, 3 v 4...: the winners of neighbouring ties, a drawn pot).
+   */
+  pairing: KnockoutPairing;
+  /** `match_matchsituation`, when it should not follow from the wiring: THIRDPLACE, ROUNDX... */
+  round?: string;
+}
+export type KnockoutPairing = 'seeded' | 'halves' | 'inOrder';
+export const KNOCKOUT_PAIRINGS: readonly KnockoutPairing[] = ['seeded', 'halves', 'inOrder'];
+
+/** The two clubs of tie `t` (from 0) of a round of `ties`, as numbers (from 0) in the order the clubs come in. */
+export function pairOf(pairing: KnockoutPairing, ties: number, t: number): [number, number] {
+  if (pairing === 'seeded') return [t, 2 * ties - 1 - t];
+  if (pairing === 'halves') return [t, ties + t];
+  return [2 * t, 2 * t + 1];
+}
+
+export interface PotBlock { id: BlockId; type: 'pot'; clubs: number; drawn: boolean }
+export interface EntryLeagueBlock { id: BlockId; type: 'entryLeague'; league: number; clubs: number }
+export interface EntryClubsBlock { id: BlockId; type: 'entryClubs'; teams: readonly number[] }
+export type ExitKind = 'champion' | 'promotion' | 'promotionPlayoff' | 'relegationPlayoff' | 'relegation';
+export interface ExitBlock {
+  id: BlockId; type: 'exit'; exit: ExitKind;
+  /** Promotion and relegation: asset id of the league the clubs go to (`info_league_promo`, `info_league_releg`). */
+  league?: number;
+}
+
+export type StageBlock = TableBlock | GroupsBlock | KnockoutBlock | PotBlock;
+export type EntryBlock = EntryLeagueBlock | EntryClubsBlock;
+export type Block = StageBlock | EntryBlock | ExitBlock;
+
+export interface BlockWire {
+  id: string;
+  from: BlockId;
+  to: BlockId;
+  /** The first of `from`'s clubs it takes (from 1) and how many. Left out, it takes all of them (an entry always does). */
+  first?: number;
+  count?: number;
+}
+
+export interface BlocksOptions {
+  assetId: number;
+  compType: 'LEAGUE' | 'CUP';
+  /** A league competition: the league in the database it is played in. */
+  leagueId?: number;
+  /** Stage blocks become stages in the order they are listed. */
+  blocks: readonly Block[];
+  /** Wires into one block fill it in the order they are listed. */
+  wires: readonly BlockWire[];
+  sort?: readonly string[];
+  /** Final places kept for next season (`UpdateTable`). Default: the finalists of a cup, the champion of a league with a final, the top four of a table. */
+  recordPlaces?: number;
+  season: SeasonWindow;
+  yearReal: number;
+}
+
+export const isStageBlock = (b: Block): b is StageBlock => b.type === 'table' || b.type === 'groups' || b.type === 'knockout' || b.type === 'pot';
+export const isEntryBlock = (b: Block): b is EntryBlock => b.type === 'entryLeague' || b.type === 'entryClubs';
+
+const whole = (n: unknown): number => (isInt(n) && n > 0 ? n : 0);
+
+/** Places a block has to fill. */
+export function blockSlots(b: Block): number {
+  switch (b.type) {
+    case 'table': case 'pot': return whole(b.clubs);
+    case 'groups': return whole(b.groups) * whole(b.size);
+    case 'knockout': return 2 * whole(b.ties);
+    default: return 0;
+  }
+}
+
+/** Clubs a block has to give: its places, a knockout round's winners and losers, an entry's clubs. */
+export function blockOutputs(b: Block): number {
+  switch (b.type) {
+    case 'entryLeague': return whole(b.clubs);
+    case 'entryClubs': return b.teams.length;
+    case 'exit': return 0;
+    default: return blockSlots(b);
+  }
+}
+
+export interface BlockReport {
+  /** Its stage number from 0, or null for an entry or an exit. */
+  stage: number | null;
+  slots: number;
+  filled: number;
+  outputs: number;
+  /** Outputs that a wire takes on to another stage. */
+  taken: number;
+  /** The round a knockout block is (`match_matchsituation`), else null. */
+  situation: string | null;
+  /** What is wrong with it, in plain words. Empty when it is fine. */
+  problems: string[];
+}
+
+export interface WireReport {
+  /** The run of the source's outputs it carries. */
+  first: number;
+  clubs: number;
+  /** It comes out of a shuffled pot. */
+  drawn: boolean;
+  problems: string[];
+}
+
+export interface BlocksReport {
+  blocks: Record<BlockId, BlockReport>;
+  wires: Record<string, WireReport>;
+  /** What is wrong with the competition as a whole. */
+  problems: string[];
+  /** Nothing is wrong anywhere: it can be built. */
+  ok: boolean;
+}
+
+/** What a wire's target gets: a place of an earlier group, or a club put in by a fill task. */
+type Incoming = { wire: BlockWire; source: Block; output: number };
+
+interface Resolved {
+  report: BlocksReport;
+  stages: StageBlock[];
+  stageOf: Map<BlockId, number>;
+  /** Per stage block: the wires that fill it, expanded club by club, entries first. */
+  incoming: Map<BlockId, Incoming[]>;
+  /** Per source block: its exit wires. */
+  exits: Map<BlockId, { wire: BlockWire; exit: ExitBlock; first: number; count: number }[]>;
+  situations: Map<BlockId, string>;
+}
+
+const ROUND_BY_TIES: Readonly<Record<number, string>> = { 2: 'SEMI', 4: 'QUARTER', 8: 'ROUND16', 16: 'ROUND32', 32: 'ROUND64' };
+
+function resolve(o: BlocksOptions): Resolved {
+  const blocks: Record<BlockId, BlockReport> = {};
+  const wires: Record<string, WireReport> = {};
+  const problems: string[] = [];
+  const byId = new Map<BlockId, Block>();
+  const stages = o.blocks.filter(isStageBlock);
+  const stageOf = new Map(stages.map((b, i) => [b.id, i]));
+  for (const b of o.blocks) {
+    if (byId.has(b.id)) problems.push(`two blocks share the id ${b.id}`);
+    byId.set(b.id, b);
+    blocks[b.id] = { stage: stageOf.get(b.id) ?? null, slots: blockSlots(b), filled: 0, outputs: blockOutputs(b), taken: 0, situation: null, problems: [] };
+  }
+
+  // --- each block on its own ---
+  for (const b of o.blocks) {
+    const say = (msg: string): void => void blocks[b.id]!.problems.push(msg);
+    switch (b.type) {
+      case 'table':
+        if (!isInt(b.clubs) || b.clubs < 2) say('a table needs at least 2 clubs');
+        if (!isInt(b.games) || b.games < 1 || b.games > 4) say('clubs meet 1 to 4 times');
+        if (o.compType !== 'LEAGUE') say('a cup has groups, not a league table: no stock cup has one');
+        break;
+      case 'groups':
+        if (!isInt(b.groups) || b.groups < 1) say('it needs at least one group');
+        if (!isInt(b.size) || b.size < 2) say('a group needs at least 2 clubs');
+        if (!isInt(b.games) || b.games < 1 || b.games > 4) say('clubs meet 1 to 4 times');
+        if (o.compType !== 'CUP') say('a league has tables, not groups: no stock league has a group stage');
+        break;
+      case 'knockout':
+        if (!isInt(b.ties) || b.ties < 1) say('it needs at least one tie');
+        if (b.legs !== 1 && b.legs !== 2) say('a tie is one game or two legs');
+        if (!KNOCKOUT_PAIRINGS.includes(b.pairing)) say('the pairing must be first against last, first half against second, or as they come');
+        break;
+      case 'pot':
+        if (!isInt(b.clubs) || b.clubs < 1) say('a pot needs at least one club');
+        break;
+      case 'entryLeague':
+        if (!isInt(b.league) || b.league <= 0) say('pick the league its clubs come from');
+        if (!isInt(b.clubs) || b.clubs < 1) say('it must bring at least one club');
+        break;
+      case 'entryClubs':
+        if (b.teams.length === 0) say('no club is named yet');
+        if (b.teams.some((t) => !isInt(t) || t <= 0)) say('a named club must be a team id');
+        if (new Set(b.teams).size !== b.teams.length) say('a club is named twice');
+        break;
+      case 'exit':
+        if (b.league !== undefined && (!isInt(b.league) || b.league <= 0)) say('the league must be a league id');
+        break;
+    }
+  }
+
+  // --- wires ---
+  const incoming = new Map<BlockId, Incoming[]>(stages.map((b) => [b.id, []]));
+  const fills = new Map<BlockId, Incoming[]>(stages.map((b) => [b.id, []]));
+  const exits: Resolved['exits'] = new Map();
+  /** Per source: how many stage wires and how many exit wires take each output. */
+  const takenBy = new Map<BlockId, { stage: number[]; exit: ExitKind[][] }>();
+  const seenWire = new Set<string>();
+  for (const w of o.wires) {
+    const report: WireReport = { first: 1, clubs: 0, drawn: false, problems: [] };
+    if (seenWire.has(w.id)) problems.push(`two wires share the id ${w.id}`);
+    seenWire.add(w.id);
+    wires[w.id] = report;
+    const from = byId.get(w.from);
+    const to = byId.get(w.to);
+    if (!from || !to) {
+      report.problems.push('one of its ends is not on the board');
+      continue;
+    }
+    const outputs = blockOutputs(from);
+    const first = isEntryBlock(from) ? 1 : (w.first ?? 1);
+    const count = isEntryBlock(from) ? outputs : (w.count ?? outputs - first + 1);
+    report.first = first;
+    report.clubs = Math.max(0, count);
+    report.drawn = from.type === 'pot' && from.drawn;
+    if (from.type === 'exit') { report.problems.push('nothing comes out of an exit'); continue; }
+    if (isEntryBlock(to)) { report.problems.push('nothing goes into an entry'); continue; }
+    if (w.from === w.to) { report.problems.push('a block cannot feed itself'); continue; }
+    if (!isInt(first) || !isInt(count) || first < 1 || count < 1 || first + count - 1 > outputs) {
+      report.problems.push(outputs === 0 ? 'its source has nothing to give yet' : `it asks for ${String(count)} from number ${String(first)} on, and its source gives ${outputs}`);
+      continue;
+    }
+    if (isEntryBlock(from)) {
+      if (to.type !== 'table' && to.type !== 'pot') {
+        report.problems.push('the clubs of an entry go into a league table or a pot (put a pot in between)');
+        continue;
+      }
+      for (let k = 0; k < count; k++) fills.get(to.id)!.push({ wire: w, source: from, output: k });
+      blocks[from.id]!.taken += count;
+      continue;
+    }
+    const taken = takenBy.get(from.id) ?? { stage: new Array<number>(outputs).fill(0), exit: Array.from({ length: outputs }, () => [] as ExitKind[]) };
+    takenBy.set(from.id, taken);
+    if (to.type === 'exit') {
+      if (from.type !== 'table' && from.type !== 'knockout') {
+        report.problems.push('an exit takes places of a league table or of a knockout round');
+        continue;
+      }
+      for (let k = first - 1; k < first - 1 + count; k++) taken.exit[k]!.push(to.exit);
+      exits.set(from.id, [...(exits.get(from.id) ?? []), { wire: w, exit: to, first, count }]);
+      blocks[to.id]!.filled += count;
+      continue;
+    }
+    // stage to stage
+    if (stageOf.get(from.id)! >= stageOf.get(to.id)!) {
+      report.problems.push('clubs move from left to right: its source must come before its target');
+      continue;
+    }
+    for (let k = first - 1; k < first - 1 + count; k++) {
+      taken.stage[k]!++;
+      incoming.get(to.id)!.push({ wire: w, source: from, output: k });
+    }
+    blocks[from.id]!.taken += count;
+  }
+
+  // --- a club goes to one place only ---
+  for (const [id, taken] of takenBy) {
+    const twice = taken.stage.findIndex((n) => n > 1);
+    if (twice !== -1) blocks[id]!.problems.push(`number ${twice + 1} of what it gives goes to two places`);
+    const clash = taken.exit.findIndex((kinds) => kinds.filter((k) => k !== 'champion').length > 1 || kinds.filter((k) => k === 'champion').length > 1);
+    if (clash !== -1) blocks[id]!.problems.push(`number ${clash + 1} of what it gives has two meanings`);
+  }
+
+  // --- every place filled exactly once; entries first ---
+  for (const b of stages) {
+    const report = blocks[b.id]!;
+    const all = [...fills.get(b.id)!, ...incoming.get(b.id)!];
+    incoming.set(b.id, all);
+    report.filled = all.length;
+    if (all.length > report.slots) report.problems.push(`${all.length} clubs come in and it has room for ${report.slots}`);
+    else if (all.length < report.slots) report.problems.push(all.length === 0 ? `nothing comes in yet: it has ${report.slots} places to fill` : `${all.length} of its ${report.slots} places are filled`);
+  }
+  for (const b of o.blocks) {
+    if (isEntryBlock(b) && blocks[b.id]!.taken === 0) blocks[b.id]!.problems.push('it is not wired to a table or a pot yet');
+    if (b.type === 'exit' && blocks[b.id]!.filled === 0) blocks[b.id]!.problems.push('nothing is wired into it yet');
+  }
+
+  // --- which round a knockout block is ---
+  const situations = new Map<BlockId, string>();
+  const knockouts = stages.filter((b): b is KnockoutBlock => b.type === 'knockout');
+  /** Where the winners of a knockout block go: the one stage block that takes all of them, or null. */
+  const winnersGoTo = (b: KnockoutBlock): BlockId | null | 'nowhere' => {
+    const targets = new Set<BlockId>();
+    let sent = 0;
+    for (const [target, list] of incoming) {
+      for (const item of list) {
+        if (item.source.id === b.id && item.output < b.ties) {
+          targets.add(target);
+          sent++;
+        }
+      }
+    }
+    if (sent === 0) return 'nowhere';
+    return targets.size === 1 && sent === b.ties ? [...targets][0]! : null;
+  };
+  const fedByLosersOf = (b: KnockoutBlock): Set<BlockId> => new Set(
+    (incoming.get(b.id) ?? []).filter((i) => i.source.type === 'knockout' && i.output >= (i.source as KnockoutBlock).ties).map((i) => i.source.id),
+  );
+  // The final: the last one-tie round whose winner goes nowhere else and that is not played by losers only.
+  const terminal = knockouts.filter((b) => b.ties === 1 && winnersGoTo(b) === 'nowhere');
+  const final = [...terminal].reverse().find((b) => fedByLosersOf(b).size === 0) ?? terminal[terminal.length - 1];
+  if (final) situations.set(final.id, 'FINAL');
+  // Back from the final: the round whose winners all go into it is the semi-finals, and so on.
+  let next: KnockoutBlock | undefined = final;
+  while (next) {
+    const target: KnockoutBlock = next;
+    const before = knockouts.find((b) => !situations.has(b.id) && winnersGoTo(b) === target.id && ROUND_BY_TIES[b.ties] !== undefined && b.ties === target.ties * 2);
+    if (before) situations.set(before.id, ROUND_BY_TIES[before.ties]!);
+    next = before;
+  }
+  for (const b of knockouts) {
+    if (!situations.has(b.id)) {
+      const semis = knockouts.find((s) => situations.get(s.id) === 'SEMI');
+      const losers = fedByLosersOf(b);
+      situations.set(b.id, b.ties === 1 && semis !== undefined && losers.size === 1 && losers.has(semis.id) ? 'THIRDPLACE' : 'ROUNDX');
+    }
+    if (b.round !== undefined && b.round !== '') situations.set(b.id, b.round);
+    blocks[b.id]!.situation = situations.get(b.id)!;
+  }
+
+  // --- the competition as a whole ---
+  if (stages.length === 0) problems.push('there is no stage yet: add a league table, groups, a knockout round or a pot');
+  if (o.compType === 'LEAGUE') {
+    if (!isInt(o.leagueId) || o.leagueId <= 0) problems.push('a league competition must say which league of the database it is played in');
+    if (!stages.some((b) => b.type === 'table')) problems.push('a league competition needs a league table');
+  } else if (o.compType !== 'CUP') {
+    problems.push('it must be a league or a cup');
+  }
+  const leagueOf = (kinds: readonly ExitKind[]): Set<number> => new Set(
+    [...exits.values()].flat().filter((e) => kinds.includes(e.exit.exit) && e.exit.league !== undefined).map((e) => e.exit.league!),
+  );
+  if (leagueOf(['promotion', 'promotionPlayoff']).size > 1) problems.push('its promotion exits name different leagues');
+  if (leagueOf(['relegation', 'relegationPlayoff']).size > 1) problems.push('its relegation exits name different leagues');
+
+  const ok = problems.length === 0 && Object.values(blocks).every((b) => b.problems.length === 0) && Object.values(wires).every((w) => w.problems.length === 0);
+  return { report: { blocks, wires, problems, ok }, stages, stageOf, incoming, exits, situations };
+}
+
+/** What is filled, what is taken and what is wrong, block by block and wire by wire. Never throws. */
+export function inspectBlocks(o: BlocksOptions): BlocksReport {
+  return resolve(o).report;
+}
+
+/** The place of an earlier group that output number `k` (from 0) of a stage block stands for. */
+function sourceOf(block: StageBlock, stage: number, k: number): SlotSource {
+  switch (block.type) {
+    case 'groups':
+      // Winners of every group first, then the runners-up...
+      return { stage, group: k % block.groups, position: Math.floor(k / block.groups) + 1 };
+    case 'knockout':
+      return k < block.ties ? { stage, group: k, position: 1 } : { stage, group: k - block.ties, position: 2 };
+    default:
+      return { stage, group: 0, position: k + 1 };
+  }
+}
+
+const ZONE_OF: Readonly<Record<ExitKind, keyof Zones>> = {
+  champion: 'champion', promotion: 'promotion', promotionPlayoff: 'promotionPlayoff', relegationPlayoff: 'relegationPlayoff', relegation: 'relegation',
+};
+
+/**
+ * The spelled-out competition a board of blocks stands for, with a calendar: every round
+ * of every stage, in stage order, on the Saturdays of the season (Wednesdays are added
+ * when there are more rounds than Saturdays). Throws with the first thing that is wrong.
+ */
+export function blocksFromOptions(o: BlocksOptions): CustomSpec {
+  const { report, stages, stageOf, incoming, exits, situations } = resolve(o);
+  if (!report.ok) {
+    const first = report.problems[0]
+      ?? o.blocks.map((b, i) => (report.blocks[b.id]!.problems[0] ? `block ${i + 1} (${b.type}): ${report.blocks[b.id]!.problems[0]}` : undefined)).find((p) => p !== undefined)
+      ?? o.wires.map((w, i) => (report.wires[w.id]!.problems[0] ? `wire ${i + 1}: ${report.wires[w.id]!.problems[0]}` : undefined)).find((p) => p !== undefined)
+      ?? 'something on the board is not finished';
+    fail(first);
+  }
+
+  // --- the calendar: every round of every stage, in order ---
+  const needs = stages.map((b): { rounds: number; games: number } => {
+    switch (b.type) {
+      case 'table': return { rounds: leagueRounds(b.clubs, b.games), games: Math.floor(b.clubs / 2) };
+      case 'groups': return { rounds: leagueRounds(b.size, b.games), games: b.groups * Math.floor(b.size / 2) };
+      case 'knockout': return { rounds: b.legs, games: b.ties };
+      default: return { rounds: 0, games: 0 };
+    }
+  });
+  const total = needs.reduce((n, s) => n + s.rounds, 0);
+  const days = total > 0 ? leagueDays(total, o.season) : [];
+  let nextDay = 0;
+
+  const zonesOf = (b: StageBlock, group: number): Zones | undefined => {
+    const zones: { -readonly [K in keyof Zones]: number[] } = {};
+    for (const e of exits.get(b.id) ?? []) {
+      for (let k = e.first - 1; k < e.first - 1 + e.count; k++) {
+        const source = sourceOf(b, 0, k);
+        if (source.group === group) (zones[ZONE_OF[e.exit.exit]] ??= []).push(source.position);
+      }
+    }
+    return Object.keys(zones).length > 0 ? zones : undefined;
+  };
+  /** Outputs of a block that a wire takes on to another stage, as numbers from 0. */
+  const movesOn = (b: StageBlock): Set<number> => new Set([...incoming.values()].flat().filter((i) => i.source.id === b.id).map((i) => i.output));
+
+  const firstTable = stages.findIndex((b) => b.type === 'table');
+  const specStages: CustomStageSpec[] = stages.map((b, s) => {
+    const need = needs[s]!;
+    const rounds = days.slice(nextDay, nextDay + need.rounds).map(({ day, time }) => wholeRound(day, need.games, time));
+    nextDay += need.rounds;
+    const all = incoming.get(b.id)!;
+    const fillItems = all.filter((i) => isEntryBlock(i.source));
+    const sources = all.filter((i) => !isEntryBlock(i.source)).map((i) => sourceOf(i.source as StageBlock, stageOf.get(i.source.id)!, i.output));
+    // The fill tasks of the entries, in wire order; a drawn pot is filled in order, as the FA Cup's pots are.
+    const fill: FillSpec[] = [];
+    let slot = 1;
+    for (const wire of new Set(fillItems.map((i) => i.wire))) {
+      const entry = fillItems.find((i) => i.wire === wire)!.source as EntryBlock;
+      if (entry.type === 'entryLeague') fill.push(b.type === 'pot' && b.drawn ? { league: entry.league, inOrder: true } : { league: entry.league });
+      else fill.push({ teams: entry.teams, firstSlot: slot });
+      slot += blockOutputs(entry);
+    }
+    const oneGroup = (extra: Partial<CustomGroupSpec>): CustomGroupSpec => ({
+      slots: blockSlots(b),
+      ...(fill.length > 0 ? { fill } : {}),
+      ...(sources.length > 0 ? { from: [...fillItems.map(() => null), ...sources] } : {}),
+      ...extra,
+    });
+    const advancing = [...movesOn(b)].sort((x, y) => x - y);
+
+    if (b.type === 'pot') return { type: 'setup', ...(b.drawn ? { drawn: true } : {}), groups: [oneGroup({})] };
+
+    if (b.type === 'table') {
+      const zones = zonesOf(b, 0);
+      const promoted = zones?.promotion ?? [];
+      const relegated = zones?.relegation ?? [];
+      // The usual targets only where the zones are the usual ones: promotion from the top, relegation from the bottom.
+      const fromTop = promoted.length > 0 && [...promoted].sort((x, y) => x - y).every((p, i) => p === i + 1);
+      const fromBottom = relegated.length > 0 && [...relegated].sort((x, y) => x - y).every((p, i) => p === b.clubs - relegated.length + 1 + i);
+      const objectives = leagueObjectives(b.clubs, {
+        champion: zones?.champion?.includes(1) ?? false, promotion: fromTop ? promoted.length : 0, promotionPlayoff: 0,
+        relegation: fromBottom ? relegated.length : 0, relegationPlayoff: 0,
+      });
+      return {
+        type: 'league', sort: o.sort ?? DEFAULT_SORT, ...(s === firstTable ? { yearReal: o.yearReal } : {}), rounds,
+        groups: [oneGroup({
+          games: b.games,
+          ...(zones ? { zones } : {}),
+          ...(objectives.length > 0 ? { objectives } : {}),
+          // Stock labels the places of a table that play on (Liga MX: 1 to 10).
+          ...(advancing.length > 0 ? { settings: advancing.map((k): SettingRow => ['info_label_slot_adv_group', k + 1]) } : {}),
+        })],
+      };
+    }
+
+    if (b.type === 'groups') {
+      // A place of every group that plays on is labelled once, on the stage (Swedish cup).
+      const ranks = [...new Set(advancing.map((k) => Math.floor(k / b.groups) + 1))];
+      return {
+        type: 'groups', sort: o.sort ?? DEFAULT_SORT, rounds,
+        ...(ranks.length > 0 ? { settings: ranks.map((r): SettingRow => ['info_label_slot_adv_group', r]) } : {}),
+        groups: Array.from({ length: b.groups }, (_, g): CustomGroupSpec => ({
+          slots: b.size, games: b.games,
+          // Dealt as the Swedish cup's pot is: the first clubs one to each group, every later row backwards.
+          from: Array.from({ length: b.size }, (_, i) => sources[i === 0 ? g : (i + 1) * b.groups - g - 1]!),
+        })),
+      };
+    }
+
+    const situation = situations.get(b.id)!;
+    const objectives = ROUND_OBJECTIVES[situation];
+    return {
+      type: 'knockout', legs: b.legs, situation, rounds,
+      ...(all.some((i) => i.source.type === 'pot' && i.source.drawn) ? { drawn: true } : {}),
+      groups: Array.from({ length: b.ties }, (_, t): CustomGroupSpec => {
+        const [one, two] = pairOf(b.pairing, b.ties, t);
+        const pair = [sources[one]!, sources[two]!];
+        const zones = zonesOf(b, t);
+        return { from: pair, ...(zones ? { zones } : {}), ...(objectives ? { objectives } : {}) };
+      }),
+    };
+  });
+
+  // --- what is kept for next season ---
+  const finalBlock = stages.find((b) => situations.get(b.id) === 'FINAL');
+  let record: CustomSpec['record'];
+  if (finalBlock) {
+    record = { stage: stageOf.get(finalBlock.id)!, group: 0, places: Math.min(2, Math.max(0, o.recordPlaces ?? (o.compType === 'CUP' ? 2 : 1))) };
+  } else if (firstTable !== -1) {
+    const clubs = blockSlots(stages[firstTable]!);
+    record = { stage: firstTable, group: 0, places: Math.min(clubs, Math.max(0, o.recordPlaces ?? Math.min(4, clubs))) };
+  }
+
+  const leagueOf = (kinds: readonly ExitKind[]): number | undefined =>
+    [...exits.values()].flat().find((e) => kinds.includes(e.exit.exit) && e.exit.league !== undefined)?.exit.league;
+  const promotesTo = leagueOf(['promotion', 'promotionPlayoff']);
+  const relegatesTo = leagueOf(['relegation', 'relegationPlayoff']);
+
+  return {
+    kind: 'custom', assetId: o.assetId, compType: o.compType,
+    ...(o.compType === 'LEAGUE' && o.leagueId !== undefined ? { leagueId: o.leagueId } : {}),
+    ...(promotesTo !== undefined ? { promotesTo } : {}),
+    ...(relegatesTo !== undefined ? { relegatesTo } : {}),
+    ...(record && record.places > 0 ? { record } : {}),
+    stages: specStages,
+  };
+}

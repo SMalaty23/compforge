@@ -334,7 +334,7 @@ export function relegationPlayoffFromOptions(model: Model, o: RelegationPlayoffO
  * Board objectives stock writes on every tie of a round, by the round's `match_matchsituation`.
  * Rounds of 32 and 64 have none in stock, and the early `ROUNDX` rounds differ from cup to cup.
  */
-const ROUND_OBJECTIVES: Readonly<Record<string, readonly Objective[]>> = {
+export const ROUND_OBJECTIVES: Readonly<Record<string, readonly Objective[]>> = {
   FINAL: [{ type: 'CHAMPION', position: 1 }, { type: 'REACH_FINALS', position: 0 }],
   SEMI: [{ type: 'REACH_SEMI_FINALS', position: 0 }],
   QUARTER: [{ type: 'REACH_QUARTER_FINALS', position: 0 }],
