@@ -17,6 +17,7 @@ import { indexes, resolvePath, subtreeIds, compOf, type Model } from '../model.t
 import { toInt } from '../util.ts';
 import { fail, isInt, type Objective, type Round, type SettingRow, type Zones } from './common.ts';
 import { planDrawCup, planSeededCup, type CupEntry, type CupRoundSpec, type CupSpec, type GroupsKnockoutSpec, type SuperCupSpec } from './cup.ts';
+import type { CustomSpec, CustomStageSpec, SlotSource } from './custom.ts';
 import type { LeagueSpec, SplitLeagueSpec } from './league.ts';
 import type { PlayoffSpec, RelegationPlayoffSpec } from './playoff.ts';
 import type { PreseasonSpec } from './preseason.ts';
@@ -494,6 +495,156 @@ export function superCupFromOptions(model: Model, o: SuperCupOptions): SuperCupS
     settings: {
       comp: [['match_endruleko1leg', 'PENS'], ['match_celebrationlevel', 'LOW'], ['match_canusefancards', 'on']],
       stage: [['match_canusefancards', 'on'], ['rule_numsubsmatch', 6], ['rule_numsubmatchinterruptions', 6]],
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Apertura and Clausura
+// ---------------------------------------------------------------------------
+
+export type Half = 'APERTURA' | 'CLAUSURA';
+
+/**
+ * When the two tournaments of a year run, read off the stock ones: Liga MX for a summer
+ * start (Apertura days 202 to 357, Clausura 377 to 511) and Argentina for a January start
+ * (25 to 147, then 208 to 349).
+ */
+export const HALF_SEASON: Readonly<Record<'JUL' | 'JAN', Readonly<Record<Half, SeasonWindow>>>> = {
+  JUL: { APERTURA: { firstDay: 202, lastDay: 357 }, CLAUSURA: { firstDay: 377, lastDay: 511 } },
+  JAN: { APERTURA: { firstDay: 25, lastDay: 147 }, CLAUSURA: { firstDay: 208, lastDay: 349 } },
+};
+
+/** The tie-breakers all four stock Apertura and Clausura competitions use, in their order. */
+export const HALF_SEASON_SORT: readonly string[] = ['POINTS', 'GOALDIFF', 'GOALSFOR', 'H2HPOINTS', 'H2HGOALDIFF', 'H2HGOALSFOR'];
+
+/**
+ * Who plays for the title after the table:
+ *  - `playIn`: Liga MX. 1st to 6th go to the quarter-finals; 7th v 8th and 9th v 10th play in,
+ *    the winner of 7 v 8 is the seventh seed, its loser meets the winner of 9 v 10 for the eighth.
+ *  - `top8`, `top4`, `top2`: the same bracket with every club straight from the table.
+ */
+export type HalfSeasonFinals = 'playIn' | 'top8' | 'top4' | 'top2';
+
+/** Table places that go on, per format. */
+export const HALF_SEASON_CLUBS: Readonly<Record<HalfSeasonFinals, number>> = { playIn: 10, top8: 8, top4: 4, top2: 2 };
+
+export interface HalfSeasonOptions {
+  assetId: number;
+  half: Half;
+  /** The league in the database both tournaments are played in (Liga MX: 341, not 84 or 85). */
+  leagueId: number;
+  teams: number;
+  games: number;
+  finals: HalfSeasonFinals;
+  /** Quarter-finals, semi-finals and the final over two legs, as in Liga MX. The play-in is always one game. */
+  twoLegged: boolean;
+  sort?: readonly string[];
+  /** When this tournament runs: see `HALF_SEASON`. */
+  season: SeasonWindow;
+  yearReal: number;
+}
+
+const THURSDAY_TIME = MIDWEEK_TIME;
+
+/**
+ * One of the two tournaments of an Apertura/Clausura year, copied from Liga MX (C85 and
+ * C84): a league competition with `league_type`, one table, then the title rounds inside
+ * the same competition. The Apertura also carries the league's own id as a second
+ * `asset_id` row, as both stock Aperturas do.
+ *
+ * Dates: the title rounds are counted back from the last Sunday of the window, one game
+ * every Sunday and Thursday (Liga MX's own final phase: Thursday and Sunday legs); the
+ * table's rounds fill the Saturdays before them.
+ */
+export function halfSeasonFromOptions(o: HalfSeasonOptions): CustomSpec {
+  const clubs = HALF_SEASON_CLUBS[o.finals];
+  if (clubs === undefined) fail(`finals must be playIn, top8, top4 or top2, got ${JSON.stringify(o.finals)}`);
+  if (o.half !== 'APERTURA' && o.half !== 'CLAUSURA') fail(`half must be APERTURA or CLAUSURA, got ${JSON.stringify(o.half)}`);
+  if (!isInt(o.teams) || o.teams < clubs) fail(`${clubs} clubs play for the title, but the table has ${String(o.teams)}`);
+  const word = o.half === 'APERTURA' ? 'Apertura' : 'Clausura';
+  const legs: 1 | 2 = o.twoLegged ? 2 : 1;
+  const table = (position: number): SlotSource => ({ stage: 0, group: 0, position });
+
+  interface Draft { name: string; situation: string; legs: 1 | 2; ties: (readonly [SlotSource, SlotSource])[]; objectives?: readonly Objective[]; final?: boolean }
+  const drafts: Draft[] = [];
+  /** Stage index of a draft: the table is stage 0. */
+  const winner = (draft: number, tie: number): SlotSource => ({ stage: draft + 1, group: tie, position: 1 });
+
+  let seeds: SlotSource[] = Array.from({ length: Math.min(clubs, 8) }, (_, i) => table(i + 1));
+  if (o.finals === 'playIn') {
+    drafts.push({
+      name: `FCE_${word}_Play-In`, situation: 'ROUNDX', legs: 1, ties: [[table(7), table(8)], [table(9), table(10)]],
+      objectives: [{ type: 'REACH_PLAYOFFS', position: 0 }],
+    });
+    // The loser of 7 v 8 gets a second chance against the winner of 9 v 10.
+    drafts.push({ name: `FCE_${word}_8th_Seed`, situation: 'ROUNDX', legs: 1, ties: [[{ stage: 1, group: 0, position: 2 }, winner(0, 1)]] });
+    seeds = [...seeds.slice(0, 6), winner(0, 0), winner(1, 0)];
+  }
+  if (seeds.length === 8) {
+    const s = (n: number): SlotSource => seeds[n - 1]!;
+    drafts.push({ name: `FCE_${word}_Quarter_Finals`, situation: 'QUARTER', legs, ties: [[s(1), s(8)], [s(4), s(5)], [s(2), s(7)], [s(3), s(6)]], objectives: ROUND_OBJECTIVES.QUARTER! });
+    const q = drafts.length - 1;
+    seeds = [winner(q, 0), winner(q, 1), winner(q, 2), winner(q, 3)];
+  } else if (seeds.length === 4) {
+    // The same halves of the bracket: 1st and 4th on one side, 2nd and 3rd on the other.
+    seeds = [seeds[0]!, seeds[3]!, seeds[1]!, seeds[2]!];
+  }
+  if (seeds.length === 4) {
+    drafts.push({ name: `FCE_${word}_Semi_Finals`, situation: 'SEMI', legs, ties: [[seeds[0]!, seeds[1]!], [seeds[2]!, seeds[3]!]], objectives: ROUND_OBJECTIVES.SEMI! });
+    const sf = drafts.length - 1;
+    seeds = [winner(sf, 0), winner(sf, 1)];
+  }
+  drafts.push({ name: `FCE_${word}_Finals`, situation: 'FINAL', legs, ties: [[seeds[0]!, seeds[1]!]], objectives: ROUND_OBJECTIVES.FINAL!, final: true });
+
+  // Dates, from the last game backwards: Sunday, the Thursday before, the Sunday before that...
+  let day = onOrBefore(o.season.lastDay, WEEKDAY.SUN);
+  const dates: number[][] = drafts.map(() => []);
+  for (let d = drafts.length - 1; d >= 0; d--) {
+    for (let leg = drafts[d]!.legs; leg >= 1; leg--) {
+      dates[d]!.unshift(day);
+      day -= day % 7 === WEEKDAY.SUN ? 3 : 4;
+    }
+  }
+  const firstTitleDay = dates[0]![0]!;
+  const perRound = Math.floor(o.teams / 2);
+  const tableRounds = leagueDays(leagueRounds(o.teams, o.games), { firstDay: o.season.firstDay, lastDay: firstTitleDay - 5 })
+    .map(({ day: d, time }) => wholeRound(d, perRound, time));
+
+  const stages: CustomStageSpec[] = [{
+    type: 'league', name: `FCE_${word}`, sort: o.sort ?? HALF_SEASON_SORT, yearReal: o.yearReal, rounds: tableRounds,
+    groups: [{
+      name: 'FCE_League_Stage', slots: o.teams, games: o.games, fill: [{ league: o.leagueId }],
+      // Stock labels the places that go on, and gives the table no zones of its own.
+      settings: Array.from({ length: clubs }, (_, i): SettingRow => ['info_label_slot_adv_group', i + 1]),
+    }],
+  }];
+  drafts.forEach((draft, d) => {
+    stages.push({
+      type: 'knockout', name: draft.name, situation: draft.situation, legs: draft.legs,
+      rounds: dates[d]!.map((when) => wholeRound(when, draft.ties.length, when % 7 === WEEKDAY.SUN ? SATURDAY_TIME : THURSDAY_TIME)),
+      // Both stock finals allow the extra substitute.
+      ...(draft.final ? { settings: [['rule_allowadditionalsub', 'on']] as const } : {}),
+      groups: draft.ties.map((sides) => ({
+        from: [sides[0], sides[1]],
+        ...(draft.objectives ? { objectives: draft.objectives } : {}),
+        ...(draft.final ? { zones: { champion: [1] } } : {}),
+      })),
+    });
+  });
+
+  return {
+    kind: 'custom', assetId: o.assetId, compType: 'LEAGUE', leagueId: o.leagueId,
+    // Only the champion is kept for next season, as in stock.
+    record: { stage: stages.length - 1, group: 0, places: 1 },
+    stages,
+    settings: {
+      comp: [
+        ...(o.half === 'APERTURA' ? [['asset_id', o.leagueId] as const] : []),
+        ['league_type', o.half],
+        // Rows all four stock Apertura and Clausura competitions carry.
+        ['schedule_internationaldependency', 'NONE'], ['rule_numyellowstored', 3],
+      ],
     },
   };
 }

@@ -6,10 +6,12 @@
  * numbering give the same signature. The test removes a stock competition, builds it again
  * from a template spec in the same place, and expects the same signature.
  */
+import { expect } from 'vitest';
 import {
-  compOf, indexes, nodePath, REF_KEYS, refColumns, resolvePath, subtreeIds, TASK_COL, toInt,
-  type DataFile, type Model, type Objective, type Round,
+  addCompetition, cloneModel, compOf, indexes, nodePath, REF_KEYS, refColumns, removeNode, renumber, resolvePath, subtreeIds, TASK_COL, toInt,
+  type CompetitionSpec, type DataFile, type Model, type Objective, type Round,
 } from '../src/index.ts';
+import { isCanonical, unresolved } from './helpers.ts';
 
 export interface Signature {
   /** path -> "level short long". */
@@ -119,4 +121,36 @@ export function stockLastSeason(model: Model, path: string): number[] {
   const id = resolvePath(model, path);
   if (id === undefined) throw new Error(`stockLastSeason: nothing at ${path}`);
   return (indexes(model).initteams.get(id) ?? []).map((r) => toInt(r[2]));
+}
+
+/** The team ids `FillWithTeam` puts into a group, by slot. */
+export function stockNamedClubs(model: Model, path: string): number[] {
+  const id = resolvePath(model, path);
+  if (id === undefined) throw new Error(`stockNamedClubs: nothing at ${path}`);
+  const out: number[] = [];
+  for (const r of model.rows.tasks) {
+    if (r[TASK_COL.action] === 'FillWithTeam' && toInt(r[TASK_COL.target]) === id) out[toInt(r[TASK_COL.p1]) - 1] = toInt(r[TASK_COL.p2]);
+  }
+  return out;
+}
+
+/** Remove the competitions at `paths` from a copy of `stock` and build them again, in the same places and the same order. */
+export function rebuildIn(stock: Model, paths: readonly string[], specs: readonly CompetitionSpec[]): Model {
+  const places = paths.map((p) => placeOf(stock, p));
+  const model = cloneModel(stock);
+  // Last one first, so the earlier ones keep their place among their parent's children.
+  for (const p of [...paths].reverse()) removeNode(model, resolvePath(model, p)!);
+  specs.forEach((spec, i) => addCompetition(model, places[i]!.parent, spec, places[i]!.index));
+  return model;
+}
+
+/** The rebuilt competitions say exactly what stock says, before and after renumbering. */
+export function expectRebuilt(stock: Model, paths: readonly string[], specs: readonly CompetitionSpec[]): void {
+  const model = rebuildIn(stock, paths, specs);
+  expect(signature(model, paths)).toEqual(signature(stock, paths));
+  // And what was built is sound on its own terms: every id resolves and it renumbers into file order.
+  expect(unresolved(model)).toEqual([]);
+  renumber(model);
+  expect(isCanonical(model)).toBe(true);
+  expect(signature(model, paths)).toEqual(signature(stock, paths));
 }

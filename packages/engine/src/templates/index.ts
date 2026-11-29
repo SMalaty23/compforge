@@ -9,6 +9,7 @@ import {
   buildCup, buildGroupsKnockout, buildSuperCup, checkCup, checkGroupsKnockout, checkSuperCup,
   type CupSpec, type GroupsKnockoutSpec, type SuperCupSpec,
 } from './cup.ts';
+import { buildCustom, checkCustom, type CustomSpec } from './custom.ts';
 import { buildLeague, buildSplitLeague, checkLeague, checkSplitLeague, type LeagueSpec, type SplitLeagueSpec } from './league.ts';
 import {
   buildPlayoff, buildRelegationPlayoff, checkPlayoff, checkRelegationPlayoff, type PlayoffSpec, type RelegationPlayoffSpec,
@@ -18,6 +19,8 @@ import { buildPreseason, checkPreseason, type PreseasonSpec } from './preseason.
 export type {
   CreatedCompetition, KnockoutSchedule, Objective, Round, SettingRow, Slot, Zones,
 } from './common.ts';
+export type { CustomGroupSpec, CustomSettingRow, CustomSpec, CustomStageSpec, FillSpec, SlotSource } from './custom.ts';
+export { customSituation, customSlots } from './custom.ts';
 export type { CupEntry, CupRoundSpec, CupSpec, DrawRoundPlan, GroupsKnockoutSpec, SeededPlan, SuperCupSpec } from './cup.ts';
 export { planDrawCup, planSeededCup } from './cup.ts';
 export type { LeagueSpec, SplitLeagueSpec, SplitTableSpec } from './league.ts';
@@ -33,12 +36,13 @@ export type CompetitionSpec =
   | CupSpec
   | GroupsKnockoutSpec
   | SuperCupSpec
-  | PreseasonSpec;
+  | PreseasonSpec
+  | CustomSpec;
 
 export type CompetitionKind = CompetitionSpec['kind'];
 
 export const COMPETITION_KINDS: readonly CompetitionKind[] = [
-  'league', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'superCup', 'preseason',
+  'league', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'superCup', 'preseason', 'custom',
 ];
 
 /** Throws with a plain message when a spec cannot be built under `parentId`. Changes nothing. */
@@ -52,6 +56,7 @@ export function checkCompetitionSpec(model: Model, parentId: number, spec: Compe
     case 'groupsKnockout': return checkGroupsKnockout(model, parentId, spec);
     case 'superCup': return checkSuperCup(model, parentId, spec);
     case 'preseason': return checkPreseason(model, parentId, spec);
+    case 'custom': return checkCustom(model, parentId, spec);
     default: return fail(`unknown kind ${JSON.stringify((spec as { kind?: unknown }).kind)}`);
   }
 }
@@ -71,6 +76,7 @@ export function addCompetition(model: Model, parentId: number, spec: Competition
     case 'groupsKnockout': return buildGroupsKnockout(model, parentId, spec, index);
     case 'superCup': return buildSuperCup(model, parentId, spec, index);
     case 'preseason': return buildPreseason(model, parentId, spec, index);
+    case 'custom': return buildCustom(model, parentId, spec, index);
     default: return fail(`unknown kind ${JSON.stringify((spec as { kind?: unknown }).kind)}`);
   }
 }

@@ -163,11 +163,16 @@ export function checkCompetitionHome(model: Model, parentId: number, assetId: nu
     fail(`a competition goes under the root, a confederation or a nation, not under a ${levelName(parent.level)}`);
   }
   if (!isInt(assetId) || assetId <= 0) fail(`assetId must be a positive whole number, got ${assetId}`);
-  const taken = model.rows.settings.find((r) => r[1] === 'asset_id' && r[2] === String(assetId));
-  if (taken) fail(`asset id ${assetId} is already used by object ${taken[0]}`);
+  checkAssetFree(model, assetId);
   if ([...model.nodes.values()].some((n) => n.parent === parentId && n.short === `C${assetId}`)) {
     fail(`there is already a C${assetId} here`);
   }
+}
+
+/** An asset id names one competition (the validator's `asset.reused`). */
+export function checkAssetFree(model: Model, assetId: number | string): void {
+  const taken = model.rows.settings.find((r) => r[1] === 'asset_id' && r[2] === String(assetId));
+  if (taken) fail(`asset id ${assetId} is already used by object ${taken[0]}`);
 }
 
 export function checkGames(games: number, what: string): void {

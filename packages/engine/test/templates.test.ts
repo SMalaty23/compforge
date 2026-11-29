@@ -9,34 +9,17 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, checkCompetitionSpec, cloneModel, planDrawCup, planSeededCup, removeNode, renumber, resolvePath, validate,
+  checkCompetitionSpec, cloneModel, planDrawCup, planSeededCup, resolvePath, validate,
   type CompetitionSpec, type CupRoundSpec, type CupSpec, type GroupsKnockoutSpec, type LeagueSpec, type Model, type PlayoffSpec,
   type PreseasonSpec, type RelegationPlayoffSpec, type SplitLeagueSpec, type SuperCupSpec,
 } from '../src/index.ts';
-import { isCanonical, stockModel, unresolved } from './helpers.ts';
-import { placeOf, signature, stockLastSeason, stockObjectives, stockRounds } from './templates-helpers.ts';
+import { stockModel } from './helpers.ts';
+import { expectRebuilt, rebuildIn, signature, stockLastSeason, stockObjectives, stockRounds } from './templates-helpers.ts';
 
 const stock = stockModel();
 
-/** Remove the competitions at `paths` from a copy of stock and build them again, in the same places and the same order. */
-function rebuild(paths: readonly string[], specs: readonly CompetitionSpec[]): Model {
-  const places = paths.map((p) => placeOf(stock, p));
-  const model = cloneModel(stock);
-  // Last one first, so the earlier ones keep their place among their parent's children.
-  for (const p of [...paths].reverse()) removeNode(model, resolvePath(model, p)!);
-  specs.forEach((spec, i) => addCompetition(model, places[i]!.parent, spec, places[i]!.index));
-  return model;
-}
-
-function expectSameAsStock(paths: readonly string[], specs: readonly CompetitionSpec[]): void {
-  const model = rebuild(paths, specs);
-  expect(signature(model, paths)).toEqual(signature(stock, paths));
-  // And what was built is sound on its own terms: every id resolves and it renumbers into file order.
-  expect(unresolved(model)).toEqual([]);
-  renumber(model);
-  expect(isCanonical(model)).toBe(true);
-  expect(signature(model, paths)).toEqual(signature(stock, paths));
-}
+const rebuild = (paths: readonly string[], specs: readonly CompetitionSpec[]): Model => rebuildIn(stock, paths, specs);
+const expectSameAsStock = (paths: readonly string[], specs: readonly CompetitionSpec[]): void => expectRebuilt(stock, paths, specs);
 
 const PL_SORT = ['POINTS', 'GOALDIFF', 'GOALSFOR', 'H2HPOINTS', 'H2HGOALSFOR', 'H2HGOALSAWAY'];
 const EFL_SORT = ['POINTS', 'GOALDIFF', 'GOALSFOR', 'H2HPOINTS'];
