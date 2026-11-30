@@ -1,6 +1,9 @@
 # Source files: LF in the repository and in the working tree, on every machine.
 * text=auto eol=lf
 
+# Windows batch files need CRLF: cmd.exe misreads a batch file with bare LF.
+*.cmd text eol=crlf
+
 # Golden fixtures must stay byte-exact (stock compdata and DB exports are CRLF).
 # Never let git convert them, or the golden tests and checksums stop meaning anything.
 reference/** -text

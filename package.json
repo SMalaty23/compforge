@@ -11,6 +11,7 @@
     "node": ">=23.6"
   },
   "scripts": {
+    "start": "node apps/desktop/scripts/launch.ts",
     "test": "npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "compforge": "node packages/engine/bin/compforge.mjs",

@@ -59,9 +59,16 @@ compforge/
   reference/db/*.txt       FET database exports (read-only fixtures)
   reference/kits/          FC 27 kit texture sample set (Egypt away, §10)
   limits.json              known hard limits
+  CompForge.cmd            double-click to start the app (needs Node only)
   data/                    world.db, caches (gitignored)
   exports/                 generated compdata sets (gitignored)
 ```
+
+Starting the app:
+- **`CompForge.cmd`** (double-click, or `npm start`): starts the app's dev server on this PC and opens it in a window of its own, with no terminal and no Rust. The window is an app window of Edge or Chrome on a profile kept for CompForge (`%LOCALAPPDATA%\CompForge\window`; extensions, sync and component downloads switched off). Closing the window stops the server. `CompForge.cmd #/simulate` opens on a screen, `CompForge.cmd --browser` uses a tab of the default browser. Code: `apps/desktop/scripts/launch.ts`.
+- `npm run app`: the real desktop window (Tauri). Needs Rust.
+- `npm run ui`: the dev server alone, for a browser tab on `http://localhost:1420`.
+- The project that is being designed is kept in the storage of whatever shows the app, so the launcher's window, the Tauri window and a browser tab each have their own until it is exported.
 
 ---
 
