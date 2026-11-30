@@ -369,6 +369,31 @@ describe('knockout ties', () => {
     }
   });
 
+  it('decides a level two-leg tie in the game that is played last, whatever its round number', () => {
+    // Stock has ties whose round 1 is on the later day (the UEFA knockout play-off).
+    const world = new World();
+    world.league(13, 2);
+    world.clubs(13, 101, 2);
+    const comp = world.comp(201, 'CUP');
+    const tie = world.tie(world.stage(comp, 'S1', 'KO2LEGS'), 'G1', [107, 100]);
+    world.task(comp, 'start', 'FillWithTeam', tie, 1, 101).task(comp, 'start', 'FillWithTeam', tie, 2, 102);
+    let level = 0;
+    for (let seed = 1; seed <= 80; seed++) {
+      const season = first(simulate(world.model(), world.db(), { seed, seasons: 1 }));
+      const [one, two] = season.matches.filter((m) => m.group === tie).sort((a, b) => a.round - b.round) as [typeof season.matches[0], typeof season.matches[0]];
+      expect([one.round, one.day, one.home, two.round, two.day, two.home]).toEqual([1, 107, 101, 2, 100, 102]);
+      expect(two.extra).toBeUndefined();
+      expect(two.pens).toBeUndefined();
+      if (one.goals[0] + two.goals[1] === one.goals[1] + two.goals[0]) {
+        level++;
+        expect(one.extra).toBeDefined();
+      } else {
+        expect(one.extra).toBeUndefined();
+      }
+    }
+    expect(level).toBeGreaterThan(5);
+  });
+
   it('draws every club of a pot once when the places are drawn (position 0)', () => {
     const world = new World();
     world.league(13, 4);

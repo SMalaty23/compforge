@@ -547,14 +547,12 @@ export function playSeason(
       return match;
     };
     const one = game(1);
-    let goalsFirst = one.goals[0];
-    let goalsSecond = one.goals[1];
-    let last = one;
-    if (legs === 2) {
-      last = game(2);
-      goalsFirst += last.goals[1];
-      goalsSecond += last.goals[0];
-    }
+    const two = legs === 2 ? game(2) : null;
+    let goalsFirst = one.goals[0] + (two ? two.goals[1] : 0);
+    let goalsSecond = one.goals[1] + (two ? two.goals[0] : 0);
+    // A level tie is decided in the game that is played last. That is not always round 2: stock
+    // has ties whose round 1 is on the later day (the UEFA knockout play-off, C223/S14/G4).
+    const last = two === null || (one.day !== null && two.day !== null && one.day > two.day) ? one : two;
     if (goalsFirst === goalsSecond) {
       // Level: extra time when the end rules list it, then penalties. No away-goals rule is applied.
       const rules = inheritedAll(model, run.node.id, legs === 1 ? 'match_endruleko1leg' : 'match_endruleko2leg2');
