@@ -10,7 +10,13 @@ import { describe, expect, it } from 'vitest';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const srcDir = path.join(here, '..', 'src');
 const NODE_ONLY = new Set(['node.ts', 'cli.ts']);
-const sources = readdirSync(srcDir).filter((f) => f.endsWith('.ts'));
+
+/** Every source file, the folders under src included (templates, simulate), as paths from src with forward slashes. */
+function walk(dir: string, prefix = ''): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? walk(path.join(dir, entry.name), `${prefix}${entry.name}/`) : entry.name.endsWith('.ts') ? [`${prefix}${entry.name}`] : []);
+}
+const sources = walk(srcDir);
 
 /** Byte-order mark and zero-width characters, built from their codes so none sits in this file. */
 const INVISIBLE = [0xfeff, 0x200b, 0x200c, 0x200d, 0x2060].map((code) => String.fromCharCode(code));
@@ -21,7 +27,7 @@ describe('engine purity', () => {
     for (const file of sources) {
       if (NODE_ONLY.has(file)) continue;
       const code = readFileSync(path.join(srcDir, file), 'utf8');
-      if (/from\s+['"]node:|require\(|\bprocess\.|\bBuffer\b|from\s+['"]\.\/(node|cli)\.ts['"]/.test(code)) offenders.push(file);
+      if (/from\s+['"]node:|require\(|\bprocess\.|\bBuffer\b|from\s+['"](\.\.?\/)+(node|cli)\.ts['"]/.test(code)) offenders.push(file);
     }
     expect(offenders).toEqual([]);
   });
