@@ -82,3 +82,49 @@ export function monthSpan(firstDay: number, lastDay: number): string {
   const b = MONTHS[scheduleDate(lastDay).getUTCMonth()]!;
   return a === b ? a : `${a} ${EN_DASH} ${b}`;
 }
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+/** A later season is shown 52 weeks on for every season, which keeps each game on its weekday. */
+const DAYS_PER_SEASON = 364;
+
+/**
+ * The date of a schedule day in the season `seasonsOn` after the stock one. Only the stock
+ * season's dates are confirmed; a later season is the same calendar moved on by 52 weeks.
+ */
+export function seasonDate(day: number, seasonsOn = 0): Date {
+  return scheduleDate(day + seasonsOn * DAYS_PER_SEASON);
+}
+
+/** "Sat 9 Jan 2027", or "Sat 9 Jan" without the year. */
+export function dayLabel(day: number, seasonsOn = 0, withYear = true): string {
+  const date = seasonDate(day, seasonsOn);
+  const text = `${WEEKDAYS[date.getUTCDay()]!} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]!}`;
+  return withYear ? `${text} ${date.getUTCFullYear()}` : text;
+}
+
+/** "17 – 23 Aug 2026", "31 Aug – 6 Sep 2026", "28 Dec 2026 – 3 Jan 2027": a first and a last day. */
+export function daySpan(firstDay: number, lastDay: number, seasonsOn = 0): string {
+  const a = seasonDate(firstDay, seasonsOn);
+  const b = seasonDate(lastDay, seasonsOn);
+  const month = (d: Date): string => MONTHS[d.getUTCMonth()]!;
+  const end = `${b.getUTCDate()} ${month(b)} ${b.getUTCFullYear()}`;
+  if (a.getUTCFullYear() !== b.getUTCFullYear()) return `${a.getUTCDate()} ${month(a)} ${a.getUTCFullYear()} ${EN_DASH} ${end}`;
+  if (a.getUTCMonth() !== b.getUTCMonth()) return `${a.getUTCDate()} ${month(a)} ${EN_DASH} ${end}`;
+  return a.getUTCDate() === b.getUTCDate() ? end : `${a.getUTCDate()} ${EN_DASH} ${end}`;
+}
+
+/** The month a schedule day is in, as "Aug", and the year. */
+export function monthOf(day: number, seasonsOn = 0): { label: string; month: number; year: number } {
+  const date = seasonDate(day, seasonsOn);
+  return { label: MONTHS[date.getUTCMonth()]!, month: date.getUTCMonth(), year: date.getUTCFullYear() };
+}
+
+/** The week a schedule day is in, Monday to Sunday, as a running number (day % 7 is 0 on a Sunday, CLAUDE.md section 4.6). */
+export function weekOfDay(day: number): number {
+  return Math.floor((day - 1) / 7);
+}
+
+/** The Monday and the Sunday of a running week number. */
+export function weekDays(week: number): { first: number; last: number } {
+  return { first: week * 7 + 1, last: week * 7 + 7 };
+}

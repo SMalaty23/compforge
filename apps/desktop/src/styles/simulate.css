@@ -1,0 +1,535 @@
+/* Simulate season: the week stepper and its timeline, the live panels, and what the dry run caught. */
+
+.simulate {
+  padding: 20px 28px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sim-approx {
+  color: var(--ink-soft);
+  max-width: 96ch;
+}
+
+.sim-approx .chip {
+  margin-right: 6px;
+}
+
+/* ---------------------------------------------------------------- season, totals, run */
+
+.sim-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+}
+
+.sim-seasons {
+  display: flex;
+  gap: 4px;
+}
+
+.sim-seasons a {
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.sim-seasons a:hover {
+  border-color: var(--pitch);
+  color: #fff;
+}
+
+.sim-seasons a.is-on {
+  background: var(--pitch);
+  border-color: var(--pitch);
+  color: var(--ground);
+  font-weight: 600;
+}
+
+.sim-totals {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.sim-run {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* ---------------------------------------------------------------- buttons */
+
+.sim-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sim-btn:hover {
+  border-color: var(--pitch-soft);
+  color: #fff;
+}
+
+.sim-btn-icon {
+  width: 44px;
+  padding: 0;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.sim-btn-main {
+  border-color: var(--coral);
+  background: var(--coral);
+  color: #1a0d08;
+  font-weight: 600;
+  padding: 0 18px;
+}
+
+.sim-btn-main:hover {
+  border-color: var(--coral-soft);
+  background: var(--coral-soft);
+  color: #1a0d08;
+}
+
+.sim-btn-small {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+
+.sim-btn.is-off {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.sim-btn.is-off:hover {
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.sim-btn-main.is-off:hover {
+  border-color: var(--coral);
+  background: var(--coral);
+  color: #1a0d08;
+}
+
+/* ---------------------------------------------------------------- stepper and timeline */
+
+.sim-stepper {
+  padding: 16px 18px 12px;
+  border-radius: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.sim-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+
+.sim-date {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 28px;
+  line-height: 1;
+  margin-left: 8px;
+}
+
+.sim-months {
+  position: relative;
+  height: 18px;
+  margin-top: 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sim-months span {
+  position: absolute;
+  top: 0;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.sim-track {
+  position: relative;
+  height: 30px;
+  margin-top: 4px;
+}
+
+.sim-track-line,
+.sim-track-done {
+  position: absolute;
+  left: 0;
+  top: 12px;
+  height: 6px;
+  border-radius: 3px;
+}
+
+.sim-track-line {
+  right: 0;
+  background: var(--line);
+}
+
+.sim-track-done {
+  background: var(--coral);
+}
+
+.sim-mark {
+  position: absolute;
+  top: 2px;
+  width: 4px;
+  height: 26px;
+  margin-left: -2px;
+  border-radius: 2px;
+}
+
+.sim-mark:hover,
+.sim-mark:focus-visible {
+  transform: scaleX(2);
+  filter: brightness(1.25);
+}
+
+.sim-mark-cup { background: var(--zone-uecl); }
+.sim-mark-final { background: var(--zone-playoff); }
+
+.sim-legend {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.sim-key {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+}
+
+/* ---------------------------------------------------------------- panels */
+
+.sim-scope {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sim-scope select {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+}
+
+.sim-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.sim-panel {
+  display: block;
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+
+.sim-panel.is-link:hover {
+  border-color: var(--pitch);
+  color: var(--ink);
+}
+
+.sim-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.sim-panel-head b {
+  font-family: var(--font-title);
+  font-size: 20px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sim-panel-head span {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.sim-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.sim-line {
+  display: flex;
+  gap: 10px;
+  font-size: 14px;
+  align-items: baseline;
+}
+
+.sim-line-lead {
+  width: 34px;
+  flex: none;
+  color: var(--muted);
+}
+
+.sim-line-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sim-line-value {
+  font-weight: 600;
+  text-align: right;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sim-tone-champion { color: var(--zone-champ); }
+.sim-tone-promotion { color: var(--zone-promo); }
+.sim-tone-playoff,
+.sim-tone-knockout,
+.sim-tone-knockout-soft { color: var(--zone-playoff); }
+.sim-tone-relegation,
+.sim-tone-relegation-playoff,
+.sim-tone-bad { color: #ff8b8e; }
+.sim-tone-continental-1 { color: #8db4ff; }
+.sim-tone-continental-2 { color: #ffb469; }
+.sim-tone-continental-3,
+.sim-tone-live { color: var(--pitch-soft); }
+.sim-tone-neutral { color: var(--ink); }
+.sim-tone-muted { color: var(--muted); font-weight: 400; }
+
+.sim-panel-empty {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* ---------------------------------------------------------------- what the dry run caught */
+
+.sim-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sim-section .section-title {
+  font-size: 22px;
+  margin: 4px 0 0;
+}
+
+.sim-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sim-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel-deep);
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.sim-check-sign {
+  width: 18px;
+  flex: none;
+  font-weight: 700;
+  text-align: center;
+}
+
+.sim-check-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.sim-check-open {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.sim-check.is-ok .sim-check-sign,
+.sim-check.is-ok .sim-check-open { color: var(--pitch-soft); }
+.sim-check.is-warn { border-color: #5a4a1f; }
+.sim-check.is-warn .sim-check-sign,
+.sim-check.is-warn .sim-check-open { color: var(--amber); }
+.sim-check.is-bad { border-color: #5a2a24; }
+.sim-check.is-bad .sim-check-sign,
+.sim-check.is-bad .sim-check-open { color: #ff7a6e; }
+.sim-check.is-note .sim-check-sign,
+.sim-check.is-note .sim-check-open { color: var(--muted); }
+
+.sim-check-open:hover {
+  text-decoration: underline;
+}
+
+/* ---------------------------------------------------------------- left out, stand-ins, notes */
+
+.sim-standins {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sim-standin {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--panel-deep);
+  border: 1px solid var(--line);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-soft);
+}
+
+.sim-standin.is-on {
+  border-color: var(--amber);
+}
+
+.sim-standin-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink);
+}
+
+.sim-standin-effect {
+  color: var(--muted);
+}
+
+.sim-standin.is-on .sim-standin-effect {
+  color: var(--amber);
+}
+
+.sim-left,
+.sim-notes {
+  border-radius: 10px;
+  background: var(--panel-deep);
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.sim-left summary,
+.sim-notes summary {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.sim-left summary::-webkit-details-marker,
+.sim-notes summary::-webkit-details-marker {
+  display: none;
+}
+
+.sim-left summary::after,
+.sim-notes summary::after {
+  content: '+';
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.sim-left[open] summary::after,
+.sim-notes[open] summary::after {
+  content: '\2212';
+}
+
+.sim-left-count {
+  min-width: 26px;
+  flex: none;
+  font-weight: 700;
+  color: var(--pitch-soft);
+}
+
+.sim-left ul,
+.sim-notes ul {
+  margin: 0;
+  padding: 0 14px 12px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-soft);
+}
+
+.sim-left a {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.sim-left a:hover {
+  text-decoration: underline;
+}
+
+.sim-notes summary {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.sim-notes ul {
+  padding-left: 32px;
+}
+
+@media (max-width: 860px) {
+  .simulate {
+    padding: 16px;
+  }
+
+  .sim-checks,
+  .sim-standins {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sim-run {
+    margin-left: 0;
+  }
+}

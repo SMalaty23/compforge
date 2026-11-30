@@ -12,8 +12,8 @@ import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
 import { BuilderScreen } from './ui/Builder.tsx';
 import { CompetitionScreen } from './ui/Competition.tsx';
-import { Placeholder } from './ui/Placeholder.tsx';
 import { Shell, type ExportPhase, type ExportUi } from './ui/Shell.tsx';
+import { SimulateScreen } from './ui/Simulate.tsx';
 import { WorldScreen } from './ui/World.tsx';
 
 /** What the World and Competition tabs go back to. Remembered across launches. */
@@ -113,7 +113,7 @@ export function Screens({ ws, ctx, route, memory, project }: { ws: Workspace; ct
       page = <BuilderScreen ctx={ctx} state={state} working={working} openId={route.design} home={builderHome(world)} onChange={project?.onChange ?? (() => {})} />;
       break;
     default:
-      page = <Placeholder screen={route.screen} />;
+      page = <SimulateScreen ctx={ctx} route={route} world={world} />;
   }
   return <Shell ws={ws} screen={route.screen} nav={{ world, competition, bracket, builder }} exportUi={exportUi}>{page}</Shell>;
 }

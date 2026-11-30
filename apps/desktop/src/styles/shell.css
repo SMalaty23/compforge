@@ -1,4 +1,4 @@
-/* The shell around every screen: top bar, validator panel, footer, placeholders, start-up. */
+/* The shell around every screen: top bar, validator panel, footer, start-up. */
 
 /* ---------------------------------------------------------------- shell */
 
@@ -268,21 +268,16 @@ a.issue:hover {
   white-space: nowrap;
 }
 
-/* ---------------------------------------------------------------- placeholders and boot */
+/* ---------------------------------------------------------------- boot */
 
-.placeholder,
 .boot {
   flex: 1;
   display: grid;
   place-items: center;
   padding: 40px 24px;
-}
-
-.boot {
   min-height: 100%;
 }
 
-.placeholder-card,
 .boot-card {
   width: min(560px, 100%);
   padding: 26px 28px;
@@ -295,25 +290,11 @@ a.issue:hover {
   align-items: flex-start;
 }
 
-.placeholder-card h1,
 .boot-card h1 {
   font-family: var(--font-title);
   font-weight: 700;
-  font-size: 40px;
-  line-height: 1;
-}
-
-.boot-card h1 {
   font-size: 28px;
-}
-
-.placeholder-card ul {
-  margin: 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--ink-soft);
+  line-height: 1;
 }
 
 .boot-step {

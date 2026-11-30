@@ -76,10 +76,11 @@ describe('Bracket screen', () => {
     for (const s of ['Round of 16', 'Third Place', 'third place', 'Loser of tie 1', '(8 of the 12 go on from S5)']) expect(page).toContain(s);
   });
 
-  it('keeps Redraw switched off until there is a simulator, and says so', () => {
+  it('keeps Redraw switched off until a run can be brought onto the bracket, and points at Simulate season', () => {
     const markup = html('UEFA/ENGL/C201');
     expect(markup).toMatch(/<button type="button" class="export" disabled=""[^>]*>Redraw<\/button>/);
-    expect(visibleText(markup)).toContain('Redraw arrives with the simulator (M4).');
+    expect(visibleText(markup)).toContain('Simulate season plays the draws and the ties. Redraw on this bracket is still to come.');
+    expect(markup).toContain('<a href="#/simulate">Simulate season</a>');
   });
 
   it('a league has no bracket and says where to look; a bad address says so', () => {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { fold, humanizeConstant, monthSpan, numberRanges, ordinal, ordinalRange, ordinalRanges, plural, scheduleDate } from '../src/model/format.ts';
+import {
+  dayLabel, daySpan, fold, humanizeConstant, monthOf, monthSpan, numberRanges, ordinal, ordinalRange, ordinalRanges, plural, scheduleDate, seasonDate,
+  weekDays, weekOfDay,
+} from '../src/model/format.ts';
 
 const DASH = String.fromCharCode(0x2013);
 
@@ -42,5 +45,38 @@ describe('format', () => {
     expect(scheduleDate(0).toISOString().slice(0, 10)).toBe('2025-12-28');
     expect(monthSpan(236, 500)).toBe(`Aug ${DASH} May`);
     expect(monthSpan(503, 508)).toBe('May');
+  });
+
+  it('names a schedule day as a date, in the stock season and in the seasons after it', () => {
+    // Day 238 is Sunday 23 August 2026 (CONFIRMED, CLAUDE.md section 4.6).
+    expect(dayLabel(238)).toBe('Sun 23 Aug 2026');
+    expect(dayLabel(236, 0, false)).toBe('Fri 21 Aug');
+    // A later season is the same calendar 52 weeks on, so the weekday stays.
+    expect(dayLabel(238, 1)).toBe('Sun 22 Aug 2027');
+    expect(seasonDate(238, 2).getUTCDay()).toBe(scheduleDate(238).getUTCDay());
+    expect(monthOf(238)).toEqual({ label: 'Aug', month: 7, year: 2026 });
+    expect(monthOf(3)).toEqual({ label: 'Dec', month: 11, year: 2025 });
+  });
+
+  it('writes a first and a last day as one span', () => {
+    expect(daySpan(232, 238)).toBe(`17 ${DASH} 23 Aug 2026`);
+    expect(daySpan(246, 252)).toBe(`31 Aug ${DASH} 6 Sep 2026`);
+    expect(daySpan(365, 371)).toBe(`28 Dec 2026 ${DASH} 3 Jan 2027`);
+    expect(daySpan(238, 238)).toBe('23 Aug 2026');
+    expect(daySpan(232, 238, 1)).toBe(`16 ${DASH} 22 Aug 2027`);
+  });
+
+  it('counts weeks from Monday to Sunday', () => {
+    // 238 is a Sunday: it closes the week that 232, a Monday, opens.
+    expect([232, 233, 237, 238].map(weekOfDay)).toEqual([33, 33, 33, 33]);
+    expect(weekOfDay(239)).toBe(34);
+    expect(weekOfDay(231)).toBe(32);
+    expect(weekDays(33)).toEqual({ first: 232, last: 238 });
+    expect(scheduleDate(weekDays(33).first).getUTCDay()).toBe(1);
+    expect(scheduleDate(weekDays(33).last).getUTCDay()).toBe(0);
+    for (const day of [0, 1, 7, 8, 100, 625]) {
+      const { first, last } = weekDays(weekOfDay(day));
+      expect(day >= first && day <= last).toBe(true);
+    }
   });
 });

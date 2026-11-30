@@ -23,7 +23,10 @@ describe('router', () => {
     // Only a design id opens a design: anything else is the Builder with nothing open.
     expect(parseHash('#/builder/UEFA')).toEqual({ screen: 'builder', design: null });
     expect(parseHash('#/builder/d')).toEqual({ screen: 'builder', design: null });
-    expect(parseHash('#/simulate')).toEqual({ screen: 'simulate' });
+    expect(parseHash('#/simulate')).toEqual({ screen: 'simulate', season: 0, week: null, seed: 1, potOrder: false, nextInTable: false, scope: null });
+    expect(parseHash('#/simulate?season=2&week=14&seed=7&standins=pots,winners&scope=UEFA/SCOT')).toEqual({
+      screen: 'simulate', season: 1, week: 13, seed: 7, potOrder: true, nextInTable: true, scope: 'UEFA/SCOT',
+    });
     expect(parseHash('#/something-else')).toEqual({ screen: 'world', key: null });
   });
 

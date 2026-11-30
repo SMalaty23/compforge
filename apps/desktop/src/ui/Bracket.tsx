@@ -1,14 +1,15 @@
 /**
  * Bracket screen (CLAUDE.md section 7.3): the knockout rounds as a TV bracket, a strip of
- * every round with who joins at it, and draws marked as draws. There are no results before
- * the simulator (M4), so "Redraw" is switched off and says why.
+ * every round with who joins at it, and draws marked as draws. The bracket shows no results:
+ * the Simulate season screen plays the draws and the ties, and bringing a run onto this
+ * bracket is still to come, so "Redraw" is switched off and says why.
  */
 import type { ReactNode } from 'react';
 import { bracketView, roundTeams, type BracketRound, type BracketSide, type BracketTie, type BracketVM } from '../model/bracket.ts';
 import { CARD, layoutBracket, type BracketLayout } from '../model/bracket-layout.ts';
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
-import { bracketHref, competitionHref, worldHref } from '../router.ts';
+import { bracketHref, competitionHref, screenHref, worldHref } from '../router.ts';
 import { Dotted, KitBadge } from './bits.tsx';
 
 /** The full story of a side: the club and where it comes from. Used for tooltips and screen readers. */
@@ -167,11 +168,12 @@ export function BracketScreen({ ctx, path, round }: { ctx: Ctx; path: string | n
           </span>
           {vm.winner.length > 0 && <span className="bracket-winner">Winner: {vm.winner.join(' · ')}</span>}
         </div>
-        <button type="button" className="export" disabled title="A draw needs results to carry winners forward. That is the simulator's job (M4).">
+        <button type="button" className="export" disabled title="A draw needs results to carry winners forward. The Simulate season screen plays them; bringing a run onto this bracket is still to come.">
           Redraw
         </button>
         <span className="hint">
-          No results yet: a club is shown where the files name it or where it holds a league place today. Redraw arrives with the simulator (M4).
+          No results here yet: a club is shown where the files name it or where it holds a league place today.{' '}
+          <a href={screenHref('simulate')}>Simulate season</a> plays the draws and the ties. Redraw on this bracket is still to come.
         </span>
       </section>
     </main>

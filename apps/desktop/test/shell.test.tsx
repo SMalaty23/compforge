@@ -36,9 +36,10 @@ describe('shell', () => {
     expect(text('#/world')).toContain('Stock FC 27 data, nothing added');
   });
 
-  it('says which milestone brings the screen that is still to come', () => {
-    expect(text('#/simulate')).toContain('Arrives with M4');
-    expect(text('#/builder')).not.toContain('Arrives with');
+  it('opens the dry run on the Simulate tab: no screen is still to come', () => {
+    expect(html('#/simulate')).toMatch(/<a href="#\/simulate" class="is-on" aria-current="page">Simulate season<\/a>/);
+    expect(text('#/simulate')).toContain('Season 2026/27 dry run');
+    for (const hash of ['#/world', '#/competition', '#/bracket', '#/simulate', '#/builder']) expect(text(hash)).not.toContain('Arrives with');
   });
 
   it('opens the Builder with its formats', () => {
