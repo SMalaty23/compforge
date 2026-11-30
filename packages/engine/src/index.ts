@@ -20,4 +20,5 @@ export type { DbLookup } from './validate-db.ts';
 export * from './db.ts';
 export * from './export.ts';
 export * from './project.ts';
+export * from './simulate/index.ts';
 export { fmt, plural, toInt } from './util.ts';

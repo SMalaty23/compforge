@@ -1,0 +1,246 @@
+/**
+ * How the simulator reads the compobj tree: what a group is (a pot, a table, a tie), which
+ * settings apply to it, and which season a competition is played in.
+ *
+ * Two readings here are INFERRED, not confirmed, and the simulator says so in its notes
+ * (`SIM_NOTES` in index.ts):
+ *  - a setting that an object does not carry itself is taken from what it sits in, up to the
+ *    root (CLAUDE.md §4.2: the root holds the defaults, such as 3 points for a win);
+ *  - `schedule_year_start` and `schedule_year_offset` say which years a competition is played.
+ */
+import { indexes, setting, settingsAll, slotCount, type CompNode, type Model } from '../model.ts';
+import { LEVEL } from '../schema.ts';
+import { toInt } from '../util.ts';
+
+export type GroupKind =
+  /** A group in a `SETUP` stage: it holds clubs and hands them on, and plays no games. */
+  | 'pot'
+  /** A league table or a group of a group stage: everyone plays everyone. */
+  | 'table'
+  /** Two clubs in a knockout stage: place 1 is the winner, place 2 the loser (CONFIRMED, CLAUDE.md §4.4). */
+  | 'tie'
+  /** A group of a `FRIENDLY` stage: the game arranges those games itself. */
+  | 'friendly'
+  /** Something the simulator has no reading for. */
+  | 'unknown';
+
+/** The stage (level 4) a group sits in, through any groups it is nested in. Null under a pre-season tournament. */
+export function stageOfGroup(model: Model, id: number): CompNode | null {
+  let node = model.nodes.get(id);
+  for (let guard = 0; node && guard < 16; guard++) {
+    if (node.level === LEVEL.STAGE) return node;
+    if (node.level !== LEVEL.GROUP) return null;
+    node = model.nodes.get(node.parent);
+  }
+  return null;
+}
+
+/** The object and what it sits in, nearest first, up to the root. */
+function upward(model: Model, id: number): CompNode[] {
+  const out: CompNode[] = [];
+  let node = model.nodes.get(id);
+  for (let guard = 0; node && guard < 16; guard++) {
+    out.push(node);
+    const parent = model.nodes.get(node.parent);
+    if (!parent || parent === node) break;
+    node = parent;
+  }
+  return out;
+}
+
+/** A setting of this object, or of the nearest thing it sits in that carries it (INFERRED, see the file comment). */
+export function inherited(model: Model, id: number, key: string): string | undefined {
+  for (const node of upward(model, id)) {
+    const value = setting(model, node.id, key);
+    if (value !== undefined) return value;
+  }
+  return undefined;
+}
+
+/** Every value of a repeated setting, from the nearest object that carries the key at all. */
+export function inheritedAll(model: Model, id: number, key: string): string[] {
+  for (const node of upward(model, id)) {
+    const values = settingsAll(model, node.id, key);
+    if (values.length > 0) return values;
+  }
+  return [];
+}
+
+/**
+ * The stage type that decides what a group is: its own `match_stagetype` (pre-season
+ * tournaments and one Italian play-off keep it on the group), else its stage's.
+ */
+function stageType(model: Model, group: CompNode): { type: string | undefined; situation: string | undefined } {
+  const own = setting(model, group.id, 'match_stagetype');
+  const stage = stageOfGroup(model, group.id);
+  return {
+    type: own ?? (stage ? setting(model, stage.id, 'match_stagetype') : undefined),
+    situation: stage ? setting(model, stage.id, 'match_matchsituation') : undefined,
+  };
+}
+
+/**
+ * What a group is. A league stage often has no `match_stagetype` at all in stock; every one
+ * of those says `match_matchsituation LEAGUE` (or `GROUP`) itself, which is what is read here.
+ */
+export function groupKind(model: Model, group: CompNode): GroupKind {
+  const { type, situation } = stageType(model, group);
+  if (type === 'SETUP') return 'pot';
+  if (type === 'KO1LEG' || type === 'KO2LEGS') return slotCount(model, group.id) === 2 ? 'tie' : 'unknown';
+  if (type === 'FRIENDLY') return 'friendly';
+  if (type === 'LEAGUE') return 'table';
+  if (type === undefined && (situation === 'LEAGUE' || situation === 'GROUP')) return 'table';
+  return 'unknown';
+}
+
+/** One game or two, for a tie. */
+export function tieLegs(model: Model, group: CompNode): 1 | 2 {
+  return stageType(model, group).type === 'KO2LEGS' ? 2 : 1;
+}
+
+/** True when the clubs of this pot are shuffled before they leave it (`advance_randomdraw 1` on its stage, CLAUDE.md §4.8). */
+export function isShuffled(model: Model, group: CompNode): boolean {
+  const stage = stageOfGroup(model, group.id);
+  return stage !== null && setting(model, stage.id, 'advance_randomdraw') === '1';
+}
+
+/**
+ * The earlier stage whose results a group starts from, and how much of them (CLAUDE.md §4.2,
+ * the split leagues): `advance_standingskeep` carries the whole record, `advance_pointskeep`
+ * the points, cut by `advance_pointskeeppercentage` and rounded as `advance_pointskeeprounding`
+ * says. The keys sit on the group or on its stage. That one key means "the whole record" and
+ * the other "the points" is read off their names (INFERRED).
+ */
+export interface Carry {
+  /** Id of the stage the results come from. */
+  stage: number;
+  /** The whole record comes along, not only the points. */
+  whole: boolean;
+  /** Share of the points that is kept, 0 to 100. */
+  percent: number;
+  rounding: 'UP' | 'DOWN';
+}
+
+export function carryOf(model: Model, group: CompNode): Carry | null {
+  const stage = stageOfGroup(model, group.id);
+  const own = (key: string): string | undefined => setting(model, group.id, key) ?? (stage ? setting(model, stage.id, key) : undefined);
+  const whole = toInt(own('advance_standingskeep'));
+  const points = toInt(own('advance_pointskeep'));
+  const from = Number.isNaN(whole) ? points : whole;
+  if (Number.isNaN(from) || model.nodes.get(from)?.level !== LEVEL.STAGE) return null;
+  const percent = toInt(own('advance_pointskeeppercentage'));
+  return {
+    stage: from,
+    whole: !Number.isNaN(whole),
+    percent: Number.isNaN(percent) ? 100 : Math.max(0, Math.min(100, percent)),
+    rounding: own('advance_pointskeeprounding') === 'UP' ? 'UP' : 'DOWN',
+  };
+}
+
+/** The groups under a competition that hold clubs (have standings rows), in tree order. */
+export function teamGroups(model: Model, compId: number): CompNode[] {
+  const out: CompNode[] = [];
+  const walk = (id: number): void => {
+    const node = model.nodes.get(id);
+    if (!node) return;
+    if (node.level === LEVEL.GROUP && slotCount(model, node.id) > 0) out.push(node);
+    for (const child of node.children) walk(child);
+  };
+  walk(compId);
+  return out;
+}
+
+/** Competitions and pre-season tournaments, in tree order. */
+export function competitions(model: Model): CompNode[] {
+  return model.nodeList.filter((n) => model.nodes.get(n.id) === n && (n.level === LEVEL.COMP || n.level === LEVEL.SPECIAL));
+}
+
+/**
+ * True when the game itself picks who plays: a pre-season tournament (level 6: its clubs are
+ * invited, CLAUDE.md §4.8) or a competition of friendlies. Nothing in compdata fills those.
+ */
+export function isInvited(model: Model, comp: CompNode): boolean {
+  return comp.level === LEVEL.SPECIAL || setting(model, comp.id, 'comp_type') === 'INTERFRIENDLY';
+}
+
+/** The first year the stock data is for: the root's `schedule_year_start`. */
+export function firstYear(model: Model): number {
+  const year = toInt(setting(model, model.rootId, 'schedule_year_start'));
+  return Number.isNaN(year) ? 2026 : year;
+}
+
+/**
+ * Whether a competition is played in `year`, and when it is next played if not.
+ * `schedule_year_start` is read as its first year and `schedule_year_offset` as the years
+ * between two editions (stock: the World Cup says 2030 and 4, the root 2026 and 1). INFERRED.
+ */
+export function playedIn(model: Model, comp: CompNode, year: number): { due: boolean; next: number } {
+  const start = toInt(inherited(model, comp.id, 'schedule_year_start'));
+  const every = toInt(inherited(model, comp.id, 'schedule_year_offset'));
+  const first = Number.isNaN(start) ? year : start;
+  const step = Number.isNaN(every) || every < 1 ? 1 : every;
+  if (year < first) return { due: false, next: first };
+  const since = (year - first) % step;
+  return since === 0 ? { due: true, next: year } : { due: false, next: year + step - since };
+}
+
+/**
+ * The rows of one `info_slot_*` key for a group: its own, else those of the section or the
+ * stage it sits in. A stage's rows "can go to groups" (CONFIRMED, Samer, CLAUDE.md §4.2). This
+ * is for the slot keys only and stops at the stage.
+ */
+export function slotPlaces(model: Model, group: CompNode, key: string): number[] {
+  let node: CompNode | undefined = group;
+  for (let guard = 0; node && guard < 8; guard++) {
+    if (node.level !== LEVEL.GROUP && node.level !== LEVEL.STAGE) break;
+    const own = settingsAll(model, node.id, key);
+    if (own.length > 0) return own.map(toInt).filter((n) => !Number.isNaN(n));
+    if (node.level === LEVEL.STAGE) break;
+    node = model.nodes.get(node.parent);
+  }
+  return [];
+}
+
+/** One line of schedule.txt (CLAUDE.md §4.6). */
+export interface CalendarRow {
+  /** The stage or group the line is written on. Lines of a stage are shared by all its groups. */
+  owner: number;
+  /** The line's own round number. */
+  round: number;
+  /** Position of the line among its owner's lines for the same round. */
+  index: number;
+  day: number;
+  time: number;
+  max: number;
+}
+
+/**
+ * The calendar a group plays to: its own schedule rows when it has any, else those of the
+ * nearest group or stage it sits in (stock writes them on either, CLAUDE.md §4.6). Rounds come
+ * back in rising order of their number, each with its lines in file order.
+ */
+export function calendarOf(model: Model, group: CompNode): CalendarRow[][] {
+  const idx = indexes(model);
+  let node: CompNode | undefined = group;
+  for (let guard = 0; node && guard < 8; guard++) {
+    if (node.level !== LEVEL.GROUP && node.level !== LEVEL.STAGE) break;
+    const rows = idx.schedule.get(node.id);
+    if (rows && rows.length > 0) {
+      const byRound = new Map<number, CalendarRow[]>();
+      for (const row of rows) {
+        const round = toInt(row[2]);
+        const day = toInt(row[1]);
+        if (Number.isNaN(round) || Number.isNaN(day)) continue;
+        const list = byRound.get(round) ?? [];
+        const max = toInt(row[4]);
+        const time = toInt(row[5]);
+        list.push({ owner: node.id, round, index: list.length, day, time: Number.isNaN(time) ? 0 : time, max: Number.isNaN(max) ? 0 : max });
+        byRound.set(round, list);
+      }
+      return [...byRound.entries()].sort((a, b) => a[0] - b[0]).map(([, list]) => list);
+    }
+    if (node.level === LEVEL.STAGE) break;
+    node = model.nodes.get(node.parent);
+  }
+  return [];
+}
