@@ -107,7 +107,7 @@ export function Screens({ ws, ctx, route, memory, project }: { ws: Workspace; ct
       page = <CompetitionScreen ctx={ctx} path={competition} view={route.view} focus={route.focus} />;
       break;
     case 'bracket':
-      page = <BracketScreen ctx={ctx} path={bracket} round={route.round} />;
+      page = <BracketScreen ctx={ctx} path={bracket} round={route.round} run={route.run ?? null} />;
       break;
     case 'builder':
       page = <BuilderScreen ctx={ctx} state={state} working={working} openId={route.design} home={builderHome(world)} onChange={project?.onChange ?? (() => {})} />;

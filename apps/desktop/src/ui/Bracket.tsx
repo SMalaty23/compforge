@@ -1,15 +1,19 @@
 /**
  * Bracket screen (CLAUDE.md section 7.3): the knockout rounds as a TV bracket, a strip of
- * every round with who joins at it, and draws marked as draws. The bracket shows no results:
- * the Simulate season screen plays the draws and the ties, and bringing a run onto this
- * bracket is still to come, so "Redraw" is switched off and says why.
+ * every round with who joins at it, and draws marked as draws.
+ *
+ * On its own the bracket shows the structure: a club is named only where the files name it or
+ * where it holds a league place today. A dry run can be drawn onto it (`?run=3`): then every
+ * tie shows who the simulator drew into it and how it went, and "Redraw" is the next run. It
+ * is the same run as on the Simulate season screen: approximate, and not FC's engine.
  */
 import type { ReactNode } from 'react';
 import { bracketView, roundTeams, type BracketRound, type BracketSide, type BracketTie, type BracketVM } from '../model/bracket.ts';
 import { CARD, layoutBracket, type BracketLayout } from '../model/bracket-layout.ts';
+import { bracketRun, type BracketRun, type RunSettings, type TieResult, type TieSideResult } from '../model/bracket-run.ts';
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
-import { bracketHref, competitionHref, screenHref, worldHref } from '../router.ts';
+import { bracketHref, competitionHref, simulateHref, worldHref } from '../router.ts';
 import { Dotted, KitBadge } from './bits.tsx';
 
 /** The full story of a side: the club and where it comes from. Used for tooltips and screen readers. */
@@ -33,16 +37,34 @@ function Side({ side }: { side: BracketSide }): ReactNode {
   );
 }
 
-function TieBox({ tie, x, y }: { tie: BracketTie; x: number; y: number }): ReactNode {
-  const label = `${tie.label}: ${tie.sides.map(sideFull).join(' v ')}${tie.winnerGets === '' ? '' : `. Winner: ${tie.winnerGets}`}`;
+/** "2", or "1 (4)" when the tie went to penalties: goals over the tie, then kicks scored. */
+const scoreOf = (side: TieSideResult): string => (side.pens === null ? String(side.goals) : `${side.goals} (${side.pens})`);
+
+/** A side of a tie as a dry run had it: the club that was there, and its goals. */
+function PlayedSide({ side, detail }: { side: TieSideResult; detail: string }): ReactNode {
   return (
-    <div className="btie" role="group" aria-label={label} style={{ left: x, top: y, width: CARD.width, height: CARD.height }}>
-      {tie.sides.map((side, i) => <Side key={i} side={side} />)}
+    <div className={`btie-side is-played${side.winner ? ' is-winner' : ''}`} title={detail}>
+      <KitBadge club={side.club} />
+      <span className="btie-name">{side.club.name}</span>
+      <span className="btie-score">{scoreOf(side)}</span>
     </div>
   );
 }
 
-function Canvas({ vm, layout }: { vm: BracketVM; layout: BracketLayout }): ReactNode {
+function TieBox({ tie, result, x, y }: { tie: BracketTie; result: TieResult | undefined; x: number; y: number }): ReactNode {
+  const label = result
+    ? `${tie.label}: ${result.sides.map((s) => `${s.club.name} ${scoreOf(s)}`).join(', ')}. ${result.sides.find((s) => s.winner)?.club.name ?? 'Nobody'} go through`
+    : `${tie.label}: ${tie.sides.map(sideFull).join(' v ')}${tie.winnerGets === '' ? '' : `. Winner: ${tie.winnerGets}`}`;
+  return (
+    <div className="btie" role="group" aria-label={label} style={{ left: x, top: y, width: CARD.width, height: CARD.height }}>
+      {result
+        ? result.sides.map((side, i) => <PlayedSide key={i} side={side} detail={result.detail} />)
+        : tie.sides.map((side, i) => <Side key={i} side={side} />)}
+    </div>
+  );
+}
+
+function Canvas({ vm, layout, run }: { vm: BracketVM; layout: BracketLayout; run: BracketRun | null }): ReactNode {
   const ties = new Map(vm.rounds.flatMap((r) => r.ties.map((t) => [t.id, t] as const)));
   return (
     <div className="bracket-scroll">
@@ -64,7 +86,7 @@ function Canvas({ vm, layout }: { vm: BracketVM; layout: BracketLayout }): React
         {layout.markers.map((marker, i) => (
           <span key={i} className="bracket-marker" style={{ left: marker.x, top: marker.y }}>{marker.label}</span>
         ))}
-        {layout.boxes.map((box) => <TieBox key={box.tie} tie={ties.get(box.tie)!} x={box.x} y={box.y} />)}
+        {layout.boxes.map((box) => <TieBox key={box.tie} tie={ties.get(box.tie)!} result={run?.ties.get(box.tie)} x={box.x} y={box.y} />)}
       </div>
     </div>
   );
@@ -86,7 +108,55 @@ function RoundCard({ round, href, state }: { round: BracketRound; href: string; 
   );
 }
 
-export function BracketScreen({ ctx, path, round }: { ctx: Ctx; path: string | null; round: string | null }): ReactNode {
+const STAND_IN_WORDS: Readonly<Record<'potOrder' | 'nextInTable', string>> = {
+  potOrder: 'Play it with pot places by table order',
+  nextInTable: 'Play it with the next club for a double winner',
+};
+
+/** The dry run under the bracket: how to draw one, and what the one on screen is. */
+function RunBar({ name, path, round, run }: { name: string; path: string; round: string | null; run: BracketRun | null }): ReactNode {
+  if (run === null) {
+    return (
+      <>
+        <a className="export" href={bracketHref(path, round, { seed: 1, potOrder: false, nextInTable: false })}>Draw and play it</a>
+        <span className="hint">
+          No results here yet: a club is shown where the files name it or where it holds a league place today.
+          A dry run draws every round and plays every tie. Fake results, real rules.
+        </span>
+      </>
+    );
+  }
+  const { settings } = run;
+  const next: RunSettings = { ...settings, seed: settings.seed + 1 };
+  const clear = <a className="head-link" href={bracketHref(path, round)}>Clear the run</a>;
+  if (run.status !== 'played') {
+    return (
+      <>
+        {run.standIn !== null && (
+          <a className="export" href={bracketHref(path, round, { ...settings, [run.standIn]: true })}>{STAND_IN_WORDS[run.standIn]}</a>
+        )}
+        {clear}
+        <span className="hint">
+          {name} is not played in the dry run of {run.season}. {run.reason}
+          {run.standIn !== null && ' The stand-in is not the rule of the game: it is listed on the Simulate season screen every time it is used.'}
+        </span>
+      </>
+    );
+  }
+  return (
+    <>
+      <a className="export" href={bracketHref(path, round, next)}>Redraw</a>
+      {clear}
+      <span className="hint">
+        Run {settings.seed} of {run.season}{run.winner ? `: ${run.winner.name} win it` : ''}. Fake results, real rules.
+        Approximate: this is not FC&apos;s match engine.{' '}
+        <a href={simulateHref({ seed: settings.seed, potOrder: settings.potOrder, nextInTable: settings.nextInTable })}>The whole season of this run</a>
+      </span>
+    </>
+  );
+}
+
+export function BracketScreen({ ctx, path, round, run: asked = null }: { ctx: Ctx; path: string | null; round: string | null; run?: RunSettings | null }): ReactNode {
   const vm = path === null ? null : bracketView(ctx, path);
   if (!vm || path === null) {
     return (
@@ -129,8 +199,9 @@ export function BracketScreen({ ctx, path, round }: { ctx: Ctx; path: string | n
     );
   }
 
-  const asked = round === null ? -1 : vm.rounds.findIndex((r) => r.short === round);
-  const start = asked === -1 ? vm.defaultStart : asked;
+  const run = asked === null ? null : bracketRun(ctx, path, asked);
+  const shown = round === null ? -1 : vm.rounds.findIndex((r) => r.short === round);
+  const start = shown === -1 ? vm.defaultStart : shown;
   const layout = layoutBracket(vm.rounds, start);
   const ties = vm.rounds.reduce((n, r) => n + r.ties.length, 0);
   const open = vm.rounds.reduce((n, r) => n + r.open, 0);
@@ -149,14 +220,14 @@ export function BracketScreen({ ctx, path, round }: { ctx: Ctx; path: string | n
         <p className="hint">The road to the final. Click a round to start the bracket there.</p>
         <nav className="road">
           {vm.rounds.map((r, i) => (
-            <RoundCard key={r.id} round={r} href={bracketHref(path, r.short)} state={i < start ? 'before' : i === start ? 'start' : 'shown'} />
+            <RoundCard key={r.id} round={r} href={bracketHref(path, r.short, asked)} state={i < start ? 'before' : i === start ? 'start' : 'shown'} />
           ))}
         </nav>
       </section>
 
-      <Canvas vm={vm} layout={layout} />
+      <Canvas vm={vm} layout={layout} run={run} />
 
-      <section className="bracket-foot" aria-label="Checks and what the winner gets">
+      <section className="bracket-foot" aria-label="Checks, the dry run and what the winner gets">
         <div className="bracket-check">
           <b>Structure check</b>
           <span>
@@ -168,13 +239,8 @@ export function BracketScreen({ ctx, path, round }: { ctx: Ctx; path: string | n
           </span>
           {vm.winner.length > 0 && <span className="bracket-winner">Winner: {vm.winner.join(' · ')}</span>}
         </div>
-        <button type="button" className="export" disabled title="A draw needs results to carry winners forward. The Simulate season screen plays them; bringing a run onto this bracket is still to come.">
-          Redraw
-        </button>
-        <span className="hint">
-          No results here yet: a club is shown where the files name it or where it holds a league place today.{' '}
-          <a href={screenHref('simulate')}>Simulate season</a> plays the draws and the ties. Redraw on this bracket is still to come.
-        </span>
+        {/* A round the competition does not have is not carried into the run's links. */}
+        <RunBar name={vm.ref.name} path={path} round={shown === -1 ? null : round} run={run} />
       </section>
     </main>
   );

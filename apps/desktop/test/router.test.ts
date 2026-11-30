@@ -18,6 +18,14 @@ describe('router', () => {
     expect(parseHash('#/bracket')).toEqual({ screen: 'bracket', path: null, round: null });
     expect(parseHash('#/bracket/UEFA/ENGL/C201')).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round: null });
     expect(parseHash('#/bracket/UEFA/ENGL/C201?round=S7')).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round: 'S7' });
+    // A dry run on the bracket: its seed, and the stand-ins that are on.
+    expect(parseHash('#/bracket/UEFA/ENGL/C201?run=3')).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round: null, run: { seed: 3, potOrder: false, nextInTable: false } });
+    expect(parseHash('#/bracket/UEFA/SCOT/C219?round=S2&run=1&standins=pots,winners')).toEqual({
+      screen: 'bracket', path: 'UEFA/SCOT/C219', round: 'S2', run: { seed: 1, potOrder: true, nextInTable: true },
+    });
+    // Stand-ins mean nothing without a run, and nonsense is no run.
+    expect(parseHash('#/bracket/UEFA/ENGL/C201?standins=pots').screen === 'bracket' && 'run' in parseHash('#/bracket/UEFA/ENGL/C201?standins=pots')).toBe(false);
+    expect(parseHash('#/bracket/UEFA/ENGL/C201?run=x')).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round: null });
     expect(parseHash('#/builder')).toEqual({ screen: 'builder', design: null });
     expect(parseHash('#/builder/d3')).toEqual({ screen: 'builder', design: 'd3' });
     // Only a design id opens a design: anything else is the Builder with nothing open.
@@ -49,6 +57,11 @@ describe('router', () => {
     // A focus means nothing outside the Structure view, so it is not written.
     expect(competitionHref('UEFA/ENGL/C201', 'data', 'S6/G1')).toBe('#/competition/UEFA/ENGL/C201?view=data');
     expect(bracketHref(null)).toBe('#/bracket');
+    expect(bracketHref('UEFA/ENGL/C201', null, { seed: 3, potOrder: false, nextInTable: false })).toBe('#/bracket/UEFA/ENGL/C201?run=3');
+    expect(bracketHref('UEFA/ENGL/C201', 'S7', { seed: 3, potOrder: true, nextInTable: true })).toBe('#/bracket/UEFA/ENGL/C201?round=S7&run=3&standins=pots,winners');
+    for (const run of [{ seed: 0, potOrder: false, nextInTable: false }, { seed: 12, potOrder: true, nextInTable: false }, { seed: 5, potOrder: false, nextInTable: true }]) {
+      expect(parseHash(bracketHref('UEFA/ENGL/C201', 'S7', run))).toEqual({ screen: 'bracket', path: 'UEFA/ENGL/C201', round: 'S7', run });
+    }
     expect(builderHref()).toBe('#/builder');
     expect(builderHref(null)).toBe('#/builder');
     expect(parseHash(builderHref('d12'))).toEqual({ screen: 'builder', design: 'd12' });

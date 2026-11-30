@@ -1,12 +1,15 @@
 /** The Bracket screen rendered to HTML with the stock data. */
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { bracketView } from '../src/model/bracket.ts';
+import { bracketRun, type RunSettings } from '../src/model/bracket-run.ts';
 import { BracketScreen } from '../src/ui/Bracket.tsx';
 import { stockCtx } from './helpers.ts';
 import { visibleText } from './render.ts';
 
 const ctx = stockCtx();
-const html = (path: string | null, round: string | null = null): string => renderToString(<BracketScreen ctx={ctx} path={path} round={round} />);
+const html = (path: string | null, round: string | null = null, run: RunSettings | null = null): string => renderToString(<BracketScreen ctx={ctx} path={path} round={round} run={run} />);
+const RUN: RunSettings = { seed: 1, potOrder: false, nextInTable: false };
 const text = (path: string | null, round: string | null = null): string => visibleText(html(path, round));
 const count = (markup: string, pattern: RegExp): number => markup.match(pattern)?.length ?? 0;
 
@@ -76,11 +79,62 @@ describe('Bracket screen', () => {
     for (const s of ['Round of 16', 'Third Place', 'third place', 'Loser of tie 1', '(8 of the 12 go on from S5)']) expect(page).toContain(s);
   });
 
-  it('keeps Redraw switched off until a run can be brought onto the bracket, and points at Simulate season', () => {
+  it('shows the structure only until a dry run is asked for, and offers one', () => {
     const markup = html('UEFA/ENGL/C201');
-    expect(markup).toMatch(/<button type="button" class="export" disabled=""[^>]*>Redraw<\/button>/);
-    expect(visibleText(markup)).toContain('Simulate season plays the draws and the ties. Redraw on this bracket is still to come.');
-    expect(markup).toContain('<a href="#/simulate">Simulate season</a>');
+    expect(markup).toContain('<a class="export" href="#/bracket/UEFA/ENGL/C201?run=1">Draw and play it</a>');
+    expect(visibleText(markup)).toContain('No results here yet: a club is shown where the files name it or where it holds a league place today.');
+    expect(visibleText(markup)).toContain('Fake results, real rules.');
+    expect(count(markup, /class="btie-score"/g)).toBe(0);
+    expect(markup).not.toContain('Redraw');
+    // The round that is open stays open when a run is asked for.
+    expect(html('UEFA/ENGL/C201', 'S3')).toContain('href="#/bracket/UEFA/ENGL/C201?round=S3&amp;run=1">Draw and play it</a>');
+  });
+
+  it('draws a dry run onto the bracket: every tie has its two clubs, their goals and a winner', () => {
+    const markup = html('UEFA/ENGL/C201', null, RUN);
+    const run = bracketRun(ctx, 'UEFA/ENGL/C201', RUN)!;
+    // Round 5 on: 15 ties, two sides each, one winner each.
+    expect(count(markup, /class="btie"/g)).toBe(15);
+    expect(count(markup, /class="btie-score"/g)).toBe(30);
+    expect(count(markup, /class="btie-side is-played is-winner"/g)).toBe(15);
+    expect(count(markup, /class="btie-side is-played"/g)).toBe(15);
+    expect(markup).not.toContain('To be drawn');
+    expect(markup).toMatch(/<div class="btie" role="group" aria-label="[^"]+: [^"]+ \d+( \(\d+\))?, [^"]+ \d+( \(\d+\))?\. [^"]+ go through"/);
+    // Redraw is the next run, and the run can be taken off again.
+    expect(markup).toContain('<a class="export" href="#/bracket/UEFA/ENGL/C201?run=2">Redraw</a>');
+    expect(markup).toContain('<a class="head-link" href="#/bracket/UEFA/ENGL/C201">Clear the run</a>');
+    expect(visibleText(markup)).toContain(`Run 1 of 2026/27: ${run.winner!.name} win it. Fake results, real rules. Approximate: this is not FC's match engine.`);
+    expect(markup).toContain('<a href="#/simulate">The whole season of this run</a>');
+    // The road keeps the run, so a round further back shows its results too.
+    expect(markup).toContain('href="#/bracket/UEFA/ENGL/C201?round=S3&amp;run=1"');
+    const whole = html('UEFA/ENGL/C201', 'S3', RUN);
+    expect(count(whole, /class="btie-score"/g)).toBe(182);
+    expect(whole).toContain('href="#/bracket/UEFA/ENGL/C201?round=S3&amp;run=2">Redraw</a>');
+    // Another run is another draw.
+    expect(html('UEFA/ENGL/C201', null, { ...RUN, seed: 2 })).not.toBe(markup);
+    expect(html('UEFA/ENGL/C201', null, { ...RUN, seed: 2 })).toContain('href="#/bracket/UEFA/ENGL/C201?run=3">Redraw</a>');
+  });
+
+  it('says why a run cannot be drawn, and offers the stand-in when there is one', () => {
+    const name = bracketView(ctx, 'UEFA/SCOT/C219')!.ref.name;
+    const strict = html('UEFA/SCOT/C219', null, RUN);
+    expect(count(strict, /class="btie-score"/g)).toBe(0);
+    expect(visibleText(strict)).toContain(`${name} is not played in the dry run of 2026/27.`);
+    expect(visibleText(strict)).toContain('(open question 8)');
+    expect(strict).toContain('<a class="export" href="#/bracket/UEFA/SCOT/C219?run=1&amp;standins=pots">Play it with pot places by table order</a>');
+    expect(strict).toContain('<a class="head-link" href="#/bracket/UEFA/SCOT/C219">Clear the run</a>');
+    expect(strict).not.toContain('Redraw');
+
+    const eased = html('UEFA/SCOT/C219', null, { ...RUN, potOrder: true });
+    expect(count(eased, /class="btie-score"/g)).toBeGreaterThan(0);
+    expect(eased).toContain('href="#/bracket/UEFA/SCOT/C219?run=2&amp;standins=pots">Redraw</a>');
+    expect(eased).toContain('<a href="#/simulate?standins=pots">The whole season of this run</a>');
+
+    // Nothing to offer where no stand-in answers the reason.
+    const europe = html('UEFA/C223', null, RUN);
+    expect(visibleText(europe)).toContain('is not played in the dry run of 2026/27. Its clubs come by country coefficient rank');
+    expect(europe).not.toMatch(/class="export" href=/);
+    expect(count(europe, /class="btie-score"/g)).toBe(0);
   });
 
   it('a league has no bracket and says where to look; a bad address says so', () => {

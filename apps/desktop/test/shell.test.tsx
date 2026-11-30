@@ -36,6 +36,15 @@ describe('shell', () => {
     expect(text('#/world')).toContain('Stock FC 27 data, nothing added');
   });
 
+  it('draws a dry run onto the bracket when the address names one', () => {
+    expect(html('#/bracket/UEFA/ENGL/C201')).not.toContain('class="btie-score"');
+    const drawn = html('#/bracket/UEFA/ENGL/C201?run=1');
+    expect(drawn).toContain('class="btie-score"');
+    expect(drawn).toContain('href="#/bracket/UEFA/ENGL/C201?run=2">Redraw</a>');
+    // The tab itself goes to the bracket without a run.
+    expect(drawn).toContain('<a href="#/bracket/UEFA/ENGL/C201" class="is-on" aria-current="page">Bracket</a>');
+  });
+
   it('opens the dry run on the Simulate tab: no screen is still to come', () => {
     expect(html('#/simulate')).toMatch(/<a href="#\/simulate" class="is-on" aria-current="page">Simulate season<\/a>/);
     expect(text('#/simulate')).toContain('Season 2026/27 dry run');

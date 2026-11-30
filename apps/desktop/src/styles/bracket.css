@@ -272,6 +272,52 @@
   flex: 1 1 280px;
 }
 
+.bracket-foot .hint a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
+/* The dry run's buttons are links: a run is an address. */
+.bracket-foot a.export {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.bracket-foot a.export:hover {
+  background: var(--coral-soft);
+  color: #1a0d08;
+}
+
+.bracket-foot .head-link {
+  margin-left: 0;
+}
+
+/* ---- a dry run on the bracket: who was drawn into a tie, and how it went ---- */
+
+.btie-score {
+  flex: none;
+  margin-left: 8px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.btie-side.is-played {
+  color: var(--muted);
+}
+
+.btie-side.is-played.is-winner {
+  color: var(--ink);
+}
+
+.btie-side.is-winner .btie-name {
+  font-weight: 600;
+}
+
+.btie-side.is-winner .btie-score {
+  color: var(--zone-champ);
+}
+
 @media (max-width: 860px) {
   .head-link {
     margin-left: 0;

@@ -8,7 +8,8 @@
  *   #/competition/UEFA/ENGL/C13  a competition; `?view=structure` for the Structure board (with
  *                                `&focus=S3/G1` for the stage or group that is picked) and
  *                                `?view=data` for the Compdata view
- *   #/bracket/UEFA/ENGL/C201     a competition's knockout rounds, `?round=S7` to start at a round
+ *   #/bracket/UEFA/ENGL/C201     a competition's knockout rounds, `?round=S7` to start at a round,
+ *                                `&run=3` to show dry run 3 on it (`&standins=pots,winners` as below)
  *   #/builder/d3                 the Builder, with one of the project's designs open
  *   #/simulate                   the dry run: `?season=2` for the second season, `&week=14` for a
  *                                week of it, `&seed=7` for another run, `&standins=pots,winners`
@@ -27,11 +28,21 @@ export type Route =
   | { screen: 'world'; key: string | null }
   /** `focus` is a stage or group inside the competition (`S3/G1`), picked on the Structure board. */
   | { screen: 'competition'; path: string | null; view: CompetitionViewName; focus: string | null }
-  /** `round` is a stage's short name (`S7`): the round the bracket starts at. */
-  | { screen: 'bracket'; path: string | null; round: string | null }
+  /**
+   * `round` is a stage's short name (`S7`): the round the bracket starts at. `run` is the dry
+   * run that is drawn onto the bracket; without it the bracket shows the structure only.
+   */
+  | { screen: 'bracket'; path: string | null; round: string | null; run?: BracketRunRoute }
   /** `design` is the id of the design that is open (`d3`). */
   | { screen: 'builder'; design: string | null }
   | SimulateRoute;
+
+/** A dry run shown on the Bracket screen: its seed, and the stand-ins that are on. */
+export interface BracketRunRoute {
+  seed: number;
+  potOrder: boolean;
+  nextInTable: boolean;
+}
 
 /** The dry run that is on screen. Everything has a default, so `#/simulate` alone is a whole address. */
 export interface SimulateRoute {
@@ -71,8 +82,13 @@ export function parseHash(hash: string): Route {
       const focus = params.get('focus');
       return { screen, path: tail, view, focus: view === 'structure' && focus !== null && focus !== '' ? focus : null };
     }
-    case 'bracket':
-      return { screen, path: tail, round: params.get('round') };
+    case 'bracket': {
+      // A run is on the bracket only when the address names one: `run=3`.
+      const seed = wholeNumber(params.get('run'), 0, -1);
+      if (seed === -1) return { screen, path: tail, round: params.get('round') };
+      const standIns = new Set((params.get('standins') ?? '').split(','));
+      return { screen, path: tail, round: params.get('round'), run: { seed, potOrder: standIns.has('pots'), nextInTable: standIns.has('winners') } };
+    }
     case 'builder':
       return { screen, design: rest[0] !== undefined && /^d\d+$/.test(rest[0]) ? rest[0] : null };
     case 'simulate': {
@@ -106,9 +122,15 @@ export function competitionHref(path: string | null, view: CompetitionViewName =
   return `#/competition/${encodePath(path)}${query}`;
 }
 
-export function bracketHref(path: string | null, round: string | null = null): string {
+export function bracketHref(path: string | null, round: string | null = null, run: BracketRunRoute | null = null): string {
   if (path === null) return '#/bracket';
-  return `#/bracket/${encodePath(path)}${round === null ? '' : `?round=${encodeURIComponent(round)}`}`;
+  const standIns = run === null ? [] : [run.potOrder && 'pots', run.nextInTable && 'winners'].filter((s): s is string => typeof s === 'string');
+  const query = [
+    round !== null && `round=${encodeURIComponent(round)}`,
+    run !== null && `run=${run.seed}`,
+    standIns.length > 0 && `standins=${standIns.join(',')}`,
+  ].filter((part): part is string => typeof part === 'string');
+  return `#/bracket/${encodePath(path)}${query.length === 0 ? '' : `?${query.join('&')}`}`;
 }
 
 export function builderHref(design: string | null = null): string {
