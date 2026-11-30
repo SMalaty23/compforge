@@ -19,13 +19,13 @@ import { toInt } from '../util.ts';
 import { roundRobin, roundRobinRounds } from './fixtures.ts';
 import { playExtraTime, playGame, playShootout } from './match.ts';
 import { createRng, type Rng } from './random.ts';
-import { emptyStanding, rankTable, type Result, type Standing, type TableRules } from './standings.ts';
+import { emptyStanding, rankTable, type Result, type Standing } from './standings.ts';
 import {
-  calendarOf, carryOf, competitions, firstYear, groupKind, inherited, inheritedAll, isInvited, isShuffled, playedIn,
-  slotPlaces, stageOfGroup, teamGroups, tieLegs, type CalendarRow, type GroupKind,
+  calendarOf, carryOf, competitions, firstYear, groupKind, inheritedAll, isInvited, isShuffled, playedIn,
+  slotPlaces, stageOfGroup, tableRulesOf, teamGroups, tieLegs, type CalendarRow, type GroupKind,
 } from './structure.ts';
 import type {
-  SeasonStart, SimCode, SimComp, SimFinding, SimGroup, SimMatch, SimMove, SimSeason, SimSeverity, StandIns,
+  SeasonStart, SimCode, SimComp, SimFinding, SimGroup, SimMatch, SimMove, SimSeason, SimSeverity, SimWhy, StandIns,
 } from './types.ts';
 
 /** A group while the season is being played. */
@@ -41,6 +41,8 @@ interface Run {
   advanced: Set<number>;
   /** Why the group is not played, as a message template. Null when it is. */
   blocked: string | null;
+  /** The same as a word. */
+  why: SimWhy | null;
   /** The reason is the group's own, not that it waits for something else. */
   ownReason: boolean;
   /** The reason is a mistake in the data, not a rule that is not known. */
@@ -48,6 +50,7 @@ interface Run {
   done: boolean;
   order: number[];
   table: Standing[] | null;
+  start: Standing[] | null;
   matches: SimMatch[];
   firstDay: number | null;
   lastDay: number | null;
@@ -157,15 +160,15 @@ export function playSeason(
   const runList: Run[] = [];
   for (const comp of competitions(model)) {
     const { due, next } = playedIn(model, comp, year);
-    comps.set(comp.id, { id: comp.id, status: due ? 'played' : 'not-due', reason: due ? null : `It is next played in ${next}.`, champion: null });
+    comps.set(comp.id, { id: comp.id, status: due ? 'played' : 'not-due', why: due ? null : 'not-due', reason: due ? null : `It is next played in ${next}.`, champion: null });
     if (!due) continue;
     for (const node of teamGroups(model, comp.id)) {
       const slots = slotCount(model, node.id);
       const run: Run = {
         node, comp, stage: stageOfGroup(model, node.id), kind: groupKind(model, node),
         seats: Array.from({ length: slots }, () => null), known: Array.from({ length: slots }, () => null),
-        advanced: new Set(), blocked: null, ownReason: false, broken: false, done: false,
-        order: [], table: null, matches: [], firstDay: null, lastDay: null, seatedDay: null,
+        advanced: new Set(), blocked: null, why: null, ownReason: false, broken: false, done: false,
+        order: [], table: null, start: null, matches: [], firstDay: null, lastDay: null, seatedDay: null,
       };
       runs.set(node.id, run);
       runList.push(run);
@@ -178,11 +181,12 @@ export function playSeason(
 
   /** Competitions that already have a group that cannot be played, with the first such group. */
   const stopped = new Map<number, Run>();
-  const block = (run: Run, why: string, own = true, broken = false): void => {
+  const block = (run: Run, why: SimWhy, text: string, own = true): void => {
     if (run.blocked !== null) return;
-    run.blocked = why;
+    run.blocked = text;
+    run.why = why;
     run.ownReason = own;
-    run.broken = broken;
+    run.broken = why === 'broken';
     if (own && !stopped.has(run.comp.id)) stopped.set(run.comp.id, run);
   };
   /** Seats that are still empty and that advancement does not fill, in order. */
@@ -217,7 +221,7 @@ export function playSeason(
     const here = obj(run.node.id);
     if (!inOrder && (row[TASK_COL.p2] ?? '0') !== '0') {
       // Stock uses a second number only for the two MLS conferences (CLAUDE.md §4.5).
-      block(run, `Which clubs of {league:${league}} go into ${here} is not known: FillFromLeague has a second number here, ${row[TASK_COL.p2]} (open question 7).`);
+      block(run, 'conference', `Which clubs of {league:${league}} go into ${here} is not known: FillFromLeague has a second number here, ${row[TASK_COL.p2]} (open question 7).`);
       return;
     }
     // A club that is already in the competition does not come a second time (CONFIRMED from data:
@@ -230,13 +234,13 @@ export function playSeason(
     const tooMany = clubs.length > free.length;
     const placesMatter = run.kind === 'tie' || (run.kind === 'pot' && potPlacesMatter(model, run.node));
     if (!inOrder && !standIns.potOrder && run.kind !== 'table' && (placesMatter || tooMany)) {
-      block(run, tooMany
+      block(run, 'pot-order', tooMany
         ? `${here} takes ${free.length} of the ${clubs.length} clubs of {league:${league}} with FillFromLeague, and which ones is not known (open question 8).`
         : `Which place of ${here} a club of {league:${league}} gets from FillFromLeague is not known, and its places are read one by one (open question 8).`);
       return;
     }
     if (!inOrder && run.kind !== 'table' && (placesMatter || tooMany)) {
-      find('info', 'stand-in', run.comp.id, run.node.id,
+      find('info', 'stand-in.pots', run.comp.id, run.node.id,
         `${here}: the clubs of {league:${league}} were put in by their table order. That is a stand-in: the order the game uses is not known (open question 8).`);
     }
     if (tooMany && run.kind === 'table') {
@@ -257,7 +261,7 @@ export function playSeason(
     if (!model.nodes.has(source) || Number.isNaN(count) || count < 1) return; // the validator reports a bad row
     if ((tableReaders.get(`${run.comp.id}:${source}`)?.size ?? 0) > 1) {
       // Stock: four EURO pots of 6 each ask the qualifiers for 6.
-      block(run, `Several groups of {obj:${run.comp.id}} each take clubs from the final table of ${obj(source)}. Whether each takes the next ones is not known (open question 6).`);
+      block(run, 'shared-table', `Several groups of {obj:${run.comp.id}} each take clubs from the final table of ${obj(source)}. Whether each takes the next ones is not known (open question 6).`);
       return;
     }
     const table = start.tables.get(source) ?? [];
@@ -272,7 +276,7 @@ export function playSeason(
       if (seat === undefined) return;
       const team = table[place - 1] ?? null;
       if (team === null) {
-        block(run, `Last season's table of ${obj(source)} has no club in place ${place}, so nobody is there to come into ${here}.`);
+        block(run, 'empty-table', `Last season's table of ${obj(source)} has no club in place ${place}, so nobody is there to come into ${here}.`);
         return;
       }
       if (!run.seats.includes(team)) {
@@ -281,7 +285,7 @@ export function playSeason(
       }
       // Two tables name the same club (a double winner). Stock does this itself (CLAUDE.md §4.5).
       if (!standIns.nextInTable) {
-        block(run, `${club(team)} would come into ${here} twice: last season's table of ${obj(source)} names a club that is already in. Who the game puts in instead is not known (open question 6).`);
+        block(run, 'double-winner', `${club(team)} would come into ${here} twice: last season's table of ${obj(source)} names a club that is already in. Who the game puts in instead is not known (open question 6).`);
         return;
       }
       let instead: number | undefined;
@@ -296,11 +300,11 @@ export function playSeason(
         }
       }
       if (instead === undefined) {
-        block(run, `${club(team)} would come into ${here} twice, and ${backup ? `{league:${backupLeague}} has` : `the table of ${obj(source)} has`} no other club to take the place.`);
+        block(run, 'double-winner', `${club(team)} would come into ${here} twice, and ${backup ? `{league:${backupLeague}} has` : `the table of ${obj(source)} has`} no other club to take the place.`);
         return;
       }
       seatAtStart(run, seat, instead);
-      find('info', 'stand-in', run.comp.id, run.node.id,
+      find('info', 'stand-in.winner', run.comp.id, run.node.id,
         `${here}: ${club(team)} were named twice, so the place went to ${club(instead)}, ${backup ? `the best-placed club of {league:${backupLeague}} that was not in` : `the next club in the table of ${obj(source)}`}. That is a stand-in: the game's own rule is not known (open question 6).`);
     }
   };
@@ -328,11 +332,11 @@ export function playSeason(
       case 'FillFromCompTable': fillFromTable(run, row, false); break;
       case 'FillFromCompTableBackupLeague': fillFromTable(run, row, true); break;
       case 'FillFromTopCoefficientCountry':
-      case 'FillFromTopYear5CoefficientCountry': block(run, WHY.coefficient); break;
-      case 'FillFromSpecialTeamsWithNation': block(run, WHY.special); break;
-      case 'FillFromLeagueMaxFromCountry': block(run, WHY.maxFromCountry); break;
-      case 'FillFromCompTablePosBackupSameLeague': block(run, WHY.posBackup); break;
-      default: block(run, `${obj(run.node.id)} is filled by ${action}, a task the simulator has no reading for.`);
+      case 'FillFromTopYear5CoefficientCountry': block(run, 'coefficient', WHY.coefficient); break;
+      case 'FillFromSpecialTeamsWithNation': block(run, 'task', WHY.special); break;
+      case 'FillFromLeagueMaxFromCountry': block(run, 'task', WHY.maxFromCountry); break;
+      case 'FillFromCompTablePosBackupSameLeague': block(run, 'task', WHY.posBackup); break;
+      default: block(run, 'task', `${obj(run.node.id)} is filled by ${action}, a task the simulator has no reading for.`);
     }
   }
 
@@ -343,15 +347,15 @@ export function playSeason(
     if (run.blocked !== null || stopped.has(run.comp.id)) continue;
     const here = obj(run.node.id);
     if (isInvited(model, run.comp) || run.kind === 'friendly') {
-      block(run, WHY.invited);
+      block(run, 'invited', WHY.invited);
       continue;
     }
     if (run.kind === 'unknown') {
-      block(run, `The simulator has no reading for ${here}: it is in no setup, league or knockout stage, or it is a knockout group that does not hold two clubs.`);
+      block(run, 'no-reading', `The simulator has no reading for ${here}: it is in no setup, league or knockout stage, or it is a knockout group that does not hold two clubs.`);
       continue;
     }
     if (run.kind === 'table' && tablePlan(model, run.node) === null) {
-      block(run, `How the fixtures of ${here} are made is not known: it has no num_games, or it plays a set number of games with an odd number of clubs.`);
+      block(run, 'fixtures', `How the fixtures of ${here} are made is not known: it has no num_games, or it plays a set number of games with an odd number of clubs.`);
       continue;
     }
     // Every place needs exactly one source: a club from a start task, or one advancement row.
@@ -371,13 +375,13 @@ export function playSeason(
     if (empty.length > 0) {
       const what = `Nothing fills ${empty.length === 1 ? `place ${empty[0]}` : `places ${ranges(empty)}`} of ${here}.`;
       find('error', 'slot.empty', run.comp.id, run.node.id, what);
-      block(run, what, true, true);
+      block(run, 'broken', what);
       continue;
     }
     for (const row of idx.advTo.get(run.node.id) ?? []) {
       const from = toInt(row[0]);
       if (runs.has(from)) continue;
-      block(run, `It waits for clubs from ${obj(compOf(model, from)?.id ?? from)}, which is not played this season.`, false);
+      block(run, 'waits', `It waits for clubs from ${obj(compOf(model, from)?.id ?? from)}, which is not played this season.`, false);
       break;
     }
   }
@@ -395,6 +399,7 @@ export function playSeason(
       const own = cause.get(run.comp.id);
       if (own) {
         run.blocked = own.blocked;
+        run.why = own.why;
         run.broken = own.broken;
         changed = true;
         continue;
@@ -403,6 +408,7 @@ export function playSeason(
         const from = runs.get(toInt(row[0]));
         if (!from || from.blocked === null) continue;
         run.blocked = `It waits for clubs from ${obj(from.comp.id)}, which is not played.`;
+        run.why = 'waits';
         changed = true;
         break;
       }
@@ -450,14 +456,6 @@ export function playSeason(
     }
   };
 
-  const tableRules = (run: Run, sort: readonly string[]): TableRules => {
-    const points = (key: string, fallback: number): number => {
-      const value = toInt(inherited(model, run.node.id, key));
-      return Number.isNaN(value) ? fallback : value;
-    };
-    return { win: points('standings_pointswin', 3), draw: points('standings_pointsdraw', 1), loss: points('standings_pointsloss', 0), sort, rating };
-  };
-
   /** What the clubs of a group bring from an earlier stage (a split league, a pot of best third-placed clubs). */
   const broughtAlong = (run: Run, teams: readonly number[]): Map<number, Standing> | undefined => {
     const carry = carryOf(model, run.node);
@@ -480,9 +478,9 @@ export function playSeason(
     if (brought) {
       // Ranked by what they did in the earlier stage: the best third-placed clubs of a group stage.
       const by = sort.length > 0 ? sort : inheritedAll(model, run.node.id, 'standings_sort');
-      run.order = rankTable(teams, [], tableRules(run, by), brought).map((s) => s.team);
+      run.order = rankTable(teams, [], tableRulesOf(model, run.node.id, rating, by), brought).map((s) => s.team);
     } else if (sort.length > 0) {
-      run.order = rankTable(teams, [], tableRules(run, sort)).map((s) => s.team);
+      run.order = rankTable(teams, [], tableRulesOf(model, run.node.id, rating, sort)).map((s) => s.team);
     } else if (isShuffled(model, run.node)) {
       run.order = rngFor('draw', run.node.id).shuffle(teams);
     } else {
@@ -514,7 +512,9 @@ export function playSeason(
       record(run, { comp: run.comp.id, stage: run.stage?.id ?? null, group: run.node.id, round: pairing.round + 1, leg: null, ...when, home, away, goals });
       results.push({ home, away, homeGoals: goals[0], awayGoals: goals[1] });
     }
-    run.table = rankTable(teams, results, tableRules(run, inheritedAll(model, run.node.id, 'standings_sort')), broughtAlong(run, teams));
+    const brought = broughtAlong(run, teams);
+    run.start = brought ? teams.flatMap((team) => brought.get(team) ?? []) : null;
+    run.table = rankTable(teams, results, tableRulesOf(model, run.node.id, rating), brought);
     run.order = run.table.map((s) => s.team);
     if (run.stage) {
       const records = stageRecords.get(run.stage.id) ?? new Map<number, Standing>();
@@ -647,6 +647,7 @@ export function playSeason(
     const blocked = stopped.get(compId) ?? list.find((r) => r.blocked !== null);
     if (blocked) {
       comp.status = blocked.broken ? 'unfinished' : 'not-run';
+      comp.why = blocked.why;
       comp.reason = blocked.blocked;
       if (!blocked.broken) find('info', 'not-run', compId, compId, `${obj(compId)} was not played. ${blocked.blocked}`);
       continue;
@@ -656,6 +657,7 @@ export function playSeason(
       const first = stuck[0]!;
       const empty = first.seats.flatMap((team, i) => (team === null ? [i + 1] : []));
       comp.status = 'unfinished';
+      comp.why = 'broken';
       comp.reason = `${obj(first.node.id)} never got all its clubs: ${empty.length === 1 ? `place ${empty[0]} stayed` : `places ${ranges(empty)} stayed`} empty.`;
       find('error', 'unfinished', compId, first.node.id, `${obj(compId)} could not be played to the end. ${comp.reason}`);
       continue;
@@ -793,7 +795,7 @@ export function playSeason(
   const groups = new Map<number, SimGroup>();
   for (const run of runList) {
     groups.set(run.node.id, {
-      id: run.node.id, comp: run.comp.id, kind: run.kind, seats: run.seats, order: run.order, table: run.table,
+      id: run.node.id, comp: run.comp.id, kind: run.kind, seats: run.seats, order: run.order, table: run.table, start: run.start,
       firstDay: run.firstDay, lastDay: run.lastDay, seatedDay: run.seatedDay,
     });
   }

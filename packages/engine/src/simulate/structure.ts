@@ -11,6 +11,7 @@
 import { indexes, setting, settingsAll, slotCount, type CompNode, type Model } from '../model.ts';
 import { LEVEL } from '../schema.ts';
 import { toInt } from '../util.ts';
+import type { TableRules } from './standings.ts';
 
 export type GroupKind =
   /** A group in a `SETUP` stage: it holds clubs and hands them on, and plays no games. */
@@ -91,6 +92,25 @@ export function groupKind(model: Model, group: CompNode): GroupKind {
   if (type === 'LEAGUE') return 'table';
   if (type === undefined && (situation === 'LEAGUE' || situation === 'GROUP')) return 'table';
   return 'unknown';
+}
+
+/**
+ * How a group's table is counted and sorted: points for a win, a draw and a defeat and the
+ * `standings_sort` keys, each from the group or the nearest thing it sits in. `sort` replaces
+ * the keys when a pot brings its own.
+ */
+export function tableRulesOf(model: Model, groupId: number, rating: (team: number) => number | null, sort?: readonly string[]): TableRules {
+  const points = (key: string, fallback: number): number => {
+    const value = toInt(inherited(model, groupId, key));
+    return Number.isNaN(value) ? fallback : value;
+  };
+  return {
+    win: points('standings_pointswin', 3),
+    draw: points('standings_pointsdraw', 1),
+    loss: points('standings_pointsloss', 0),
+    sort: sort ?? inheritedAll(model, groupId, 'standings_sort'),
+    rating,
+  };
 }
 
 /** One game or two, for a tie. */

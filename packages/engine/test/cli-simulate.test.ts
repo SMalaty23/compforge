@@ -81,7 +81,7 @@ describe('compforge simulate', () => {
     expect(json.seasons[0]!.year).toBe(2026);
     expect(json.seasons[0]!.played).toBeGreaterThan(strict.seasons[0]!.played);
     expect(json.seasons[0]!.games).toBeGreaterThan(strict.seasons[0]!.games);
-    const standIns = json.seasons[0]!.findings.filter((f) => f.code === 'stand-in');
+    const standIns = json.seasons[0]!.findings.filter((f) => f.code.startsWith('stand-in'));
     expect(standIns.length).toBeGreaterThan(5);
     expect(standIns.every((f) => f.sev === 'info' && f.text.includes('That is a stand-in'))).toBe(true);
     // Names are put in: no template is left in a message.

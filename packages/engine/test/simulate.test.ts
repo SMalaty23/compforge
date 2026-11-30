@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  createRng, plainNames, rankTable, renderText, roundRobin, roundRobinRounds, simFindings, simulate,
+  createRng, plainNames, rankTable, renderText, roundRobin, roundRobinRounds, roundsOn, simFindings, simulate, tableOn,
   type Result, type SimFinding, type SimSeason, type Simulation, type TableRules,
 } from '../src/index.ts';
 import { World } from './simulate-helpers.ts';
@@ -644,7 +644,7 @@ describe('rules that are not known are not made up', () => {
     expect(eased.comps.get(comp)?.status).toBe('played');
     expect(eased.groups.get(tie)!.seats).toEqual([101, 102]);
     expect(eased.findings.filter((f) => f.comp === comp).map((f) => [f.sev, f.code, text(world, f)])).toEqual([
-      ['info', 'stand-in', 'C219/S1/G1: the clubs of league 13 were put in by their table order. That is a stand-in: the order the game uses is not known (open question 8).'],
+      ['info', 'stand-in.pots', 'C219/S1/G1: the clubs of league 13 were put in by their table order. That is a stand-in: the order the game uses is not known (open question 8).'],
     ]);
   });
 
@@ -718,7 +718,7 @@ describe('rules that are not known are not made up', () => {
     const eased = first(run(world, { seasons: 1, standIns: { nextInTable: true } }));
     expect(eased.groups.get(tie)!.seats).toEqual([103, 104]);
     expect(eased.findings.filter((f) => f.comp === comp).map((f) => [f.sev, f.code, text(world, f)])).toEqual([
-      ['info', 'stand-in', 'C228/S1/G1: team 103 were named twice, so the place went to team 104, the next club in the table of C13. That is a stand-in: the game\'s own rule is not known (open question 6).'],
+      ['info', 'stand-in.winner', 'C228/S1/G1: team 103 were named twice, so the place went to team 104, the next club in the table of C13. That is a stand-in: the game\'s own rule is not known (open question 6).'],
     ]);
   });
 
@@ -768,5 +768,81 @@ describe('messages', () => {
     const names = { team: (id: number) => `Club ${id}`, object: (id: number) => `Object ${id}`, league: (id: number) => `League ${id}`, day: (day: number) => `day ${day}` };
     expect(renderText('{team:5} beat {team:-2} in {obj:820} of {league:13} on {day:236}.', names)).toBe('Club 5 beat Club -2 in Object 820 of League 13 on day 236.');
     expect(renderText('Nothing to replace {here}.', names)).toBe('Nothing to replace {here}.');
+  });
+});
+
+describe('why a competition was not played, as a word', () => {
+  it('is on the competition, next to the sentence', () => {
+    const { world, top } = pyramid();
+    const europe = world.comp(223, 'CUP', 1);
+    const pot = world.group(world.stage(europe, 'S1', 'SETUP'), 'G1', 2);
+    world.task(europe, 'start', 'FillFromTopCoefficientCountry', pot, 1, 2, 2);
+    const final = world.tie(world.stage(europe, 'S2', 'KO1LEG'), 'G1', [200]);
+    world.advance(pot, 1, final, 1).advance(pot, 2, final, 2);
+    const superCup = world.comp(232, 'SUPERCUP', 1);
+    const game = world.tie(world.stage(superCup, 'S1', 'KO1LEG'), 'G1', [210]);
+    world.advance(final, 1, game, 1).advance(final, 2, game, 2);
+    const worldCup = world.comp(1991, 'INTERCUP', 0);
+    world.set(worldCup, 'schedule_year_start', 2030);
+    const broken = world.league(15, 4);
+    world.clubs(15, 301, 3);
+
+    const season = first(run(world, { seasons: 1 }));
+    const why = (comp: number): unknown => season.comps.get(comp)?.why;
+    expect([why(top.comp), why(europe), why(superCup), why(worldCup), why(broken.comp)]).toEqual([null, 'coefficient', 'waits', 'not-due', 'broken']);
+    expect(season.comps.get(broken.comp)?.status).toBe('unfinished');
+  });
+});
+
+describe('looking back into a season', () => {
+  it('gives a table as it stood on a day, and the final table from its last day on', () => {
+    const { world, top } = pyramid();
+    const model = world.model();
+    const season = first(simulate(model, world.db(), { seasons: 1 }));
+    const group = season.groups.get(top.group)!;
+    const games = season.matches.filter((m) => m.group === top.group);
+    // Before a ball is kicked: everyone on nothing, in the order they were seated.
+    expect(tableOn(model, group, games, 0)!.map((s) => [s.team, s.played, s.points])).toEqual(group.seats.map((team) => [team, 0, 0]));
+    // After three of the six rounds.
+    const half = tableOn(model, group, games, 21)!;
+    expect(half.every((s) => s.played === 3)).toBe(true);
+    expect(half.map((s) => s.points)).toEqual([...half.map((s) => s.points)].sort((a, b) => b - a));
+    expect(roundsOn(games, 21)).toEqual({ played: 3, total: 6 });
+    // From the last day on it is the final table itself.
+    expect(tableOn(model, group, games, 42)).toBe(group.table);
+    expect(tableOn(model, group, games, 500)).toBe(group.table);
+    expect(roundsOn(games, 42)).toEqual({ played: 6, total: 6 });
+    expect(roundsOn(games, 0)).toEqual({ played: 0, total: 6 });
+  });
+
+  it('keeps what a split league brought along while its second stage is still to play', () => {
+    const world = new World();
+    const league = world.league(50, 4);
+    world.clubs(50, 1, 4);
+    const stage = world.stage(league.comp, 'S2', 'LEAGUE');
+    const top = world.group(stage, 'G1', 2);
+    world.set(top, 'num_games', 1).set(top, 'advance_standingskeep', league.stage).day(stage, 60, 1);
+    world.advance(league.group, 1, top, 1).advance(league.group, 2, top, 2);
+    const model = world.model();
+    const season = first(simulate(model, world.db(), { seasons: 1 }));
+    const group = season.groups.get(top)!;
+    const games = season.matches.filter((m) => m.group === top);
+    expect(group.start!.map((s) => s.team)).toEqual(group.seats);
+    expect(group.start!.every((s) => s.played === 6)).toBe(true);
+    // The day before its one game: the records of the first stage, nothing more.
+    expect(tableOn(model, group, games, 59)!.map((s) => [s.team, s.played, s.points]).sort()).toEqual(group.start!.map((s) => [s.team, s.played, s.points]).sort());
+    expect(tableOn(model, group, games, 60)).toBe(group.table);
+    // A group that starts from nothing says so.
+    expect(season.groups.get(league.group)!.start).toBeNull();
+  });
+
+  it('has no table for a tie', () => {
+    const { world, second } = pyramid();
+    const playoff = world.comp(414, 'PLAYOFF');
+    const final = world.tie(world.stage(playoff, 'S1', 'KO1LEG'), 'G1', [60]);
+    world.advance(second.group, 2, final, 1).advance(second.group, 3, final, 2);
+    const model = world.model();
+    const season = first(simulate(model, world.db(), { seasons: 1 }));
+    expect(tableOn(model, season.groups.get(final)!, season.matches.filter((m) => m.group === final), 100)).toBeNull();
   });
 });

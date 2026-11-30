@@ -227,7 +227,14 @@ describe('stock: what is played and what is not', () => {
 
   it('does not play what it would have to make up, and names the open question each time', () => {
     const reasons = new Map<string, string>();
-    for (const comp of season.comps.values()) if (comp.status === 'not-run') reasons.set(model.nodes.get(comp.id)!.short, comp.reason!);
+    const whys = new Map<string, string | null>();
+    for (const comp of season.comps.values()) {
+      if (comp.status !== 'not-run') continue;
+      reasons.set(model.nodes.get(comp.id)!.short, comp.reason!);
+      whys.set(model.nodes.get(comp.id)!.short, comp.why);
+    }
+    expect(['C223', 'C39', 'C219', 'C152', 'C90001', 'C1003'].map((c) => whys.get(c))).toEqual(['coefficient', 'conference', 'pot-order', 'fixtures', 'invited', 'task']);
+    expect([...season.comps.values()].filter((c) => c.status === 'played').every((c) => c.why === null)).toBe(true);
     expect(reasons.get('C223')).toContain('country coefficient rank');
     expect(reasons.get('C39')).toContain('open question 7');
     expect(reasons.get('C219')).toContain('open question 8');
@@ -243,11 +250,13 @@ describe('stock: what is played and what is not', () => {
     const with_ = eased.seasons[0]!;
     const scottishCup = resolvePath(model, 'UEFA/SCOT/C219')!;
     expect(with_.comps.get(scottishCup)?.status).toBe('played');
-    expect(with_.findings.filter((f) => f.comp === scottishCup).map((f) => [f.sev, f.code])).toEqual([['info', 'stand-in']]);
+    expect(with_.findings.filter((f) => f.comp === scottishCup).map((f) => [f.sev, f.code])).toEqual([['info', 'stand-in.pots']]);
     const played = (s: SimSeason): number => [...s.comps.values()].filter((c) => c.status === 'played').length;
     expect(played(with_)).toBeGreaterThan(played(season));
-    expect(with_.findings.filter((f) => f.code === 'stand-in').length).toBeGreaterThan(5);
-    expect(season.findings.filter((f) => f.code === 'stand-in')).toEqual([]);
+    expect(with_.findings.filter((f) => f.code === 'stand-in.pots').length).toBeGreaterThan(5);
+    expect(season.findings.filter((f) => f.code.startsWith('stand-in'))).toEqual([]);
+    // Strict, it is left out, and the word for why is the one the stand-in answers.
+    expect(season.comps.get(scottishCup)).toMatchObject({ status: 'not-run', why: 'pot-order' });
   });
 
   it('seats every club of the Copa del Rey once: a league fill leaves out who is already in', () => {

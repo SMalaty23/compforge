@@ -80,6 +80,8 @@ export interface SimGroup {
   order: number[];
   /** The table, for a group that plays one. */
   table: Standing[] | null;
+  /** What its clubs brought along from an earlier stage (a split league). Null when they start from nothing. */
+  start: Standing[] | null;
   /** First and last day it plays on. Null for a pot, and when the calendar has no lines for it. */
   firstDay: number | null;
   lastDay: number | null;
@@ -97,9 +99,40 @@ export type CompStatus =
   /** Not played this year (the World Cup, the EURO). */
   | 'not-due';
 
+/** Why a competition was not played, as a word a screen can group by. */
+export type SimWhy =
+  /** Clubs come by country coefficient rank (open question 5). */
+  | 'coefficient'
+  /** `FillFromSpecialTeamsWithNation`, `FillFromLeagueMaxFromCountry`, `FillFromCompTablePosBackupSameLeague`, or a task nobody has read yet. */
+  | 'task'
+  /** A second number on `FillFromLeague`: the MLS conferences (open question 7). */
+  | 'conference'
+  /** Which place of a pot a club gets, or which clubs come, from `FillFromLeague` (open question 8). */
+  | 'pot-order'
+  /** A club named twice by last season's tables: a double winner (open question 6). */
+  | 'double-winner'
+  /** Several groups read the same final table (open question 6). */
+  | 'shared-table'
+  /** Last season's table has nobody in a place that is read. */
+  | 'empty-table'
+  /** A table with no `num_games`: how its fixtures are made is not known. */
+  | 'fixtures'
+  /** The game picks who plays: a pre-season tournament, friendlies. */
+  | 'invited'
+  /** A group the simulator has no reading for. */
+  | 'no-reading'
+  /** It waits for clubs from a competition that is not played. */
+  | 'waits'
+  /** A mistake in the data: a place nobody fills, a group that never got its clubs. */
+  | 'broken'
+  /** Not played this year. */
+  | 'not-due';
+
 export interface SimComp {
   id: number;
   status: CompStatus;
+  /** Why it was not played, as a word. Null when it was played. */
+  why: SimWhy | null;
   /** Why it was not played, as a message template (see `renderText`). Null when it was. */
   reason: string | null;
   /** The club in the `info_slot_champ` place of its last group that has one. */
@@ -142,8 +175,8 @@ export type SimCode =
   | 'tier.unbalanced'
   /** A place that is read from a competition's final table but never written to it. */
   | 'table.unwritten'
-  /** A stand-in was used for a rule that is not known. */
-  | 'stand-in'
+  /** A stand-in was used for a rule that is not known: pot places by table order, or the next club for a double winner. */
+  | 'stand-in.pots' | 'stand-in.winner'
   /** A setting that may decide who goes where and that the simulator does not apply. */
   | 'rule.ignored';
 

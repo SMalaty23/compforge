@@ -19,7 +19,8 @@ export { createRng, type Rng } from './random.ts';
 export { roundRobin, roundRobinRounds, type Pairing } from './fixtures.ts';
 export { DEFAULT_RATING, expectedGoals } from './match.ts';
 export { emptyStanding, rankTable, type Result, type Standing, type TableRules } from './standings.ts';
-export { calendarOf, carryOf, groupKind, playedIn, type CalendarRow, type GroupKind } from './structure.ts';
+export { calendarOf, carryOf, groupKind, playedIn, tableRulesOf, type CalendarRow, type GroupKind } from './structure.ts';
+export { roundsOn, tableOn } from './replay.ts';
 export { readLeagues, readRatings, readTables, stockStart } from './world.ts';
 
 /** No stand-in is used unless it is asked for. */
