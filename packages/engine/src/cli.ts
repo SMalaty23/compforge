@@ -3,6 +3,7 @@
  *
  *   compforge validate <compdata-dir>
  *   compforge export <project> <out-dir>
+ *   compforge simulate <project>
  *
  * `runCli` takes the arguments and returns the exit code, so the tests can call it
  * directly. Nothing here ever writes into a source folder (CLAUDE.md §0.2).
@@ -10,8 +11,8 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  changedTables, countIssues, DEFAULT_LIMITS, diffFiles, FILES, fmt, LEVEL, parse, parseLimits, plural, prepareExport, totalLinesChanged,
-  validate, type Db, type Issue, type Limits, type Model, type Severity,
+  changedTables, countIssues, dbNames, DEFAULT_LIMITS, diffFiles, FILES, fmt, LEVEL, parse, parseLimits, plural, prepareExport, renderText,
+  simulate, totalLinesChanged, validate, type Db, type Issue, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
 } from './index.ts';
 import { encodeText, isValidatorTable, loadCompdataDir, loadDbDir, writeCompdataDir, writeTablesDir, type TextEncoding } from './node.ts';
 import {
@@ -35,11 +36,15 @@ const HELP = `CompForge ${VERSION} - FC 27 compdata engine
 Usage
   compforge validate <compdata-dir> [options]
   compforge export <project> <out-dir> [options]
+  compforge simulate <project> [options]
 
   validate   Check a folder with the 11 compdata files against every rule.
   export     Load a project, apply its changes to a copy, renumber, validate,
              and write the result to <out-dir>. The source files are never changed.
              <project> is a project .json file, or just a compdata folder.
+  simulate   Dry-run whole seasons of what an export would write: every competition
+             played, clubs moved up and down, and a list of what that caught.
+             Approximate: it is not FC's engine. Nothing is written. Needs the database.
 
 Options
   --db <dir>          FET database exports (teams, leagues, LanguageStrings...).
@@ -50,14 +55,19 @@ Options
   --json              Print the result as JSON.
   --accept-warnings   export: write even though there are warnings.
   --overwrite         export: replace compdata files already in <out-dir>.
+  --seed <n>          simulate: the seed of the random numbers. Default 1.
+  --seasons <n>       simulate: how many seasons in a row, 1 to 20. Default 2.
+  --stand-ins         simulate: where a rule of the game is not known, use a stand-in
+                      and say so, instead of leaving the competition unplayed.
 
 Exit codes
-  0 fine   1 errors (nothing exported)   2 could not run   3 export held: warnings need --accept-warnings`;
+  0 fine   1 errors (nothing exported; or the dry run found a problem)   2 could not run
+  3 export held: warnings need --accept-warnings`;
 
 class UsageError extends Error {}
 
-const VALUE_FLAGS = new Set(['--db', '--limits']);
-const BOOL_FLAGS = new Set(['--no-db', '--all', '--json', '--accept-warnings', '--overwrite', '--help', '-h', '--version']);
+const VALUE_FLAGS = new Set(['--db', '--limits', '--seed', '--seasons']);
+const BOOL_FLAGS = new Set(['--no-db', '--all', '--json', '--accept-warnings', '--overwrite', '--stand-ins', '--help', '-h', '--version']);
 
 interface Args {
   positional: string[];
@@ -332,6 +342,108 @@ function cmdExport(args: Args, io: CliIo): number {
   return exit;
 }
 
+function wholeNumber(args: Args, flag: string, fallback: number, min: number, max: number): number {
+  const given = args.values.get(flag);
+  if (given === undefined) return fallback;
+  const n = Number(given);
+  if (!/^\d+$/.test(given) || n < min || n > max) throw new UsageError(`${flag} must be a whole number from ${fmt(min)} to ${fmt(max)}, got "${given}"`);
+  return n;
+}
+
+/** "2026/27": the year a season starts in and the one it ends in. */
+const seasonName = (season: SimSeason): string => `${season.year}/${String((season.year + 1) % 100).padStart(2, '0')}`;
+
+function cmdSimulate(args: Args, io: CliIo): number {
+  const [, projectArg] = args.positional;
+  if (projectArg === undefined || args.positional.length > 2) throw new UsageError('usage: compforge simulate <project>');
+  const { project, baseDir } = loadProject(path.resolve(io.cwd, projectArg));
+  const srcDir = path.resolve(baseDir, project.compdata);
+  if (!isDir(srcDir)) throw new UsageError(`compdata folder not found: ${srcDir}`);
+  const seed = wholeNumber(args, '--seed', 1, 0, 2_147_483_647);
+  const seasons = wholeNumber(args, '--seasons', 2, 1, 20);
+  const standIns = args.flags.has('--stand-ins');
+
+  const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io);
+  // Who is in which league and how strong a club is are in the database, not in compdata.
+  if (!dbChoice.db?.tables.has('teams') || !dbChoice.db.tables.has('leagueteamlinks')) {
+    throw new UsageError('simulate needs the database (teams.txt and leagueteamlinks.txt): pass --db <dir>');
+  }
+  const { limits } = chooseLimits(args, io);
+  const model = parse(loadCompdataDir(srcDir).files);
+  let db: Db = dbChoice.db;
+  let applied: AppliedOperation[];
+  try {
+    const dbSide = applyDbOperations(db, project.operations);
+    db = dbSide.db ?? db;
+    const done = new Map([...dbSide.applied, ...applyOperations(model, project.operations)].map((a) => [a.op, a]));
+    applied = project.operations.flatMap((op) => done.get(op) ?? []);
+  } catch (e) {
+    throw new UsageError(e instanceof Error ? e.message : String(e));
+  }
+  // The season is played on exactly what an export would write: the renumbered copy.
+  const prepared = prepareExport(model, { db, limits, nameOverrides: project.nameOverrides });
+  const sim = simulate(prepared.model, db, { seed, seasons, standIns: { potOrder: standIns, nextInTable: standIns } });
+  const names = dbNames(prepared.model, db);
+  const findings = sim.seasons.flatMap((s) => s.findings);
+  const count = (sev: SimFinding['sev']): number => findings.filter((f) => f.sev === sev).length;
+  const exit = count('error') > 0 ? EXIT.ERRORS : EXIT.OK;
+  const tally = (season: SimSeason): { games: number; played: number; notRun: number; unfinished: number; notDue: number; moves: number } => {
+    const statuses = [...season.comps.values()].map((c) => c.status);
+    const of = (status: string): number => statuses.filter((s) => s === status).length;
+    return { games: season.matches.length, played: of('played'), notRun: of('not-run'), unfinished: of('unfinished'), notDue: of('not-due'), moves: season.moves.length };
+  };
+
+  if (args.flags.has('--json')) {
+    io.out(JSON.stringify({
+      command: 'simulate', compdata: srcDir, db: dbChoice.dir ?? null, seed, standIns,
+      operations: applied.map((a) => a.text),
+      validator: { errors: prepared.errors, warnings: prepared.warnings, infos: prepared.infos },
+      errors: count('error'), warnings: count('warn'), infos: count('info'),
+      seasons: sim.seasons.map((season) => ({
+        year: season.year, ...tally(season),
+        findings: season.findings.map((f) => ({ sev: f.sev, code: f.code, text: renderText(f.msg, names) })),
+      })),
+      exit,
+    }, null, 2));
+    return exit;
+  }
+
+  io.out(`CompForge simulate: ${show(io, path.resolve(io.cwd, projectArg))}`);
+  io.out(`  Source: ${show(io, srcDir)} (read only, never changed): ${describeModel(model)}`);
+  io.out(`  Database: ${dbChoice.note}`);
+  if (applied.length > 0) {
+    io.out(`  Changes: ${plural(applied.length, 'operation')}`);
+    for (const a of applied) io.out(`    - ${a.text}`);
+  }
+  io.out(`  Validator: ${summaryLine(prepared.issues)}${prepared.errors > 0 ? '. Fix the errors first: the dry run below is of the data as it stands.' : ''}`);
+  io.out(`  Dry run: ${plural(seasons, 'season')}, seed ${seed}, ${standIns ? 'with stand-ins where a rule of the game is not known' : 'nothing made up: what is not known is left unplayed'}`);
+  io.out("  Approximate. This is not FC's engine: it checks how a season hangs together, not who wins.");
+  const all = args.flags.has('--all');
+  for (const season of sim.seasons) {
+    const t = tally(season);
+    const rest = [
+      t.unfinished > 0 && `${fmt(t.unfinished)} could not be finished`,
+      `${fmt(t.notRun)} not played`,
+      t.notDue > 0 && `${fmt(t.notDue)} not due this year`,
+    ].filter((part): part is string => typeof part === 'string');
+    io.out('');
+    io.out(`  Season ${seasonName(season)}: ${plural(t.games, 'game')} in ${plural(t.played, 'competition')}; ${rest.join(', ')}; ${plural(t.moves, 'club')} ${t.moves === 1 ? 'changes' : 'change'} league`);
+    for (const sev of ['error', 'warn', 'info'] as const) {
+      const ofSev = season.findings.filter((f) => f.sev === sev);
+      for (const code of new Set(ofSev.map((f) => f.code))) {
+        const ofKind = ofSev.filter((f) => f.code === code);
+        // The competitions that were left unplayed are a long list on stock: three are enough unless all are asked for.
+        const shown = all ? ofKind : ofKind.slice(0, code === 'not-run' ? 3 : 15);
+        for (const f of shown) io.out(`    ${SEVERITY_LABEL[sev]}  ${renderText(f.msg, names)}`);
+        if (shown.length < ofKind.length) io.out(`           ... and ${fmt(ofKind.length - shown.length)} more like this (--all shows every one)`);
+      }
+    }
+  }
+  io.out('');
+  io.out(`  ${plural(count('error'), 'error')}, ${plural(count('warn'), 'warning')}, ${plural(count('info'), 'note')} over ${plural(seasons, 'season')}`);
+  return exit;
+}
+
 /** Run the CLI. Returns the exit code; never calls process.exit. */
 export function runCli(argv: readonly string[], io: Partial<CliIo> = {}): number {
   const full: CliIo = {
@@ -352,7 +464,8 @@ export function runCli(argv: readonly string[], io: Partial<CliIo> = {}): number
     }
     if (command === 'validate') return cmdValidate(args, full);
     if (command === 'export') return cmdExport(args, full);
-    throw new UsageError(`unknown command "${command}" (known: validate, export)`);
+    if (command === 'simulate') return cmdSimulate(args, full);
+    throw new UsageError(`unknown command "${command}" (known: validate, export, simulate)`);
   } catch (e) {
     if (e instanceof UsageError) {
       full.err(`compforge: ${e.message}`);
