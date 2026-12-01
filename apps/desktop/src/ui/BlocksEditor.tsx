@@ -230,8 +230,9 @@ function BlockForm(props: EditProps & { block: Block }): ReactNode {
           </div>
           <SelectField
             label="Who meets whom" value={block.pairing} choices={PAIRINGS}
-            // The first club of a pair takes slot 1 of the tie. In stock that is the home side of a one-game tie (CLAUDE.md section 4.4).
-            hint={`Counted in the order the clubs come in (below). ${block.legs === 1 ? 'The first club of each pair is at home.' : 'Which of the two is at home first is not known: stock has it both ways.'}`}
+            // The first club of a pair takes slot 1 of the tie: the home side of a one-game tie, and over
+            // two legs the side that is at home in the return game (CONFIRMED, Samer; CLAUDE.md section 4.4).
+            hint={`Counted in the order the clubs come in (below). ${block.legs === 1 ? 'The first club of each pair is at home.' : 'The second club of each pair is at home first, the first club in the return game.'}`}
             onChange={(pairing) => set({ pairing: pairing as KnockoutPairing })}
           />
           <SelectField

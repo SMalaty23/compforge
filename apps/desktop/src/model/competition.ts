@@ -483,7 +483,8 @@ function tableReaders(ctx: Ctx, comp: CompNode): LeadCard[] {
     if (shared) detail.push(`${entry.groups.size} groups each ask for ${plural(entry.places, 'team')} of the final table (initteams) at the start of next season`);
     else if (entry.places === 1) detail.push('The 1st team of the final table (initteams) enters at the start of next season');
     else if (entry.places > 1) detail.push(`The first ${entry.places} teams of the final table (initteams) enter at the start of next season`);
-    // What the backup league is used for is in its name; which of its clubs steps in is not confirmed.
+    // The backup league gives its best-placed club that is not in, when a club is named twice and
+    // the cup has nobody left to give (CONFIRMED, Samer; CLAUDE.md section 4.5).
     for (const backup of entry.backups) detail.push(`backup league ${backup}`);
     detail.push(...entry.raw);
     cards.push({

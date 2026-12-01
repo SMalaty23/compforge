@@ -241,7 +241,7 @@ describe('a competition put together from blocks', () => {
     const final = inspector({ kind: 'block', id: 'f' });
     expect(final).toContain('‹ The competition Two-leg tie');
     // Slot 1 is the home side of a one-game tie (the World Cup's ties are written that way). For two legs stock does not settle it.
-    expect(final).toContain('Counted in the order the clubs come in (below). Which of the two is at home first is not known: stock has it both ways.');
+    expect(final).toContain('Counted in the order the clubs come in (below). The second club of each pair is at home first, the first club in the return game.');
     const oneGame = visibleText(renderToString(
       <PickedInspector
         ctx={wctx} vm={vm} flow={flow} setOptions={() => {}} onPick={() => {}} picked={{ kind: 'block', id: 'f' }}

@@ -59,7 +59,7 @@ function NationFields({ ctx, vm, confed, spec, without, onChange }: {
       </div>
       <NumberField
         label="Sunset later (+) or earlier (-), in minutes" value={spec.sunsetShift ?? 0}
-        hint="Moves the two times at the end of each weather row. The stock times look like UTC: Saudi Arabia's January sunset is written 1415, which is 17:15 in Riyadh."
+        hint="Moves the two times at the end of each weather row. The times are written in UTC: Saudi Arabia's January sunset is 1415, which is 17:15 in Riyadh. A country to the west of the one it is made like needs later times."
         onChange={(sunsetShift) => set({ sunsetShift })}
       />
       {preview.error !== null ? (
