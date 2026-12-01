@@ -57,8 +57,6 @@ Options
   --overwrite         export: replace compdata files already in <out-dir>.
   --seed <n>          simulate: the seed of the random numbers. Default 1.
   --seasons <n>       simulate: how many seasons in a row, 1 to 20. Default 2.
-  --stand-ins         simulate: where a rule of the game is not known, use a stand-in
-                      and say so, instead of leaving the competition unplayed.
 
 Exit codes
   0 fine   1 errors (nothing exported; or the dry run found a problem)   2 could not run
@@ -67,7 +65,7 @@ Exit codes
 class UsageError extends Error {}
 
 const VALUE_FLAGS = new Set(['--db', '--limits', '--seed', '--seasons']);
-const BOOL_FLAGS = new Set(['--no-db', '--all', '--json', '--accept-warnings', '--overwrite', '--stand-ins', '--help', '-h', '--version']);
+const BOOL_FLAGS = new Set(['--no-db', '--all', '--json', '--accept-warnings', '--overwrite', '--help', '-h', '--version']);
 
 interface Args {
   positional: string[];
@@ -361,7 +359,6 @@ function cmdSimulate(args: Args, io: CliIo): number {
   if (!isDir(srcDir)) throw new UsageError(`compdata folder not found: ${srcDir}`);
   const seed = wholeNumber(args, '--seed', 1, 0, 2_147_483_647);
   const seasons = wholeNumber(args, '--seasons', 2, 1, 20);
-  const standIns = args.flags.has('--stand-ins');
 
   const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io);
   // Who is in which league and how strong a club is are in the database, not in compdata.
@@ -382,7 +379,7 @@ function cmdSimulate(args: Args, io: CliIo): number {
   }
   // The season is played on exactly what an export would write: the renumbered copy.
   const prepared = prepareExport(model, { db, limits, nameOverrides: project.nameOverrides });
-  const sim = simulate(prepared.model, db, { seed, seasons, standIns: { potOrder: standIns, nextInTable: standIns } });
+  const sim = simulate(prepared.model, db, { seed, seasons });
   const names = dbNames(prepared.model, db);
   const findings = sim.seasons.flatMap((s) => s.findings);
   const count = (sev: SimFinding['sev']): number => findings.filter((f) => f.sev === sev).length;
@@ -395,7 +392,7 @@ function cmdSimulate(args: Args, io: CliIo): number {
 
   if (args.flags.has('--json')) {
     io.out(JSON.stringify({
-      command: 'simulate', compdata: srcDir, db: dbChoice.dir ?? null, seed, standIns,
+      command: 'simulate', compdata: srcDir, db: dbChoice.dir ?? null, seed,
       operations: applied.map((a) => a.text),
       validator: { errors: prepared.errors, warnings: prepared.warnings, infos: prepared.infos },
       errors: count('error'), warnings: count('warn'), infos: count('info'),
@@ -416,7 +413,7 @@ function cmdSimulate(args: Args, io: CliIo): number {
     for (const a of applied) io.out(`    - ${a.text}`);
   }
   io.out(`  Validator: ${summaryLine(prepared.issues)}${prepared.errors > 0 ? '. Fix the errors first: the dry run below is of the data as it stands.' : ''}`);
-  io.out(`  Dry run: ${plural(seasons, 'season')}, seed ${seed}, ${standIns ? 'with stand-ins where a rule of the game is not known' : 'nothing made up: what is not known is left unplayed'}`);
+  io.out(`  Dry run: ${plural(seasons, 'season')}, seed ${seed}. What is not known about the game is left unplayed, and said.`);
   io.out("  Approximate. This is not FC's engine: it checks how a season hangs together, not who wins.");
   const all = args.flags.has('--all');
   for (const season of sim.seasons) {

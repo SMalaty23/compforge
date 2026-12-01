@@ -408,45 +408,7 @@
   text-decoration: underline;
 }
 
-/* ---------------------------------------------------------------- left out, stand-ins, notes */
-
-.sim-standins {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.sim-standin {
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--panel-deep);
-  border: 1px solid var(--line);
-  font-size: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  color: var(--ink-soft);
-}
-
-.sim-standin.is-on {
-  border-color: var(--amber);
-}
-
-.sim-standin-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  color: var(--ink);
-}
-
-.sim-standin-effect {
-  color: var(--muted);
-}
-
-.sim-standin.is-on .sim-standin-effect {
-  color: var(--amber);
-}
+/* ---------------------------------------------------------------- left out, notes */
 
 .sim-left,
 .sim-notes {
@@ -524,8 +486,7 @@
     padding: 16px;
   }
 
-  .sim-checks,
-  .sim-standins {
+  .sim-checks {
     grid-template-columns: minmax(0, 1fr);
   }
 

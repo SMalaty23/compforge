@@ -20,28 +20,11 @@ export interface SeasonStart {
   tables: ReadonlyMap<number, readonly (number | null)[]>;
 }
 
-/** Rules of the game that are not known, with a stand-in the simulator may use when asked to. */
-export interface StandIns {
-  /**
-   * Open question 8: which pot place a club gets from `FillFromLeague`, and which clubs come
-   * when the league has more than the pot has room for. Stand-in: the league's table order.
-   */
-  potOrder?: boolean;
-  /**
-   * Open question 6: who comes in when last season's table names a club that is already in
-   * (a double winner). Stand-in: the next club of that table that is not in; with a backup
-   * league, the best-placed club of that league that is not in.
-   */
-  nextInTable?: boolean;
-}
-
 export interface SimOptions {
   /** Any whole number. The same seed always gives the same seasons. Default 1. */
   seed?: number;
   /** How many seasons to play, one after the other. Default 2 (CLAUDE.md §8: two in a row must pass). */
   seasons?: number;
-  /** Stand-ins to use. All off unless asked for: what is not known is then left unplayed and reported. */
-  standIns?: StandIns;
 }
 
 export interface SimMatch {
@@ -107,9 +90,10 @@ export type SimWhy =
   | 'task'
   /** A second number on `FillFromLeague`: the MLS conferences (open question 7). */
   | 'conference'
-  /** Which place of a pot a club gets, or which clubs come, from `FillFromLeague` (open question 8). */
-  | 'pot-order'
-  /** A club named twice by last season's tables: a double winner (open question 6). */
+  /**
+   * A club named twice by last season's tables (a double winner) where the rule gives nobody:
+   * neither table is a cup's, or the cup and its backup league have no club left (open question 6).
+   */
   | 'double-winner'
   /** Several groups read the same final table (open question 6). */
   | 'shared-table'
@@ -175,8 +159,8 @@ export type SimCode =
   | 'tier.unbalanced'
   /** A place that is read from a competition's final table but never written to it. */
   | 'table.unwritten'
-  /** A stand-in was used for a rule that is not known: pot places by table order, or the next club for a double winner. */
-  | 'stand-in.pots' | 'stand-in.winner'
+  /** A place that went to another club because the one it names was in already: the cup's runner-up, or a club of the backup league. */
+  | 'fallback'
   /** A setting that may decide who goes where and that the simulator does not apply. */
   | 'rule.ignored';
 
@@ -215,6 +199,5 @@ export interface SimSeason {
 
 export interface Simulation {
   seed: number;
-  standIns: Required<StandIns>;
   seasons: SimSeason[];
 }

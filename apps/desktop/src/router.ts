@@ -9,12 +9,11 @@
  *                                `&focus=S3/G1` for the stage or group that is picked) and
  *                                `?view=data` for the Compdata view
  *   #/bracket/UEFA/ENGL/C201     a competition's knockout rounds, `?round=S7` to start at a round,
- *                                `&run=3` to show dry run 3 on it (`&standins=pots,winners` as below)
+ *                                `&run=3` to show dry run 3 on it
  *   #/builder/d3                 the Builder, with one of the project's designs open
  *   #/simulate                   the dry run: `?season=2` for the second season, `&week=14` for a
- *                                week of it, `&seed=7` for another run, `&standins=pots,winners`
- *                                for the stand-ins that are on, `&scope=UEFA/ENGL` for the country
- *                                the panels show
+ *                                week of it, `&seed=7` for another run, `&scope=UEFA/ENGL` for the
+ *                                country the panels show
  *
  * Paths, not ids: ids change whenever the tree is renumbered (CLAUDE.md section 4.1).
  */
@@ -37,11 +36,9 @@ export type Route =
   | { screen: 'builder'; design: string | null }
   | SimulateRoute;
 
-/** A dry run shown on the Bracket screen: its seed, and the stand-ins that are on. */
+/** A dry run shown on the Bracket screen, by its seed. */
 export interface BracketRunRoute {
   seed: number;
-  potOrder: boolean;
-  nextInTable: boolean;
 }
 
 /** The dry run that is on screen. Everything has a default, so `#/simulate` alone is a whole address. */
@@ -53,14 +50,11 @@ export interface SimulateRoute {
   week: number | null;
   /** The seed of the random numbers: the same seed is the same run. */
   seed: number;
-  /** Stand-ins for rules of the game that are not known (CLAUDE.md section 12, questions 8 and 6). */
-  potOrder: boolean;
-  nextInTable: boolean;
   /** The nation the panels show (`UEFA/ENGL`). Null follows the World screen. */
   scope: string | null;
 }
 
-export const SIMULATE_DEFAULTS: SimulateRoute = { screen: 'simulate', season: 0, week: null, seed: 1, potOrder: false, nextInTable: false, scope: null };
+export const SIMULATE_DEFAULTS: SimulateRoute = { screen: 'simulate', season: 0, week: null, seed: 1, scope: null };
 
 /** A whole number from an address, or the fallback when it is not one or is below `min`. */
 function wholeNumber(text: string | null, min: number, fallback: number): number {
@@ -86,13 +80,11 @@ export function parseHash(hash: string): Route {
       // A run is on the bracket only when the address names one: `run=3`.
       const seed = wholeNumber(params.get('run'), 0, -1);
       if (seed === -1) return { screen, path: tail, round: params.get('round') };
-      const standIns = new Set((params.get('standins') ?? '').split(','));
-      return { screen, path: tail, round: params.get('round'), run: { seed, potOrder: standIns.has('pots'), nextInTable: standIns.has('winners') } };
+      return { screen, path: tail, round: params.get('round'), run: { seed } };
     }
     case 'builder':
       return { screen, design: rest[0] !== undefined && /^d\d+$/.test(rest[0]) ? rest[0] : null };
     case 'simulate': {
-      const standIns = new Set((params.get('standins') ?? '').split(','));
       const week = wholeNumber(params.get('week'), 1, 0);
       const scope = params.get('scope');
       return {
@@ -100,8 +92,6 @@ export function parseHash(hash: string): Route {
         season: wholeNumber(params.get('season'), 1, 1) - 1,
         week: week === 0 ? null : week - 1,
         seed: wholeNumber(params.get('seed'), 0, SIMULATE_DEFAULTS.seed),
-        potOrder: standIns.has('pots'),
-        nextInTable: standIns.has('winners'),
         scope: scope !== null && scope !== '' ? scope : null,
       };
     }
@@ -124,11 +114,9 @@ export function competitionHref(path: string | null, view: CompetitionViewName =
 
 export function bracketHref(path: string | null, round: string | null = null, run: BracketRunRoute | null = null): string {
   if (path === null) return '#/bracket';
-  const standIns = run === null ? [] : [run.potOrder && 'pots', run.nextInTable && 'winners'].filter((s): s is string => typeof s === 'string');
   const query = [
     round !== null && `round=${encodeURIComponent(round)}`,
     run !== null && `run=${run.seed}`,
-    standIns.length > 0 && `standins=${standIns.join(',')}`,
   ].filter((part): part is string => typeof part === 'string');
   return `#/bracket/${encodePath(path)}${query.length === 0 ? '' : `?${query.join('&')}`}`;
 }
@@ -144,12 +132,10 @@ export function screenHref(screen: 'simulate'): string {
 /** The address of a dry run. Only what differs from the defaults is written, always in the same order. */
 export function simulateHref(route: Partial<Omit<SimulateRoute, 'screen'>> = {}): string {
   const r = { ...SIMULATE_DEFAULTS, ...route };
-  const standIns = [r.potOrder && 'pots', r.nextInTable && 'winners'].filter((s): s is string => typeof s === 'string');
   const query = [
     r.season > 0 && `season=${r.season + 1}`,
     r.week !== null && `week=${r.week + 1}`,
     r.seed !== SIMULATE_DEFAULTS.seed && `seed=${r.seed}`,
-    standIns.length > 0 && `standins=${standIns.join(',')}`,
     r.scope !== null && `scope=${encodePath(r.scope)}`,
   ].filter((part): part is string => typeof part === 'string');
   return query.length === 0 ? '#/simulate' : `#/simulate?${query.join('&')}`;

@@ -10,8 +10,8 @@
  *     move clubs between leagues.
  *
  * The simulator never makes up a rule of the game. Where a rule is not known (CLAUDE.md §12)
- * the competition that needs it is left unplayed and the season says why, unless a stand-in
- * was asked for (`StandIns`). A competition is played whole or not at all.
+ * the competition that needs it is left unplayed and the season says why. A competition is
+ * played whole or not at all.
  */
 import { compOf, indexes, nodePath, setting, settingsAll, slotCount, type CompNode, type Model, type Row } from '../model.ts';
 import { TASK_COL } from '../schema.ts';
@@ -25,7 +25,7 @@ import {
   slotPlaces, stageOfGroup, tableRulesOf, teamGroups, tieLegs, type CalendarRow, type GroupKind,
 } from './structure.ts';
 import type {
-  SeasonStart, SimCode, SimComp, SimFinding, SimGroup, SimMatch, SimMove, SimSeason, SimSeverity, SimWhy, StandIns,
+  SeasonStart, SimCode, SimComp, SimFinding, SimGroup, SimMatch, SimMove, SimSeason, SimSeverity, SimWhy,
 } from './types.ts';
 
 /** A group while the season is being played. */
@@ -95,7 +95,7 @@ const later = (a: number | null, b: number | null): number | null => (a === null
  * How a table's fixtures are made: every pair meets `num_games` times, or everyone plays
  * `num_limited_games` games (the UEFA league phase, the pre-season tournaments). Null when
  * the group says neither (the tables of MLS, Argentina and the A-League): how those fixture
- * lists are made is not known.
+ * lists are made is not known, and Samer's word on it is to leave those tables out.
  */
 function tablePlan(model: Model, group: CompNode): { meetings: number; rounds?: number } | null {
   const clubs = slotCount(model, group.id);
@@ -109,27 +109,6 @@ function tablePlan(model: Model, group: CompNode): { meetings: number; rounds?: 
   return Number.isNaN(games) || games < 1 ? null : { meetings: games };
 }
 
-/**
- * Whether it matters which place of a pot a club is in. It does not when the pot is shuffled
- * or sorted before it is read, when every club is drawn out of it, or when all of its clubs go
- * on into one table or one pot that does not care either.
- */
-function potPlacesMatter(model: Model, pot: CompNode, depth = 0): boolean {
-  if (isShuffled(model, pot) || potSort(model, pot).length > 0 || carryOf(model, pot) !== null) return false;
-  const out = indexes(model).advFrom.get(pot.id) ?? [];
-  if (out.length === 0 || out.every((r) => r[1] === '0')) return false;
-  const targets = new Set(out.map((r) => r[2]));
-  if (targets.size === 1 && out.length === slotCount(model, pot.id) && depth < 8) {
-    const target = model.nodes.get(toInt(out[0]![2]));
-    if (target) {
-      const kind = groupKind(model, target);
-      if (kind === 'table') return false;
-      if (kind === 'pot') return potPlacesMatter(model, target, depth + 1);
-    }
-  }
-  return true;
-}
-
 /** `standings_sort` of a pot: its own rows, else those of its setup stage. A competition's list is for its tables. */
 function potSort(model: Model, pot: CompNode): string[] {
   const own = settingsAll(model, pot.id, 'standings_sort');
@@ -139,7 +118,7 @@ function potSort(model: Model, pot: CompNode): string[] {
 }
 
 export function playSeason(
-  model: Model, ratings: ReadonlyMap<number, number>, start: SeasonStart, index: number, seed: number, standIns: Required<StandIns>,
+  model: Model, ratings: ReadonlyMap<number, number>, start: SeasonStart, index: number, seed: number,
 ): SimSeason {
   const idx = indexes(model);
   const year = firstYear(model) + index;
@@ -232,17 +211,10 @@ export function playSeason(
     const clubs = (start.leagues.get(league) ?? []).filter((team) => !inComp.has(team));
     const free = freeSeats(run);
     const tooMany = clubs.length > free.length;
-    const placesMatter = run.kind === 'tie' || (run.kind === 'pot' && potPlacesMatter(model, run.node));
-    if (!inOrder && !standIns.potOrder && run.kind !== 'table' && (placesMatter || tooMany)) {
-      block(run, 'pot-order', tooMany
-        ? `${here} takes ${free.length} of the ${clubs.length} clubs of {league:${league}} with FillFromLeague, and which ones is not known (open question 8).`
-        : `Which place of ${here} a club of {league:${league}} gets from FillFromLeague is not known, and its places are read one by one (open question 8).`);
-      return;
-    }
-    if (!inOrder && run.kind !== 'table' && (placesMatter || tooMany)) {
-      find('info', 'stand-in.pots', run.comp.id, run.node.id,
-        `${here}: the clubs of {league:${league}} were put in by their table order. That is a stand-in: the order the game uses is not known (open question 8).`);
-    }
+    // The clubs go in by the league's table order, the top club in the first free place, and a
+    // pot with fewer places than the league has clubs takes the top of the table (CONFIRMED,
+    // Samer, for FillFromLeague; FillFromLeagueInOrder says it in its name). A league's own
+    // table is another matter: there every club must have a place.
     if (tooMany && run.kind === 'table') {
       find('error', 'fill.overflow', run.comp.id, run.node.id,
         `{league:${league}} has ${clubs.length} clubs and ${here} has room for ${free.length}: ${clubs.slice(free.length).map(club).join(', ')} ${clubs.length - free.length === 1 ? 'has' : 'have'} no place.`);
@@ -252,6 +224,24 @@ export function playSeason(
       if (team !== undefined) seatAtStart(run, seat, team);
     });
   };
+
+  /**
+   * The clubs of a league, best-placed first, for a backup league: "LaLiga's next club" (Samer)
+   * is the next one of last season's final table. That table is the one of the league's own
+   * competition (the one whose `asset_id` is the league's id) as far as it records places; the
+   * clubs it does not record follow in the league's table order as the season starts.
+   */
+  const bestPlaced = (league: number): number[] => {
+    const now = start.leagues.get(league) ?? [];
+    const own = competitions(model).find((c) => setting(model, c.id, 'comp_type') === 'LEAGUE' && toInt(setting(model, c.id, 'asset_id')) === league);
+    const final = (own ? start.tables.get(own.id) ?? [] : []).filter((t): t is number => t !== null && now.includes(t));
+    return [...new Set([...final, ...now])];
+  };
+
+  /** The table each club of a group came from at the start of the season: group -> club -> competition. */
+  const cameFrom = new Map<number, Map<number, number>>();
+  /** The backup league a fill of a group named next to a table: group -> competition -> league. */
+  const backupOf = new Map<number, Map<number, number>>();
 
   const fillFromTable = (run: Run, row: Row, backup: boolean): void => {
     const source = toInt(row[TASK_COL.p1]);
@@ -267,45 +257,61 @@ export function playSeason(
     const table = start.tables.get(source) ?? [];
     const read = readPlaces.get(run.node.id) ?? new Set<string>();
     readPlaces.set(run.node.id, read);
+    const from = cameFrom.get(run.node.id) ?? new Map<number, number>();
+    cameFrom.set(run.node.id, from);
+    const backups = backupOf.get(run.node.id) ?? new Map<number, number>();
+    backupOf.set(run.node.id, backups);
+    if (backup && !Number.isNaN(backupLeague)) backups.set(source, backupLeague);
+
+    // First the clubs the table names that are not in yet, in the table's order.
+    const twice: number[] = [];
     for (let place = 1; place <= count; place++) {
       // A second fill from the same table adds only the places the first did not take (CLAUDE.md §4.5).
       const key = `${source}:${place}`;
       if (read.has(key)) continue;
       read.add(key);
-      const seat = freeSeats(run)[0];
-      if (seat === undefined) return;
       const team = table[place - 1] ?? null;
       if (team === null) {
         block(run, 'empty-table', `Last season's table of ${obj(source)} has no club in place ${place}, so nobody is there to come into ${here}.`);
         return;
       }
-      if (!run.seats.includes(team)) {
-        seatAtStart(run, seat, team);
+      if (run.seats.includes(team)) {
+        twice.push(team);
         continue;
       }
-      // Two tables name the same club (a double winner). Stock does this itself (CLAUDE.md §4.5).
-      if (!standIns.nextInTable) {
-        block(run, 'double-winner', `${club(team)} would come into ${here} twice: last season's table of ${obj(source)} names a club that is already in. Who the game puts in instead is not known (open question 6).`);
+      const seat = freeSeats(run)[0];
+      if (seat === undefined) return;
+      seatAtStart(run, seat, team);
+      from.set(team, source);
+    }
+
+    // Then a club for every place whose own club was in already: a double winner. Stock does this
+    // itself (CLAUDE.md §4.5). CONFIRMED (Samer): the cup's runner-up takes the place; and when the
+    // cup has nobody left to give, the best-placed club of the backup league its fill names.
+    const isCup = (comp: number | undefined): comp is number => comp !== undefined && setting(model, comp, 'comp_type') === 'CUP';
+    for (const team of twice) {
+      const seat = freeSeats(run)[0];
+      if (seat === undefined) return;
+      const cups = [...new Set([from.get(team), source])].filter(isCup);
+      const cup = cups.length === 1 ? cups[0]! : undefined;
+      if (cup === undefined) {
+        block(run, 'double-winner', `${club(team)} would come into ${here} twice. The cup's runner-up takes such a place, and of the tables that name the club ${cups.length === 0 ? 'none is' : 'more than one is'} a cup's, so who comes in is not known (open question 6).`);
         return;
       }
-      let instead: number | undefined;
-      if (backup) {
-        instead = (start.leagues.get(backupLeague) ?? []).find((t) => !run.seats.includes(t));
-      } else {
-        for (let next = count; next < table.length && instead === undefined; next++) {
-          const candidate = table[next] ?? null;
-          if (candidate === null || run.seats.includes(candidate) || read.has(`${source}:${next + 1}`)) continue;
-          read.add(`${source}:${next + 1}`);
-          instead = candidate;
-        }
-      }
+      let instead = (start.tables.get(cup) ?? []).find((t): t is number => t !== null && !run.seats.includes(t));
+      let how = `the next club in last season's table of ${obj(cup)}`;
       if (instead === undefined) {
-        block(run, 'double-winner', `${club(team)} would come into ${here} twice, and ${backup ? `{league:${backupLeague}} has` : `the table of ${obj(source)} has`} no other club to take the place.`);
-        return;
+        const league = backups.get(cup);
+        instead = league === undefined ? undefined : bestPlaced(league).find((t) => !run.seats.includes(t));
+        if (instead === undefined) {
+          block(run, 'double-winner', `${club(team)} would come into ${here} twice, and ${obj(cup)} has nobody left to give${league === undefined ? ', and its fill names no backup league' : `, and neither has {league:${league}}`} (open question 6).`);
+          return;
+        }
+        how = `the best-placed club of {league:${league}} that was not in, because ${obj(cup)} had nobody left to give`;
       }
       seatAtStart(run, seat, instead);
-      find('info', 'stand-in.winner', run.comp.id, run.node.id,
-        `${here}: ${club(team)} were named twice, so the place went to ${club(instead)}, ${backup ? `the best-placed club of {league:${backupLeague}} that was not in` : `the next club in the table of ${obj(source)}`}. That is a stand-in: the game's own rule is not known (open question 6).`);
+      from.set(instead, cup);
+      find('info', 'fallback', run.comp.id, run.node.id, `${here}: ${club(team)} were named twice, so the place went to ${club(instead)}, ${how}.`);
     }
   };
 
@@ -534,11 +540,12 @@ export function playSeason(
     } else if (calendar.length < legs) {
       find('error', 'calendar.short', run.comp.id, run.node.id, `${here} is played over two games and its calendar has one round.`);
     }
-    // One game: slot 1 is at home (CONFIRMED, CLAUDE.md §4.4). Two games: slot 1 is at home first,
-    // which is the simulator's own choice, because the files do not settle it (open question 14).
+    // One game: slot 1 is at home. Two games: slot 2 is at home first and slot 1 in the return
+    // (both CONFIRMED, Samer; CLAUDE.md §4.4). "First" is taken as round 1 of schedule.txt, which
+    // stock sometimes puts on the later day; that part is the simulator's reading (SIM_NOTES).
     const game = (leg: 1 | 2): SimMatch => {
-      const home = leg === 1 ? first : second;
-      const away = leg === 1 ? second : first;
+      const home = legs === 2 && leg === 1 ? second : first;
+      const away = home === first ? second : first;
       const match: SimMatch = {
         comp: run.comp.id, stage: run.stage?.id ?? null, group: run.node.id, round: leg, leg: legs === 2 ? leg : null,
         ...book(calendar[leg - 1], home, away), home, away, goals: playGame(rng, rating(home), rating(away)),
@@ -548,8 +555,10 @@ export function playSeason(
     };
     const one = game(1);
     const two = legs === 2 ? game(2) : null;
-    let goalsFirst = one.goals[0] + (two ? two.goals[1] : 0);
-    let goalsSecond = one.goals[1] + (two ? two.goals[0] : 0);
+    /** The goals of the club in slot 1 (or of the one in slot 2) in a game, whichever of them was at home. */
+    const goalsOf = (match: SimMatch, slot1: boolean): number => ((match.home === first) === slot1 ? match.goals[0] : match.goals[1]);
+    let goalsFirst = goalsOf(one, true) + (two ? goalsOf(two, true) : 0);
+    let goalsSecond = goalsOf(one, false) + (two ? goalsOf(two, false) : 0);
     // A level tie is decided in the game that is played last. That is not always round 2: stock
     // has ties whose round 1 is on the later day (the UEFA knockout play-off, C223/S14/G4).
     const last = two === null || (one.day !== null && two.day !== null && one.day > two.day) ? one : two;
@@ -699,7 +708,8 @@ export function playSeason(
     clash.teams.sort((x, y) => x - y);
     const names = clash.teams.slice(0, 4).map(club);
     const who = clash.teams.length > 4 ? `${names.join(', ')} and ${clash.teams.length - 4} more` : listed(names);
-    find('warn', 'clash', clash.a, clash.a,
+    // A note, not a warning (Samer): stock has such days itself, and the game copes (CLAUDE.md §4.6).
+    find('info', 'clash', clash.a, clash.a,
       `${who} ${clash.teams.length === 1 ? 'has' : 'have'} two games on {day:${clash.day}}: ${clash.a === clash.b ? `both in ${obj(clash.a)}` : `one in ${obj(clash.a)} and one in ${obj(clash.b)}`}.`);
   }
 
@@ -735,7 +745,8 @@ export function playSeason(
   }
 
   // A club in an `info_slot_promo` place goes to its competition's `info_league_promo` league,
-  // one in an `info_slot_releg` place to `info_league_releg` (0 means there is no league below).
+  // one in an `info_slot_releg` place to `info_league_releg` (CONFIRMED, Samer; CLAUDE.md §8).
+  // 0 means there is no league below.
   const leagueOf = new Map<number, number>();
   for (const [league, clubs] of leagues) for (const team of clubs) leagueOf.set(team, league);
   const moves: SimMove[] = [];

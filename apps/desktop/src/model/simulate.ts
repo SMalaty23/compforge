@@ -27,14 +27,15 @@ import { groupZones } from './zones.ts';
 /** How many seasons a dry run plays: the second starts from what the first one left (CLAUDE.md section 8). */
 export const SEASONS = 2;
 
+/** The run the Simulate season screen opens on, and the one that is made in front of an export. */
+export const SIMULATE_SEED = 1;
+
 export interface SimSettings {
   /** The season on screen, counted from 0. */
   season: number;
   /** The week of that season, counted from 0. Null is its last week. */
   week: number | null;
   seed: number;
-  potOrder: boolean;
-  nextInTable: boolean;
   /** The nation the panels show, by its path. Null follows the World screen. */
   scope: string | null;
 }
@@ -74,20 +75,14 @@ export interface Check {
 export interface LeftOut {
   why: SimWhy;
   title: string;
-  /** The stand-in that would play these, when there is one. */
-  standIn: 'potOrder' | 'nextInTable' | null;
   comps: { name: string; path: string; reason: string }[];
 }
 
-export interface StandIn {
-  key: 'potOrder' | 'nextInTable';
-  on: boolean;
-  title: string;
-  detail: string;
-  /** Competitions of the season on screen that wait for it (when it is off). */
-  waiting: number;
-  /** Times it was used in the season on screen (when it is on). */
-  used: number;
+/** What the dry run in front of an export found: its problems and warnings, in words (CLAUDE.md section 8). */
+export interface ExportDryRun {
+  problems: number;
+  warnings: number;
+  lines: { state: 'bad' | 'warn'; text: string }[];
 }
 
 export interface TimelineMark {
@@ -116,18 +111,14 @@ export interface SimulateVM {
   panels: Panel[];
   checks: Check[];
   leftOut: LeftOut[];
-  standIns: StandIn[];
-  /** Every time a stand-in was used in the season on screen, in words. */
-  standInUses: string[];
   notes: readonly string[];
 }
 
 const seasonLabel = (year: number): string => `${year}/${String((year + 1) % 100).padStart(2, '0')}`;
 
 /** The dry run for these settings. It is kept with the data it was made from, so stepping through weeks costs nothing. */
-export function runOf(ctx: Ctx, settings: Pick<SimSettings, 'seed' | 'potOrder' | 'nextInTable'>): Simulation {
-  return cached(ctx, `sim:${settings.seed}:${settings.potOrder}:${settings.nextInTable}`, () =>
-    simulate(ctx.model, ctx.db, { seed: settings.seed, seasons: SEASONS, standIns: { potOrder: settings.potOrder, nextInTable: settings.nextInTable } }));
+export function runOf(ctx: Ctx, settings: Pick<SimSettings, 'seed'>): Simulation {
+  return cached(ctx, `sim:${settings.seed}`, () => simulate(ctx.model, ctx.db, { seed: settings.seed, seasons: SEASONS }));
 }
 
 /** Names for the engine's messages: competitions, clubs and leagues as the screens call them, days as dates. */
@@ -343,8 +334,7 @@ const WHY_TITLE: Readonly<Record<SimWhy, string>> = {
   coefficient: 'Clubs come by country coefficient rank, and no file says which rank a country holds (open question 5)',
   task: 'Filled by a task whose numbers are not understood yet',
   conference: 'One league in two conference groups: which clubs go where is not known (open question 7)',
-  'pot-order': 'A pot filled by FillFromLeague, with places that are read one by one or fewer places than the league has clubs (open question 8)',
-  'double-winner': "Last season's tables name one club twice, and who comes in instead is not known (open question 6)",
+  'double-winner': "Last season's tables name one club twice, and the rule gives nobody to come in: no cup's runner-up, no club of a backup league (open question 6)",
   'shared-table': 'Several groups read the same final table (open question 6)',
   'empty-table': "Last season's table has nobody in a place that is read",
   fixtures: 'A table without num_games: how its fixture list is made is not known',
@@ -354,8 +344,6 @@ const WHY_TITLE: Readonly<Record<SimWhy, string>> = {
   broken: 'Could not be finished',
   'not-due': 'Not played this year',
 };
-
-const STAND_IN_OF: Readonly<Partial<Record<SimWhy, StandIn['key']>>> = { 'pot-order': 'potOrder', 'double-winner': 'nextInTable' };
 
 const count = (findings: readonly SimFinding[], ...codes: SimFinding['code'][]): number => findings.filter((f) => codes.includes(f.code)).length;
 
@@ -392,15 +380,34 @@ function checksOf(ctx: Ctx, sim: Simulation): Check[] {
   if (sim.seasons.length > 1 && sim.seasons.slice(1).every((s) => !s.findings.some((f) => f.sev === 'error'))) {
     ticks.push(ok(`The season after was played from what ${seasonLabel(sim.seasons[0]!.year)} left: its tables, and its clubs in their new leagues`));
   }
-  const notes = all.filter((f) => f.code === 'rule.ignored' && f.season === 0).map(card);
+  // Notes: a place that went to another club because its own was in already, a club with two
+  // games on one day (a note, not a warning: Samer), and a rule the simulator does not apply
+  // (the same every season, so it is said once).
+  const notes = all.filter((f) => f.sev === 'info' && (f.code === 'fallback' || f.code === 'clash' || (f.code === 'rule.ignored' && f.season === 0))).map(card);
   return [...problems, ...warnings, ...ticks, ...notes];
+}
+
+/** The whole list for a run, kept with the data it was made from. */
+function checksFor(ctx: Ctx, seed: number): Check[] {
+  return cached(ctx, `sim-checks:${seed}`, () => checksOf(ctx, runOf(ctx, { seed })));
+}
+
+/**
+ * The dry run in front of an export (CLAUDE.md section 0.4): run 1 of what would be written,
+ * two seasons, the same run the Simulate season screen opens on. Only its problems and
+ * warnings: Samer's rule is that they are shown and asked about, and never refuse an export,
+ * because the simulator is approximate.
+ */
+export function exportDryRun(ctx: Ctx): ExportDryRun {
+  const lines = checksFor(ctx, SIMULATE_SEED).flatMap((c) => (c.state === 'bad' || c.state === 'warn' ? [{ state: c.state, text: c.text }] : []));
+  return { problems: lines.filter((l) => l.state === 'bad').length, warnings: lines.filter((l) => l.state === 'warn').length, lines };
 }
 
 export function simulateView(ctx: Ctx, settings: SimSettings, worldKey: string | null): SimulateVM {
   const sim = runOf(ctx, settings);
   const seasonIndex = Math.min(Math.max(0, settings.season), sim.seasons.length - 1);
   const season = sim.seasons[seasonIndex]!;
-  const index = cached(ctx, `sim-index:${settings.seed}:${settings.potOrder}:${settings.nextInTable}:${seasonIndex}`, () => indexSeason(season));
+  const index = cached(ctx, `sim-index:${settings.seed}:${seasonIndex}`, () => indexSeason(season));
   const names = simNames(ctx, seasonIndex);
 
   const scopes = worldView(ctx).confeds.flatMap((confed) => confed.nations.filter((n) => n.competitions > 0).map((n) => ({ key: n.key, name: n.name, group: confed.code })));
@@ -474,24 +481,10 @@ export function simulateView(ctx: Ctx, settings: SimSettings, worldKey: string |
     if (comp.why === null || comp.status === 'unfinished') continue;
     const node = ctx.model.nodes.get(comp.id);
     if (!node) continue;
-    const group = leftOut.get(comp.why) ?? { why: comp.why, title: WHY_TITLE[comp.why], standIn: STAND_IN_OF[comp.why] ?? null, comps: [] };
+    const group = leftOut.get(comp.why) ?? { why: comp.why, title: WHY_TITLE[comp.why], comps: [] };
     group.comps.push({ name: compName(ctx, node), path: nodePath(ctx.model, node.id), reason: comp.reason === null ? '' : renderText(comp.reason, names) });
     leftOut.set(comp.why, group);
   }
-
-  const waiting = (key: StandIn['key']): number => [...leftOut.values()].filter((g) => g.standIn === key).reduce((n, g) => n + g.comps.length, 0);
-  const standIns: StandIn[] = [
-    {
-      key: 'potOrder', on: settings.potOrder, title: 'Pot places by table order',
-      detail: 'Where FillFromLeague fills a pot whose places are read one by one, or a pot with fewer places than the league has clubs, the clubs go in by their table order. The order the game uses is not known (open question 8).',
-      waiting: waiting('potOrder'), used: count(season.findings, 'stand-in.pots'),
-    },
-    {
-      key: 'nextInTable', on: settings.nextInTable, title: 'The next club for a double winner',
-      detail: "Where last season's tables name a club that is already in, the place goes to the next club of that table, or to the best-placed club of the backup league. The game's own rule is not known (open question 6).",
-      waiting: waiting('nextInTable'), used: count(season.findings, 'stand-in.winner'),
-    },
-  ];
 
   return {
     seed: sim.seed,
@@ -508,10 +501,8 @@ export function simulateView(ctx: Ctx, settings: SimSettings, worldKey: string |
     scopes,
     totals,
     panels,
-    checks: cached(ctx, `sim-checks:${settings.seed}:${settings.potOrder}:${settings.nextInTable}`, () => checksOf(ctx, sim)),
-    leftOut: [...leftOut.values()].sort((a, b) => Number(b.standIn !== null) - Number(a.standIn !== null) || b.comps.length - a.comps.length),
-    standIns,
-    standInUses: season.findings.filter((f) => f.code === 'stand-in.pots' || f.code === 'stand-in.winner').map((f) => renderText(f.msg, names)),
+    checks: checksFor(ctx, settings.seed),
+    leftOut: [...leftOut.values()].sort((a, b) => b.comps.length - a.comps.length),
     notes: SIM_NOTES,
   };
 }

@@ -10,7 +10,7 @@ import { runOf } from '../src/model/simulate.ts';
 import { stockCtx } from './helpers.ts';
 
 const ctx = stockCtx();
-const RUN: RunSettings = { seed: 1, potOrder: false, nextInTable: false };
+const RUN: RunSettings = { seed: 1 };
 const season = runOf(ctx, RUN).seasons[0]!;
 const id = (path: string): number => resolvePath(ctx.model, path)!;
 
@@ -19,7 +19,7 @@ describe('a dry run on the bracket', () => {
     const run = bracketRun(ctx, 'UEFA/ENGL/C201', RUN)!;
     const rounds = bracketView(ctx, 'UEFA/ENGL/C201')!.rounds;
     const ties = rounds.flatMap((r) => r.ties);
-    expect(run).toMatchObject({ status: 'played', reason: null, standIn: null, season: '2026/27', settings: RUN });
+    expect(run).toMatchObject({ status: 'played', reason: null, season: '2026/27', settings: RUN });
     expect(run.ties.size).toBe(ties.length);
     expect(ties.length).toBe(91);
     for (const tie of ties) {
@@ -78,26 +78,33 @@ describe('a dry run on the bracket', () => {
     expect(semi.detail.split('; ').length).toBe(2);
   });
 
-  it('says why when the competition was left out, and which stand-in would play it', () => {
+  it('plays the cups whose pots are read place by place: the top of the table waits for the later round', () => {
+    // Samer's answer: a pot filled from a league holds its clubs in table order.
     const scottish = bracketRun(ctx, 'UEFA/SCOT/C219', RUN)!;
-    expect(scottish).toMatchObject({ status: 'not-run', standIn: 'potOrder', winner: null });
-    expect(scottish.ties.size).toBe(0);
-    expect(scottish.reason).toContain('open question 8');
-    expect(scottish.reason).not.toMatch(/\{(team|obj|league|day):/);
-    const played = bracketRun(ctx, 'UEFA/SCOT/C219', { ...RUN, potOrder: true })!;
-    expect(played).toMatchObject({ status: 'played', standIn: null, reason: null });
-    expect(played.ties.size).toBe(bracketView(ctx, 'UEFA/SCOT/C219')!.rounds.flatMap((r) => r.ties).length);
-    expect(played.winner).not.toBeNull();
+    expect(scottish).toMatchObject({ status: 'played', reason: null });
+    expect(scottish.ties.size).toBe(bracketView(ctx, 'UEFA/SCOT/C219')!.rounds.flatMap((r) => r.ties).length);
+    expect(scottish.winner).not.toBeNull();
+    const table = season.start.leagues.get(50)!;
+    const quarterFinals = ['G1', 'G2', 'G3', 'G4'].map((g) => scottish.ties.get(id(`UEFA/SCOT/C219/S3/${g}`))!.sides[0].club.id);
+    expect(quarterFinals).toEqual(table.slice(0, 4));
+  });
 
-    // A double winner: the stand-in that answers it is the other one.
+  it('plays a super cup of a double winner with the cup\'s runner-up', () => {
+    // Stock: Bayern are first in both tables that fill the German Supercup.
     const superCup = bracketRun(ctx, 'UEFA/GERM/C207', RUN)!;
-    expect(superCup).toMatchObject({ status: 'not-run', standIn: 'nextInTable' });
-    expect(bracketRun(ctx, 'UEFA/GERM/C207', { ...RUN, nextInTable: true })!.status).toBe('played');
+    expect(superCup.status).toBe('played');
+    const pokal = season.start.tables.get(id('UEFA/GERM/C206'))!;
+    const tie = [...superCup.ties.values()][0]!;
+    expect(tie.sides.map((s) => s.club.id).sort()).toEqual([pokal[0], pokal[1]].sort());
+  });
 
-    // No stand-in for coefficient ranks, and none for a competition that is not due.
-    expect(bracketRun(ctx, 'UEFA/C223', RUN)).toMatchObject({ status: 'not-run', standIn: null });
-    expect(bracketRun(ctx, 'UEFA/C223', { ...RUN, potOrder: true, nextInTable: true })).toMatchObject({ status: 'not-run', standIn: null });
-    expect(bracketRun(ctx, 'C1991', RUN)).toMatchObject({ status: 'not-due', standIn: null, reason: 'It is next played in 2030.' });
+  it('says why when the competition was left out', () => {
+    const europe = bracketRun(ctx, 'UEFA/C223', RUN)!;
+    expect(europe).toMatchObject({ status: 'not-run', winner: null });
+    expect(europe.ties.size).toBe(0);
+    expect(europe.reason).toContain('open question 5');
+    expect(europe.reason).not.toMatch(/\{(team|obj|league|day):/);
+    expect(bracketRun(ctx, 'C1991', RUN)).toMatchObject({ status: 'not-due', reason: 'It is next played in 2030.' });
   });
 
   it('is nothing for an address that names no competition', () => {

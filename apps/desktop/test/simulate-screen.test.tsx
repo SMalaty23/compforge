@@ -53,12 +53,12 @@ describe('Simulate season screen', () => {
   });
 
   it('has the two seasons, another run, and keeps the rest of the address on every link', () => {
-    const markup = html('#/simulate?week=20&seed=4&standins=pots&scope=UEFA/SCOT');
-    expect(markup).toContain('<a href="#/simulate?seed=4&amp;standins=pots&amp;scope=UEFA/SCOT" class="is-on" aria-current="true">2026/27</a>');
-    expect(markup).toContain('<a href="#/simulate?season=2&amp;seed=4&amp;standins=pots&amp;scope=UEFA/SCOT" class="">2027/28</a>');
-    expect(markup).toContain('href="#/simulate?seed=5&amp;standins=pots&amp;scope=UEFA/SCOT"');
+    const markup = html('#/simulate?week=20&seed=4&scope=UEFA/SCOT');
+    expect(markup).toContain('<a href="#/simulate?seed=4&amp;scope=UEFA/SCOT" class="is-on" aria-current="true">2026/27</a>');
+    expect(markup).toContain('<a href="#/simulate?season=2&amp;seed=4&amp;scope=UEFA/SCOT" class="">2027/28</a>');
+    expect(markup).toContain('href="#/simulate?seed=5&amp;scope=UEFA/SCOT"');
     expect(visibleText(markup)).toContain('Run 4 Another run');
-    expect(markup).toContain('href="#/simulate?week=21&amp;seed=4&amp;standins=pots&amp;scope=UEFA/SCOT">Play next week');
+    expect(markup).toContain('href="#/simulate?week=21&amp;seed=4&amp;scope=UEFA/SCOT">Play next week');
     expect(visibleText(html('#/simulate?season=2'))).toContain('Season 2027/28 dry run');
     expect(visibleText(html('#/simulate?season=2'))).toContain('Left out of 2027/28:');
   });
@@ -88,31 +88,30 @@ describe('Simulate season screen', () => {
     expect(scottish).not.toContain('href="#/competition/UEFA/ENGL/C13"');
   });
 
-  it('lists what the dry run caught: warnings to open, and a tick for every check that passed', () => {
+  it('lists what the dry run caught: a tick for every check that passed, and notes to open', () => {
     const markup = html();
     const vm = simulateView(ctx, SIMULATE_DEFAULTS, 'UEFA/ENGL');
     expect(count(markup, /<li class="sim-check is-/g)).toBe(vm.checks.length);
     expect(count(markup, /<li class="sim-check is-bad"/g)).toBe(0);
-    expect(count(markup, /<li class="sim-check is-warn"/g)).toBe(vm.checks.filter((c) => c.state === 'warn').length);
+    expect(count(markup, /<li class="sim-check is-warn"/g)).toBe(0);
+    expect(count(markup, /<li class="sim-check is-note"/g)).toBe(vm.checks.filter((c) => c.state === 'note').length);
     expect(markup).toContain('<span class="sim-check-sign" role="img" aria-label="Passed">');
+    expect(markup).toContain('<span class="sim-check-sign" role="img" aria-label="Note">');
     expect(markup).toMatch(/<a class="sim-check-open" href="#\/competition\/[^"]+\?view=structure">Open<\/a>/);
+    expect(visibleText(markup)).toContain('Both seasons, every country. Nothing to fix.');
     expect(visibleText(markup)).toContain('Every place was filled, and filled once');
+    // Notes, not warnings: a place that went to the cup's runner-up, and a cup round on a league day.
+    expect(visibleText(markup)).toMatch(/2026\/27: .+ were named twice, so the place went to .+, the next club in last season's table of /);
+    expect(visibleText(markup)).toMatch(/2026\/27: .+ have two games on Sat 9 Jan 2027: one in /);
   });
 
-  it('offers the stand-ins as switches, and says what each would do', () => {
-    const off = html();
-    expect(off).toContain('href="#/simulate?standins=pots" role="switch" aria-checked="false">Use it</a>');
-    expect(off).toContain('href="#/simulate?standins=winners" role="switch" aria-checked="false">Use it</a>');
-    expect(visibleText(off)).toMatch(/Pot places by table order Use it .*Off\. \d+ competitions wait for it\./);
-    expect(visibleText(off)).not.toContain('Stand-ins used this season');
-
-    const on = html('#/simulate?standins=pots,winners');
-    expect(on).toContain('<div class="sim-standin is-on">');
-    expect(on).toContain('href="#/simulate?standins=winners" role="switch" aria-checked="true">Switch off</a>');
-    expect(on).toContain('href="#/simulate?standins=pots" role="switch" aria-checked="true">Switch off</a>');
-    expect(visibleText(on)).toMatch(/On\. Used \d+ times this season\./);
-    expect(visibleText(on)).toContain('Stand-ins used this season');
-    expect(visibleText(on)).toContain('That is a stand-in');
+  it('has no stand-ins any more: what they stood in for are rules now', () => {
+    const markup = html();
+    expect(markup).not.toContain('role="switch"');
+    expect(markup).not.toContain('sim-standin');
+    expect(visibleText(markup)).not.toMatch(/stand-in/i);
+    // An old address with the switch in it shows the same run.
+    expect(html('#/simulate?standins=pots,winners')).toBe(markup);
   });
 
   it('lists every competition that was left out under its reason, as a link', () => {
@@ -146,11 +145,11 @@ describe('the Simulate tab in the app', () => {
   it('writes an address for every setting and reads it back', () => {
     expect(simulateHref()).toBe('#/simulate');
     expect(simulateHref(SIMULATE_DEFAULTS)).toBe('#/simulate');
-    const full: SimulateRoute = { screen: 'simulate', season: 1, week: 13, seed: 7, potOrder: true, nextInTable: true, scope: 'UEFA/SCOT' };
-    expect(simulateHref(full)).toBe('#/simulate?season=2&week=14&seed=7&standins=pots,winners&scope=UEFA/SCOT');
+    const full: SimulateRoute = { screen: 'simulate', season: 1, week: 13, seed: 7, scope: 'UEFA/SCOT' };
+    expect(simulateHref(full)).toBe('#/simulate?season=2&week=14&seed=7&scope=UEFA/SCOT');
     expect(parseHash(simulateHref(full))).toEqual(full);
     expect(parseHash('#/simulate')).toEqual(SIMULATE_DEFAULTS);
-    expect(parseHash(simulateHref({ nextInTable: true, seed: 0 }))).toEqual({ ...SIMULATE_DEFAULTS, nextInTable: true, seed: 0 });
+    expect(parseHash(simulateHref({ seed: 0 }))).toEqual({ ...SIMULATE_DEFAULTS, seed: 0 });
     // Nonsense in the address is the default, not an error.
     expect(parseHash('#/simulate?season=0&week=-3&seed=x&standins=nope&scope=')).toEqual(SIMULATE_DEFAULTS);
     expect(parseHash('#/simulate?season=two&week=1.5')).toEqual(SIMULATE_DEFAULTS);

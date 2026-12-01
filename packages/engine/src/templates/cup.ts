@@ -15,9 +15,9 @@
  *  - `superCup`: one tie between clubs of last season's tables (`FillFromCompTable`).
  *    Copied from the FA Community Shield (C228).
  *
- * Which club holds which place of a pot that is not drawn is an open question (CLAUDE.md
- * §12 item 8). The seeded templates write the same place numbers stock writes; who ends up
- * with a bye is decided by the game.
+ * A pot that is not drawn holds its league's clubs in table order, the top club in place 1
+ * (CONFIRMED, Samer; CLAUDE.md §4.5). The seeded templates write the same place numbers stock
+ * writes, so the top of the table waits for the later round and has the home slot there.
  */
 import { resolvePath, type Model } from '../model.ts';
 import { LEVEL } from '../schema.ts';

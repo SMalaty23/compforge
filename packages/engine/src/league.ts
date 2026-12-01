@@ -13,8 +13,8 @@
  *  - `leagueteamlinks`: stock has exactly one row per team, so a club that plays in the
  *    new league is MOVED there. Its row stays where it is (the file is in `artificialkey`
  *    order, and the key does not change) and only its `leagueid` cell changes. Its table
- *    position, its form and its last-season cells stay as FET exported them: what the
- *    game makes of them for a club in a new league is not known (CLAUDE.md §12).
+ *    position, its form and its last-season cells stay as FET exported them (CONFIRMED,
+ *    Samer: "leave them as they are").
  *
  * Nothing is changed in place. The database that comes back shares every table and every
  * row that was not touched with the one passed in, which stays what was read from disk

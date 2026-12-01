@@ -51,12 +51,13 @@ describe('compforge simulate', () => {
     expect(r.code).toBe(EXIT.OK);
     expect(r.out).toContain('CompForge simulate: reference');
     expect(r.out).toContain('(read only, never changed)');
-    expect(r.out).toContain('Dry run: 2 seasons, seed 1, nothing made up: what is not known is left unplayed');
+    expect(r.out).toContain('Dry run: 2 seasons, seed 1. What is not known about the game is left unplayed, and said.');
     expect(r.out).toContain("This is not FC's engine");
     expect(r.out).toMatch(/Season 2026\/27: [\d,]+ games in \d+ competitions; \d+ not played, \d+ not due this year; \d+ clubs change league/);
     expect(r.out).toContain('Season 2027/28:');
-    expect(r.out).toMatch(/\n {2}0 errors, \d+ warnings?, \d+ notes over 2 seasons$/);
+    expect(r.out).toMatch(/\n {2}0 errors, 0 warnings, \d+ notes over 2 seasons$/);
     expect(r.out).not.toContain('ERROR');
+    expect(r.out).not.toContain('WARN');
     // Only three of the competitions that were left out are listed unless all are asked for.
     expect(r.out).toMatch(/and \d+ more like this \(--all shows every one\)/);
     expect(readdirSync(STOCK_DIR).sort()).toEqual(before);
@@ -66,24 +67,30 @@ describe('compforge simulate', () => {
     const r = run('simulate', 'reference/stock', '--seasons', '1', '--all');
     expect(r.out).not.toContain('more like this');
     expect(r.out).toContain('The game itself picks who plays here');
-    expect(r.out).toContain('(open question 8)');
+    expect(r.out).toContain('(open question 7)');
+    // A club that two of last season's tables name: who came in instead is a note.
+    expect(r.out).toMatch(/NOTE {3}C207\/S1\/G1: .+ were named twice, so the place went to .+, the next club in last season's table of C206\./);
   });
 
-  it('--json, --seed, --seasons and --stand-ins', () => {
-    const strict = JSON.parse(run('simulate', 'reference/stock', '--seasons', '1', '--json').out) as { seasons: { played: number; games: number }[] };
-    const r = run('simulate', 'reference/stock', '--seasons', '1', '--seed', '7', '--stand-ins', '--json');
+  it('--json, --seed and --seasons', () => {
+    const r = run('simulate', 'reference/stock', '--seasons', '1', '--seed', '7', '--json');
     const json = JSON.parse(r.out) as {
-      command: string; seed: number; standIns: boolean; errors: number; exit: number;
+      command: string; seed: number; errors: number; warnings: number; exit: number;
       seasons: { year: number; played: number; games: number; findings: { sev: string; code: string; text: string }[] }[];
     };
-    expect(json).toMatchObject({ command: 'simulate', seed: 7, standIns: true, errors: 0, exit: 0 });
+    expect(json).toMatchObject({ command: 'simulate', seed: 7, errors: 0, warnings: 0, exit: 0 });
+    expect(json).not.toHaveProperty('standIns');
     expect(json.seasons.length).toBe(1);
     expect(json.seasons[0]!.year).toBe(2026);
-    expect(json.seasons[0]!.played).toBeGreaterThan(strict.seasons[0]!.played);
-    expect(json.seasons[0]!.games).toBeGreaterThan(strict.seasons[0]!.games);
-    const standIns = json.seasons[0]!.findings.filter((f) => f.code.startsWith('stand-in'));
-    expect(standIns.length).toBeGreaterThan(5);
-    expect(standIns.every((f) => f.sev === 'info' && f.text.includes('That is a stand-in'))).toBe(true);
+    expect(json.seasons[0]!.played).toBeGreaterThan(50);
+    expect(json.seasons[0]!.games).toBeGreaterThan(5000);
+    const fallbacks = json.seasons[0]!.findings.filter((f) => f.code === 'fallback');
+    expect(fallbacks.length).toBeGreaterThan(0);
+    expect(fallbacks.every((f) => f.sev === 'info' && f.text.includes('were named twice'))).toBe(true);
+    // Another seed is another season.
+    const other = JSON.parse(run('simulate', 'reference/stock', '--seasons', '1', '--seed', '8', '--json').out) as typeof json;
+    expect(other.seasons[0]!.played).toBe(json.seasons[0]!.played);
+    expect(other.seasons[0]!.findings).not.toEqual(json.seasons[0]!.findings);
     // Names are put in: no template is left in a message.
     expect(json.seasons[0]!.findings.some((f) => /\{(team|obj|league|day):/.test(f.text))).toBe(false);
   });
@@ -120,7 +127,9 @@ describe('compforge simulate', () => {
   it('is in the help', () => {
     const help = run('--help').out;
     expect(help).toContain('compforge simulate <project> [options]');
-    expect(help).toContain('--stand-ins');
+    expect(help).not.toContain('--stand-ins');
+    // The stand-in switch is gone: both rules are known now.
+    expect(run('simulate', 'reference/stock', '--stand-ins').code).toBe(EXIT.USAGE);
     expect(run('dance').err).toContain('unknown command "dance" (known: validate, export, simulate)');
   });
 });

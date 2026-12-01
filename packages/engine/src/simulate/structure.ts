@@ -2,11 +2,11 @@
  * How the simulator reads the compobj tree: what a group is (a pot, a table, a tie), which
  * settings apply to it, and which season a competition is played in.
  *
- * Two readings here are INFERRED, not confirmed, and the simulator says so in its notes
- * (`SIM_NOTES` in index.ts):
- *  - a setting that an object does not carry itself is taken from what it sits in, up to the
- *    root (CLAUDE.md §4.2: the root holds the defaults, such as 3 points for a win);
- *  - `schedule_year_start` and `schedule_year_offset` say which years a competition is played.
+ * One reading here is INFERRED, not confirmed, and the simulator says so in its notes
+ * (`SIM_NOTES` in index.ts): a setting that an object does not carry itself is taken from what
+ * it sits in, up to the root (CLAUDE.md §4.2: the root holds the defaults, such as 3 points for
+ * a win). That `schedule_year_start` and `schedule_year_offset` say which years a competition
+ * is played is CONFIRMED (Samer, CLAUDE.md §4.6).
  */
 import { indexes, setting, settingsAll, slotCount, type CompNode, type Model } from '../model.ts';
 import { LEVEL } from '../schema.ts';
@@ -191,8 +191,8 @@ export function firstYear(model: Model): number {
 
 /**
  * Whether a competition is played in `year`, and when it is next played if not.
- * `schedule_year_start` is read as its first year and `schedule_year_offset` as the years
- * between two editions (stock: the World Cup says 2030 and 4, the root 2026 and 1). INFERRED.
+ * `schedule_year_start` is its first year and `schedule_year_offset` the years between two
+ * editions (CONFIRMED, Samer; stock: the World Cup says 2030 and 4, the root 2026 and 1).
  */
 export function playedIn(model: Model, comp: CompNode, year: number): { due: boolean; next: number } {
   const start = toInt(inherited(model, comp.id, 'schedule_year_start'));

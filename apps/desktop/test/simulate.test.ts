@@ -7,12 +7,12 @@
  */
 import { LEVEL, resolvePath, setting, SIM_NOTES } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
-import { runOf, SEASONS, simNames, simulateView, type SimSettings, type SimulateVM } from '../src/model/simulate.ts';
+import { exportDryRun, runOf, SEASONS, SIMULATE_SEED, simNames, simulateView, type SimSettings, type SimulateVM } from '../src/model/simulate.ts';
 import { compType } from '../src/model/structure.ts';
 import { stockCtx } from './helpers.ts';
 
 const ctx = stockCtx();
-const DEFAULTS: SimSettings = { season: 0, week: null, seed: 1, potOrder: false, nextInTable: false, scope: null };
+const DEFAULTS: SimSettings = { season: 0, week: null, seed: 1, scope: null };
 const view = (settings: Partial<SimSettings> = {}, world: string | null = 'UEFA/ENGL'): SimulateVM => simulateView(ctx, { ...DEFAULTS, ...settings }, world);
 const english = ctx.model.nodes.get(resolvePath(ctx.model, 'UEFA/ENGL')!)!.children.map((id) => ctx.model.nodes.get(id)!).filter((n) => n.level === LEVEL.COMP);
 const englishLeagues = english.filter((c) => compType(ctx, c) === 'LEAGUE');
@@ -219,56 +219,71 @@ describe('Simulate season: what the dry run caught', () => {
     expect(passed.some((t) => t.startsWith('The season after was played from what 2026/27 left'))).toBe(true);
   });
 
-  it('lists every warning of both seasons, problems first, with the competition to open', () => {
-    const warnings = sim.seasons.flatMap((s) => s.findings).filter((f) => f.sev === 'warn');
+  it('lists every warning of both seasons, problems first, then the ticks, then the notes', () => {
+    const findings = sim.seasons.flatMap((s) => s.findings);
     const shown = checks.filter((c) => c.state === 'warn');
-    expect(shown.length).toBe(warnings.length);
-    expect(shown.every((c) => /^202[67]\/2[78]: /.test(c.text) && c.path !== null)).toBe(true);
+    expect(shown.length).toBe(findings.filter((f) => f.sev === 'warn').length);
+    // Stock gives no warning now that a club with two games on one day is a note (Samer).
+    expect(shown).toEqual([]);
     expect(checks.every((c) => !/\{(team|obj|league|day):/.test(c.text))).toBe(true);
     const order = checks.map((c) => ['bad', 'warn', 'ok', 'note'].indexOf(c.state));
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    // A club with two games on one day is a warning, and its tick is not there.
-    expect(shown.length > 0).toBe(!checks.some((c) => c.text === 'No club has two games on one day'));
+  });
+
+  it('keeps as notes what is worth knowing and nothing to fix: a club with two games on one day, a place that went to another club', () => {
+    const findings = sim.seasons.flatMap((s) => s.findings);
+    const notes = checks.filter((c) => c.state === 'note');
+    const clashes = findings.filter((f) => f.code === 'clash');
+    const fallbacks = findings.filter((f) => f.code === 'fallback');
+    expect(clashes.length).toBeGreaterThan(0);
+    expect(fallbacks.length).toBeGreaterThan(0);
+    expect(notes.length).toBe(clashes.length + fallbacks.length + sim.seasons[0]!.findings.filter((f) => f.code === 'rule.ignored').length);
+    expect(notes.filter((c) => / two games on /.test(c.text)).length).toBe(clashes.length);
+    expect(notes.filter((c) => / were named twice, so the place went to /.test(c.text)).length).toBe(fallbacks.length);
+    expect(notes.every((c) => /^202[67]\/2[78]: /.test(c.text) && c.path !== null)).toBe(true);
+    // The tick for "no club has two games on one day" is only there when it is true.
+    expect(checks.some((c) => c.text === 'No club has two games on one day')).toBe(false);
+  });
+});
+
+describe('the dry run in front of an export', () => {
+  it('is run 1 of the Simulate season screen, and only its problems and warnings', () => {
+    expect(SIMULATE_SEED).toBe(DEFAULTS.seed);
+    const found = exportDryRun(ctx);
+    // Stock has nothing to fix, so stock exports with no question asked.
+    expect(found).toEqual({ problems: 0, warnings: 0, lines: [] });
+    const shown = view().checks.filter((c) => c.state === 'bad' || c.state === 'warn');
+    expect(found.lines.length).toBe(shown.length);
   });
 });
 
 describe('Simulate season: what was left out', () => {
   const strict = view();
-  const eased = view({ potOrder: true, nextInTable: true });
   const total = (vm: SimulateVM): number => vm.leftOut.reduce((n, g) => n + g.comps.length, 0);
 
-  it('groups every competition that was not played by why, the ones a stand-in answers first', () => {
+  it('groups every competition that was not played by why, the biggest group first', () => {
     const notPlayed = [...sim.seasons[0]!.comps.values()].filter((c) => c.status !== 'played').length;
     expect(total(strict)).toBe(notPlayed);
-    expect(strict.leftOut[0]!.standIn).not.toBeNull();
-    const pots = strict.leftOut.find((g) => g.why === 'pot-order')!;
-    expect(pots.standIn).toBe('potOrder');
-    expect(pots.comps.length).toBeGreaterThan(5);
-    expect(pots.comps.every((c) => c.reason.includes('open question 8') && c.path !== '' && c.name !== '')).toBe(true);
+    const sizes = strict.leftOut.map((g) => g.comps.length);
+    expect(sizes).toEqual([...sizes].sort((a, b) => b - a));
+    expect(strict.leftOut.every((g) => g.title !== '' && g.comps.every((c) => c.path !== '' && c.name !== '' && !/\{(team|obj|league|day):/.test(c.reason)))).toBe(true);
     const invited = strict.leftOut.find((g) => g.why === 'invited')!;
     const left = [...ctx.model.nodes.values()].filter((n) => n.level === LEVEL.SPECIAL || setting(ctx.model, n.id, 'comp_type') === 'INTERFRIENDLY').length;
     expect(invited.comps.length).toBe(left);
-    expect(invited.standIn).toBeNull();
     expect(strict.leftOut.some((g) => g.why === 'not-due')).toBe(true);
     expect(strict.totals.join(' ')).toMatch(/[\d,]+ games .*\d+ competitions played .*\d+ left out .*\d+ not this year .*\d+ clubs change league/);
   });
 
-  it('offers the two stand-ins, off unless asked for, and counts what waits for each', () => {
-    expect(strict.standIns.map((s) => [s.key, s.on])).toEqual([['potOrder', false], ['nextInTable', false]]);
-    expect(strict.standIns[0]!.waiting).toBe(strict.leftOut.find((g) => g.why === 'pot-order')!.comps.length);
-    expect(strict.standIns.every((s) => s.used === 0 && /open question [68]/.test(s.detail))).toBe(true);
-    expect(strict.standInUses).toEqual([]);
-  });
-
-  it('plays more with the stand-ins on, and lists every time one was used', () => {
-    expect(eased.standIns.map((s) => s.on)).toEqual([true, true]);
-    expect(eased.standIns[0]!.used).toBeGreaterThan(5);
-    expect(eased.standIns[0]!.waiting).toBe(0);
-    expect(eased.standInUses.length).toBe(eased.standIns[0]!.used + eased.standIns[1]!.used);
-    expect(eased.standInUses.every((use) => use.includes('That is a stand-in') && !/\{(team|obj|league|day):/.test(use))).toBe(true);
-    expect(total(eased)).toBeLessThan(total(strict));
-    expect(eased.leftOut.some((g) => g.why === 'pot-order')).toBe(false);
-    expect(eased.checks.filter((c) => c.state === 'bad')).toEqual([]);
+  it('plays the cups that used to wait for an answer: pot places and double winners are rules now', () => {
+    const status = (path: string): string | undefined => sim.seasons[0]!.comps.get(resolvePath(ctx.model, path)!)?.status;
+    // The Scottish Cup reads its pot place by place; the German Supercup has a double winner in stock.
+    expect(status('UEFA/SCOT/C219')).toBe('played');
+    expect(status('UEFA/GERM/C207')).toBe('played');
+    expect(strict.leftOut.map((g) => g.why)).not.toContain('double-winner');
+    // What is still left out is what nobody knows: coefficient ranks, the MLS conferences, tables without num_games.
+    expect(strict.leftOut.map((g) => g.why)).toEqual(expect.arrayContaining(['coefficient', 'conference', 'fixtures', 'invited']));
+    const played = [...sim.seasons[0]!.comps.values()].filter((c) => c.status === 'played').length;
+    expect(played).toBeGreaterThan(2 * strict.leftOut.filter((g) => g.why !== 'not-due').reduce((n, g) => n + g.comps.length, 0));
   });
 
   it('carries the simulator\'s own readings of the files', () => {

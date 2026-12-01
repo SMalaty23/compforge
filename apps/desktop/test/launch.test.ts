@@ -24,7 +24,7 @@ describe('the launcher', () => {
   it('opens the start page, or one of the app\'s own addresses, and nothing else', () => {
     expect(startUrl(undefined)).toBe('http://localhost:1420/');
     expect(startUrl('#/simulate')).toBe('http://localhost:1420/#/simulate');
-    expect(startUrl('#/bracket/UEFA/ENGL/C201?round=S7&run=3&standins=pots,winners')).toBe('http://localhost:1420/#/bracket/UEFA/ENGL/C201?round=S7&run=3&standins=pots,winners');
+    expect(startUrl('#/bracket/UEFA/ENGL/C201?round=S7&run=3')).toBe('http://localhost:1420/#/bracket/UEFA/ENGL/C201?round=S7&run=3');
     expect(startUrl('#/world/db:111')).toBe('http://localhost:1420/#/world/db:111');
     expect(startUrl('#/world/~international')).toBe('http://localhost:1420/#/world/~international');
     for (const other of ['https://example.com', '--browser', '#/a b', '#/x"y', '#', 'simulate']) expect(startUrl(other), other).toBe('http://localhost:1420/');

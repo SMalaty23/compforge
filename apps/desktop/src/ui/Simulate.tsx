@@ -10,9 +10,7 @@
 import type { ReactNode } from 'react';
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
-import {
-  simulateView, type Check, type LeftOut, type Panel, type PanelLine, type SimulateVM, type StandIn,
-} from '../model/simulate.ts';
+import { simulateView, type Check, type LeftOut, type Panel, type PanelLine, type SimulateVM } from '../model/simulate.ts';
 import { competitionHref, simulateHref, type SimulateRoute } from '../router.ts';
 import { Dotted } from './bits.tsx';
 
@@ -101,23 +99,6 @@ function CheckCard({ check }: { check: Check }): ReactNode {
   );
 }
 
-function StandInCard({ standIn, settings }: { standIn: StandIn; settings: Settings }): ReactNode {
-  const href = simulateHref({ ...settings, [standIn.key]: !standIn.on });
-  const effect = standIn.on
-    ? standIn.used === 0 ? 'On. It was not needed this season.' : `On. Used ${standIn.used === 1 ? 'once' : `${standIn.used} times`} this season.`
-    : standIn.waiting === 0 ? 'Off. Nothing waits for it this season.' : `Off. ${plural(standIn.waiting, 'competition')} ${standIn.waiting === 1 ? 'waits' : 'wait'} for it.`;
-  return (
-    <div className={`sim-standin${standIn.on ? ' is-on' : ''}`}>
-      <div className="sim-standin-head">
-        <b>{standIn.title}</b>
-        <a className="sim-btn sim-btn-small" href={href} role="switch" aria-checked={standIn.on}>{standIn.on ? 'Switch off' : 'Use it'}</a>
-      </div>
-      <p>{standIn.detail}</p>
-      <p className="sim-standin-effect">{effect}</p>
-    </div>
-  );
-}
-
 function LeftOutGroup({ group }: { group: LeftOut }): ReactNode {
   return (
     <details className="sim-left">
@@ -200,15 +181,7 @@ export function SimulateScreen({ ctx, route, world }: { ctx: Ctx; route: Simulat
         <h2 id="sim-left" className="section-title">Left out of {vm.season.label}: {plural(leftOut, 'competition')}</h2>
         <p className="hint">
           The simulator makes up no rule of the game. Where one is not known, the competition is left out and the reason is given here.
-          Two of the reasons have a stand-in you can switch on; whatever it does is listed every time.
         </p>
-        <div className="sim-standins">{vm.standIns.map((standIn) => <StandInCard key={standIn.key} standIn={standIn} settings={settings} />)}</div>
-        {vm.standInUses.length > 0 && (
-          <details className="sim-left">
-            <summary><span className="sim-left-count">{vm.standInUses.length}</span><span>Stand-ins used this season</span></summary>
-            <ul>{vm.standInUses.map((use, i) => <li key={i}>{use}</li>)}</ul>
-          </details>
-        )}
         {vm.leftOut.map((group) => <LeftOutGroup key={group.why} group={group} />)}
       </section>
 

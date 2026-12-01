@@ -352,20 +352,21 @@ describe('knockout ties', () => {
     expect(pens).toBeGreaterThan(3);
   });
 
-  it('plays two legs, one at each ground, and adds them up', () => {
+  it('plays two legs, the club in slot 2 at home first, and adds them up', () => {
     const { world, semis } = cup(2);
     for (let seed = 1; seed <= 30; seed++) {
       const season = first(simulate(world.model(), world.db(), { seed, seasons: 1 }));
       const tie = season.groups.get(semis[0]!)!;
       const [one, two] = season.matches.filter((m) => m.group === semis[0]) as [typeof season.matches[0], typeof season.matches[0]];
       expect([one.leg, one.day, two.leg, two.day]).toEqual([1, 100, 2, 107]);
-      expect([one.home, one.away]).toEqual(tie.seats);
-      expect([two.home, two.away]).toEqual([tie.seats[1], tie.seats[0]]);
+      // CONFIRMED (Samer): over two legs the club in slot 2 is at home first, the one in slot 1 in the return.
+      expect([one.home, one.away]).toEqual([tie.seats[1], tie.seats[0]]);
+      expect([two.home, two.away]).toEqual(tie.seats);
       expect(one.extra).toBeUndefined();
-      const firstClub = one.goals[0] + two.goals[1] + (two.extra?.[1] ?? 0) + (two.pens?.[1] ?? 0);
-      const secondClub = one.goals[1] + two.goals[0] + (two.extra?.[0] ?? 0) + (two.pens?.[0] ?? 0);
-      expect(firstClub).not.toBe(secondClub);
-      expect(tie.order[0]).toBe(firstClub > secondClub ? tie.seats[0] : tie.seats[1]);
+      const slotOne = one.goals[1] + two.goals[0] + (two.extra?.[0] ?? 0) + (two.pens?.[0] ?? 0);
+      const slotTwo = one.goals[0] + two.goals[1] + (two.extra?.[1] ?? 0) + (two.pens?.[1] ?? 0);
+      expect(slotOne).not.toBe(slotTwo);
+      expect(tie.order[0]).toBe(slotOne > slotTwo ? tie.seats[0] : tie.seats[1]);
     }
   });
 
@@ -381,7 +382,8 @@ describe('knockout ties', () => {
     for (let seed = 1; seed <= 80; seed++) {
       const season = first(simulate(world.model(), world.db(), { seed, seasons: 1 }));
       const [one, two] = season.matches.filter((m) => m.group === tie).sort((a, b) => a.round - b.round) as [typeof season.matches[0], typeof season.matches[0]];
-      expect([one.round, one.day, one.home, two.round, two.day, two.home]).toEqual([1, 107, 101, 2, 100, 102]);
+      // Round 1 is the game with the club in slot 2 (102) at home, whichever day it is on.
+      expect([one.round, one.day, one.home, two.round, two.day, two.home]).toEqual([1, 107, 102, 2, 100, 101]);
       expect(two.extra).toBeUndefined();
       expect(two.pens).toBeUndefined();
       if (one.goals[0] + two.goals[1] === one.goals[1] + two.goals[0]) {
@@ -555,8 +557,9 @@ describe('what the dry run catches', () => {
     world.task(comp, 'start', 'FillWithTeam', tie, 1, 101).task(comp, 'start', 'FillWithTeam', tie, 2, 102);
     world.day(tie, 7, 1, 1);
     const clash = first(run(world, { seasons: 1 })).findings;
+    // A note, not a warning (Samer): stock has such days itself.
     expect(clash.map((f) => [f.sev, f.code, text(world, f)])).toEqual([
-      ['warn', 'clash', 'team 101 and team 102 have two games on day 7: one in C13 and one in C201.'],
+      ['info', 'clash', 'team 101 and team 102 have two games on day 7: one in C13 and one in C201.'],
     ]);
 
     // With a second line on another day the cup tie moves there, and nothing clashes.
@@ -645,53 +648,45 @@ describe('rules that are not known are not made up', () => {
   });
 
   /** A cup whose pot is read place by place: places 1 and 2 meet, the winner meets nobody else. */
-  function seededCup(clubs = 2): { world: World; comp: number; pot: number; tie: number } {
+  function seededCup(places: number, task = 'FillFromLeague'): { world: World; comp: number; pot: number; tie: number } {
     const world = new World();
     world.league(13, 4);
-    world.clubs(13, 101, 4);
+    // Ids and table places run against each other, so the order that is read is the table's.
+    world.club(104, 13, 1).club(103, 13, 2).club(102, 13, 3).club(101, 13, 4);
     const comp = world.comp(219, 'CUP');
-    const pot = world.group(world.stage(comp, 'S1', 'SETUP'), 'G1', clubs);
-    world.task(comp, 'start', 'FillFromLeague', pot, 13);
+    const pot = world.group(world.stage(comp, 'S1', 'SETUP'), 'G1', places);
+    world.task(comp, 'start', task, pot, 13);
     const tie = world.tie(world.stage(comp, 'S2', 'KO1LEG'), 'G1', [100]);
     world.advance(pot, 1, tie, 1).advance(pot, 2, tie, 2);
     return { world, comp, pot, tie };
   }
 
-  it('does not guess which place of a pot a club gets from FillFromLeague, unless the stand-in is asked for', () => {
-    const { world, comp, tie } = seededCup(4);
-    const strict = first(run(world, { seasons: 1 }));
-    expect(strict.comps.get(comp)?.status).toBe('not-run');
-    expect(strict.findings.filter((f) => f.comp === comp).map((f) => text(world, f))).toEqual([
-      'C219 was not played. Which place of C219/S1/G1 a club of league 13 gets from FillFromLeague is not known, and its places are read one by one (open question 8).',
-    ]);
-
-    const eased = first(run(world, { seasons: 1, standIns: { potOrder: true } }));
-    expect(eased.comps.get(comp)?.status).toBe('played');
-    expect(eased.groups.get(tie)!.seats).toEqual([101, 102]);
-    expect(eased.findings.filter((f) => f.comp === comp).map((f) => [f.sev, f.code, text(world, f)])).toEqual([
-      ['info', 'stand-in.pots', 'C219/S1/G1: the clubs of league 13 were put in by their table order. That is a stand-in: the order the game uses is not known (open question 8).'],
-    ]);
+  it('seats the clubs of a league in a pot by their table order (CONFIRMED, Samer)', () => {
+    const { world, comp, pot, tie } = seededCup(4);
+    const season = first(run(world, { seasons: 1 }));
+    expect(season.comps.get(comp)?.status).toBe('played');
+    expect(season.groups.get(pot)!.seats).toEqual([104, 103, 102, 101]);
+    // Places 1 and 2 of the pot are read one by one: the top two of the table meet.
+    expect(season.groups.get(tie)!.seats).toEqual([104, 103]);
+    expect(season.findings).toEqual([]);
   });
 
-  it('does not guess which clubs come when a league has more than a pot takes', () => {
-    const { world, comp } = seededCup(2);
-    const strict = first(run(world, { seasons: 1 }));
-    expect(strict.findings.filter((f) => f.comp === comp).map((f) => text(world, f))).toEqual([
-      'C219 was not played. C219/S1/G1 takes 2 of the 4 clubs of league 13 with FillFromLeague, and which ones is not known (open question 8).',
-    ]);
-    // FillFromLeagueInOrder says it in its name: the first clubs of the table.
-    const ordered = new World();
-    ordered.league(13, 4);
-    ordered.clubs(13, 101, 4);
-    const cup = ordered.comp(219, 'CUP');
-    const pot = ordered.group(ordered.stage(cup, 'S1', 'SETUP'), 'G1', 2);
-    ordered.task(cup, 'start', 'FillFromLeagueInOrder', pot, 13);
-    const tie = ordered.tie(ordered.stage(cup, 'S2', 'KO1LEG'), 'G1', [100]);
-    ordered.advance(pot, 1, tie, 1).advance(pot, 2, tie, 2);
-    const season = first(run(ordered, { seasons: 1 }));
-    expect(season.comps.get(cup)?.status).toBe('played');
-    expect(season.groups.get(tie)!.seats).toEqual([101, 102]);
+  it.each(['FillFromLeague', 'FillFromLeagueInOrder'])('a pot with fewer places than the league has clubs takes the top of the table (%s)', (task) => {
+    const { world, comp, pot, tie } = seededCup(2, task);
+    const season = first(run(world, { seasons: 1 }));
+    expect(season.comps.get(comp)?.status).toBe('played');
+    expect(season.groups.get(pot)!.seats).toEqual([104, 103]);
+    expect(season.groups.get(tie)!.seats).toEqual([104, 103]);
+    // Nothing to report: a pot is not a league's own table, where every club must have a place.
     expect(season.findings).toEqual([]);
+  });
+
+  it('seats a pot by the table the season before left', () => {
+    const { world, pot } = seededCup(2);
+    const [one, two] = run(world).seasons as [SimSeason, SimSeason];
+    const league = [...one.groups.values()].find((g) => g.kind === 'table')!;
+    expect(one.end.leagues.get(13)).toEqual(league.order);
+    expect(two.groups.get(pot)!.seats).toEqual(league.order.slice(0, 2));
   });
 
   it('does not mind the order of a pot that is shuffled, or whose clubs all go into one table', () => {
@@ -710,7 +705,11 @@ describe('rules that are not known are not made up', () => {
     expect(season.findings).toEqual([]);
   });
 
-  /** A super cup of last season's league champion and cup winner. */
+  /**
+   * A super cup of last season's league champion and cup winner. `league` and `cupTable` are
+   * last season's tables, the champion first. With `backup` the cup is asked second and names
+   * the league as its backup, the way stock writes its super cups.
+   */
   function superCup(league: readonly number[], cupTable: readonly number[], backup = false): { world: World; comp: number; tie: number } {
     const world = new World();
     const top = world.league(13, 4);
@@ -732,25 +731,89 @@ describe('rules that are not known are not made up', () => {
     const season = first(run(world, { seasons: 1 }));
     expect(season.groups.get(tie)!.seats).toEqual([102, 103]);
     expect(season.comps.get(comp)?.status).toBe('played');
+    expect(season.findings).toEqual([]);
   });
 
-  it('does not guess who comes in for a double winner, unless the stand-in is asked for', () => {
-    const { world, comp, tie } = superCup([103, 104], [103, 101]);
-    const strict = first(run(world, { seasons: 1 }));
-    expect(strict.findings.filter((f) => f.comp === comp).map((f) => text(world, f))).toEqual([
-      'C228 was not played. team 103 would come into C228/S1/G1 twice: last season\'s table of C13 names a club that is already in. Who the game puts in instead is not known (open question 6).',
-    ]);
-    const eased = first(run(world, { seasons: 1, standIns: { nextInTable: true } }));
-    expect(eased.groups.get(tie)!.seats).toEqual([103, 104]);
-    expect(eased.findings.filter((f) => f.comp === comp).map((f) => [f.sev, f.code, text(world, f)])).toEqual([
-      ['info', 'stand-in.winner', 'C228/S1/G1: team 103 were named twice, so the place went to team 104, the next club in the table of C13. That is a stand-in: the game\'s own rule is not known (open question 6).'],
+  it.each([[false, 'the cup is asked first'], [true, 'the league is asked first']])('a double winner: the cup\'s runner-up takes the place (CONFIRMED, Samer; %s: %s)', (backup) => {
+    // 103 won the league and the cup; 101 lost the cup final, 104 was second in the league.
+    const { world, comp, tie } = superCup([103, 104], [103, 101], backup);
+    const season = first(run(world, { seasons: 1 }));
+    expect(season.comps.get(comp)?.status).toBe('played');
+    expect(season.groups.get(tie)!.seats).toEqual([103, 101]);
+    expect(season.findings.filter((f) => f.comp === comp).map((f) => [f.sev, f.code, text(world, f)])).toEqual([
+      ['info', 'fallback', 'C228/S1/G1: team 103 were named twice, so the place went to team 101, the next club in last season\'s table of C201.'],
     ]);
   });
 
-  it('with a backup league, the stand-in is the best-placed club of that league that is not in', () => {
-    const { world, tie } = superCup([103, 104], [103, 101], true);
-    const eased = first(run(world, { seasons: 1, standIns: { nextInTable: true } }));
-    expect(eased.groups.get(tie)!.seats).toEqual([103, 101]);
+  /**
+   * The Supercopa's shape: a pot of four, the cup's two finalists first (its fill names the
+   * league as backup), then the league's top two. Places 1 v 4 and 3 v 2 meet.
+   */
+  function fourClubSuperCup(league: readonly number[], cupTable: readonly number[], withBackup = true): { world: World; comp: number; pot: number } {
+    const world = new World();
+    const top = world.league(13, 6);
+    world.clubs(13, 101, 6).lastSeason(top.comp, league);
+    const cup = world.comp(201, 'CUP');
+    const final = world.tie(world.stage(cup, 'S1', 'KO1LEG'), 'G1', [90]);
+    world.task(cup, 'start', 'FillWithTeam', final, 1, 101).task(cup, 'start', 'FillWithTeam', final, 2, 102);
+    world.lastSeason(cup, cupTable);
+    const comp = world.comp(228, 'SUPERCUP');
+    const pot = world.group(world.stage(comp, 'S1', 'SETUP'), 'G1', 4);
+    if (withBackup) world.task(comp, 'start', 'FillFromCompTableBackupLeague', pot, cup, 13, 2);
+    else world.task(comp, 'start', 'FillFromCompTable', pot, cup, 2);
+    world.task(comp, 'start', 'FillFromCompTable', pot, top.comp, 2);
+    const stage = world.stage(comp, 'S2', 'KO1LEG');
+    const semis = [world.tie(stage, 'G1', [1]), world.tie(stage, 'G2', [2])];
+    world.advance(pot, 1, semis[0]!, 1).advance(pot, 4, semis[0]!, 2).advance(pot, 3, semis[1]!, 1).advance(pot, 2, semis[1]!, 2);
+    return { world, comp, pot };
+  }
+
+  it('when the cup has nobody left to give, the backup league gives its next club of last season (CONFIRMED, Samer)', () => {
+    // 105 won the cup against 103; the league ended 105, 106, 104. So 105 is named twice and both finalists are in.
+    const { world, comp, pot } = fourClubSuperCup([105, 106, 104], [105, 103]);
+    const season = first(run(world, { seasons: 1 }));
+    expect(season.comps.get(comp)?.status).toBe('played');
+    // "The league's next club" is the third of last season's final table, 104: not 101, the top of the table as this season starts.
+    expect(season.groups.get(pot)!.seats).toEqual([105, 103, 106, 104]);
+    expect(season.findings.filter((f) => f.comp === comp).map((f) => [f.sev, f.code, text(world, f)])).toEqual([
+      ['info', 'fallback', 'C228/S1/G1: team 105 were named twice, so the place went to team 104, the best-placed club of league 13 that was not in, because C201 had nobody left to give.'],
+    ]);
+  });
+
+  it('both finalists are the league\'s top two: the backup league gives two clubs', () => {
+    const { world, comp, pot } = fourClubSuperCup([105, 103, 106, 102], [105, 103]);
+    const season = first(run(world, { seasons: 1 }));
+    expect(season.groups.get(pot)!.seats).toEqual([105, 103, 106, 102]);
+    expect(codes(season.findings.filter((f) => f.comp === comp))).toEqual(['fallback', 'fallback']);
+  });
+
+  it('where last season\'s final table records no more places, the backup league\'s clubs follow in its table order', () => {
+    // The final table names two clubs only, and both are in: 101 leads the league's table as the season starts.
+    const { world, pot } = fourClubSuperCup([105, 106], [105, 103]);
+    expect(first(run(world, { seasons: 1 })).groups.get(pot)!.seats).toEqual([105, 103, 106, 101]);
+  });
+
+  it('does not make up who comes in when the rule gives nobody', () => {
+    // The cup has nobody left and its fill names no backup league.
+    const noBackup = fourClubSuperCup([105, 106], [105, 103], false);
+    const one = first(run(noBackup.world, { seasons: 1 }));
+    expect(one.comps.get(noBackup.comp)).toMatchObject({ status: 'not-run', why: 'double-winner' });
+    expect(one.findings.filter((f) => f.comp === noBackup.comp).map((f) => text(noBackup.world, f))).toEqual([
+      'C228 was not played. team 105 would come into C228/S1/G1 twice, and C201 has nobody left to give, and its fill names no backup league (open question 6).',
+    ]);
+
+    // Two league tables name the same club: there is no cup whose runner-up could come.
+    const world = new World();
+    const top = world.league(13, 4);
+    world.clubs(13, 101, 4).lastSeason(top.comp, [103, 104]);
+    const other = world.league(15, 4);
+    world.clubs(15, 301, 4).lastSeason(other.comp, [103, 301]);
+    const comp = world.comp(228, 'SUPERCUP');
+    const tie = world.tie(world.stage(comp, 'S1', 'KO1LEG'), 'G1', [1]);
+    world.task(comp, 'start', 'FillFromCompTable', tie, top.comp, 1).task(comp, 'start', 'FillFromCompTable', tie, other.comp, 1);
+    const two = first(run(world, { seasons: 1 }));
+    expect(two.comps.get(comp)).toMatchObject({ status: 'not-run', why: 'double-winner' });
+    expect(two.comps.get(comp)?.reason).toContain('of the tables that name the club none is a cup\'s');
   });
 
   it('does not play a competition whose table of last season has nobody in the place it reads', () => {
@@ -762,11 +825,12 @@ describe('rules that are not known are not made up', () => {
 
   it('reads last season\'s table as the season before left it', () => {
     const { world, tie } = superCup([103, 104], [102, 101]);
-    const sim = run(world, { standIns: { nextInTable: true } });
+    const sim = run(world);
     const [one, two] = sim.seasons as [SimSeason, SimSeason];
     const league = [...one.groups.values()].find((g) => g.kind === 'table')!;
-    // The cup is not written to its table by any task, so its place is read as it was.
-    const expected = league.order[0] === 102 ? [102, league.order[1]] : [102, league.order[0]];
+    // The cup is not written to its table by any task, so its places are read as they were:
+    // 102 won it, and 101 comes in when 102 are the new league champions as well.
+    const expected = league.order[0] === 102 ? [102, 101] : [102, league.order[0]];
     expect(two.groups.get(tie)!.seats).toEqual(expected);
   });
 });

@@ -108,17 +108,12 @@ function RoundCard({ round, href, state }: { round: BracketRound; href: string; 
   );
 }
 
-const STAND_IN_WORDS: Readonly<Record<'potOrder' | 'nextInTable', string>> = {
-  potOrder: 'Play it with pot places by table order',
-  nextInTable: 'Play it with the next club for a double winner',
-};
-
 /** The dry run under the bracket: how to draw one, and what the one on screen is. */
 function RunBar({ name, path, round, run }: { name: string; path: string; round: string | null; run: BracketRun | null }): ReactNode {
   if (run === null) {
     return (
       <>
-        <a className="export" href={bracketHref(path, round, { seed: 1, potOrder: false, nextInTable: false })}>Draw and play it</a>
+        <a className="export" href={bracketHref(path, round, { seed: 1 })}>Draw and play it</a>
         <span className="hint">
           No results here yet: a club is shown where the files name it or where it holds a league place today.
           A dry run draws every round and plays every tie. Fake results, real rules.
@@ -127,18 +122,14 @@ function RunBar({ name, path, round, run }: { name: string; path: string; round:
     );
   }
   const { settings } = run;
-  const next: RunSettings = { ...settings, seed: settings.seed + 1 };
+  const next: RunSettings = { seed: settings.seed + 1 };
   const clear = <a className="head-link" href={bracketHref(path, round)}>Clear the run</a>;
   if (run.status !== 'played') {
     return (
       <>
-        {run.standIn !== null && (
-          <a className="export" href={bracketHref(path, round, { ...settings, [run.standIn]: true })}>{STAND_IN_WORDS[run.standIn]}</a>
-        )}
         {clear}
         <span className="hint">
           {name} is not played in the dry run of {run.season}. {run.reason}
-          {run.standIn !== null && ' The stand-in is not the rule of the game: it is listed on the Simulate season screen every time it is used.'}
         </span>
       </>
     );
@@ -150,7 +141,7 @@ function RunBar({ name, path, round, run }: { name: string; path: string; round:
       <span className="hint">
         Run {settings.seed} of {run.season}{run.winner ? `: ${run.winner.name} win it` : ''}. Fake results, real rules.
         Approximate: this is not FC&apos;s match engine.{' '}
-        <a href={simulateHref({ seed: settings.seed, potOrder: settings.potOrder, nextInTable: settings.nextInTable })}>The whole season of this run</a>
+        <a href={simulateHref({ seed: settings.seed })}>The whole season of this run</a>
       </span>
     </>
   );

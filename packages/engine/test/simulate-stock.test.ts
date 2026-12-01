@@ -8,22 +8,20 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  compOf, indexes, LEVEL, nodeLabel, plainNames, renderText, resolvePath, setting, simFindings, simulate, slotCount, toInt,
-  type SimSeason, type Simulation,
+  compOf, indexes, LEVEL, nodeLabel, plainNames, readLeagues, renderText, resolvePath, setting, simFindings, simulate, slotCount, toInt,
+  type SimSeason,
 } from '../src/index.ts';
 import { loadStockDb, stockModel } from './helpers.ts';
 
 const model = stockModel();
 const db = loadStockDb();
 const names = plainNames(model);
-const strict = simulate(model, db, { seed: 1 });
-const eased = simulate(model, db, { seed: 1, standIns: { potOrder: true, nextInTable: true } });
-const runs: [string, Simulation][] = [['nothing made up', strict], ['with both stand-ins', eased]];
+const sim = simulate(model, db, { seed: 1 });
 
-describe.each(runs)('stock, two seasons, %s', (_, sim) => {
-  it('finds nothing wrong', () => {
-    const errors = simFindings(sim).filter((f) => f.sev === 'error').map((f) => renderText(f.msg, names));
-    expect(errors).toEqual([]);
+describe('stock, two seasons', () => {
+  it('finds nothing wrong: no problem and no warning', () => {
+    const found = simFindings(sim).filter((f) => f.sev !== 'info').map((f) => `${f.sev} ${renderText(f.msg, names)}`);
+    expect(found).toEqual([]);
     expect(sim.seasons.length).toBe(2);
     expect(sim.seasons.map((s) => s.year)).toEqual([2026, 2027]);
   });
@@ -150,7 +148,8 @@ describe.each(runs)('stock, two seasons, %s', (_, sim) => {
       for (const m of season.matches) for (const team of [m.home, m.away]) days.set(`${team}:${m.day}`, (days.get(`${team}:${m.day}`) ?? 0) + 1);
       const doubled = [...days].filter(([, n]) => n > 1).length;
       const reported = season.findings.filter((f) => f.code === 'clash');
-      expect(reported.every((f) => f.sev === 'warn')).toBe(true);
+      // Notes, not warnings (Samer): the game has such days itself.
+      expect(reported.every((f) => f.sev === 'info')).toBe(true);
       expect(doubled > 0).toBe(reported.length > 0);
       // Few enough that it is the calendar, not the simulator: a cup round on a league weekend.
       expect(doubled).toBeLessThan(40);
@@ -158,17 +157,17 @@ describe.each(runs)('stock, two seasons, %s', (_, sim) => {
   });
 
   it('is the same run again for the same seed', () => {
-    const again = simulate(model, db, { seed: 1, standIns: sim.standIns });
+    const again = simulate(model, db, { seed: 1 });
     const digest = (s: SimSeason): string => s.matches.map((m) => `${m.group}:${m.home}:${m.away}:${m.day}:${m.goals.join('-')}`).join('|');
     expect(again.seasons.map(digest)).toEqual(sim.seasons.map(digest));
     expect(again.seasons.map((s) => s.findings)).toEqual(sim.seasons.map((s) => s.findings));
-    const other = simulate(model, db, { seed: 2, seasons: 1, standIns: sim.standIns });
+    const other = simulate(model, db, { seed: 2, seasons: 1 });
     expect(digest(other.seasons[0]!)).not.toBe(digest(sim.seasons[0]!));
   });
 });
 
 describe('stock: what is played and what is not', () => {
-  const season = strict.seasons[0]!;
+  const season = sim.seasons[0]!;
   const status = (path: string): string | undefined => season.comps.get(resolvePath(model, path)!)?.status;
 
   it('plays the leagues, the play-offs and the drawn cups of England', () => {
@@ -233,11 +232,10 @@ describe('stock: what is played and what is not', () => {
       reasons.set(model.nodes.get(comp.id)!.short, comp.reason!);
       whys.set(model.nodes.get(comp.id)!.short, comp.why);
     }
-    expect(['C223', 'C39', 'C219', 'C152', 'C90001', 'C1003'].map((c) => whys.get(c))).toEqual(['coefficient', 'conference', 'pot-order', 'fixtures', 'invited', 'task']);
+    expect(['C223', 'C39', 'C152', 'C90001', 'C1003'].map((c) => whys.get(c))).toEqual(['coefficient', 'conference', 'fixtures', 'invited', 'task']);
     expect([...season.comps.values()].filter((c) => c.status === 'played').every((c) => c.why === null)).toBe(true);
     expect(reasons.get('C223')).toContain('country coefficient rank');
     expect(reasons.get('C39')).toContain('open question 7');
-    expect(reasons.get('C219')).toContain('open question 8');
     expect(reasons.get('C152')).toContain('How the fixtures of');
     expect(reasons.get('C90001')).toContain('The game itself picks who plays here');
     // Every pre-season tournament and both friendly competitions are left to the game.
@@ -246,21 +244,69 @@ describe('stock: what is played and what is not', () => {
     expect(season.findings.filter((f) => f.code === 'not-run').length).toBe(reasons.size);
   });
 
-  it('plays the cups with seeded pots once the stand-in for pot places is on, and says so each time', () => {
-    const with_ = eased.seasons[0]!;
-    const scottishCup = resolvePath(model, 'UEFA/SCOT/C219')!;
-    expect(with_.comps.get(scottishCup)?.status).toBe('played');
-    expect(with_.findings.filter((f) => f.comp === scottishCup).map((f) => [f.sev, f.code])).toEqual([['info', 'stand-in.pots']]);
-    const played = (s: SimSeason): number => [...s.comps.values()].filter((c) => c.status === 'played').length;
-    expect(played(with_)).toBeGreaterThan(played(season));
-    expect(with_.findings.filter((f) => f.code === 'stand-in.pots').length).toBeGreaterThan(5);
-    expect(season.findings.filter((f) => f.code.startsWith('stand-in'))).toEqual([]);
-    // Strict, it is left out, and the word for why is the one the stand-in answers.
-    expect(season.comps.get(scottishCup)).toMatchObject({ status: 'not-run', why: 'pot-order' });
+  it('seats the Scottish Cup by the league table: the top four wait in the quarter-finals (CONFIRMED, Samer)', () => {
+    const comp = resolvePath(model, 'UEFA/SCOT/C219')!;
+    const group = (p: string) => season.groups.get(resolvePath(model, `UEFA/SCOT/C219/${p}`)!)!;
+    const table = readLeagues(db).get(50)!;
+    expect(season.comps.get(comp)).toMatchObject({ status: 'played', why: null });
+    expect(season.findings.filter((f) => f.comp === comp)).toEqual([]);
+    // The pot holds the league's clubs in the order of its table as the season starts.
+    expect(group('S1/G1').seats).toEqual(table);
+    // Places 5 to 12 play the first round, 5 v 12 down to 8 v 9 ...
+    expect(['G1', 'G2', 'G3', 'G4'].map((g) => group(`S2/${g}`).seats)).toEqual([
+      [table[4], table[11]], [table[5], table[10]], [table[6], table[9]], [table[7], table[8]],
+    ]);
+    // ... and places 1 to 4 are at home to the winners in the quarter-finals.
+    expect(['G1', 'G2', 'G3', 'G4'].map((g) => group(`S3/${g}`).seats[0])).toEqual(table.slice(0, 4));
+  });
+
+  it('takes the top of the table into a pot that is smaller than its league (CONFIRMED, Samer)', () => {
+    // The Belgian cup takes 16 of the league's 18 (CLAUDE.md §4.5). Found by size, not by name:
+    // every played competition whose one start task fills a pot from a league with clubs to spare.
+    // (With more fills a club that is already in is left out, which the Copa del Rey test checks.)
+    let smaller = 0;
+    for (const row of model.rows.tasks) {
+      if (row[1] !== 'start' || row[2] !== 'FillFromLeague' || row[5] !== '0') continue;
+      const pot = season.groups.get(toInt(row[3]));
+      const league = season.start.leagues.get(toInt(row[4])) ?? [];
+      if (!pot || pot.kind !== 'pot' || pot.order.length === 0) continue;
+      const fills = model.rows.tasks.filter((r) => r[1] === 'start' && r[0] === row[0] && r[2]!.startsWith('Fill')).length;
+      if (fills !== 1 || league.length <= pot.seats.length) continue;
+      smaller++;
+      expect(pot.seats, nodeLabel(model, pot.id)).toEqual(league.slice(0, pot.seats.length));
+    }
+    expect(smaller).toBeGreaterThan(0);
+  });
+
+  it('gives a double winner\'s place to the cup\'s runner-up, and says so (CONFIRMED, Samer)', () => {
+    const notes = sim.seasons.flatMap((s) => s.findings.filter((f) => f.code === 'fallback'));
+    expect(notes.length).toBeGreaterThan(0);
+    expect(notes.every((f) => f.sev === 'info')).toBe(true);
+    for (const s of sim.seasons) {
+      for (const note of s.findings.filter((f) => f.code === 'fallback')) {
+        expect(s.comps.get(note.comp!)?.status, nodeLabel(model, note.comp!)).toBe('played');
+        const seats = s.groups.get(note.id!)!.seats;
+        expect(new Set(seats).size, nodeLabel(model, note.id!)).toBe(seats.length);
+      }
+    }
+    // Stock's own case: Bayern won the league and the cup, so the Supercup is Bayern against the cup's runner-up.
+    const superCup = season.groups.get(resolvePath(model, 'UEFA/GERM/C207/S1/G1')!)!;
+    const pokal = season.start.tables.get(resolvePath(model, 'UEFA/GERM/C206')!)!;
+    const bundesliga = season.start.tables.get(resolvePath(model, 'UEFA/GERM/C19')!)!;
+    expect(pokal[0]).toBe(bundesliga[0]);
+    expect([...superCup.seats].sort()).toEqual([pokal[0], pokal[1]].sort());
+  });
+
+  it('plays more of stock than it leaves out', () => {
+    const count = (s: SimSeason, status: string): number => [...s.comps.values()].filter((c) => c.status === status).length;
+    for (const s of sim.seasons) {
+      expect(count(s, 'unfinished')).toBe(0);
+      expect(count(s, 'played')).toBeGreaterThan(2 * count(s, 'not-run'));
+    }
   });
 
   it('seats every club of the Copa del Rey once: a league fill leaves out who is already in', () => {
-    const with_ = eased.seasons[0]!;
+    const with_ = season;
     const comp = resolvePath(model, 'UEFA/SPAN/C208')!;
     expect(with_.comps.get(comp)?.status).toBe('played');
     const pots = ['S1/G1', 'S1/G2', 'S1/G3'].map((p) => with_.groups.get(resolvePath(model, `UEFA/SPAN/C208/${p}`)!)!);

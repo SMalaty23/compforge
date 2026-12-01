@@ -9,7 +9,7 @@ import { visibleText } from './render.ts';
 
 const ctx = stockCtx();
 const html = (path: string | null, round: string | null = null, run: RunSettings | null = null): string => renderToString(<BracketScreen ctx={ctx} path={path} round={round} run={run} />);
-const RUN: RunSettings = { seed: 1, potOrder: false, nextInTable: false };
+const RUN: RunSettings = { seed: 1 };
 const text = (path: string | null, round: string | null = null): string => visibleText(html(path, round));
 const count = (markup: string, pattern: RegExp): number => markup.match(pattern)?.length ?? 0;
 
@@ -115,25 +115,23 @@ describe('Bracket screen', () => {
     expect(html('UEFA/ENGL/C201', null, { ...RUN, seed: 2 })).toContain('href="#/bracket/UEFA/ENGL/C201?run=3">Redraw</a>');
   });
 
-  it('says why a run cannot be drawn, and offers the stand-in when there is one', () => {
-    const name = bracketView(ctx, 'UEFA/SCOT/C219')!.ref.name;
-    const strict = html('UEFA/SCOT/C219', null, RUN);
-    expect(count(strict, /class="btie-score"/g)).toBe(0);
-    expect(visibleText(strict)).toContain(`${name} is not played in the dry run of 2026/27.`);
-    expect(visibleText(strict)).toContain('(open question 8)');
-    expect(strict).toContain('<a class="export" href="#/bracket/UEFA/SCOT/C219?run=1&amp;standins=pots">Play it with pot places by table order</a>');
-    expect(strict).toContain('<a class="head-link" href="#/bracket/UEFA/SCOT/C219">Clear the run</a>');
-    expect(strict).not.toContain('Redraw');
+  it('draws a run on a cup whose pot is read place by place (the Scottish Cup)', () => {
+    const scottish = html('UEFA/SCOT/C219', null, RUN);
+    expect(count(scottish, /class="btie-score"/g)).toBeGreaterThan(0);
+    expect(scottish).toContain('href="#/bracket/UEFA/SCOT/C219?run=2">Redraw</a>');
+    expect(scottish).toContain('<a href="#/simulate">The whole season of this run</a>');
+    expect(scottish).not.toContain('stand-in');
+  });
 
-    const eased = html('UEFA/SCOT/C219', null, { ...RUN, potOrder: true });
-    expect(count(eased, /class="btie-score"/g)).toBeGreaterThan(0);
-    expect(eased).toContain('href="#/bracket/UEFA/SCOT/C219?run=2&amp;standins=pots">Redraw</a>');
-    expect(eased).toContain('<a href="#/simulate?standins=pots">The whole season of this run</a>');
-
-    // Nothing to offer where no stand-in answers the reason.
+  it('says why a run cannot be drawn', () => {
+    const name = bracketView(ctx, 'UEFA/C223')!.ref.name;
     const europe = html('UEFA/C223', null, RUN);
-    expect(visibleText(europe)).toContain('is not played in the dry run of 2026/27. Its clubs come by country coefficient rank');
+    expect(visibleText(europe)).toContain(`${name} is not played in the dry run of 2026/27. Its clubs come by country coefficient rank`);
+    expect(visibleText(europe)).toContain('(open question 5)');
+    expect(europe).toContain('<a class="head-link" href="#/bracket/UEFA/C223">Clear the run</a>');
+    // Nothing to press but "Clear the run": there is no other run that would play it.
     expect(europe).not.toMatch(/class="export" href=/);
+    expect(europe).not.toContain('Redraw');
     expect(count(europe, /class="btie-score"/g)).toBe(0);
   });
 

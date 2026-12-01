@@ -2,8 +2,7 @@
  * A dry run brought onto the Bracket screen (CLAUDE.md section 7.3: "Redraw" uses the
  * simulator): who was drawn into every tie of one competition, and how each tie went.
  *
- * It is the same run the Simulate season screen shows for the same seed and stand-ins, first
- * season. Nothing is played here: this only looks the competition's ties up in that run.
+ * It is the same run the Simulate season screen shows for the same seed, first season. Nothing is played here: this only looks the competition's ties up in that run.
  * Approximate, and not FC's engine.
  */
 import { renderText, resolvePath, type SimComp, type SimMatch } from '@compforge/engine';
@@ -13,11 +12,9 @@ import { dayLabel } from './format.ts';
 import { club, type Club } from './members.ts';
 import { runOf, simNames } from './simulate.ts';
 
-/** Which dry run: its seed, and the stand-ins that are on (CLAUDE.md section 8). */
+/** Which dry run: its seed (CLAUDE.md section 8). */
 export interface RunSettings {
   seed: number;
-  potOrder: boolean;
-  nextInTable: boolean;
 }
 
 export interface TieSideResult {
@@ -43,8 +40,6 @@ export interface BracketRun {
   status: SimComp['status'];
   /** Why the competition was not played in this run, in words. Null when it was. */
   reason: string | null;
-  /** The stand-in that would play it, when there is one and it is off. */
-  standIn: 'potOrder' | 'nextInTable' | null;
   /** How every tie went, by the tie's compobj id. Empty when the competition was not played. */
   ties: Map<number, TieResult>;
   /** Who won it: the club in the champion's place, else the winner of the tie that was played last. */
@@ -64,7 +59,7 @@ function gameText(ctx: Ctx, match: SimMatch): string {
 
 /** The first season of a dry run, as it went for one competition. Null when the path names no competition. */
 export function bracketRun(ctx: Ctx, path: string, settings: RunSettings): BracketRun | null {
-  return cached(ctx, `bracket-run:${path}:${settings.seed}:${settings.potOrder}:${settings.nextInTable}`, () => {
+  return cached(ctx, `bracket-run:${path}:${settings.seed}`, () => {
     const compId = resolvePath(ctx.model, path);
     const season = runOf(ctx, settings).seasons[0];
     const state = compId === undefined ? undefined : season?.comps.get(compId);
@@ -98,7 +93,6 @@ export function bracketRun(ctx: Ctx, path: string, settings: RunSettings): Brack
       season: `${season.year}/${String((season.year + 1) % 100).padStart(2, '0')}`,
       status: state.status,
       reason: state.reason === null ? null : renderText(state.reason, simNames(ctx, 0)),
-      standIn: state.why === 'pot-order' && !settings.potOrder ? 'potOrder' : state.why === 'double-winner' && !settings.nextInTable ? 'nextInTable' : null,
       ties,
       winner: winner === null ? null : club(ctx, winner),
     };
