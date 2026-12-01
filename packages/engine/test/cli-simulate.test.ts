@@ -1,8 +1,9 @@
 /**
- * `compforge simulate`, run in-process: on the stock files, and on a small world written to
- * a temp folder. Nothing is ever written by the command itself.
+ * `compforge simulate`, and the dry run in front of `compforge export`, run in-process: on the
+ * stock files, and on a small world written to a temp folder. `simulate` itself never writes
+ * anything.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -131,5 +132,81 @@ describe('compforge simulate', () => {
     // The stand-in switch is gone: both rules are known now.
     expect(run('simulate', 'reference/stock', '--stand-ins').code).toBe(EXIT.USAGE);
     expect(run('dance').err).toContain('unknown command "dance" (known: validate, export, simulate)');
+  });
+});
+
+describe('compforge export, with the dry run in front of it', () => {
+  it('says so when the dry run finds nothing, and writes', () => {
+    const out = path.join(scratch, 'export-clean');
+    const r = run('export', writeWorld(pyramid(1)), out);
+    expect(r.err).toBe('');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('Dry run of 2 seasons: nothing to fix');
+    expect(r.out).not.toContain('[dry run]');
+    expect(readdirSync(out).length).toBe(11);
+  });
+
+  it('holds the export on what the dry run finds, and writes once that is accepted', () => {
+    const src = writeWorld(pyramid(2));
+    const out = path.join(scratch, 'export-held');
+    const held = run('export', src, out);
+    expect(held.code).toBe(EXIT.WARNINGS_HELD);
+    // The validator has nothing to say about it: only a season played through shows it.
+    expect(held.out).toContain('0 errors, 0 warnings');
+    expect(held.out).toContain('Dry run of 2 seasons: 4 problems and 2 warnings');
+    expect(held.out).toContain('ERROR  [dry run]      2026/27: league 13 has 4 clubs this season and would have 3 next season: 1 come up and 2 go down.');
+    expect(held.out).toContain('ERROR  [dry run]      2027/28: Nothing fills place 4 of C13/S1/G1.');
+    expect(held.out).toMatch(/WARN {3}\[dry run\] {6}2027\/28: league 13 has 3 clubs this season/);
+    expect(held.out).toContain('Export held: the dry run found 4 problems and 2 warnings. Read them, then run again with --accept-warnings. Nothing was written.');
+    expect(existsSync(out)).toBe(false);
+
+    const json = JSON.parse(run('export', src, out, '--json').out) as {
+      exit: number; written: string[]; dryRun: { seasons: number; problems: number; warnings: number; findings: { sev: string; code: string; text: string }[] };
+    };
+    expect(json).toMatchObject({ exit: EXIT.WARNINGS_HELD, written: [], dryRun: { seasons: 2, problems: 4, warnings: 2 } });
+    expect(json.dryRun.findings.map((f) => f.code)).toEqual(['tier.unbalanced', 'tier.unbalanced', 'fill.overflow', 'slot.empty', 'tier.unbalanced', 'tier.unbalanced']);
+    expect(existsSync(out)).toBe(false);
+
+    // Samer: the dry run warns and then lets the export go. It never refuses one: it is approximate.
+    const r = run('export', src, out, '--accept-warnings');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('Dry run of 2 seasons: 4 problems and 2 warnings');
+    expect(r.out).toContain('Wrote 11 files');
+    expect(readdirSync(out).length).toBe(11);
+  });
+
+  it('counts the validator\'s warnings and the dry run\'s together when both hold it', () => {
+    const world = pyramid(2);
+    // Two places of the second table (group 8) are sent into place 1 of the top table (group 5):
+    // the validator warns about a place that is filled twice.
+    const files = world.files();
+    const src = writeWorld(world);
+    writeFileSync(path.join(src, 'advancement.txt'), `${files.advancement ?? ''}8,2,5,1\r\n8,3,5,1\r\n`);
+    const held = run('export', src, path.join(scratch, 'export-both'));
+    expect(held.code).toBe(EXIT.WARNINGS_HELD);
+    expect(held.out).toContain('Slot 1 of C13/S1/G1 is filled twice');
+    expect(held.out).toMatch(/Export held: \d+ warnings?, and the dry run found \d+ problems?( and \d+ warnings?)?\. Read them/);
+  });
+
+  it('skips the dry run without the database, and says so', () => {
+    const out = path.join(scratch, 'export-nodb');
+    const r = run('export', writeWorld(pyramid(2)), out, '--no-db');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('Dry run: skipped, because it needs the database (teams.txt and leagueteamlinks.txt)');
+    expect(JSON.parse(run('export', writeWorld(pyramid(2)), path.join(scratch, 'export-nodb-json'), '--no-db', '--json').out)).toMatchObject({ dryRun: null, exit: EXIT.OK });
+  });
+
+  it('finds nothing to fix in stock, so stock still exports with no question asked', () => {
+    const out = path.join(scratch, 'export-stock');
+    const r = run('export', 'reference/stock', out);
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('Dry run of 2 seasons: nothing to fix');
+    expect(r.out).toContain('Wrote 11 files');
+  });
+
+  it('is in the help', () => {
+    const help = run('--help').out;
+    expect(help).toContain('renumber, validate, dry-run');
+    expect(help).toContain('3 export held: warnings, or what the dry run found, need --accept-warnings');
   });
 });

@@ -4,6 +4,7 @@ import { currentSource, startRoute } from './workspace/source.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
+import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
 import { EMPTY_PROJECT, parseProjectState, type ProjectState } from './project/design.ts';
 import { exportBlocker, exportFileCount, planExport, tableFile } from './project/export.ts';
@@ -94,6 +95,8 @@ export function Screens({ ws, ctx, route, memory, project }: { ws: Workspace; ct
     added: working.added,
     strings: working.strings.length,
     tables: working.tables.map((t) => tableFile(t.name)),
+    // The dry run of what would be written: the same run the Simulate season screen opens on.
+    dryRun: () => exportDryRun(ctx),
     phase: project?.phase ?? NOT_EXPORTING,
     onConfirm: project?.onExport ?? (() => {}),
   };

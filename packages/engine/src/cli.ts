@@ -39,8 +39,8 @@ Usage
   compforge simulate <project> [options]
 
   validate   Check a folder with the 11 compdata files against every rule.
-  export     Load a project, apply its changes to a copy, renumber, validate,
-             and write the result to <out-dir>. The source files are never changed.
+  export     Load a project, apply its changes to a copy, renumber, validate, dry-run
+             it, and write the result to <out-dir>. The source files are never changed.
              <project> is a project .json file, or just a compdata folder.
   simulate   Dry-run whole seasons of what an export would write: every competition
              played, clubs moved up and down, and a list of what that caught.
@@ -53,14 +53,15 @@ Options
   --limits <file>     Hard limits. Default: limits.json in the current folder, else built in.
   --all               Show every issue (default: the first 15 of each kind).
   --json              Print the result as JSON.
-  --accept-warnings   export: write even though there are warnings.
+  --accept-warnings   export: write even though there are warnings, or the dry run
+                      found something.
   --overwrite         export: replace compdata files already in <out-dir>.
   --seed <n>          simulate: the seed of the random numbers. Default 1.
   --seasons <n>       simulate: how many seasons in a row, 1 to 20. Default 2.
 
 Exit codes
-  0 fine   1 errors (nothing exported; or the dry run found a problem)   2 could not run
-  3 export held: warnings need --accept-warnings`;
+  0 fine   1 errors (nothing exported; or simulate found a problem)   2 could not run
+  3 export held: warnings, or what the dry run found, need --accept-warnings`;
 
 class UsageError extends Error {}
 
@@ -264,6 +265,11 @@ function cmdExport(args: Args, io: CliIo): number {
   const tableFiles = tables.map((t) => `${t.name}.txt`);
 
   const result = prepareExport(model, { db, limits, nameOverrides: project.nameOverrides });
+  // The dry run of what would be written (CLAUDE.md §0.4). It needs the database: who is in
+  // which league is not in compdata. Samer: what it finds is shown and asked about, like a
+  // warning. It does not refuse an export, because the simulator is approximate.
+  const dryRun = result.ok && canSimulate(db) ? dryRunOf(result.model, db) : null;
+  const dryRunHolds = dryRun !== null && dryRun.problems + dryRun.warnings > 0;
   const strings = stringsToAdd(db, project.nameOverrides);
   const lineDiff = result.files ? diffFiles(loaded.files, result.files) : null;
   const changedFiles = lineDiff ? FILES.filter((f) => lineDiff[f].added.length + lineDiff[f].removed.length > 0) : [];
@@ -278,9 +284,13 @@ function cmdExport(args: Args, io: CliIo): number {
   if (!result.ok || result.files === null) {
     exit = EXIT.ERRORS;
     outcome = `Export refused: ${plural(result.errors, 'error')} to fix first. Nothing was written.`;
-  } else if (result.warnings > 0 && !args.flags.has('--accept-warnings')) {
+  } else if ((result.warnings > 0 || dryRunHolds) && !args.flags.has('--accept-warnings')) {
     exit = EXIT.WARNINGS_HELD;
-    outcome = `Export held: ${plural(result.warnings, 'warning')}. Read them, then run again with --accept-warnings. Nothing was written.`;
+    const why = [
+      result.warnings > 0 && plural(result.warnings, 'warning'),
+      dryRunHolds && `the dry run found ${dryRunWords(dryRun!)}`,
+    ].filter((part): part is string => typeof part === 'string');
+    outcome = `Export held: ${why.join(', and ')}. Read them, then run again with --accept-warnings. Nothing was written.`;
   } else if (existing.length > 0 && !args.flags.has('--overwrite')) {
     exit = EXIT.USAGE;
     outcome = `Export stopped: ${show(io, outDir)} already has ${existing.join(', ')}. Pick an empty folder or pass --overwrite. Nothing was written.`;
@@ -302,6 +312,7 @@ function cmdExport(args: Args, io: CliIo): number {
       renumbered: result.renumber.nodesRenumbered, refsChanged: result.renumber.refsChanged,
       linesAdded, linesRemoved, filesChanged: changedFiles,
       errors: result.errors, warnings: result.warnings, infos: result.infos, issues: result.issues,
+      dryRun: dryRun === null ? null : { seasons: DRY_RUN_SEASONS, problems: dryRun.problems, warnings: dryRun.warnings, findings: dryRun.lines },
       stringsToAdd: strings.map(([id, text]) => ({ id, text })), tables: tableFiles, written, outcome, exit,
     }, null, 2));
     return exit;
@@ -327,6 +338,14 @@ function cmdExport(args: Args, io: CliIo): number {
   io.out(`  ${summaryLine(result.issues)}`);
   if (result.issues.length > 0) io.out('');
   printIssues(io, result.issues, args.flags.has('--all'));
+  if (dryRun !== null) {
+    io.out('');
+    io.out(`  Dry run of ${plural(DRY_RUN_SEASONS, 'season')}: ${dryRunHolds ? dryRunWords(dryRun) : 'nothing to fix'}`);
+    for (const line of dryRun.lines) io.out(`  ${SEVERITY_LABEL[line.sev]}  ${'[dry run]'.padEnd(14)} ${line.text}`);
+  } else if (result.ok) {
+    io.out('');
+    io.out('  Dry run: skipped, because it needs the database (teams.txt and leagueteamlinks.txt)');
+  }
   if (strings.length > 0) {
     io.out('');
     io.out(`  ${plural(strings.length, 'string')} to add in FET (${STRINGS_TO_ADD}; FET assigns the hash): ${strings.map(([id]) => id).join(', ')}`);
@@ -338,6 +357,36 @@ function cmdExport(args: Args, io: CliIo): number {
   io.out('');
   io.out(`  ${outcome}`);
   return exit;
+}
+
+/** How many seasons the dry run in front of an export plays: the second starts from what the first left (CLAUDE.md §8). */
+const DRY_RUN_SEASONS = 2;
+
+/** The simulator needs to know who is in which league and how strong a club is. */
+function canSimulate(db: Db | undefined): db is Db {
+  return db !== undefined && db.tables.has('teams') && db.tables.has('leagueteamlinks');
+}
+
+interface DryRun {
+  problems: number;
+  warnings: number;
+  /** The problems and the warnings, with names put in. Notes are left to `compforge simulate`. */
+  lines: { sev: 'error' | 'warn'; code: string; text: string }[];
+}
+
+function dryRunOf(model: Model, db: Db): DryRun {
+  const sim = simulate(model, db, { seasons: DRY_RUN_SEASONS });
+  const names = dbNames(model, db);
+  const lines = sim.seasons.flatMap((season) => season.findings.flatMap((f) => (f.sev === 'info' ? [] : [{
+    sev: f.sev, code: f.code, text: `${seasonName(season)}: ${renderText(f.msg, names)}`,
+  }])));
+  return { problems: lines.filter((l) => l.sev === 'error').length, warnings: lines.filter((l) => l.sev === 'warn').length, lines };
+}
+
+/** "2 problems and 1 warning". */
+function dryRunWords(dryRun: DryRun): string {
+  return [dryRun.problems > 0 && plural(dryRun.problems, 'problem'), dryRun.warnings > 0 && plural(dryRun.warnings, 'warning')]
+    .filter((part): part is string => typeof part === 'string').join(' and ');
 }
 
 function wholeNumber(args: Args, flag: string, fallback: number, min: number, max: number): number {
@@ -362,7 +411,7 @@ function cmdSimulate(args: Args, io: CliIo): number {
 
   const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io);
   // Who is in which league and how strong a club is are in the database, not in compdata.
-  if (!dbChoice.db?.tables.has('teams') || !dbChoice.db.tables.has('leagueteamlinks')) {
+  if (!canSimulate(dbChoice.db)) {
     throw new UsageError('simulate needs the database (teams.txt and leagueteamlinks.txt): pass --db <dir>');
   }
   const { limits } = chooseLimits(args, io);

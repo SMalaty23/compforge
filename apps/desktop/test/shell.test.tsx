@@ -4,7 +4,8 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Screens } from '../src/App.tsx';
 import { bracketHref, competitionHref, parseHash, worldHref } from '../src/router.ts';
-import { issueHref } from '../src/ui/Shell.tsx';
+import { exportDryRun } from '../src/model/simulate.ts';
+import { ExportPanel, issueHref, type DryRunState, type ExportUi } from '../src/ui/Shell.tsx';
 import { stockCtx, stockWorkspace } from './helpers.ts';
 import { visibleText } from './render.ts';
 
@@ -30,6 +31,82 @@ describe('shell', () => {
     expect(html('#/world')).toMatch(/<button type="button" class="export" aria-expanded="false" aria-haspopup="dialog">Export to FET<\/button>/);
     // The panel opens on a click; until then nothing of it is on the page.
     expect(html('#/world')).not.toContain('export-panel');
+  });
+
+  describe('the Export to FET panel, with the dry run in front of it', () => {
+    const ui: ExportUi = { blocked: null, designs: 0, files: 11, added: [], strings: 0, phase: { step: 'idle' }, onConfirm: () => {} };
+    const panel = (dry: DryRunState, over: Partial<ExportUi> = {}, warnings = 0): string => renderToString(<ExportPanel warnings={warnings} ui={{ ...ui, ...over }} dry={dry} />);
+    const button = (markup: string): string => markup.match(/<button type="button" class="export"[^>]*>[^<]*<\/button>/)?.[0] ?? '';
+    const found: DryRunState = {
+      step: 'done',
+      found: {
+        problems: 4, warnings: 2,
+        lines: [
+          ...Array.from({ length: 4 }, (_, i) => ({ state: 'bad' as const, text: `2026/27: problem ${i + 1}` })),
+          { state: 'warn' as const, text: '2027/28: warning 1' }, { state: 'warn' as const, text: '2027/28: warning 2' },
+        ],
+      },
+    };
+
+    it('waits for the dry run while it is being played', () => {
+      const markup = panel({ step: 'running' });
+      expect(visibleText(markup)).toContain('Dry run: playing two seasons of what would be written...');
+      expect(button(markup)).toBe('<button type="button" class="export" disabled="">Waiting for the dry run...</button>');
+    });
+
+    it('says so when the dry run finds nothing, and exports at once: stock', () => {
+      const markup = panel({ step: 'done', found: exportDryRun(ctx) });
+      expect(visibleText(markup)).toContain('Dry run of two seasons: nothing to fix. See it');
+      expect(markup).toContain('<a href="#/simulate">See it</a>');
+      expect(button(markup)).toBe('<button type="button" class="export">Export now</button>');
+    });
+
+    it('shows what the dry run found and asks: it warns, it does not refuse (Samer)', () => {
+      const markup = panel(found);
+      expect(visibleText(markup)).toContain('The dry run of two seasons found 4 problems and 2 warnings. Read them before you export:');
+      // Three of the six are shown, the problems first; the rest is one click away.
+      expect(markup.match(/<li class="is-(bad|warn)">/g)?.length).toBe(3);
+      expect(markup).toContain('<li class="is-bad">2026/27: problem 1</li>');
+      expect(markup).toContain('<li class="is-bad">2026/27: problem 3</li>');
+      expect(markup).not.toContain('2026/27: problem 4');
+      expect(markup).not.toContain('2027/28: warning');
+      expect(visibleText(markup)).toContain('And 3 more. Open the dry run');
+      expect(visibleText(markup)).toContain("It is approximate and not FC's engine, so it does not stop an export.");
+      expect(markup).toContain('<a href="#/simulate">Open the dry run</a>');
+      // The button is there and can be pressed.
+      expect(button(markup)).toBe('<button type="button" class="export">Export anyway</button>');
+    });
+
+    it('counts one finding as one', () => {
+      const one = panel({ step: 'done', found: { problems: 0, warnings: 1, lines: [{ state: 'warn', text: '2026/27: a round is played early' }] } });
+      expect(visibleText(one)).toContain('The dry run of two seasons found 1 warning. Read it before you export:');
+      expect(visibleText(one)).not.toContain('more.');
+    });
+
+    it('keeps the validator\'s own warnings in front, next to the dry run', () => {
+      const clean = panel({ step: 'done', found: { problems: 0, warnings: 0, lines: [] } }, {}, 2);
+      expect(visibleText(clean)).toContain('2 warnings. Read them in the validator list before you export.');
+      expect(button(clean)).toBe('<button type="button" class="export">Export with 2 warnings</button>');
+      expect(button(panel(found, {}, 2))).toBe('<button type="button" class="export">Export anyway</button>');
+    });
+
+    it('does not play a dry run of something that cannot be exported, and does not hold an export it could not make', () => {
+      const blocked = panel({ step: 'none' }, { blocked: 'There are 2 errors to fix first.' });
+      expect(visibleText(blocked)).toContain('There are 2 errors to fix first.');
+      expect(visibleText(blocked)).not.toContain('Dry run');
+      expect(button(blocked)).toBe('');
+      const failed = panel({ step: 'failed', message: 'out of memory' });
+      expect(visibleText(failed)).toContain('The dry run could not be made (out of memory). The files themselves are not affected by that.');
+      expect(button(failed)).toBe('<button type="button" class="export">Export now</button>');
+      // No dry run was asked for (a caller that has none): the panel is as it was before there was one.
+      expect(visibleText(panel({ step: 'none' }))).not.toContain('Dry run');
+    });
+
+    it('says where the files went once they are written', () => {
+      const done = panel({ step: 'none' }, { phase: { step: 'done', dir: 'exports/compforge-20261201-120000', files: 11 } });
+      expect(visibleText(done)).toContain('Wrote 11 files to a new folder: exports/compforge-20261201-120000');
+      expect(done).toContain('Export again, to another new folder');
+    });
   });
 
   it('says what is on screen: the stock data, with nothing added', () => {

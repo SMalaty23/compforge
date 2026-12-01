@@ -232,6 +232,48 @@ a.issue:hover {
   color: var(--amber);
 }
 
+.export-ok {
+  color: var(--pitch-soft);
+}
+
+/* What the dry run in front of an export found. */
+.export-dry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.export-dry-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  /* In a low window the list scrolls, not the panel: the button under it stays in view. */
+  max-height: 26vh;
+  overflow: auto;
+}
+
+.export-dry-list li {
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--amber);
+}
+
+.export-dry-list li.is-bad {
+  border-left-color: var(--zone-releg);
+}
+
+.export-panel a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
 .export-blocked {
   color: #ff8b8e;
 }

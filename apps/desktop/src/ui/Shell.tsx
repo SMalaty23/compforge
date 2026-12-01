@@ -2,13 +2,18 @@
  * The global shell (CLAUDE.md section 7): top navigation, the validator status with its
  * click-through list, and Export to FET, which refuses while there are errors and asks
  * first when there are warnings.
+ *
+ * Export to FET also plays the dry run of what would be written (section 0.4) when its panel
+ * is opened. What the dry run finds is shown above the button and asked about. It never
+ * refuses an export: the simulator is approximate (Samer: "warn, then let me export").
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { compOf, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
+import type { ExportDryRun } from '../model/simulate.ts';
 import type { FileName } from '@compforge/engine';
-import { bracketHref, builderHref, competitionHref, screenHref, worldHref, type Screen } from '../router.ts';
+import { bracketHref, builderHref, competitionHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
 
 export interface NavTargets {
   world: string | null;
@@ -46,8 +51,57 @@ export interface ExportUi {
   strings: number;
   /** Database tables the project wrote rows into (`leagues.txt`), to import in FET. */
   tables?: string[];
+  /**
+   * Play the dry run of what would be written and say what it found. It is only called when
+   * the panel is opened: two seasons take a moment. Without it the panel shows no dry run.
+   */
+  dryRun?: () => ExportDryRun;
   phase: ExportPhase;
   onConfirm: () => void;
+}
+
+/** The dry run in front of an export, as the panel has it. */
+export type DryRunState =
+  /** Nobody asked for one: the panel is closed, or an export is not possible anyway. */
+  | { step: 'none' }
+  | { step: 'running' }
+  | { step: 'done'; found: ExportDryRun }
+  /** It could not be made. That is the simulator's trouble: the export is not held by it. */
+  | { step: 'failed'; message: string };
+
+/**
+ * How many of the dry run's lines the panel shows before it points at the Simulate season
+ * screen. Few, so the button under them stays on screen in a small window.
+ */
+const DRY_RUN_SHOWN = 3;
+
+/** "2 problems and 1 warning". */
+const dryRunWords = (found: ExportDryRun): string =>
+  [found.problems > 0 && plural(found.problems, 'problem'), found.warnings > 0 && plural(found.warnings, 'warning')].filter((p): p is string => typeof p === 'string').join(' and ');
+
+function DryRunNote({ dry }: { dry: DryRunState }): ReactNode {
+  if (dry.step === 'none') return null;
+  if (dry.step === 'running') return <p className="muted" role="status">Dry run: playing two seasons of what would be written...</p>;
+  if (dry.step === 'failed') return <p className="export-warn">The dry run could not be made ({dry.message}). The files themselves are not affected by that.</p>;
+  const { found } = dry;
+  if (found.lines.length === 0) {
+    return <p className="export-ok">Dry run of two seasons: nothing to fix. <a href={simulateHref()}>See it</a></p>;
+  }
+  const more = found.lines.length - DRY_RUN_SHOWN;
+  return (
+    <div className="export-dry">
+      <p className="export-warn">
+        The dry run of two seasons found {dryRunWords(found)}. Read {found.lines.length === 1 ? 'it' : 'them'} before you export:
+      </p>
+      <ul className="export-dry-list">
+        {found.lines.slice(0, DRY_RUN_SHOWN).map((line, i) => <li key={i} className={`is-${line.state}`}>{line.text}</li>)}
+      </ul>
+      <p className="muted">
+        {more > 0 && `And ${more} more. `}
+        <a href={simulateHref()}>Open the dry run</a>. It is approximate and not FC&apos;s engine, so it does not stop an export.
+      </p>
+    </div>
+  );
 }
 
 const SEVERITY_WORDS: Readonly<Record<Issue['sev'], string>> = { error: 'Error', warn: 'Warning', info: 'Note' };
@@ -134,16 +188,94 @@ function Status({ ws }: { ws: Workspace }): ReactNode {
             <span>{plural(errors, 'error')} · {plural(warnings, 'warning')} · {plural(infos, 'note')}</span>
           </div>
           <IssueList ws={ws} onPick={() => setOpen(false)} />
-          <p className="issues-foot">Errors block an export, warnings ask first, notes are only notes.</p>
+          <p className="issues-foot">Errors block an export, warnings ask first, notes are only notes. Export to FET also plays the dry run first.</p>
         </div>
       )}
     </div>
   );
 }
 
+/** What the Export to FET panel says: where it stands, what an export writes, and what is in its way. */
+export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: ExportUi; dry: DryRunState }): ReactNode {
+  const { phase } = ui;
+  const found = dry.step === 'done' ? dry.found.lines.length : 0;
+  return (
+    <div className="issues-panel export-panel" role="dialog" aria-label="Export to FET">
+      <div className="issues-head"><b>Export to FET</b></div>
+      {phase.step === 'done' ? (
+        <>
+          <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
+          <p className="export-path">{phase.dir}</p>
+          <p className="muted">
+            {ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (FET gives each its hash), then `}
+            {ui.strings > 0 ? 'import' : 'Import'} the compdata files from that folder. project.json in it is this project: the command line can build the same files again from it.
+          </p>
+          {(ui.tables ?? []).length > 0 && (
+            <p className="muted">
+              {listed(ui.tables ?? [])} {ui.tables!.length === 1 ? 'is a database table' : 'are database tables'} with your new league in {ui.tables!.length === 1 ? 'it' : 'them'}:
+              import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
+            </p>
+          )}
+          <button type="button" className="export-again" onClick={ui.onConfirm}>Export again, to another new folder</button>
+        </>
+      ) : ui.blocked !== null ? (
+        <p className="export-blocked">{ui.blocked}</p>
+      ) : (
+        <>
+          <p>
+            Writes {plural(ui.files, 'file')} to a new folder under <code>exports/</code>.{' '}
+            {yours(ui) === null ? 'Nothing was added, so the compdata comes out exactly as it went in.' : `It holds the stock data and your ${yours(ui)}.`}
+          </p>
+          {ui.added.length > 0 && <p className="export-added">{ui.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}</p>}
+          {ui.strings > 0 && <p className="muted">{plural(ui.strings, 'name')} to add in FET {ui.strings === 1 ? 'goes' : 'go'} into strings_to_add.txt.</p>}
+          {(ui.tables ?? []).length > 0 && (
+            <p className="muted">
+              Your new league and its clubs go into {listed(ui.tables ?? [])}: {ui.tables!.length === 1 ? 'the whole table' : 'the whole tables'}, to import into FET&apos;s database.
+            </p>
+          )}
+          {warnings > 0 && <p className="export-warn">{plural(warnings, 'warning')}. Read {warnings === 1 ? 'it' : 'them'} in the validator list before you export.</p>}
+          <DryRunNote dry={dry} />
+          {phase.step === 'failed' && <p className="export-blocked">The export stopped: {phase.message}</p>}
+          <button type="button" className="export" disabled={phase.step === 'writing' || dry.step === 'running'} onClick={ui.onConfirm}>
+            {phase.step === 'writing' ? 'Writing...'
+              : dry.step === 'running' ? 'Waiting for the dry run...'
+                : found > 0 ? 'Export anyway'
+                  : warnings > 0 ? `Export with ${plural(warnings, 'warning')}` : 'Export now'}
+          </button>
+        </>
+      )}
+      <p className="issues-foot">The stock files are only ever read. Every export goes to a new folder.</p>
+    </div>
+  );
+}
+
 function Export({ ws, ui }: { ws: Workspace; ui: ExportUi }): ReactNode {
   const [open, setOpen] = useState(false);
+  const [dry, setDry] = useState<DryRunState>({ step: 'none' });
   const box = useRef<HTMLDivElement>(null);
+  // The newest way to play the dry run, without making the effect below run on every render.
+  const play = useRef(ui.dryRun);
+  play.current = ui.dryRun;
+  const wanted = open && ui.blocked === null && ui.dryRun !== undefined && ui.phase.step !== 'done';
+  // A dry run is of one set of data: when the project changes, the model is a new one and it is played again.
+  const data = ws.model;
+  useEffect(() => {
+    if (!wanted) {
+      setDry({ step: 'none' });
+      return undefined;
+    }
+    setDry({ step: 'running' });
+    // After the panel is on screen, so the click that opened it is answered at once.
+    const timer = window.setTimeout(() => {
+      try {
+        const found = play.current?.();
+        setDry(found ? { step: 'done', found } : { step: 'none' });
+      } catch (e) {
+        setDry({ step: 'failed', message: e instanceof Error ? e.message : String(e) });
+      }
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [wanted, data]);
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e: KeyboardEvent): void => {
@@ -160,57 +292,12 @@ function Export({ ws, ui }: { ws: Workspace; ui: ExportUi }): ReactNode {
     };
   }, [open]);
 
-  const { warnings } = ws.counts;
-  const { phase } = ui;
   return (
     <div className="status-wrap" ref={box}>
       <button type="button" className={`export${ui.blocked !== null ? ' is-blocked' : ''}`} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog">
         Export to FET
       </button>
-      {open && (
-        <div className="issues-panel export-panel" role="dialog" aria-label="Export to FET">
-          <div className="issues-head"><b>Export to FET</b></div>
-          {phase.step === 'done' ? (
-            <>
-              <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
-              <p className="export-path">{phase.dir}</p>
-              <p className="muted">
-                {ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (FET gives each its hash), then `}
-                {ui.strings > 0 ? 'import' : 'Import'} the compdata files from that folder. project.json in it is this project: the command line can build the same files again from it.
-              </p>
-              {(ui.tables ?? []).length > 0 && (
-                <p className="muted">
-                  {listed(ui.tables ?? [])} {ui.tables!.length === 1 ? 'is a database table' : 'are database tables'} with your new league in {ui.tables!.length === 1 ? 'it' : 'them'}:
-                  import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
-                </p>
-              )}
-              <button type="button" className="export-again" onClick={ui.onConfirm}>Export again, to another new folder</button>
-            </>
-          ) : ui.blocked !== null ? (
-            <p className="export-blocked">{ui.blocked}</p>
-          ) : (
-            <>
-              <p>
-                Writes {plural(ui.files, 'file')} to a new folder under <code>exports/</code>.{' '}
-                {yours(ui) === null ? 'Nothing was added, so the compdata comes out exactly as it went in.' : `It holds the stock data and your ${yours(ui)}.`}
-              </p>
-              {ui.added.length > 0 && <p className="export-added">{ui.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}</p>}
-              {ui.strings > 0 && <p className="muted">{plural(ui.strings, 'name')} to add in FET {ui.strings === 1 ? 'goes' : 'go'} into strings_to_add.txt.</p>}
-              {(ui.tables ?? []).length > 0 && (
-                <p className="muted">
-                  Your new league and its clubs go into {listed(ui.tables ?? [])}: {ui.tables!.length === 1 ? 'the whole table' : 'the whole tables'}, to import into FET&apos;s database.
-                </p>
-              )}
-              {warnings > 0 && <p className="export-warn">{plural(warnings, 'warning')}. Read {warnings === 1 ? 'it' : 'them'} in the validator list before you export.</p>}
-              {phase.step === 'failed' && <p className="export-blocked">The export stopped: {phase.message}</p>}
-              <button type="button" className="export" disabled={phase.step === 'writing'} onClick={ui.onConfirm}>
-                {phase.step === 'writing' ? 'Writing...' : warnings > 0 ? `Export with ${plural(warnings, 'warning')}` : 'Export now'}
-              </button>
-            </>
-          )}
-          <p className="issues-foot">The stock files are only ever read. Every export goes to a new folder.</p>
-        </div>
-      )}
+      {open && <ExportPanel warnings={ws.counts.warnings} ui={ui} dry={dry} />}
     </div>
   );
 }

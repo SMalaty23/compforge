@@ -8,6 +8,7 @@ import { applyOperations, cloneModel, FILES, parse, parseProject, prepareExport,
 import { loadCompdataDir } from '@compforge/engine/node';
 import { describe, expect, it } from 'vitest';
 import { EMPTY_PROJECT, type NationDesign, type ProjectState } from '../src/project/design.ts';
+import { exportDryRun } from '../src/model/simulate.ts';
 import { exportBlocker, exportFileCount, exportFolder, planExport, PROJECT_FILE, STRINGS_TO_ADD } from '../src/project/export.ts';
 import { buildWorking } from '../src/project/working.ts';
 import { decodeBytes } from '../src/workspace/load.ts';
@@ -41,6 +42,38 @@ describe('what stands in the way of an export', () => {
     const { working } = built([['cup', 'UEFA/SCOT']]);
     expect(working.counts).toMatchObject({ errors: 0, warnings: 1 });
     expect(exportBlocker(working)).toBeNull();
+  });
+
+  it('is never the dry run: what it finds is shown and asked about, and the export can still be made (Samer)', () => {
+    // A second league competition for the Championship's clubs, with promotion and relegation of
+    // its own. Every rule of the validator passes. Played through, two tables move clubs of one league.
+    const zones = { champion: true, promotion: 2, promotionPlayoff: 4, relegation: 3, relegationPlayoff: 0 };
+    const { state, working, ctx } = built([['league', 'UEFA/ENGL', options({ leagueId: 14, teams: 24, zones, promotesTo: 13, relegatesTo: 60 })]]);
+    expect(working.counts.errors).toBe(0);
+    const found = exportDryRun(ctx);
+    expect(found.problems).toBeGreaterThan(0);
+    expect(found.lines.length).toBe(found.problems + found.warnings);
+    expect(found.lines[0]).toEqual({
+      state: 'bad',
+      text: '2026/27: EFL Championship has 24 clubs this season and would have 22 next season: 3 come up, 3 come down, 3 go up and 5 go down.',
+    });
+    // Problems first, and every name put in.
+    expect(found.lines.map((l) => l.state)).toEqual([...found.lines.map((l) => l.state)].sort());
+    expect(found.lines.every((l) => /^202[67]\/2[78]: /.test(l.text) && !/\{(team|obj|league|day):/.test(l.text))).toBe(true);
+    // It does not stand in the way.
+    expect(exportBlocker(working)).toBeNull();
+    expect(planExport(ws, state, working, WHEN).ok).toBe(true);
+
+    // The same league with nobody going up or down has nothing for the dry run to find.
+    const still = built([['league', 'UEFA/ENGL', options({ leagueId: 14, teams: 24, zones: { champion: true, promotion: 0, promotionPlayoff: 0, relegation: 0, relegationPlayoff: 0 } })]]);
+    expect(exportDryRun(still.ctx)).toEqual({ problems: 0, warnings: 0, lines: [] });
+  });
+
+  it.each(['league', 'splitLeague', 'playoff', 'cup', 'groupsKnockout', 'superCup', 'blocks'] as const)('a new %s, as the Builder first makes it, gives the dry run nothing to find', (kind) => {
+    const parent = kind === 'groupsKnockout' ? 'UEFA/SWED' : kind === 'playoff' ? 'UEFA/ENGL' : 'UEFA/SCOT';
+    const { working, ctx } = built([[kind, parent]]);
+    expect(exportBlocker(working)).toBeNull();
+    expect(exportDryRun(ctx)).toEqual({ problems: 0, warnings: 0, lines: [] });
   });
 });
 
