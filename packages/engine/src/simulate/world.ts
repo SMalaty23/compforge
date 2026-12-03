@@ -30,6 +30,10 @@ export function readRatings(db: Db): Map<number, number> {
  * The clubs of every league in table order, from leagueteamlinks.txt (CLAUDE.md §4B): by
  * `currenttableposition`, and in file order where two clubs share a place (a league with two
  * conferences counts its places twice).
+ *
+ * This is "the table as it stands" when the season starts, which is the order a pot is seated
+ * by (CONFIRMED, Samer, 2 Dec 2026; CLAUDE.md §4.5). Where a league has not kicked off the
+ * column is roughly alphabetical, so that is who gets the first places of a pot.
  */
 export function readLeagues(db: Db): Map<number, number[]> {
   const out = new Map<number, number[]>();

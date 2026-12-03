@@ -749,7 +749,7 @@ describe('rules that are not known are not made up', () => {
    * The Supercopa's shape: a pot of four, the cup's two finalists first (its fill names the
    * league as backup), then the league's top two. Places 1 v 4 and 3 v 2 meet.
    */
-  function fourClubSuperCup(league: readonly number[], cupTable: readonly number[], withBackup = true): { world: World; comp: number; pot: number } {
+  function fourClubSuperCup(league: readonly number[], cupTable: readonly number[], withBackup = true): { world: World; comp: number; pot: number; semis: number[] } {
     const world = new World();
     const top = world.league(13, 6);
     world.clubs(13, 101, 6).lastSeason(top.comp, league);
@@ -765,7 +765,7 @@ describe('rules that are not known are not made up', () => {
     const stage = world.stage(comp, 'S2', 'KO1LEG');
     const semis = [world.tie(stage, 'G1', [1]), world.tie(stage, 'G2', [2])];
     world.advance(pot, 1, semis[0]!, 1).advance(pot, 4, semis[0]!, 2).advance(pot, 3, semis[1]!, 1).advance(pot, 2, semis[1]!, 2);
-    return { world, comp, pot };
+    return { world, comp, pot, semis };
   }
 
   it('when the cup has nobody left to give, the backup league gives its next club of last season (CONFIRMED, Samer)', () => {
@@ -778,6 +778,31 @@ describe('rules that are not known are not made up', () => {
     expect(season.findings.filter((f) => f.comp === comp).map((f) => [f.sev, f.code, text(world, f)])).toEqual([
       ['info', 'fallback', 'C228/S1/G1: team 105 were named twice, so the place went to team 104, the best-placed club of league 13 that was not in, because C201 had nobody left to give.'],
     ]);
+  });
+
+  it('the club that comes in takes the next free place, after the clubs that were named once (CONFIRMED, Samer)', () => {
+    // His example, 2 Dec 2026: Barcelona (105) win the Copa against Athletic (103) and LaLiga, with
+    // Real Madrid (106) second and Atlético (104) third. Barcelona meet Atlético.
+    const { world, pot, semis } = fourClubSuperCup([105, 106, 104], [105, 103]);
+    const season = first(run(world, { seasons: 1 }));
+    // Real Madrid keep moving up into place 3; Atlético, who come in, take place 4.
+    expect(season.groups.get(pot)!.seats).toEqual([105, 103, 106, 104]);
+    // Places 1 v 4 and 3 v 2, as the Supercopa is wired in stock.
+    expect(season.groups.get(semis[0]!)!.seats).toEqual([105, 104]);
+    expect(season.groups.get(semis[1]!)!.seats).toEqual([106, 103]);
+  });
+
+  it('seats a pot by the table as it stands when the season starts, not by last season\'s finish (CONFIRMED, Samer)', () => {
+    // The league's table as the season starts runs 104, 103, 102, 101; last season it ended 101, 102.
+    const world = new World();
+    const top = world.league(13, 4);
+    world.club(104, 13, 1).club(103, 13, 2).club(102, 13, 3).club(101, 13, 4).lastSeason(top.comp, [101, 102]);
+    const cup = world.comp(219, 'CUP');
+    const pot = world.group(world.stage(cup, 'S1', 'SETUP'), 'G1', 2);
+    world.task(cup, 'start', 'FillFromLeague', pot, 13);
+    const tie = world.tie(world.stage(cup, 'S2', 'KO1LEG'), 'G1', [100]);
+    world.advance(pot, 1, tie, 1).advance(pot, 2, tie, 2);
+    expect(first(run(world, { seasons: 1 })).groups.get(pot)!.seats).toEqual([104, 103]);
   });
 
   it('both finalists are the league\'s top two: the backup league gives two clubs', () => {

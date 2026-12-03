@@ -213,8 +213,9 @@ export function playSeason(
     const tooMany = clubs.length > free.length;
     // The clubs go in by the league's table order, the top club in the first free place, and a
     // pot with fewer places than the league has clubs takes the top of the table (CONFIRMED,
-    // Samer, for FillFromLeague; FillFromLeagueInOrder says it in its name). A league's own
-    // table is another matter: there every club must have a place.
+    // Samer, for FillFromLeague; FillFromLeagueInOrder says it in its name). The table is the one
+    // that stands when the season starts (CONFIRMED, Samer, 2 Dec 2026): `start.leagues`, see
+    // readLeagues. A league's own table is another matter: there every club must have a place.
     if (tooMany && run.kind === 'table') {
       find('error', 'fill.overflow', run.comp.id, run.node.id,
         `{league:${league}} has ${clubs.length} clubs and ${here} has room for ${free.length}: ${clubs.slice(free.length).map(club).join(', ')} ${clubs.length - free.length === 1 ? 'has' : 'have'} no place.`);
@@ -288,6 +289,9 @@ export function playSeason(
     // Then a club for every place whose own club was in already: a double winner. Stock does this
     // itself (CLAUDE.md §4.5). CONFIRMED (Samer): the cup's runner-up takes the place; and when the
     // cup has nobody left to give, the best-placed club of the backup league its fill names.
+    // That club takes the next free place, after the clubs this fill named once (CONFIRMED, Samer,
+    // 2 Dec 2026: with Barcelona winning the Copa and LaLiga, Barcelona meet Atlético, LaLiga's
+    // third, and Real Madrid, its second, meet the Copa's runner-up).
     const isCup = (comp: number | undefined): comp is number => comp !== undefined && setting(model, comp, 'comp_type') === 'CUP';
     for (const team of twice) {
       const seat = freeSeats(run)[0];
@@ -543,6 +547,7 @@ export function playSeason(
     // One game: slot 1 is at home. Two games: slot 2 is at home first and slot 1 in the return
     // (both CONFIRMED, Samer; CLAUDE.md §4.4). "First" is taken as round 1 of schedule.txt, which
     // stock sometimes puts on the later day; that part is the simulator's reading (SIM_NOTES).
+    // Samer was asked on 2 Dec 2026 and is not sure (CLAUDE.md §12 item 22).
     const game = (leg: 1 | 2): SimMatch => {
       const home = legs === 2 && leg === 1 ? second : first;
       const away = home === first ? second : first;
