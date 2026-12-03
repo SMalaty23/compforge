@@ -19,8 +19,11 @@ export { createRng, type Rng } from './random.ts';
 export { roundRobin, roundRobinRounds, type Pairing } from './fixtures.ts';
 export { DEFAULT_RATING, expectedGoals } from './match.ts';
 export { emptyStanding, rankTable, type Result, type Standing, type TableRules } from './standings.ts';
-export { calendarOf, carryOf, groupKind, playedIn, tableRulesOf, type CalendarRow, type GroupKind } from './structure.ts';
+export { calendarOf, carryOf, groupKind, playedIn, potOrder, tableRulesOf, type CalendarRow, type GroupKind, type PotOrder } from './structure.ts';
 export { roundsOn, tableOn } from './replay.ts';
+export {
+  seatSeasonStart, type SeatOrigin, type Seating, type StartBlock, type StartFinding, type StartGroup, type StartSeat,
+} from './seating.ts';
 export { readLeagues, readRatings, readTables, stockStart } from './world.ts';
 
 /**

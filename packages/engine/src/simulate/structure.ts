@@ -124,6 +124,14 @@ export function isShuffled(model: Model, group: CompNode): boolean {
   return stage !== null && setting(model, stage.id, 'advance_randomdraw') === '1';
 }
 
+/** `standings_sort` of a pot: its own rows, else those of its setup stage. A competition's list is for its tables. */
+export function potSort(model: Model, pot: CompNode): string[] {
+  const own = settingsAll(model, pot.id, 'standings_sort');
+  if (own.length > 0) return own;
+  const stage = stageOfGroup(model, pot.id);
+  return stage ? settingsAll(model, stage.id, 'standings_sort') : [];
+}
+
 /**
  * The earlier stage whose results a group starts from, and how much of them (CLAUDE.md §4.2,
  * the split leagues): `advance_standingskeep` carries the whole record, `advance_pointskeep`
@@ -155,6 +163,21 @@ export function carryOf(model: Model, group: CompNode): Carry | null {
     percent: Number.isNaN(percent) ? 100 : Math.max(0, Math.min(100, percent)),
     rounding: own('advance_pointskeeprounding') === 'UP' ? 'UP' : 'DOWN',
   };
+}
+
+/**
+ * How a pot hands its clubs on (CLAUDE.md §4.4, §4.8):
+ *  - `seated`: in the order the tasks and advancement put them in, so place 3 of the pot is the
+ *    club in its third place;
+ *  - `drawn`: its stage shuffles them first (`advance_randomdraw 1`);
+ *  - `ranked`: the pot or its setup stage carries a `standings_sort` list, or its clubs bring
+ *    results from an earlier stage (the best third-placed clubs of a group stage).
+ */
+export type PotOrder = 'seated' | 'drawn' | 'ranked';
+
+export function potOrder(model: Model, pot: CompNode): PotOrder {
+  if (carryOf(model, pot) !== null || potSort(model, pot).length > 0) return 'ranked';
+  return isShuffled(model, pot) ? 'drawn' : 'seated';
 }
 
 /** The groups under a competition that hold clubs (have standings rows), in tree order. */

@@ -2,7 +2,7 @@
  * One season, played from the files (CLAUDE.md §8).
  *
  * The order of things is the one the files describe:
- *  1. the season-start tasks seat clubs in groups (CLAUDE.md §4.5);
+ *  1. the season-start tasks seat clubs in groups (CLAUDE.md §4.5; seating.ts);
  *  2. a group that has all its clubs is played: a pot hands its clubs on, a table plays its
  *     round robin, a tie its one or two games;
  *  3. advancement.txt moves clubs on by the place they finished in, or by a draw (§4.4);
@@ -13,16 +13,17 @@
  * the competition that needs it is left unplayed and the season says why. A competition is
  * played whole or not at all.
  */
-import { compOf, indexes, nodePath, setting, settingsAll, slotCount, type CompNode, type Model, type Row } from '../model.ts';
+import { compOf, indexes, nodePath, setting, slotCount, type CompNode, type Model } from '../model.ts';
 import { TASK_COL } from '../schema.ts';
 import { toInt } from '../util.ts';
 import { roundRobin, roundRobinRounds } from './fixtures.ts';
 import { playExtraTime, playGame, playShootout } from './match.ts';
 import { createRng, type Rng } from './random.ts';
+import { seatSeasonStart } from './seating.ts';
 import { emptyStanding, rankTable, type Result, type Standing } from './standings.ts';
 import {
-  calendarOf, carryOf, competitions, firstYear, groupKind, inheritedAll, isInvited, isShuffled, playedIn,
-  slotPlaces, stageOfGroup, tableRulesOf, teamGroups, tieLegs, type CalendarRow, type GroupKind,
+  calendarOf, carryOf, competitions, firstYear, inheritedAll, isInvited, isShuffled, playedIn, potSort,
+  slotPlaces, stageOfGroup, tableRulesOf, tieLegs, type CalendarRow, type GroupKind,
 } from './structure.ts';
 import type {
   SeasonStart, SimCode, SimComp, SimFinding, SimGroup, SimMatch, SimMove, SimSeason, SimSeverity, SimWhy,
@@ -38,7 +39,7 @@ interface Run {
   /** The day each seat's club was known. Null: from the start of the season. */
   known: (number | null)[];
   /** Seats (counted from 0) that advancement.txt sends a club into. */
-  advanced: Set<number>;
+  advanced: ReadonlySet<number>;
   /** Why the group is not played, as a message template. Null when it is. */
   blocked: string | null;
   /** The same as a word. */
@@ -63,13 +64,7 @@ const NOT_APPLIED: readonly string[] = [
   'advance_2026_wc_third_place_setup', 'advance_does_not_adv_further',
 ];
 
-const WHY = {
-  coefficient: 'Its clubs come by country coefficient rank, and no file says which rank a country holds (open question 5).',
-  special: 'It takes special teams by nation (FillFromSpecialTeamsWithNation), and which teams those are is not known.',
-  maxFromCountry: 'It takes clubs with FillFromLeagueMaxFromCountry, and what the numbers of that task mean is not known.',
-  posBackup: 'It takes a club with FillFromCompTablePosBackupSameLeague, and what that task does is not known (open question 6).',
-  invited: 'The game itself picks who plays here (a pre-season tournament or friendlies). Nothing in compdata fills it.',
-} as const;
+const INVITED = 'The game itself picks who plays here (a pre-season tournament or friendlies). Nothing in compdata fills it.';
 
 const listed = (items: readonly string[]): string =>
   items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
@@ -109,14 +104,6 @@ function tablePlan(model: Model, group: CompNode): { meetings: number; rounds?: 
   return Number.isNaN(games) || games < 1 ? null : { meetings: games };
 }
 
-/** `standings_sort` of a pot: its own rows, else those of its setup stage. A competition's list is for its tables. */
-function potSort(model: Model, pot: CompNode): string[] {
-  const own = settingsAll(model, pot.id, 'standings_sort');
-  if (own.length > 0) return own;
-  const stage = stageOfGroup(model, pot.id);
-  return stage ? settingsAll(model, stage.id, 'standings_sort') : [];
-}
-
 export function playSeason(
   model: Model, ratings: ReadonlyMap<number, number>, start: SeasonStart, index: number, seed: number,
 ): SimSeason {
@@ -132,30 +119,35 @@ export function playSeason(
   const club = (team: number): string => `{team:${team}}`;
 
   // ---------------------------------------------------------------------------
-  // 1. the competitions of this year, and their groups
+  // 1. the competitions of this year
   // ---------------------------------------------------------------------------
   const comps = new Map<number, SimComp>();
+  const due = new Map<number, CompNode>();
+  for (const comp of competitions(model)) {
+    const played = playedIn(model, comp, year);
+    comps.set(comp.id, {
+      id: comp.id, status: played.due ? 'played' : 'not-due', why: played.due ? null : 'not-due',
+      reason: played.due ? null : `It is next played in ${played.next}.`, champion: null,
+    });
+    if (played.due) due.set(comp.id, comp);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. season-start tasks: who is where when the season begins (seating.ts)
+  // ---------------------------------------------------------------------------
+  const seating = seatSeasonStart(model, start, (comp) => due.has(comp.id));
   const runs = new Map<number, Run>();
   const runList: Run[] = [];
-  for (const comp of competitions(model)) {
-    const { due, next } = playedIn(model, comp, year);
-    comps.set(comp.id, { id: comp.id, status: due ? 'played' : 'not-due', why: due ? null : 'not-due', reason: due ? null : `It is next played in ${next}.`, champion: null });
-    if (!due) continue;
-    for (const node of teamGroups(model, comp.id)) {
-      const slots = slotCount(model, node.id);
-      const run: Run = {
-        node, comp, stage: stageOfGroup(model, node.id), kind: groupKind(model, node),
-        seats: Array.from({ length: slots }, () => null), known: Array.from({ length: slots }, () => null),
-        advanced: new Set(), blocked: null, why: null, ownReason: false, broken: false, done: false,
-        order: [], table: null, start: null, matches: [], firstDay: null, lastDay: null, seatedDay: null,
-      };
-      runs.set(node.id, run);
-      runList.push(run);
-    }
-  }
-  for (const row of model.rows.advancement) {
-    const slot = toInt(row[3]);
-    if (slot >= 1) runs.get(toInt(row[2]))?.advanced.add(slot - 1);
+  for (const group of seating.groups.values()) {
+    const node = model.nodes.get(group.id)!;
+    const run: Run = {
+      node, comp: due.get(group.comp)!, stage: stageOfGroup(model, node.id), kind: group.kind,
+      seats: group.seats.map((seat) => seat?.team ?? null), known: group.seats.map(() => null),
+      advanced: group.advanced, blocked: null, why: null, ownReason: false, broken: false, done: false,
+      order: [], table: null, start: null, matches: [], firstDay: null, lastDay: null, seatedDay: null,
+    };
+    runs.set(node.id, run);
+    runList.push(run);
   }
 
   /** Competitions that already have a group that cannot be played, with the first such group. */
@@ -168,187 +160,12 @@ export function playSeason(
     run.broken = why === 'broken';
     if (own && !stopped.has(run.comp.id)) stopped.set(run.comp.id, run);
   };
-  /** Seats that are still empty and that advancement does not fill, in order. */
-  const freeSeats = (run: Run): number[] => run.seats.flatMap((team, i) => (team === null && !run.advanced.has(i) ? [i] : []));
-  /** The clubs every competition holds once its start tasks have run. */
-  const seated = new Map<number, Set<number>>();
-  const seatAtStart = (run: Run, seat: number, team: number): void => {
-    run.seats[seat] = team;
-    const set = seated.get(run.comp.id) ?? new Set<number>();
-    set.add(team);
-    seated.set(run.comp.id, set);
-  };
-
-  // ---------------------------------------------------------------------------
-  // 2. season-start tasks: who is where when the season begins
-  // ---------------------------------------------------------------------------
-  /** Places of a competition's table that a fill of a group has already read: group -> `<comp>:<place>`. */
-  const readPlaces = new Map<number, Set<string>>();
-  /** The groups of each competition that fill from each table: `<comp>:<source>` -> group ids. */
-  const tableReaders = new Map<string, Set<number>>();
-  for (const row of model.rows.tasks) {
-    const action = row[TASK_COL.action];
-    if (row[TASK_COL.when] !== 'start' || (action !== 'FillFromCompTable' && action !== 'FillFromCompTableBackupLeague')) continue;
-    const key = `${row[TASK_COL.comp]}:${row[TASK_COL.p1]}`;
-    const set = tableReaders.get(key) ?? new Set<number>();
-    set.add(toInt(row[TASK_COL.target]));
-    tableReaders.set(key, set);
+  // A task whose rule is not known stopped its competition: it is not played, and the season says why.
+  for (const groupId of seating.stopped.values()) {
+    const reason = seating.groups.get(groupId)!.blocked!;
+    block(runs.get(groupId)!, reason.why, reason.text);
   }
-
-  const fillFromLeague = (run: Run, row: Row, inOrder: boolean): void => {
-    const league = toInt(row[TASK_COL.p1]);
-    const here = obj(run.node.id);
-    if (!inOrder && (row[TASK_COL.p2] ?? '0') !== '0') {
-      // Stock uses a second number only for the two MLS conferences (CLAUDE.md §4.5).
-      block(run, 'conference', `Which clubs of {league:${league}} go into ${here} is not known: FillFromLeague has a second number here, ${row[TASK_COL.p2]} (open question 7).`);
-      return;
-    }
-    // A club that is already in the competition does not come a second time (CONFIRMED from data:
-    // the Copa del Rey seats four clubs from last season's tables first, then fills a pot of 18
-    // from the league of 20 and from the 22 of the league below, and a pot of 20 from that league
-    // again. 16 + 2 and 20: the numbers only fit when every club comes once).
-    const inComp = seated.get(run.comp.id) ?? new Set<number>();
-    const clubs = (start.leagues.get(league) ?? []).filter((team) => !inComp.has(team));
-    const free = freeSeats(run);
-    const tooMany = clubs.length > free.length;
-    // The clubs go in by the league's table order, the top club in the first free place, and a
-    // pot with fewer places than the league has clubs takes the top of the table (CONFIRMED,
-    // Samer, for FillFromLeague; FillFromLeagueInOrder says it in its name). The table is the one
-    // that stands when the season starts (CONFIRMED, Samer, 2 Dec 2026): `start.leagues`, see
-    // readLeagues. A league's own table is another matter: there every club must have a place.
-    if (tooMany && run.kind === 'table') {
-      find('error', 'fill.overflow', run.comp.id, run.node.id,
-        `{league:${league}} has ${clubs.length} clubs and ${here} has room for ${free.length}: ${clubs.slice(free.length).map(club).join(', ')} ${clubs.length - free.length === 1 ? 'has' : 'have'} no place.`);
-    }
-    free.forEach((seat, i) => {
-      const team = clubs[i];
-      if (team !== undefined) seatAtStart(run, seat, team);
-    });
-  };
-
-  /**
-   * The clubs of a league, best-placed first, for a backup league: "LaLiga's next club" (Samer)
-   * is the next one of last season's final table. That table is the one of the league's own
-   * competition (the one whose `asset_id` is the league's id) as far as it records places; the
-   * clubs it does not record follow in the league's table order as the season starts.
-   */
-  const bestPlaced = (league: number): number[] => {
-    const now = start.leagues.get(league) ?? [];
-    const own = competitions(model).find((c) => setting(model, c.id, 'comp_type') === 'LEAGUE' && toInt(setting(model, c.id, 'asset_id')) === league);
-    const final = (own ? start.tables.get(own.id) ?? [] : []).filter((t): t is number => t !== null && now.includes(t));
-    return [...new Set([...final, ...now])];
-  };
-
-  /** The table each club of a group came from at the start of the season: group -> club -> competition. */
-  const cameFrom = new Map<number, Map<number, number>>();
-  /** The backup league a fill of a group named next to a table: group -> competition -> league. */
-  const backupOf = new Map<number, Map<number, number>>();
-
-  const fillFromTable = (run: Run, row: Row, backup: boolean): void => {
-    const source = toInt(row[TASK_COL.p1]);
-    const count = toInt(row[backup ? TASK_COL.p3 : TASK_COL.p2]);
-    const backupLeague = backup ? toInt(row[TASK_COL.p2]) : NaN;
-    const here = obj(run.node.id);
-    if (!model.nodes.has(source) || Number.isNaN(count) || count < 1) return; // the validator reports a bad row
-    if ((tableReaders.get(`${run.comp.id}:${source}`)?.size ?? 0) > 1) {
-      // Stock: four EURO pots of 6 each ask the qualifiers for 6.
-      block(run, 'shared-table', `Several groups of {obj:${run.comp.id}} each take clubs from the final table of ${obj(source)}. Whether each takes the next ones is not known (open question 6).`);
-      return;
-    }
-    const table = start.tables.get(source) ?? [];
-    const read = readPlaces.get(run.node.id) ?? new Set<string>();
-    readPlaces.set(run.node.id, read);
-    const from = cameFrom.get(run.node.id) ?? new Map<number, number>();
-    cameFrom.set(run.node.id, from);
-    const backups = backupOf.get(run.node.id) ?? new Map<number, number>();
-    backupOf.set(run.node.id, backups);
-    if (backup && !Number.isNaN(backupLeague)) backups.set(source, backupLeague);
-
-    // First the clubs the table names that are not in yet, in the table's order.
-    const twice: number[] = [];
-    for (let place = 1; place <= count; place++) {
-      // A second fill from the same table adds only the places the first did not take (CLAUDE.md §4.5).
-      const key = `${source}:${place}`;
-      if (read.has(key)) continue;
-      read.add(key);
-      const team = table[place - 1] ?? null;
-      if (team === null) {
-        block(run, 'empty-table', `Last season's table of ${obj(source)} has no club in place ${place}, so nobody is there to come into ${here}.`);
-        return;
-      }
-      if (run.seats.includes(team)) {
-        twice.push(team);
-        continue;
-      }
-      const seat = freeSeats(run)[0];
-      if (seat === undefined) return;
-      seatAtStart(run, seat, team);
-      from.set(team, source);
-    }
-
-    // Then a club for every place whose own club was in already: a double winner. Stock does this
-    // itself (CLAUDE.md §4.5). CONFIRMED (Samer): the cup's runner-up takes the place; and when the
-    // cup has nobody left to give, the best-placed club of the backup league its fill names.
-    // That club takes the next free place, after the clubs this fill named once (CONFIRMED, Samer,
-    // 2 Dec 2026: with Barcelona winning the Copa and LaLiga, Barcelona meet Atlético, LaLiga's
-    // third, and Real Madrid, its second, meet the Copa's runner-up).
-    const isCup = (comp: number | undefined): comp is number => comp !== undefined && setting(model, comp, 'comp_type') === 'CUP';
-    for (const team of twice) {
-      const seat = freeSeats(run)[0];
-      if (seat === undefined) return;
-      const cups = [...new Set([from.get(team), source])].filter(isCup);
-      const cup = cups.length === 1 ? cups[0]! : undefined;
-      if (cup === undefined) {
-        block(run, 'double-winner', `${club(team)} would come into ${here} twice. The cup's runner-up takes such a place, and of the tables that name the club ${cups.length === 0 ? 'none is' : 'more than one is'} a cup's, so who comes in is not known (open question 6).`);
-        return;
-      }
-      let instead = (start.tables.get(cup) ?? []).find((t): t is number => t !== null && !run.seats.includes(t));
-      let how = `the next club in last season's table of ${obj(cup)}`;
-      if (instead === undefined) {
-        const league = backups.get(cup);
-        instead = league === undefined ? undefined : bestPlaced(league).find((t) => !run.seats.includes(t));
-        if (instead === undefined) {
-          block(run, 'double-winner', `${club(team)} would come into ${here} twice, and ${obj(cup)} has nobody left to give${league === undefined ? ', and its fill names no backup league' : `, and neither has {league:${league}}`} (open question 6).`);
-          return;
-        }
-        how = `the best-placed club of {league:${league}} that was not in, because ${obj(cup)} had nobody left to give`;
-      }
-      seatAtStart(run, seat, instead);
-      from.set(instead, cup);
-      find('info', 'fallback', run.comp.id, run.node.id, `${here}: ${club(team)} were named twice, so the place went to ${club(instead)}, ${how}.`);
-    }
-  };
-
-  for (const row of model.rows.tasks) {
-    const action = row[TASK_COL.action] ?? '';
-    if (row[TASK_COL.when] !== 'start' || !action.startsWith('Fill')) continue;
-    const run = runs.get(toInt(row[TASK_COL.target]));
-    // Once one group of a competition cannot be seated the competition is not played, and what
-    // its later tasks would do with a half-filled competition says nothing.
-    if (!run || run.blocked !== null || stopped.has(run.comp.id)) continue;
-    switch (action) {
-      case 'FillWithTeam': {
-        const slot = toInt(row[TASK_COL.p1]);
-        const team = toInt(row[TASK_COL.p2]);
-        if (!(slot >= 1 && slot <= run.seats.length) || Number.isNaN(team)) break; // the validator reports a bad row
-        const there = run.seats[slot - 1] ?? null;
-        if (there !== null) {
-          find('error', 'slot.twice', run.comp.id, run.node.id, `Place ${slot} of ${obj(run.node.id)} is given to two clubs at the start of the season: ${club(there)} and ${club(team)}.`);
-        } else seatAtStart(run, slot - 1, team);
-        break;
-      }
-      case 'FillFromLeague': fillFromLeague(run, row, false); break;
-      case 'FillFromLeagueInOrder': fillFromLeague(run, row, true); break;
-      case 'FillFromCompTable': fillFromTable(run, row, false); break;
-      case 'FillFromCompTableBackupLeague': fillFromTable(run, row, true); break;
-      case 'FillFromTopCoefficientCountry':
-      case 'FillFromTopYear5CoefficientCountry': block(run, 'coefficient', WHY.coefficient); break;
-      case 'FillFromSpecialTeamsWithNation': block(run, 'task', WHY.special); break;
-      case 'FillFromLeagueMaxFromCountry': block(run, 'task', WHY.maxFromCountry); break;
-      case 'FillFromCompTablePosBackupSameLeague': block(run, 'task', WHY.posBackup); break;
-      default: block(run, 'task', `${obj(run.node.id)} is filled by ${action}, a task the simulator has no reading for.`);
-    }
-  }
+  for (const f of seating.findings) find(f.sev, f.code, f.comp, f.id, f.msg);
 
   // ---------------------------------------------------------------------------
   // 3. what cannot be played, and why
@@ -357,7 +174,7 @@ export function playSeason(
     if (run.blocked !== null || stopped.has(run.comp.id)) continue;
     const here = obj(run.node.id);
     if (isInvited(model, run.comp) || run.kind === 'friendly') {
-      block(run, 'invited', WHY.invited);
+      block(run, 'invited', INVITED);
       continue;
     }
     if (run.kind === 'unknown') {
