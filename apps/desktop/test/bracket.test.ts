@@ -1,7 +1,7 @@
 /** The Bracket view model and its layout on the stock FC 27 data (CLAUDE.md section 7.3). */
 import { LEVEL, nodePath } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
-import { bracketView, defaultBracketPath, defaultStart, halvesToFinal, hasBracket, type BracketVM } from '../src/model/bracket.ts';
+import { bracketView, defaultBracketPath, defaultStart, halvesToFinal, hasBracket, type BracketSide, type BracketVM } from '../src/model/bracket.ts';
 import { CARD, layoutBracket } from '../src/model/bracket-layout.ts';
 import { stockCtx } from './helpers.ts';
 
@@ -139,13 +139,73 @@ describe('play-offs and play-ins: fixed paths', () => {
       ['Arsenal', 'club', false],
     ]);
     expect(shield.entering).toEqual(['1st of Emirates FA Cup last season', '1st of Premier League last season']);
-    // A pot that is not shuffled hands out fixed places; whether those places are the fill order is still open.
+    // A pot that is not shuffled hands out fixed places, and the tasks seat it in their order: the
+    // Copa's two finalists, then LaLiga's top two. Its places 1 v 4 and 3 v 2 meet (CLAUDE.md section 4.5).
     const supercopa = view('UEFA/SPAN/C225');
-    expect(supercopa.rounds[0]!.ties[0]!.sides.map((s) => [s.from, s.source])).toEqual([
-      [{ kind: 'pot', drawn: false }, '1st of Setup Stage'],
-      [{ kind: 'pot', drawn: false }, '4th of Setup Stage'],
+    expect(supercopa.rounds[0]!.ties.map((t) => t.sides.map((s) => [s.club?.name, s.from, s.source, s.provisional]))).toEqual([
+      [
+        ['Real Sociedad', { kind: 'pot', drawn: false }, '1st of Copa de España last season', false],
+        ['Real Madrid', { kind: 'pot', drawn: false }, '2nd of LALIGA EA SPORTS last season', false],
+      ],
+      [
+        ['FC Barcelona', { kind: 'pot', drawn: false }, '1st of LALIGA EA SPORTS last season', false],
+        ['Atlético de Madrid', { kind: 'pot', drawn: false }, '2nd of Copa de España last season', false],
+      ],
     ]);
     expect(supercopa.rounds[0]!.entering).toEqual(['first 2 of Copa de España last season', 'first 2 of LALIGA EA SPORTS last season']);
+  });
+
+  it('a pot that is read place by place names its clubs: the league table as the season starts (CONFIRMED, Samer)', () => {
+    const cup = view('UEFA/SCOT/C219');
+    const table = ctx.links.get(50)!.map((link) => ctx.teams.get(link.teamId)!);
+    expect(table).toHaveLength(12);
+    const names = (tieSides: BracketSide[]): (string | undefined)[] => tieSides.map((s) => s.club?.name);
+    // Places 5 to 12 play the first round, 5 v 12 down to 8 v 9.
+    const first = round(cup, 'Round 1');
+    expect(first.drawn).toBe(false);
+    expect(first.ties.map((t) => t.sides.map((s) => s.club?.id))).toEqual([
+      [table[4]!.id, table[11]!.id], [table[5]!.id, table[10]!.id], [table[6]!.id, table[9]!.id], [table[7]!.id, table[8]!.id],
+    ]);
+    expect(first.ties[0]!.sides.map((s) => [s.from, s.source, s.provisional])).toEqual([
+      [{ kind: 'pot', drawn: false }, '5th of Scottish Prem as the season starts', false],
+      [{ kind: 'pot', drawn: false }, '12th of Scottish Prem as the season starts', false],
+    ]);
+    // The top four wait in the quarter-finals, in the home slot, for the winners.
+    const quarters = round(cup, 'Quarter-Finals');
+    expect(quarters.ties.map((t) => t.sides[0]!.club?.id)).toEqual(table.slice(0, 4).map((t) => t.id));
+    expect(names(quarters.ties[0]!.sides)[1]).toBeUndefined();
+    expect(quarters.ties[0]!.sides[1]).toMatchObject({ short: 'Winner of tie 1', from: { kind: 'winner' } });
+    expect(quarters.ties[0]!.sides[0]!.short).toBe(quarters.ties[0]!.sides[0]!.club!.name);
+  });
+
+  it('a pot that is smaller than its league holds the top of the table (CONFIRMED, Samer)', () => {
+    // The Belgian cup takes 16 of the league's 18.
+    const cup = view('UEFA/BELG/C213');
+    const table = ctx.links.get(4)!.map((link) => link.teamId);
+    expect(table).toHaveLength(18);
+    const first = cup.rounds[0]!;
+    expect(first.ties).toHaveLength(8);
+    const playing = first.ties.flatMap((t) => t.sides.map((s) => s.club?.id));
+    expect([...playing].sort()).toEqual([...table.slice(0, 16)].sort());
+    expect(first.ties[0]!.sides.map((s) => s.club?.id)).toEqual([table[0], table[15]]);
+  });
+
+  it('a double winner: the cup\'s runner-up is in the tie, and the side says for whom (CONFIRMED, Samer)', () => {
+    // Stock: Bayern are first in the DFB-Pokal and in the Bundesliga, and both fill the Supercup.
+    const final = view('UEFA/GERM/C207').rounds[0]!.ties[0]!;
+    expect(final.sides.map((s) => [s.club?.name, s.source, s.provisional])).toEqual([
+      ['FC Bayern München', '1st of DFB-Pokal last season', false],
+      ['VfB Stuttgart', '2nd of DFB-Pokal last season, in for FC Bayern München', false],
+    ]);
+  });
+
+  it('still names nobody where a draw decides', () => {
+    // The FA Cup is drawn round by round, and the Copa del Rey shuffles its pots.
+    for (const path of ['UEFA/ENGL/C201', 'UEFA/SPAN/C208']) {
+      const first = view(path).rounds[0]!;
+      expect(first.drawn, path).toBe(true);
+      expect(first.ties.flatMap((t) => t.sides).every((s) => s.club === null && s.short === 'To be drawn'), path).toBe(true);
+    }
   });
 });
 

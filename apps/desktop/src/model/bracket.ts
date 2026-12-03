@@ -5,8 +5,10 @@
  * Everything is read from confirmed facts: a knockout stage is one whose own
  * `match_stagetype` is KO1LEG or KO2LEGS; a tie is a group of two slots; position 1 of a tie
  * is the winner and position 2 the loser; advancement position 0 and a setup stage with
- * `advance_randomdraw 1` are draws. No results exist before the simulator (M4), so a side is
- * a club only when the files name it or when it holds a league place today.
+ * `advance_randomdraw 1` are draws. Without a dry run there are no results, so a side is a
+ * club only when the files name it, when the season-start tasks seat it in the pot place the
+ * tie reads (a league's clubs go into a pot by the table as it stands: CONFIRMED, Samer), or
+ * when it holds a league place today.
  */
 import {
   compOf, indexes, nodePath, resolvePath, TASK_COL, toInt, type CompNode, type Row,
@@ -211,7 +213,10 @@ function tieOf(ctx: Ctx, comp: CompNode, group: CompNode, index: number, tieIds:
       const drawn = isDrawn(ctx, from, position);
       pots.set(from.id, (pots.get(from.id) ?? 0) + 1);
       // A pot that is shuffled before it is read hands out no fixed place, so "3rd of the pot" would mislead.
-      return sideOf(null, false, drawn ? `Drawn from ${groupTitle(ctx, from)}` : source, { kind: 'pot', drawn });
+      if (drawn) return sideOf(null, false, `Drawn from ${groupTitle(ctx, from)}`, { kind: 'pot', drawn });
+      // A fixed place of a pot is a club when the season-start tasks seated it: a league's clubs go
+      // in by the table as it stands, last season's tables by their places (members.ts).
+      return sideOf(member?.club ?? null, member?.provisional ?? false, source, { kind: 'pot', drawn });
     }
     const places = tablePlaces.get(from.id) ?? [];
     places.push(position);

@@ -115,7 +115,7 @@ function RunBar({ name, path, round, run }: { name: string; path: string; round:
       <>
         <a className="export" href={bracketHref(path, round, { seed: 1 })}>Draw and play it</a>
         <span className="hint">
-          No results here yet: a club is shown where the files name it or where it holds a league place today.
+          No results here yet: a club is shown where the files name it, where the season starts with it in a pot place, or where it holds a league place today.
           A dry run draws every round and plays every tie. Fake results, real rules.
         </span>
       </>

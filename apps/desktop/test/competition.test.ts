@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { compdataView } from '../src/model/compdata.ts';
 import { competitionView, defaultCompetitionPath, type CompetitionVM, type GroupTable } from '../src/model/competition.ts';
 import { createCtx } from '../src/model/context.ts';
-import { compTable, groupMembers } from '../src/model/members.ts';
+import { compTable, groupMembers, startSeating } from '../src/model/members.ts';
 import { groupZones } from '../src/model/zones.ts';
 import { STOCK_DIR, stockCtx } from './helpers.ts';
 
@@ -327,13 +327,63 @@ describe('other shapes', () => {
     expect(reader.detail).toBe('The 1st team of the final table (initteams) enters at the start of next season · backup league Premier League');
   });
 
-  it('says so when two comp-table fills name the same club', () => {
+  it('gives a double winner\'s place to the cup\'s runner-up, and says so (CONFIRMED, Samer)', () => {
     // Stock: Bayern are first in both the Bundesliga and the DFB-Pokal tables, and both feed the Supercup pot.
     const pot = resolvePath(ctx.model, 'UEFA/GERM/C207/S1/G1')!;
     const members = groupMembers(ctx, ctx.model.nodes.get(pot)!);
-    expect(members.members.map((m) => m.club?.name ?? null)).toEqual(['FC Bayern München', null]);
-    expect(members.members[1]!.source).toBe('1st of Bundesliga last season (FC Bayern München, already in)');
-    expect(members.notes).toEqual(['FC Bayern München are named twice here. Which club the game puts in instead is not in compdata.']);
+    expect(members.members.map((m) => m.club?.name ?? null)).toEqual(['FC Bayern München', 'VfB Stuttgart']);
+    expect(members.members.map((m) => m.source)).toEqual(['1st of DFB-Pokal last season', '2nd of DFB-Pokal last season, in for FC Bayern München']);
+    expect(members.members.every((m) => !m.provisional)).toBe(true);
+    expect(members.notes).toEqual(['FC Bayern München are named twice here, so the place goes to VfB Stuttgart, the next club of DFB-Pokal last season.']);
+    // The Italian super cup asks the league first and the cup second: it is the cup's runner-up all the same.
+    const italy = groupMembers(ctx, ctx.model.nodes.get(resolvePath(ctx.model, 'UEFA/ITAL/C211/S1/G1')!)!);
+    expect(italy.members.map((m) => m.source)).toEqual(['1st of Serie A Enilive last season', '2nd of Coppa Italia last season, in for Lombardia FC']);
+  });
+
+  it('seats a pot by the league table as it stands, without the clubs that are in already', () => {
+    // The Copa del Rey: four clubs from last season's tables, then a pot of 18 from LaLiga's 20 and
+    // the league below, then a pot of 20 from that league again (CLAUDE.md section 4.5).
+    const group = (p: string) => groupMembers(ctx, ctx.model.nodes.get(resolvePath(ctx.model, `UEFA/SPAN/C208/${p}`)!)!);
+    const seeded = group('S1/G3').members.map((m) => m.club!.id);
+    const first = group('S1/G1').members.map((m) => m.club!.id);
+    const second = group('S1/G2').members.map((m) => m.club!.id);
+    expect([seeded.length, first.length, second.length]).toEqual([4, 18, 20]);
+    expect(new Set([...seeded, ...first, ...second]).size).toBe(42);
+    const laLiga = ctx.links.get(53)!.map((l) => l.teamId);
+    const below = ctx.links.get(54)!.map((l) => l.teamId);
+    expect(first).toEqual([...laLiga.filter((t) => !seeded.includes(t)), ...below.slice(0, 2)]);
+    expect(second).toEqual(below.slice(2));
+    // A pot is not a league's own table: no row of results comes with its clubs, and no count is held against it.
+    expect(group('S1/G1').leagueId).toBeNull();
+    expect(group('S1/G1').notes).toEqual([]);
+    const belgium = groupMembers(ctx, ctx.model.nodes.get(resolvePath(ctx.model, 'UEFA/BELG/C213/S1/G1')!)!);
+    expect(belgium.members.map((m) => m.club!.id)).toEqual(ctx.links.get(4)!.slice(0, 16).map((l) => l.teamId));
+    expect(belgium.notes).toEqual([]);
+  });
+
+  it('names the clubs of a tie that reads a pot place, and says where each holds its place', () => {
+    const scottish = view('UEFA/SCOT/C219');
+    const first = scottish.stages.find((s) => s.name === 'Round 1')!;
+    const table = ctx.links.get(50)!.map((l) => l.teamId);
+    expect(first.ties[0]!.sides).toEqual([
+      { club: expect.objectContaining({ id: table[4] }), source: '5th of Scottish Prem as the season starts', provisional: false },
+      { club: expect.objectContaining({ id: table[11] }), source: '12th of Scottish Prem as the season starts', provisional: false },
+    ]);
+    // Nothing here is "as it stands, the season decides": the pot is seated when the season starts.
+    expect(scottish.caveats.join(' ')).not.toContain('holding that place right now');
+    expect(scottish.caveats).toEqual(['A pot is seated by the league table as it stands when the season starts, the top club in its first place. Before a ball is kicked that order is roughly alphabetical.']);
+    // A super cup is seated from last season's tables: no table order to explain.
+    expect(view('UEFA/SPAN/C225').caveats).toEqual([]);
+  });
+
+  it('does not say who sits where when a task\'s rule is not known', () => {
+    // The Europa League's pot: league places by coefficient rank, which no file gives (CLAUDE.md section 12, item 5).
+    const seating = startSeating(ctx);
+    const europa = resolvePath(ctx.model, 'UEFA/C224')!;
+    expect(seating.stopped.has(europa)).toBe(true);
+    // The four EURO pots each ask the qualifiers for six: nobody is seated.
+    const pot = groupMembers(ctx, ctx.model.nodes.get(resolvePath(ctx.model, 'UEFA/C980/S1/G1')!)!);
+    expect(pot.members.every((m) => m.club === null)).toBe(true);
   });
 
   it('lists last season\'s final standings from initteams, as far as the file has them', () => {

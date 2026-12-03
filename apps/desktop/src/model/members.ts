@@ -2,23 +2,33 @@
  * Which clubs sit in a group.
  *
  * Compdata holds slots, not clubs (CLAUDE.md section 4.1). The clubs are named by the
- * season-start tasks that fill the group, or arrive later through advancement. This file
- * resolves what can be resolved from confirmed facts and says so when it cannot:
+ * season-start tasks that fill the group, or arrive later through advancement.
  *
- *  - `FillFromLeague` / `FillFromLeagueInOrder` with a league id: the clubs of that league
- *    from leagueteamlinks.txt, in the database's current table order.
+ * The tasks are applied by the engine (`seatSeasonStart`, CLAUDE.md section 4.5), the same
+ * seating the dry run plays from, so a screen and a dry run name the same clubs:
+ *
+ *  - `FillFromLeague` / `FillFromLeagueInOrder`: the clubs of that league in the order of its
+ *    table as it stands (CONFIRMED, Samer), without the clubs that are in the competition
+ *    already. A pot that is smaller than its league takes the top of the table.
  *  - `FillWithTeam`: that team in that slot.
  *  - `FillFromCompTable` n and `FillFromCompTableBackupLeague` n: the first n teams of that
  *    competition's initteams rows, which are last season's final standings (CONFIRMED, Samer).
- *  - advancement from a league table: the club that holds the place right now ("as it stands").
- *  - everything else (coefficient ranks, draws): the slot is described, no club is named.
+ *    A club that is in already (a double winner) gives its place to the cup's next club, or
+ *    to the best-placed club of the backup league (CONFIRMED, Samer).
  *
- * Still not known, so not modelled: which club comes in when a comp-table club is already in
- * (a double winner), and whether several groups of one competition that each ask the same
- * table for n (the four EURO pots) each take the next n. See CLAUDE.md section 12.
+ * Then, for a group that no task fills:
+ *  - advancement from a league table: the club that holds the place right now ("as it stands").
+ *  - advancement from a place of a pot that hands its clubs on as they were seated: the club
+ *    the tasks seated there.
+ *  - everything else (draws, winners of ties): the slot is described, no club is named.
+ *
+ * Where a task's rule is not known (coefficient ranks, the MLS conferences, several groups
+ * asking one table: CLAUDE.md section 12) the engine seats nobody. The group is then
+ * described fill by fill as far as that goes, and a note says what could not be said.
  */
 import {
-  compOf, indexes, LEVEL, slotCount, TASK_COL, toInt, type CompNode,
+  compOf, groupKind, indexes, LEVEL, potOrder, seatSeasonStart, slotCount, stockStart, TASK_COL, toInt,
+  type CompNode, type Row, type SeatOrigin, type Seating, type StartGroup, type StartSeat,
 } from '@compforge/engine';
 import type { Ctx, LeagueLink } from './context.ts';
 import { cached } from './context.ts';
@@ -66,6 +76,9 @@ export function club(ctx: Ctx, teamId: number): Club {
 }
 
 const EMPTY: Member = { club: null, link: null, source: null, provisional: false };
+
+/** How a source ends when a club holds its place by the league table at the start of the season. */
+export const AS_SEASON_STARTS = 'as the season starts';
 
 /**
  * What to call a group when it is the source or target of something: its own name, else
@@ -192,93 +205,189 @@ export function fillLabel(ctx: Ctx, row: readonly string[]): string | null {
   }
 }
 
+/**
+ * Who is where when the season starts, as the season-start tasks seat them: the engine's own
+ * seating of the files that are loaded. Kept with the data it was made from.
+ */
+export function startSeating(ctx: Ctx): Seating {
+  return cached(ctx, 'start-seating', () => seatSeasonStart(ctx.model, stockStart(ctx.model, ctx.db)));
+}
+
+/**
+ * How a club that a task seated got its place, in words. `leaguePlace` says it for a club of a
+ * league fill too ("3rd of Scottish Prem as the season starts"): that is wanted where the club
+ * is looked at from a later round, and not in the league's own table.
+ */
+function originLabel(ctx: Ctx, origin: SeatOrigin, leaguePlace: boolean): string | null {
+  const name = (compId: number): string => {
+    const comp = ctx.model.nodes.get(compId);
+    return comp ? compName(ctx, comp) : `#${compId}`;
+  };
+  switch (origin.kind) {
+    case 'team':
+      return null;
+    case 'league':
+      return leaguePlace ? `${ordinal(origin.place)} of ${leagueLabel(ctx, origin.league)} ${AS_SEASON_STARTS}` : null;
+    case 'table':
+      return `${ordinal(origin.place)} of ${name(origin.comp)} last season`;
+    default: {
+      const inFor = `in for ${teamName(ctx, origin.of)}`;
+      return origin.league === null
+        ? `${ordinal(origin.cupPlace ?? 0)} of ${name(origin.cup)} last season, ${inFor}`
+        : `Best-placed club of ${leagueLabel(ctx, origin.league)} that is not in, ${inFor}`;
+    }
+  }
+}
+
+/** What to say under a group about a club that came in for one that was named twice. */
+function insteadNote(ctx: Ctx, seat: StartSeat): string | null {
+  const origin = seat.origin;
+  if (origin.kind !== 'instead') return null;
+  const cup = ctx.model.nodes.get(origin.cup);
+  const cupName = cup ? compName(ctx, cup) : `#${origin.cup}`;
+  const twice = `${teamName(ctx, origin.of)} are named twice here`;
+  return origin.league === null
+    ? `${twice}, so the place goes to ${teamName(ctx, seat.team)}, the next club of ${cupName} last season.`
+    : `${twice} and ${cupName} has nobody left to give, so the place goes to ${teamName(ctx, seat.team)}, the best-placed club of ${leagueLabel(ctx, origin.league)} that is not in.`;
+}
+
+const startFills = (ctx: Ctx, groupId: number): Row[] =>
+  (indexes(ctx.model).tasksTarget.get(groupId) ?? []).filter((r) => r[TASK_COL.when] === 'start' && (r[TASK_COL.action] ?? '').startsWith('Fill'));
+
+/**
+ * The club in a place of a pot when the season starts, where that is certain: a season-start
+ * task seated the place, and the pot hands its clubs on as they were seated (it is not drawn
+ * and not ranked first).
+ */
+function potSeat(ctx: Ctx, pot: CompNode, position: number): { club: Club; source: string | null } | null {
+  if (position < 1 || potOrder(ctx.model, pot) !== 'seated') return null;
+  const seated = startSeating(ctx).groups.get(pot.id);
+  const seat = seated?.settled ? seated.seats[position - 1] ?? null : null;
+  return seat === null ? null : { club: club(ctx, seat.team), source: originLabel(ctx, seat.origin, true) };
+}
+
 export function groupMembers(ctx: Ctx, group: CompNode): GroupMembers {
   return cached(ctx, `members:${group.id}`, () => resolve(ctx, group, new Set()));
+}
+
+/** A group whose season-start tasks were all applied: the clubs are the ones the engine seated. */
+function seatedMembers(ctx: Ctx, group: CompNode, seated: StartGroup, fills: readonly Row[]): GroupMembers {
+  const slots = seated.seats.length;
+  const notes: string[] = [];
+  // The single league this group is the table of: one plain FillFromLeague and nothing else.
+  const single = fills.length === 1 && fills[0]![TASK_COL.action] === 'FillFromLeague' ? toInt(fills[0]![TASK_COL.p1]) : null;
+  const links = single === null ? null : new Map((ctx.links.get(single) ?? []).map((link) => [link.teamId, link]));
+  const members = seated.seats.map((seat): Member => {
+    if (seat === null) return EMPTY;
+    const note = insteadNote(ctx, seat);
+    if (note !== null) notes.push(note);
+    return { club: club(ctx, seat.team), link: links?.get(seat.team) ?? null, source: originLabel(ctx, seat.origin, false), provisional: false };
+  });
+  // A league's own table must hold exactly its league's clubs. A pot is another matter: one that
+  // is smaller than its league takes the top of the table (CONFIRMED, Samer).
+  const clubs = links?.size ?? 0;
+  const alsoAdvancedInto = (indexes(ctx.model).advTo.get(group.id) ?? []).length > 0;
+  if (single !== null && seated.kind === 'table' && !alsoAdvancedInto && clubs !== slots) {
+    notes.push(`League ${single} has ${clubs} ${clubs === 1 ? 'club' : 'clubs'} in the database, but this table has ${slots} ${slots === 1 ? 'slot' : 'slots'}.`);
+  }
+  return { members, leagueId: single, notes };
+}
+
+/**
+ * A group the engine could not seat, because a task that fills it (or an earlier one of its
+ * competition) follows a rule that is not known. What its fills say is shown as far as it
+ * goes: which clubs are meant, without a claim about who ends up in which slot.
+ */
+function describedMembers(ctx: Ctx, group: CompNode, fills: readonly Row[], viewer: CompNode | null): GroupMembers {
+  const idx = indexes(ctx.model);
+  const slots = slotCount(ctx.model, group.id);
+  const members: Member[] = Array.from({ length: slots }, () => EMPTY);
+  const notes: string[] = [];
+  const leagues: number[] = [];
+  /** Places of a competition's table that a fill of this group has already read: `<comp id>:<place>`. */
+  const readPlaces = new Set<string>();
+  let cursor = 0;
+  let unresolved = 0;
+  let overflow = 0;
+  for (const row of fills) {
+    const action = row[TASK_COL.action]!;
+    if (action === 'FillFromLeague' || action === 'FillFromLeagueInOrder') {
+      const league = toInt(row[TASK_COL.p1]);
+      const p2 = row[TASK_COL.p2] ?? '0';
+      // Stock uses a non-zero second parameter only for the two MLS conferences. What it selects is not confirmed.
+      if (action === 'FillFromLeague' && p2 !== '0') {
+        unresolved++;
+        notes.push(`${action} uses parameter ${p2} to pick clubs of league ${league}. What that parameter selects is not confirmed, so the clubs are not listed.`);
+        continue;
+      }
+      leagues.push(league);
+      for (const link of ctx.links.get(league) ?? []) {
+        if (cursor < slots) members[cursor++] = { club: club(ctx, link.teamId), link, source: null, provisional: false };
+        else overflow++;
+      }
+    } else if (action === 'FillWithTeam') {
+      const slot = toInt(row[TASK_COL.p1]);
+      const team = toInt(row[TASK_COL.p2]);
+      if (slot >= 1 && slot <= slots && !Number.isNaN(team)) members[slot - 1] = { club: club(ctx, team), link: null, source: null, provisional: false };
+    } else if (action === 'FillFromCompTable' || action === 'FillFromCompTableBackupLeague') {
+      // The task reads the competition's initteams rows, and its number n means the first n teams
+      // (CONFIRMED, Samer, on the Supercopa pot: 4 slots, filled by one fill of each kind with n = 2).
+      const source = ctx.model.nodes.get(toInt(row[TASK_COL.p1]));
+      const n = toInt(row[action === 'FillFromCompTable' ? TASK_COL.p2 : TASK_COL.p3]);
+      if (!source || Number.isNaN(n) || n < 1 || (viewer !== null && tableReadBySeveralGroups(ctx, viewer, source.id))) {
+        unresolved++;
+        continue;
+      }
+      const table = compTable(ctx, source.id);
+      const name = compName(ctx, source);
+      for (let place = 1; place <= n && cursor < slots; place++) {
+        // A second fill from the same table (stock: the Indian league is asked for 1, then for 2)
+        // adds only the places the first one did not take.
+        const key = `${source.id}:${place}`;
+        if (readPlaces.has(key)) continue;
+        readPlaces.add(key);
+        const from = `${ordinal(place)} of ${name} last season`;
+        const team = table[place - 1] ?? null;
+        if (team !== null && members.some((m) => m.club?.id === team)) {
+          // Two tables name the same club, and the rule for that gives nobody here: neither table is
+          // a cup's, or the cup has no club left and its fill names no backup league (CLAUDE.md section 12, item 6).
+          const clubName = teamName(ctx, team);
+          members[cursor++] = { club: null, link: null, source: `${from} (${clubName}, already in)`, provisional: false };
+          notes.push(`${clubName} are named twice here. Who comes in instead is not known for this case.`);
+        } else {
+          members[cursor++] = { club: team === null ? null : club(ctx, team), link: null, source: from, provisional: false };
+        }
+      }
+    } else {
+      unresolved++;
+    }
+  }
+  const single = leagues.length === 1 && unresolved === 0 && fills.every((r) => r[TASK_COL.action] === 'FillFromLeague') ? leagues[0]! : null;
+  if (single === null) for (const m of members) if (m.link) (m as { link: LeagueLink | null }).link = null;
+  // A plain league table must hold exactly its league's clubs. (A cup pot that several leagues and
+  // earlier rounds pour into is a different matter and is not judged here.)
+  const clubs = members.filter((m) => m.club !== null).length + overflow;
+  const alsoAdvancedInto = (idx.advTo.get(group.id) ?? []).length > 0;
+  if (single !== null && !alsoAdvancedInto && clubs !== slots) {
+    notes.push(`League ${single} has ${clubs} ${clubs === 1 ? 'club' : 'clubs'} in the database, but this table has ${slots} ${slots === 1 ? 'slot' : 'slots'}.`);
+  }
+  return { members, leagueId: single, notes };
 }
 
 function resolve(ctx: Ctx, group: CompNode, seen: Set<number>): GroupMembers {
   const idx = indexes(ctx.model);
   const slots = slotCount(ctx.model, group.id);
-  const members: Member[] = Array.from({ length: slots }, () => EMPTY);
-  const notes: string[] = [];
   const viewer = compOf(ctx.model, group.id) ?? null;
   seen.add(group.id);
 
-  const fills = (idx.tasksTarget.get(group.id) ?? []).filter((r) => r[TASK_COL.when] === 'start' && (r[TASK_COL.action] ?? '').startsWith('Fill'));
+  const fills = startFills(ctx, group.id);
   if (fills.length > 0) {
-    const leagues: number[] = [];
-    /** Places of a competition's table that a fill of this group has already read: `<comp id>:<place>`. */
-    const readPlaces = new Set<string>();
-    let cursor = 0;
-    let unresolved = 0;
-    let overflow = 0;
-    for (const row of fills) {
-      const action = row[TASK_COL.action]!;
-      if (action === 'FillFromLeague' || action === 'FillFromLeagueInOrder') {
-        const league = toInt(row[TASK_COL.p1]);
-        const p2 = row[TASK_COL.p2] ?? '0';
-        // Stock uses a non-zero second parameter only for the two MLS conferences. What it selects is not confirmed.
-        if (action === 'FillFromLeague' && p2 !== '0') {
-          unresolved++;
-          notes.push(`${action} uses parameter ${p2} to pick clubs of league ${league}. What that parameter selects is not confirmed, so the clubs are not listed.`);
-          continue;
-        }
-        leagues.push(league);
-        for (const link of ctx.links.get(league) ?? []) {
-          if (cursor < slots) members[cursor++] = { club: club(ctx, link.teamId), link, source: null, provisional: false };
-          else overflow++;
-        }
-      } else if (action === 'FillWithTeam') {
-        const slot = toInt(row[TASK_COL.p1]);
-        const team = toInt(row[TASK_COL.p2]);
-        if (slot >= 1 && slot <= slots && !Number.isNaN(team)) members[slot - 1] = { club: club(ctx, team), link: null, source: null, provisional: false };
-      } else if (action === 'FillFromCompTable' || action === 'FillFromCompTableBackupLeague') {
-        // The task reads the competition's initteams rows, and its number n means the first n teams
-        // (CONFIRMED, Samer, on the Supercopa pot: 4 slots, filled by one fill of each kind with n = 2).
-        const source = ctx.model.nodes.get(toInt(row[TASK_COL.p1]));
-        const n = toInt(row[action === 'FillFromCompTable' ? TASK_COL.p2 : TASK_COL.p3]);
-        if (!source || Number.isNaN(n) || n < 1 || (viewer !== null && tableReadBySeveralGroups(ctx, viewer, source.id))) {
-          unresolved++;
-          continue;
-        }
-        const table = compTable(ctx, source.id);
-        const name = compName(ctx, source);
-        for (let place = 1; place <= n && cursor < slots; place++) {
-          // A second fill from the same table (stock: the Indian league is asked for 1, then for 2)
-          // adds only the places the first one did not take.
-          const key = `${source.id}:${place}`;
-          if (readPlaces.has(key)) continue;
-          readPlaces.add(key);
-          const from = `${ordinal(place)} of ${name} last season`;
-          const team = table[place - 1] ?? null;
-          if (team !== null && members.some((m) => m.club?.id === team)) {
-            // Two different tables name the same club. Stock does this itself: Bayern are first in
-            // both the Bundesliga and the DFB-Pokal, and both feed the Supercup.
-            const clubName = teamName(ctx, team);
-            const backup = action === 'FillFromCompTableBackupLeague' ? `; backup league ${leagueLabel(ctx, toInt(row[TASK_COL.p2]))}` : '';
-            members[cursor++] = { club: null, link: null, source: `${from} (${clubName}, already in${backup})`, provisional: false };
-            notes.push(`${clubName} are named twice here. Which club the game puts in instead is not in compdata.`);
-          } else {
-            members[cursor++] = { club: team === null ? null : club(ctx, team), link: null, source: from, provisional: false };
-          }
-        }
-      } else {
-        unresolved++;
-      }
-    }
-    const single = leagues.length === 1 && unresolved === 0 && fills.every((r) => r[TASK_COL.action] === 'FillFromLeague') ? leagues[0]! : null;
-    if (single === null) for (const m of members) if (m.link) (m as { link: LeagueLink | null }).link = null;
-    // A plain league table must hold exactly its league's clubs. (A cup pot that several leagues and
-    // earlier rounds pour into is a different matter and is not judged here.)
-    const clubs = members.filter((m) => m.club !== null).length + overflow;
-    const alsoAdvancedInto = (idx.advTo.get(group.id) ?? []).length > 0;
-    if (single !== null && !alsoAdvancedInto && clubs !== slots) {
-      notes.push(`League ${single} has ${clubs} ${clubs === 1 ? 'club' : 'clubs'} in the database, but this table has ${slots} ${slots === 1 ? 'slot' : 'slots'}.`);
-    }
-    return { members, leagueId: single, notes };
+    const seated = startSeating(ctx).groups.get(group.id);
+    return seated?.settled ? seatedMembers(ctx, group, seated, fills) : describedMembers(ctx, group, fills, viewer);
   }
 
   // No task fills this group: its teams arrive through advancement.
+  const members: Member[] = Array.from({ length: slots }, () => EMPTY);
   for (const row of idx.advTo.get(group.id) ?? []) {
     const fromId = toInt(row[0]);
     const position = toInt(row[1]);
@@ -286,12 +395,27 @@ function resolve(ctx: Ctx, group: CompNode, seen: Set<number>): GroupMembers {
     const from = ctx.model.nodes.get(fromId);
     if (!from || Number.isNaN(position) || !(slot >= 1 && slot <= slots)) continue;
     let arriving: Club | null = null;
+    let provisional = false;
+    let label = sourceLabel(ctx, from, position, viewer);
     if (position >= 1 && !seen.has(from.id)) {
-      const source = cached(ctx, `members:${from.id}`, () => resolve(ctx, from, new Set(seen)));
-      // Only a league table has a meaningful "who holds this place today".
-      if (source.leagueId !== null) arriving = source.members[position - 1]?.club ?? null;
+      if (groupKind(ctx.model, from) === 'pot') {
+        // A place of a pot is a club only when the tasks seated it and the pot hands its clubs
+        // on as they were seated. That club is there when the season starts: nothing is left to decide.
+        const seat = potSeat(ctx, from, position);
+        if (seat) {
+          arriving = seat.club;
+          label = seat.source ?? label;
+        }
+      } else {
+        const source = cached(ctx, `members:${from.id}`, () => resolve(ctx, from, new Set(seen)));
+        // Only a league table has a meaningful "who holds this place today".
+        if (source.leagueId !== null) {
+          arriving = source.members[position - 1]?.club ?? null;
+          provisional = arriving !== null;
+        }
+      }
     }
-    members[slot - 1] = { club: arriving, link: null, source: sourceLabel(ctx, from, position, viewer), provisional: arriving !== null };
+    members[slot - 1] = { club: arriving, link: null, source: label, provisional };
   }
-  return { members, leagueId: null, notes };
+  return { members, leagueId: null, notes: [] };
 }

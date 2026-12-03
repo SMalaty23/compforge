@@ -82,7 +82,7 @@ describe('Bracket screen', () => {
   it('shows the structure only until a dry run is asked for, and offers one', () => {
     const markup = html('UEFA/ENGL/C201');
     expect(markup).toContain('<a class="export" href="#/bracket/UEFA/ENGL/C201?run=1">Draw and play it</a>');
-    expect(visibleText(markup)).toContain('No results here yet: a club is shown where the files name it or where it holds a league place today.');
+    expect(visibleText(markup)).toContain('No results here yet: a club is shown where the files name it, where the season starts with it in a pot place, or where it holds a league place today.');
     expect(visibleText(markup)).toContain('Fake results, real rules.');
     expect(count(markup, /class="btie-score"/g)).toBe(0);
     expect(markup).not.toContain('Redraw');
@@ -113,6 +113,17 @@ describe('Bracket screen', () => {
     // Another run is another draw.
     expect(html('UEFA/ENGL/C201', null, { ...RUN, seed: 2 })).not.toBe(markup);
     expect(html('UEFA/ENGL/C201', null, { ...RUN, seed: 2 })).toContain('href="#/bracket/UEFA/ENGL/C201?run=3">Redraw</a>');
+  });
+
+  it('names the clubs of a cup whose pot is read place by place, without a run (the Scottish Cup)', () => {
+    const markup = html('UEFA/SCOT/C219');
+    // Round 1 and the quarter-finals: twelve clubs are in their boxes, firmly, each with the place that put it there.
+    expect(count(markup, /class="btie-side" title="[^"]+ \(\d+(st|nd|rd|th) of Scottish Prem as the season starts\)"/g)).toBe(12);
+    expect(markup).not.toContain('is-provisional');
+    expect(visibleText(markup)).not.toContain('of Setup Stage');
+    expect(markup).toMatch(/role="group" aria-label="Tie 1: [^"]+ \(5th of Scottish Prem as the season starts\) v [^"]+ \(12th of Scottish Prem as the season starts\)\. Winner: /);
+    // The rest waits for results.
+    expect(visibleText(markup)).toContain('Winner of tie 1');
   });
 
   it('draws a run on a cup whose pot is read place by place (the Scottish Cup)', () => {

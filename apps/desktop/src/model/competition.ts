@@ -12,7 +12,7 @@ import {
 import type { Ctx, LeagueLink } from './context.ts';
 import { cached } from './context.ts';
 import { humanizeConstant, monthSpan, ordinal, ordinalRange, ordinalRanges, plural } from './format.ts';
-import { club, compTable, groupMembers, groupTitle, tableReadBySeveralGroups, type Club } from './members.ts';
+import { AS_SEASON_STARTS, club, compTable, groupMembers, groupTitle, tableReadBySeveralGroups, type Club } from './members.ts';
 import { compName, confederationRegion, nationName, objectName, teamName } from './names.ts';
 import { advanceTitle, slotRoute, zoneTone, type Route, type Tone } from './routes.ts';
 import {
@@ -98,8 +98,8 @@ export interface Pot {
   slots: number;
   /**
    * The clubs in the pot, when the tasks name every one of them and they are few enough to read
-   * in a line (a super cup's two or four). Their order here is the order the tasks name them,
-   * not a seeding. Empty otherwise.
+   * in a line (a super cup's two or four). They are in the pot's own order, place 1 first, as
+   * the tasks seat them. Empty otherwise.
    */
   clubs: string[];
   /** What the reader should know about how the pot is filled (a club named twice, for one). */
@@ -784,6 +784,9 @@ export function competitionView(ctx: Ctx, path: string): CompetitionVM | null {
     }
     if (tables.some((t) => t.provisional) || stages.some((s) => s.ties.some((t) => t.sides.some((side) => side.provisional)))) {
       caveats.push('Clubs shown in a later stage are the ones holding that place right now. The season decides who really gets there.');
+    }
+    if (stages.some((s) => s.ties.some((t) => t.sides.some((side) => side.source?.endsWith(AS_SEASON_STARTS) ?? false)))) {
+      caveats.push('A pot is seated by the league table as it stands when the season starts, the top club in its first place. Before a ball is kicked that order is roughly alphabetical.');
     }
     const siblings = leagueId === null ? [] : compsOfLeague(ctx, leagueId).filter((c) => c.id !== comp.id);
     if (siblings.length > 0 && tables.some((t) => t.hasStats)) {

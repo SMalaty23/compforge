@@ -44,8 +44,13 @@ describe('Competition screen', () => {
   it('a small pot lists the clubs the tasks put in it, and says when one is named twice', () => {
     expect(text('UEFA/SPAN/C225')).toContain('4 teams (Real Sociedad, Atlético de Madrid, FC Barcelona, Real Madrid)');
     const germany = text('UEFA/GERM/C207');
-    expect(germany).toContain('FC Bayern München are named twice here. Which club the game puts in instead is not in compdata.');
-    expect(germany).not.toContain('2 teams (');
+    expect(germany).toContain('2 teams (FC Bayern München, VfB Stuttgart)');
+    expect(germany).toContain('FC Bayern München are named twice here, so the place goes to VfB Stuttgart, the next club of DFB-Pokal last season.');
+    expect(germany).toContain('VfB Stuttgart 2nd of DFB-Pokal last season, in for FC Bayern München');
+    // A cup whose pot is read place by place shows who plays whom.
+    const scottish = text('UEFA/SCOT/C219');
+    expect(scottish).toContain('5th of Scottish Prem as the season starts');
+    expect(scottish).not.toContain('of Setup Stage');
     // A big pot is summed up by its count: the FA Cup's first pot holds 24 clubs.
     expect(text('UEFA/ENGL/C201')).toContain('Setup Stage 24 teams');
   });
