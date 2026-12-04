@@ -70,7 +70,7 @@ describe('the dev server and the world database', () => {
   it('says what to do when there is no file, and why when the file is not one it can read', () => {
     const missing = worldAnswer(path.join(dir, 'nowhere.db'), game);
     expect(missing).toMatchObject({ state: 'none', file: path.join(dir, 'nowhere.db') });
-    expect(missing.state === 'none' && missing.message).toContain('is not there yet. Load a bundle first: npm run scraper -- load <bundle.json>');
+    expect(missing.state === 'none' && missing.message).toContain('is not there yet. Fill it first: npm run scraper -- crawl EG (or npm run scraper -- load <bundle.json>)');
 
     const text = path.join(dir, 'notes.db');
     writeFileSync(text, 'this is not a database\n'.repeat(40));

@@ -26,7 +26,7 @@ export class WorldDbError extends Error {}
 type Row = Record<string, string | number | null>;
 
 function open(file: string, readOnly: boolean): DatabaseSync {
-  if (!existsSync(file)) throw new WorldDbError(`${file} is not there yet. Load a bundle first: npm run scraper -- load <bundle.json>`);
+  if (!existsSync(file)) throw new WorldDbError(`${file} is not there yet. Fill it first: npm run scraper -- crawl EG (or npm run scraper -- load <bundle.json>)`);
   let db: DatabaseSync;
   try {
     db = new DatabaseSync(file, { readOnly });

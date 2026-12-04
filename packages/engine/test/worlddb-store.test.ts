@@ -72,7 +72,7 @@ describe('world.db: reading', () => {
   it('says so when the file is not there, is not a world database, or is from another version', () => {
     const missing = path.join(dir, 'nowhere.db');
     expect(() => readWorld(missing)).toThrow(WorldDbError);
-    expect(() => readWorld(missing)).toThrow(/is not there yet\. Load a bundle first/);
+    expect(() => readWorld(missing)).toThrow(/is not there yet\. Fill it first: npm run scraper -- crawl EG/);
     expect(existsSync(missing)).toBe(false);
 
     const text = path.join(dir, 'not-a-db.db');

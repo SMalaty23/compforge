@@ -97,9 +97,9 @@ describe('Import screen', () => {
   it('says where reading the file stands', () => {
     expect(text('#/import', { step: 'idle' })).toContain('Reading the world database...');
     expect(text('#/import', { step: 'loading' })).toContain('Reading the world database...');
-    const none = text('#/import', { step: 'done', load: { state: 'none', file: FILE, message: `${FILE} is not there yet. Load a bundle first: npm run scraper -- load <bundle.json>` } });
+    const none = text('#/import', { step: 'done', load: { state: 'none', file: FILE, message: `${FILE} is not there yet. Fill it first: npm run scraper -- crawl EG (or npm run scraper -- load <bundle.json>)` } });
     expect(none).toContain('No world database yet.');
-    expect(none).toContain('is not there yet. Load a bundle first: npm run scraper -- load <bundle.json>');
+    expect(none).toContain('is not there yet. Fill it first: npm run scraper -- crawl EG (or npm run scraper -- load <bundle.json>)');
     expect(none).toContain('Nothing is fetched from this screen');
     expect(none).toContain('Look again');
     const failed = text('#/import', { step: 'failed', message: 'dev server: 500' });

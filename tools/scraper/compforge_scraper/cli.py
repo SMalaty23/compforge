@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None, *, network: dict[str, Any] | None = None
         return _crawl(args, path, network or {})
 
     if args.command == "show" and not path.exists():
-        print(f"{path} is not there yet. Load a bundle first: world.py load <bundle.json>")
+        print(f"{path} is not there yet. Fill it first: world.py crawl EG (or world.py load <bundle.json>)")
         return 1
 
     try:

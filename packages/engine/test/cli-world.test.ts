@@ -132,7 +132,7 @@ describe('compforge world', () => {
     const file = newWorld();
     const missing = run('world', 'show', '--world', path.join(dir, 'nowhere.db'));
     expect(missing.code).toBe(EXIT.USAGE);
-    expect(missing.err).toContain('is not there yet. Load a bundle first: npm run scraper -- load <bundle.json>');
+    expect(missing.err).toContain('is not there yet. Fill it first: npm run scraper -- crawl EG (or npm run scraper -- load <bundle.json>)');
 
     expect(run('world').code).toBe(EXIT.USAGE);
     expect(run('world', 'explode', '--world', file).err).toContain('usage: compforge world show | match | decide <club> <team-id|none|auto>');
