@@ -15,7 +15,8 @@ import {
   findGameClubs, importView, NOTHING_ADDED, projectAdds,
   type Budget, type BudgetCounter, type GameClub, type ImportClub, type ImportCompetition, type ImportCountry, type ImportOpen, type ImportPage, type ImportVM,
 } from '../model/import.ts';
-import { importHref, worldHref } from '../router.ts';
+import { applyImport, planImport, type ImportDraft, type ImportPlan } from '../project/import.ts';
+import { builderHref, importHref, worldHref } from '../router.ts';
 import type { Decision, WorldLoad } from '../workspace/world.ts';
 import { Dotted } from './bits.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
@@ -200,6 +201,107 @@ export function BudgetPanel({ budget }: { budget: Budget }): ReactNode {
 }
 
 // ---------------------------------------------------------------------------
+// import into the Builder
+// ---------------------------------------------------------------------------
+
+const times = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+
+/** What an import would make, as short lines. Counts only: which club is which is on the list below. */
+export function draftLines(draft: ImportDraft): string[] {
+  const { teams, flagged } = draft;
+  const inGame = draft.clubs.length;
+  const lines = [`${plural(teams, 'place')} in its table, and each pair of clubs meets ${times(draft.games)}.`];
+
+  const leaves = draft.leaves.length === 0
+    ? ''
+    : ` ${inGame === 1 ? 'It leaves' : 'Each leaves'} the league it is in now (${draft.leaves.map((l) => `${l.clubs} from ${l.league}`).join(', ')}).`
+      + ' A table of the game that loses clubs this way is short of them, and the validator says so.';
+  lines.push(inGame === 0
+    ? `None of its ${plural(teams, 'club')} is in the game.`
+    : inGame === teams
+      ? `All ${teams} of its clubs are in the game and go into its league.${leaves}`
+      : `${inGame} of its ${plural(teams, 'club')} ${inGame === 1 ? 'is in the game and goes' : 'are in the game and go'} into its league.${leaves}`);
+
+  if (flagged.length > 0) {
+    const count = (why: string): number => flagged.filter((f) => f.why === why).length;
+    const parts = [
+      count('missing') > 0 && `${count('missing')} not in the game`,
+      count('review') > 0 && `${count('review')} to review`,
+      count('taken') > 0 && `${count('taken')} the same club of the game as another`,
+    ].filter((part): part is string => typeof part === 'string');
+    lines.push(`${plural(flagged.length, 'club')} ${flagged.length === 1 ? 'is' : 'are'} left out and flagged: ${parts.join(', ')}. `
+      + 'Nothing is made up for them: their places stay in the table, and the export is held until every place has a club of the game.');
+  }
+
+  const { places, season } = draft.lastSeason;
+  const known = places.filter((team) => team !== -1).length;
+  const first = `its first ${places.length === 1 ? 'place' : `${places.length} places`}`;
+  lines.push(season === null
+    ? `Last season: the file has no final table to read, so ${first} start${places.length === 1 ? 's' : ''} empty.`
+    : known === places.length
+      ? `Last season (${season}): ${first} ${places.length === 1 ? 'is' : 'are'} written.`
+      : known === 0
+        ? `Last season (${season}): none of ${first} is a club of the game, so ${places.length === 1 ? 'it starts' : 'they start'} empty.`
+        : `Last season (${season}): ${known} of ${first} ${known === 1 ? 'is a club' : 'are clubs'} of the game; the others start empty.`);
+  return [...lines, ...draft.notes];
+}
+
+function ImportPanel({ plan, onImport }: { plan: ImportPlan; onImport: (() => void) | null }): ReactNode {
+  const { draft, existing, blocker } = plan;
+  let body: ReactNode;
+  if (existing) {
+    body = (
+      <>
+        <p>It is in your project as <a href={builderHref(existing.id)}>{existing.name}</a>.</p>
+        {blocker !== null && <p className="imp-note is-warn">It cannot be brought up to date. {blocker.text}</p>}
+        {blocker === null && draft !== null && !existing.changed && <p className="muted">Its clubs are as the world database has them today.</p>}
+        {blocker === null && draft !== null && existing.changed && (
+          <>
+            <p>
+              The world database says something else about its clubs than when it was imported: then {existing.was} of them {existing.was === 1 ? 'was' : 'were'} in the game,
+              now {draft.clubs.length} of {draft.teams} {draft.clubs.length === 1 ? 'is' : 'are'}.
+            </p>
+            <div className="imp-plan-foot">
+              <button type="button" className="imp-btn is-primary" disabled={onImport === null} onClick={onImport ?? undefined}>Bring it up to date</button>
+              <span className="muted">What you changed in the Builder stays: a club you put in by hand, the format, the name.</span>
+            </div>
+          </>
+        )}
+      </>
+    );
+  } else if (blocker !== null) {
+    body = (
+      <p className="imp-note is-warn">
+        {blocker.text}
+        {blocker.nationId !== undefined && <> <a href={worldHref(`db:${blocker.nationId}`)}>Open it on the World screen</a>.</>}
+      </p>
+    );
+  } else if (draft !== null) {
+    body = (
+      <>
+        <p>
+          It becomes a league under {draft.country} (<code>{draft.parent}</code>) with asset id {draft.assetId}{draft.reserved ? ', the number kept for it' : ''}.
+          {' '}It is played in a league of its own, which CompForge writes into the database: league {draft.assetId}, level {draft.level}.
+        </p>
+        <ul className="imp-plan-lines">
+          {draftLines(draft).map((line) => <li key={line}>{line}</li>)}
+        </ul>
+        <div className="imp-plan-foot">
+          <button type="button" className="imp-btn is-primary" disabled={onImport === null} onClick={onImport ?? undefined}>Import it</button>
+          <span className="muted">It opens in the Builder, where all of it can be changed.</span>
+        </div>
+      </>
+    );
+  }
+  return (
+    <section className="imp-plan" aria-label="Import into the Builder">
+      <h3 className="budget-title">Import into the Builder</h3>
+      {body}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // the clubs of a competition
 // ---------------------------------------------------------------------------
 
@@ -300,7 +402,9 @@ function ClubRow({ ctx, club, world, hasPlaces }: { ctx: Ctx; club: ImportClub; 
   );
 }
 
-function OpenCompetition({ ctx, open, world }: { ctx: Ctx; open: ImportOpen; world: WorldUi }): ReactNode {
+function OpenCompetition({ ctx, open, world, plan, onImport }: {
+  ctx: Ctx; open: ImportOpen; world: WorldUi; plan: ImportPlan | null; onImport: (() => void) | null;
+}): ReactNode {
   const { competition, clubs } = open;
   const { counts } = competition;
   const hasPlaces = clubs.some((c) => c.lastPlace !== null);
@@ -312,6 +416,7 @@ function OpenCompetition({ ctx, open, world }: { ctx: Ctx; open: ImportOpen; wor
         {competition.season !== null && <span className="muted">{competition.season}</span>}
       </div>
       {open.format.length > 0 && <p className="muted">The source says: {open.format.join(' · ')}.</p>}
+      {plan !== null && <ImportPanel plan={plan} onImport={onImport} />}
       <BudgetPanel budget={open.budget} />
       <div className="imp-clubs-head">
         <h3 className="budget-title">{plural(clubs.length, 'club')}</h3>
@@ -339,7 +444,9 @@ function OpenCompetition({ ctx, open, world }: { ctx: Ctx; open: ImportOpen; wor
   );
 }
 
-function CountryPage({ ctx, page, world }: { ctx: Ctx; page: ImportPage; world: WorldUi }): ReactNode {
+function CountryPage({ ctx, page, world, plan, onImport }: {
+  ctx: Ctx; page: ImportPage; world: WorldUi; plan: ImportPlan | null; onImport: (() => void) | null;
+}): ReactNode {
   const { country } = page;
   return (
     <main className="world-main">
@@ -357,7 +464,7 @@ function CountryPage({ ctx, page, world }: { ctx: Ctx; page: ImportPage; world: 
           {page.competitions.map((comp) => <CompetitionCard key={comp.id} country={country.id} comp={comp} open={comp.id === page.open?.competition.id} />)}
         </div>
       )}
-      {page.open && <OpenCompetition key={page.open.competition.id} ctx={ctx} open={page.open} world={world} />}
+      {page.open && <OpenCompetition key={page.open.competition.id} ctx={ctx} open={page.open} world={world} plan={plan} onImport={onImport} />}
     </main>
   );
 }
@@ -392,6 +499,20 @@ export function ImportScreen({ ctx, world, country, competition, project }: {
   const working = project?.working;
   const adds = useMemo(() => (working ? projectAdds(working) : NOTHING_ADDED), [working]);
   const vm = useMemo(() => (data ? importView(ctx, data, country, competition, adds) : null), [ctx, data, country, competition, adds]);
+  // What importing the open competition would make. Without a project there is nothing to import into.
+  const openId = vm?.page?.open?.competition.id ?? null;
+  const projectState = project?.state;
+  const plan = useMemo(
+    () => (projectState && data && openId !== null ? planImport(ctx, projectState, data, openId) : null),
+    [ctx, projectState, data, openId],
+  );
+  const onImport = project && data && plan && plan.blocker === null && plan.draft !== null
+    ? (): void => {
+      const done = applyImport(project.state, data, plan);
+      // A new design opens in the Builder; one that is brought up to date stays here, where the clubs are.
+      if (done) project.onChange(done.state, ...(plan.existing ? [] : [done.id]));
+    }
+    : null;
 
   if (state.step === 'idle' || state.step === 'loading') {
     return <Notice title="Reading the world database..."><p role="status">It is looked up against the game&apos;s clubs as it is read.</p></Notice>;
@@ -418,7 +539,7 @@ export function ImportScreen({ ctx, world, country, competition, project }: {
     <div className="world">
       <Sidebar vm={vm} selected={vm.page?.country.id ?? null} file={state.load.file} onReload={world.onReload} />
       {vm.page ? (
-        <CountryPage ctx={ctx} page={vm.page} world={world} />
+        <CountryPage ctx={ctx} page={vm.page} world={world} plan={plan} onImport={onImport} />
       ) : (
         <main className="world-main">
           <div className="empty-state">

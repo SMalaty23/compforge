@@ -79,3 +79,89 @@ export function sampleWorld(): Sample {
   sample = { world: lookedUp(world), nation, first, second };
   return sample;
 }
+
+export interface ImportSample {
+  world: WorldData;
+  /** A nation that is in the compdata tree, and three of its men's clubs that have a city and a founding year. */
+  nation: FcNation;
+  first: FcClub;
+  second: FcClub;
+  third: FcClub;
+  /** A tier of that nation the game has no league at. */
+  tier: number;
+}
+
+let importSample: ImportSample | undefined;
+
+const row = (position: number, clubId: string): WorldData['competitions'][number]['seasons'][number]['tables'][number]['rows'][number] =>
+  ({ position, clubId: `test:${clubId}`, played: null, won: null, drawn: null, lost: null, goalsFor: null, goalsAgainst: null, points: null, note: null });
+
+/**
+ * A world for "import a league":
+ *   AA  a country of the game: its top league (the game has one at that tier), a league at
+ *       a tier the game has none at (two clubs of the game, a second team that waits for a
+ *       look, a made-up club; last season: the made-up club first), a women's league, a cup
+ *   EG  Egypt: a top league of three made-up clubs whose last season ended in two tables,
+ *       a second league, and a league the source gives no tier for
+ *   ZZ  a country the game does not have, with a league
+ */
+export function importWorld(): ImportSample {
+  if (importSample) return importSample;
+  const fc = gameIndex();
+  const ctx = stockCtx();
+  let picked: [FcNation, FcClub, FcClub, FcClub] | undefined;
+  for (const nation of fc.nations) {
+    if (builtNationKey(ctx, nation.nationId) === null) continue;
+    const good = (fc.byNation.get(nation.nationId) ?? []).filter((c) => !c.women && c.city !== null && c.founded !== null);
+    if (good.length >= 3) {
+      picked = [nation, good[0]!, good[1]!, good[2]!];
+      break;
+    }
+  }
+  if (!picked) throw new Error('no country with three clubs in the reference export');
+  const [nation, first, second, third] = picked;
+  const levels = new Set([...ctx.leagues.values()].filter((l) => l.countryId === nation.nationId && !l.women).map((l) => l.level));
+  let tier = 2;
+  while (levels.has(tier)) tier++;
+  const own = (c: FcClub): Partial<WorldData['clubs'][number]> => ({ city: c.city, founded: c.founded });
+  const world: WorldData = {
+    countries: [country('AA', nation.name, { iso2: nation.iso2 }), country('EG', 'Egypt'), country('ZZ', 'Nowhere')],
+    clubs: [
+      club('known', first.name, 'AA', own(first)),
+      club('other', second.name, 'AA', own(second)),
+      club('third', third.name, 'AA', own(third)),
+      club('second-team', `${first.name} II`, 'AA', own(first)),
+      club('made-up', 'Zzyzx Qwertyuiop', 'AA', { city: 'Xanadu', founded: 1901 }),
+      club('e1', 'Example Nile', 'EG', { city: 'Cairo', founded: 1907 }),
+      club('e2', 'Example Delta', 'EG', { city: 'Tanta', founded: 1911 }),
+      club('e3', 'Example Canal', 'EG'),
+      club('z1', 'Nowhere United', 'ZZ'),
+      club('z2', 'Nowhere City', 'ZZ'),
+    ],
+    competitions: [
+      competition('T1', 'Top league', 'AA', [season(2026, ['known', 'other', 'made-up'])]),
+      competition('T2', 'Second league', 'AA', [
+        season(2026, ['known', 'second-team', 'made-up', 'other'], { format: { teams: 4, games: 3, promotion: 1 } }),
+        season(2025, ['made-up', 'known', 'second-team', 'other'], {
+          finished: true, tables: [{ stage: '', rows: [row(1, 'made-up'), row(2, 'known'), row(3, 'second-team'), row(4, 'other')] }],
+        }),
+      ], { tier }),
+      competition('W1', 'Women league', 'AA', [season(2026, ['known', 'other'])], { women: true }),
+      competition('CUP', 'The cup', 'AA', [season(2026, ['known', 'made-up'])], { kind: 'cup', tier: null }),
+      competition('ONE', 'A league of one', 'AA', [season(2026, ['known'])], { tier: tier + 1 }),
+      competition('OLD', 'A league of last year', 'AA', [season(2025, ['known', 'other'])], { tier: tier + 2 }),
+      competition('E1', 'Example premier league', 'EG', [
+        season(2026, ['e1', 'e2', 'e3'], { format: { teams: 3 } }),
+        season(2025, ['e1', 'e2', 'e3'], {
+          finished: true,
+          tables: [{ stage: 'Championship group', rows: [row(1, 'e1'), row(2, 'e2')] }, { stage: 'Relegation group', rows: [row(1, 'e3')] }],
+        }),
+      ]),
+      competition('E2', 'Example second league', 'EG', [season(2026, ['e2', 'e3'], { format: { games: 2 } })], { tier: 2 }),
+      competition('E0', 'Example league of no tier', 'EG', [season(2026, ['e1', 'e3'], { format: { games: 2 } })], { tier: null }),
+      competition('Z1', 'Nowhere league', 'ZZ', [season(2026, ['z1', 'z2'])]),
+    ],
+  };
+  importSample = { world: lookedUp(world), nation, first, second, third, tier };
+  return importSample;
+}

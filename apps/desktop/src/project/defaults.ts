@@ -12,7 +12,16 @@ import { isCompetition, stageKind, stagesOf, teamGroups } from '../model/structu
 import { nextDesignId, numbersOf, type Design, type DesignKind, type ProjectState } from './design.ts';
 
 /** Asset id 9001 is reserved for the Egyptian Premier League (CLAUDE.md section 4.9); new ones start after it. */
-const FIRST_ASSET_ID = 9002;
+export const FIRST_ASSET_ID = 9002;
+
+/**
+ * Asset ids Samer has kept for one league (CLAUDE.md section 4.9: "Use it for that league;
+ * don't reallocate it"): the men's league of that tier in that nation.
+ */
+export const RESERVED_ASSET_IDS: readonly { assetId: number; nationId: number; tier: number }[] = [
+  // The Egyptian Premier League: Samer added its name in FET by hand as a test.
+  { assetId: 9001, nationId: 111, tier: 1 },
+];
 /** Stock pre-season tournaments are C90001 to C90011. */
 const FIRST_PRESEASON_CODE = 90012;
 
@@ -29,13 +38,20 @@ const DEFAULT_NAMES: Readonly<Record<DesignKind, string>> = {
   blocks: 'New competition',
 };
 
-/** The first `count` numbers from `start` that no competition in the model and no design uses. */
-export function freeNumbers(ctx: Ctx, state: ProjectState, start: number, count: number): number[] {
+/** Every number a competition in the model or a design of the project uses. */
+export function usedNumbers(ctx: Ctx, state: ProjectState): Set<number> {
   const used = new Set<number>(state.designs.flatMap(numbersOf));
   for (const row of ctx.model.rows.settings) if (row[1] === 'asset_id') used.add(toInt(row[2]));
   for (const node of ctx.model.nodes.values()) {
     if (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL) used.add(toInt(node.short.slice(1)));
   }
+  return used;
+}
+
+/** The first `count` numbers from `start` that no competition in the model and no design uses, and that are not kept for a league. */
+export function freeNumbers(ctx: Ctx, state: ProjectState, start: number, count: number): number[] {
+  const used = usedNumbers(ctx, state);
+  for (const kept of RESERVED_ASSET_IDS) used.add(kept.assetId);
   const out: number[] = [];
   for (let n = start; out.length < count; n++) if (!used.has(n)) out.push(n);
   return out;
@@ -94,7 +110,7 @@ export function leagueTablesAt(ctx: Ctx, path: string): { path: string; slots: n
 }
 
 /** The year the season starts in, as the root says (`schedule_year_start`). */
-function seasonYear(ctx: Ctx): number {
+export function seasonYear(ctx: Ctx): number {
   const year = toInt(setting(ctx.model, ctx.model.rootId, 'schedule_year_start'));
   return Number.isNaN(year) ? 2026 : year;
 }

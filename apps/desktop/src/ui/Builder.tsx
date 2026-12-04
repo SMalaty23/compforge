@@ -23,6 +23,7 @@ import { Guard } from './Crash.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField, TextField } from './fields.tsx';
 import { BlockPalette, BlocksForm, PickedInspector } from './BlocksEditor.tsx';
 import { FlowBoard, type Picked } from './FlowBoard.tsx';
+import { ImportedNote } from './ImportedNote.tsx';
 import { LeagueRowForm } from './LeagueRow.tsx';
 
 function ZoneFields({ zones, onChange }: { zones: ZoneCounts; onChange: (zones: ZoneCounts) => void }): ReactNode {
@@ -421,6 +422,7 @@ function Inspector({ ctx, vm, open, state, onChange, board }: {
       {design.kind === 'superCup' && <SuperCupForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'preseason' && <PreseasonForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'blocks' && board && <BlocksForm ctx={board.ctx} vm={vm} options={design.options} flow={board.flow} setOptions={board.setOptions} onPick={board.onPick} />}
+      {design.imported && <ImportedNote imported={design.imported} />}
       {open.league && (
         <LeagueRowForm ctx={ctx} row={open.league} choices={design.league ?? {}} onChange={(league) => change((d) => ({ ...d, league }) as Design)} />
       )}

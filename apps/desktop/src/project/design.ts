@@ -29,6 +29,38 @@ export interface LeagueChoices {
   clubs?: number[];
 }
 
+/** A club of an imported league that did not go into the design, because the game does not have it or nobody has said which club it is. */
+export interface FlaggedClub {
+  /** Its id in the world database. */
+  id: string;
+  name: string;
+  /** `missing`: not in the game. `review`: a club of the game might be it, and somebody has to look. `taken`: another club of this league is the same club of the game. */
+  why: 'missing' | 'review' | 'taken';
+}
+
+/**
+ * Where a design came from, when it was imported from the world database (CLAUDE.md
+ * section 9). It is what the import found on the day: nothing here is written to compdata.
+ */
+export interface ImportedFrom {
+  /** The competition's id in the world database. */
+  competition: string;
+  /** Its country's id there (`EG`): with the competition it is the address of its Import screen. */
+  country: string;
+  /** Where the data came from, as the world database names it. */
+  source: string;
+  /** The season its clubs are of ("2026/27"). */
+  season: string;
+  /** How many clubs that season has. */
+  clubs: number;
+  /** Team ids of its clubs that were in the game, and so went into its league. What is changed in the Builder afterwards is not in here. */
+  teams: number[];
+  /** The clubs that were left out. They are flagged, never invented. */
+  flagged: FlaggedClub[];
+  /** The season last season's places were read from ("2025/26"), or null when the file has no final table. */
+  lastSeason: string | null;
+}
+
 interface DesignBase {
   /** Stable handle inside the project (`d3`). Not written to compdata. */
   id: string;
@@ -38,6 +70,8 @@ interface DesignBase {
   name: string;
   /** The league it is played in, when the database does not have that league yet. */
   league?: LeagueChoices;
+  /** Set on a design that was imported from the world database. */
+  imported?: ImportedFrom;
 }
 
 /**
@@ -298,6 +332,26 @@ function readLeagueChoices(raw: unknown): LeagueChoices | null {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+const FLAG_WHYS: readonly unknown[] = ['missing', 'review', 'taken'];
+
+/** Where a saved design was imported from, or null when it does not say so in the right shape. */
+function readImported(raw: unknown): ImportedFrom | null {
+  if (!isRecord(raw)) return null;
+  const { competition, country, source, season, clubs, teams, flagged, lastSeason } = raw;
+  if (typeof competition !== 'string' || typeof country !== 'string' || typeof season !== 'string') return null;
+  const list: FlaggedClub[] = [];
+  for (const club of Array.isArray(flagged) ? (flagged as unknown[]) : []) {
+    if (!isRecord(club) || typeof club.id !== 'string' || typeof club.name !== 'string' || !FLAG_WHYS.includes(club.why)) continue;
+    list.push({ id: club.id, name: club.name, why: club.why as FlaggedClub['why'] });
+  }
+  return {
+    competition, country, source: typeof source === 'string' ? source : '', season,
+    clubs: typeof clubs === 'number' && Number.isInteger(clubs) && clubs >= 0 ? clubs : list.length,
+    teams: Array.isArray(teams) ? [...new Set(teams.filter((t): t is number => typeof t === 'number' && Number.isInteger(t)))] : [],
+    flagged: list, lastSeason: typeof lastSeason === 'string' ? lastSeason : null,
+  };
+}
+
 /**
  * Read a saved project. Anything that is not a design of a known kind is dropped rather
  * than trusted; a design whose choices no longer work shows its error in the Builder.
@@ -313,9 +367,10 @@ export function parseProjectState(json: unknown): ProjectState {
     // A board of blocks is drawn straight from the design, so its two lists have to be lists.
     if (raw.kind === 'blocks' && (!Array.isArray(raw.options.blocks) || !Array.isArray(raw.options.wires))) continue;
     seen.add(raw.id);
-    const { league: _league, ...rest } = raw;
+    const { league: _league, imported: _imported, ...rest } = raw;
     const league = readLeagueChoices(raw.league);
-    designs.push((league ? { ...rest, league } : rest) as unknown as Design);
+    const imported = readImported(raw.imported);
+    designs.push({ ...rest, ...(league ? { league } : {}), ...(imported ? { imported } : {}) } as unknown as Design);
   }
   const nations: NationDesign[] = [];
   for (const raw of Array.isArray(json.nations) ? (json.nations as unknown[]) : []) {

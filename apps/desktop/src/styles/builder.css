@@ -632,6 +632,17 @@
   line-height: 1.4;
 }
 
+/* A design that came from the world database: where from, and the clubs that were left out. */
+.bimported a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
+.bimported-list b {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
 .bleague-take {
   display: flex;
   flex-wrap: wrap;

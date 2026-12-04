@@ -122,6 +122,50 @@
   margin: 0;
 }
 
+/* ---------------------------------------------------------------- import into the Builder */
+
+.imp-plan {
+  max-width: 880px;
+  padding: 14px 16px;
+  border: 1px solid var(--pitch);
+  border-radius: var(--radius);
+  background: var(--pitch-deep);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.imp-plan p {
+  margin: 0;
+}
+
+.imp-plan a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
+.imp-plan code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.imp-plan-lines {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-soft);
+}
+
+.imp-plan-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+
 /* ---------------------------------------------------------------- game budget */
 
 .budget {
@@ -396,6 +440,19 @@
   color: #fff;
 }
 
+.imp-btn.is-primary {
+  padding: 6px 16px;
+  background: var(--pitch);
+  color: #06120c;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.imp-btn.is-primary:hover:not(:disabled) {
+  background: var(--pitch-soft);
+  color: #06120c;
+}
+
 .imp-btn.is-quiet {
   border-color: var(--line);
   color: var(--ink-soft);
@@ -410,6 +467,10 @@
   border-color: var(--line);
   color: var(--muted);
   cursor: default;
+}
+
+.imp-btn.is-primary:disabled {
+  background: transparent;
 }
 
 @media (max-width: 860px) {
