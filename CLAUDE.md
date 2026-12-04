@@ -52,7 +52,7 @@ compforge/
   apps/desktop/            Tauri + React app
   packages/engine/         TS compdata engine (parse, model, validate, renumber, templates, simulate)
     test/golden.test.ts    stock round-trip, must be byte-identical
-  tools/scraper/           Python Transfermarkt scraper → data/world.db
+  tools/scraper/           Python: the real world into data/world.db (§9; no crawler until a source is approved)
   tools/kits/              Python kit generator
   reference/compdata.js    prototype engine (port source)
   reference/stock/*.txt    stock FC 27 compdata (read-only fixtures)
@@ -69,6 +69,11 @@ Starting the app:
 - `npm run app`: the real desktop window (Tauri). Needs Rust.
 - `npm run ui`: the dev server alone, for a browser tab on `http://localhost:1420`.
 - The project that is being designed is kept in the storage of whatever shows the app, so the launcher's window, the Tauri window and a browser tab each have their own until it is exported.
+
+The world database (M5, §9):
+- `npm run scraper -- load <bundle.json>` puts a bundle into `data/world.db`; `npm run scraper -- show` says what is in it. Python 3.11 or newer, standard library only. `tools/scraper/README.md` has the bundle format.
+- `npx compforge world show | match | decide <club> <team id | none | auto>` (the engine's command line): what is in it against the game, a run of the matcher, one decision by hand.
+- The Import screen reads it through the dev server, so it works from `CompForge.cmd` and `npm run ui`. **The Tauri window (`npm run app`) cannot read it yet**, and says so.
 
 ---
 
@@ -198,6 +203,7 @@ Notes from the stock data (M4):
 - **initteams.txt (CONFIRMED, Samer):** `comp_id, index, team_id` = **previous season's final standings**. Index 0 = champion, 1 = runner-up, and so on (`-1` = empty). Remap col 0. New competitions get this filled from the scraper's last-season table.
   - This is the table `FillFromCompTable` reads at season start (CONFIRMED, Samer; §4.5).
   - CONFIRMED from data: stock lists only the places other competitions read (Premier League 11 rows, a cup its 2 finalists, the EURO qualifiers 24 empty rows), so it cannot seat a whole league table. The clubs of a league come from `leagueteamlinks` (§4B).
+  - CONFIRMED from data (M5): **every place an `UpdateTable` task writes has an initteams row.** The task's third parameter is the place in the competition's table counted from 1; initteams counts from 0. Of the 65 competitions with either, 59 have as many rows as tasks, 5 have more rows (Premier League 11 for 9, LaLiga 10 for 9), one has a row and no task, and none has a task without a row. A place nobody is known for is a `-1` row: the EURO qualifiers keep 24 places and have 24 of them. Whether the game needs the row is not known (§12 item 24).
 - **weather.txt:** keyed by root, confed or nation compobj id (remap col 0), 12 rows per nation (one per month). Stock rows have **9 columns**: `obj_id, month, p1, p2, p3, p4, p5, sunset_time, dark_time` (`HHMM`).
   - Samer's notes: dry, rain, snow, plus one unknown (maybe overcast), then sunset time and dark-night time. Those notes describe 8 fields; the files have 9 (five percentages).
   - Seen in the data: p1–p5 always sum to 100. p1 peaks in summer (dry/sunny). p4 is nonzero only in winter months (snow). The exact order of p2/p3/p5 is **INFERRED**.
@@ -220,6 +226,7 @@ Notes from the stock data (M3, found while copying these into templates; all CON
 - **All 11 pre-season tournaments have one shape:** 8 clubs, `num_limited_games 3`, `LIMITED_SHUFFLED_ROUND_ROBIN`.
 - **Objectives on knockout rounds, the usual rows:** the group of a `FINAL` stage has `CHAMPION 1` and `REACH_FINALS 0` (35 of each); `SEMI` groups `REACH_SEMI_FINALS 0` (69), `QUARTER` groups `REACH_QUARTER_FINALS 0` (124), `ROUND16` groups `REACH_ROUND_OF_16 0` (104).
 - **`standings_sort` sits on competitions (73 rows), stages (117) and groups (153).** The Premier League's six rows are on its stage `S1`.
+- **A league has relegation places only when it names a league below** (found in M5). All 8 leagues with `info_slot_releg` rows name one in `info_league_releg`; League Two says `0` and has no such row. (The Scottish Premiership has one `info_slot_releg_poss` place and names no league below.) So a league that is imported with nothing below it gets no relegation place, whatever happens in real life.
 
 Notes from the stock data (M3 gaps: Apertura/Clausura and competitions built from blocks; all CONFIRMED from data):
 - **An Apertura carries two `asset_id` rows:** its own, then the id of the league both tournaments are played in (C85: `85` then `341`; C152: `152` then `353`). The Clausura has one. Every fill and every league-statistics task of both uses the league's id. So that league has no competition of its own, and the game has three name strings: `TrophyName_Abbr15_85`, `_84` and `_341` ("Liga BBVA MX AP", "Liga BBVA MX CL", "Liga BBVA MX"). What the second `asset_id` row is for is not known (§12).
@@ -330,13 +337,14 @@ Add as we learn: [E] team-count mismatch for cups and pots (teams sent in ≠ sl
 
 ## 7. GUI screens (match the design canvas)
 
-Global: top nav (World · Competition · Bracket · Simulate season · Builder), validator status (errors/warnings, click to jump), **Export to FET** (refuses while errors exist; confirms when there are warnings; plays the dry run first and asks when it found something, §8).
+Global: top nav (World · Competition · Bracket · Simulate season · Builder · Import), validator status (errors/warnings, click to jump), **Export to FET** (refuses while errors exist; confirms when there are warnings; plays the dry run first and asks when it found something, §8).
 
 1. **World:** confed → nation sidebar with search; empty nations flagged ("build it"). Nation pyramid: tiers stacked with team-count dots coloured by zone, promo/releg arrows with counts between tiers, cups column with tier-entry bars, Europe strip on top. Click opens a comp. **Done when** England, Spain, Scotland and Mexico render correctly from stock data.
 2. **Competition:** league table (fan view) with zones from `info_slot_*`; "Where the season leads" panel built from advancement + play-off comps; feeds-in panel. Toggle **Compdata view** shows the exact lines grouped by file. Groups/split leagues show one table per group.
 3. **Bracket:** KO stages as a TV bracket; "road so far" strip of every round with entry tiers; draws marked; "Redraw" uses the simulator. Without a run a club is in a tie where the files name it, where the season starts with it in the pot place the tie reads (§8), or, marked as such, where it holds a league place today.
 4. **Simulate season:** week stepper and timeline with markers; live mini panels; a **"What the dry run caught"** list (§8). Runs fully offline in the engine.
 5. **Builder:** block palette (Entry from league, Entry fixed clubs, League table, Groups, Knockout round, Two-leg tie, Draw/pots, Exit promotion, Exit continental); wires = advancement; inspector (clubs, legs, tiebreakers, zones); a "writes on export" counter. The board must **live-rebuild with animation** as settings change. That's the "see it being built" feel Samer asked for.
+6. **Import** (M5; not on the design canvas, Claude's layout): the world database (§9) set against the game. Countries on the left; a country's competitions; the open one with its clubs, each with the club of the game it is, might be, or is not; the **game budget**; and, for a league, what importing it into the Builder makes.
 Also keep the prototype's **stage-column board** (stages as columns, groups as cards, animated edges) as the "Structure" sub-view of Competition.
 
 How M3 built the Builder and the export (Claude's design; change it if it is not what Samer wants):
@@ -349,6 +357,22 @@ How M3 built the Builder and the export (Claude's design; change it if it is not
 - **Export to FET** writes the 11 compdata files, `strings_to_add.txt` (§4.9) and `project.json` into a new folder `exports/compforge-<yyyymmdd>-<hhmmss>/`. It never overwrites a file and never writes inside `reference/`. `compforge export <that project.json> <out> --accept-warnings` builds the same files again. When the project writes a league (§4B), `leagues.txt` and `leagueteamlinks.txt` go out with them, for import in FET. Opening the Export panel plays the dry run of what would be written (§8); what it finds is listed above the button, which then reads "Export anyway".
 - **A league the database does not have** (after the M3 gaps; Samer: CompForge writes it): a design that is played in one (a league, a split league, an Apertura/Clausura, a league from blocks) gets a panel under its settings: which league its row is made like, its level, its name in FET's table, and its clubs. Clubs are found by name, or the clubs of a league are taken in one go; the panel says where each comes from. Claude's defaults: made like a league of its own country (for a new country, like the top league of the country it was made like), level 1 or one below the league above, named as stock names its leagues. Every screen reads the database with these leagues in it, so a new league has its pyramid place and a table with its clubs.
 - New asset ids are handed out from **9002** (9001 stays reserved, §4.9); new pre-season tournaments from C90012.
+
+How M5 built the Import screen and the import (Claude's design; change it if it is not what Samer wants). Code: `apps/desktop/src/model/import.ts`, `src/project/import.ts`, `src/ui/Import.tsx`, `dev/world-data.ts`.
+- **Address:** `#/import`, `#/import/EG`, `#/import/EG/<competition id>`. Without a competition the country's first one is open, which is its top league.
+- **A country says where it stands in the game:** in the compdata tree (stock, or built in this project), only in the database ("build it", with a link to the World screen's Build panel), or not in the game at all.
+- **Every club has one of three answers:** in the game (the matcher is sure, or Samer said so), to review (the clubs it might be are listed with why, and a club can be found by name), not in the game. A row unfolds to say which club it is, that it is not in the game, or to take that back. Only a decision is written to `world.db`; reading the file writes nothing.
+- **Game budget.** One limit is known (§12 item 1): 64 clubs in a league. The open league is a meter against it. Leagues, teams, competitions and compobj objects are counted (stock + what the project adds) and say "limit not known"; each becomes a meter by itself when `limits.json` gets a number.
+- **Import a league** makes a league design (the `league` template, §6) under the country, played in a league of its own that CompForge writes with `addLeague` (§4B). The panel says first what it would make. Only what is known goes in:
+  - **Clubs that are in the game go into the league; every other club is flagged, never invented.** The table keeps the source's number of places, so the validator holds the export until every place has a club of the game (`league.clubs`, `league.empty`). The Builder lists the flagged clubs on the design ("From the world database"). Making clubs through FET's tables (§4B) is a later step.
+  - A club that goes in leaves the league it is in now (§4B: a club has one row). The panel says how many leave which league.
+  - **Last season:** the first places of the newest finished season's final table go to initteams, a club that is not in the game as `-1`, one row for every place the league keeps (§4.7). A season that ended in several tables gives no order of places, so all its kept places start empty.
+  - **No place goes up or down.** That takes a league above or below in the game that gives or takes as many clubs (§4.8), so it is left to the Builder. The panel shows what the source says.
+  - Taken without the source saying so, and said on the panel: each pair meets twice; level 1 when the source gives no tier.
+  - **Asset id 9001 goes to the men's first tier of Egypt (nation 111) and to nothing else** (§4.9). Everything else gets the next free id from 9002.
+- **Not imported, with the reason on the panel:** anything that is not a league; a women's league (the template writes a men's league); a league of a country that is not in the tree yet; fewer than 2 or more than 64 clubs; **a league at a tier the game already has in that country** (changing the clubs of a stock league is not built).
+- **A league that is already in the project** links to its design. When a club is decided later, "Bring it up to date" changes the design's clubs and last season by exactly what changed in the world database; a club put in by hand, the format and the name stay.
+- **Not done yet:** a split league or an Apertura/Clausura from the source (it is imported as one table), cups, women's leagues, promotion and relegation across imported tiers, the Tauri window.
 
 ## 8. Season simulator (engine)
 
@@ -379,6 +403,17 @@ Goal: **all of Transfermarkt** into `data/world.db`. That's countries, competiti
 - Schema: `countries, competitions, seasons, clubs, club_competition(season), formats(json)`, plus `fc_team_map(tm_club_id → fc_team_id | NULL)`.
 - Mapping to FC: compdata only references **team ids**. Existing FC clubs are matched by name/city to `teams` (manual review for fuzzy matches). Clubs that don't exist are **created through FET's database tables** (§4B, CONFIRMED).
 - The scraper also stores each league's **last-season final table** (feeds `initteams.txt`, §4.7) and kit colours (feeds §10).
+
+How M5 built it so far (Claude's design; change it if it is not what Samer wants). Code: `tools/scraper/`, `packages/engine/src/worlddb/`.
+- **There is no crawler yet.** Samer approves a source before one is written, and he has been asked (§12 item 23). What was found on 3 Dec 2026:
+  - **Transfermarkt:** its robots.txt and terms could not be read. The fetch tool Claude has is not allowed to open the site (nor the Internet Archive's copy), and nothing was tried to get around that.
+  - **Wikipedia / Wikidata:** read. Wikidata's data is public domain (CC0), Wikipedia's text is CC BY-SA. Programs are welcome when they say who they are in the User-Agent, **with a way to reach the operator** (a generic one gets a 403), ask one thing at a time, cache, and wait when told to (429, `Retry-After`, `maxlag`). Dumps exist for big jobs.
+- **`world.db` does not know where its data came from.** A country is its ISO code (`EG`; `GB-ENG`, `GB-SCT`, `GB-WLS`, `GB-NIR`). A competition or a club is `<source>:<its id there>`, so two sources never collide and the source can change. A season is the year it starts in. The tables are §9's, plus `standings` (a season's tables, place by place), `season_state` (is the table final) and `fc_team_candidates` (the review list). They are defined once, in `tools/scraper/compforge_scraper/schema.sql`.
+- **Everything enters as a bundle:** one JSON file about a part of the real world (`"format": "compforge-world/1"`). A crawler will write bundles; Samer can write one by hand. Loading is all or nothing, and loading the same bundle twice changes nothing. So `world.db` can be deleted and built again from the bundles with no network. The one thing a rebuild does not bring back is what was decided by hand about a club.
+- **Matching (`matchWorld`, pure).** A club is taken as in the game by itself (`auto`) only when its name and something else agree: its country, its city, the year it was founded. What only looks alike goes on a review list (`review`); nothing alike is `none`. Samer's own word (`confirmed`, `rejected`) is never changed by a run. Only `auto` and `confirmed` count as "in the game".
+- **Who writes what:** the scraper writes the real world; `compforge world match` and the app write `fc_team_map` and `fc_team_candidates`; nothing else. The app makes no network call (§2): its dev server reads the file (`GET /__world`, which looks every club up in memory and writes nothing) and writes a decision (`POST /__world/decide`).
+- **Tests use made-up clubs or the game's own clubs under their own names.** No page of any website is in the repo.
+- **Not done yet:** the crawler; squads; making clubs that are not in the game (§4B).
 
 ## 10. Kit maker (Python, `tools/kits`, build last)
 
@@ -485,3 +520,5 @@ Asked in the app on 2 Dec 2026, the same way (three questions the answers above 
 20. **Which table is "the league's table order" when a season starts** (after the answers of 30 Nov 2026; §4.5). Answered 2 Dec 2026: the table as it stands, `currenttableposition`, not last season's final table. Still open: what order a league's table has in the game when a later season starts (a fresh table; the simulator carries the final table of the season before over), and what `FillFromLeagueInOrder` adds, if plain `FillFromLeague` is in table order already.
 21. ANSWERED 2 Dec 2026 (**which place the club that comes in for a double winner takes**): the next free place, after the clubs that were named once (§4.5). It only matters where pot places are read one by one: the Supercopa's semi-finals are pot places 1 v 4 and 3 v 2.
 22. **Which game is "the first leg"** (after the answers; §4.4) in a tie whose round 1 is on the later day (the UEFA knockout play-off): round 1, or the game that is played first? The simulator takes round 1. Asked 2 Dec 2026: Samer is not sure, so it stays open. Nothing waits for it: in stock such ties are only in C223 and C227, which the simulator does not play.
+23. **The source for the scraper** (M5, §9): asked 3 Dec 2026, not answered yet. Until it is, there is no crawler.
+24. **initteams rows for the places a league keeps** (M5, §4.7): stock has an initteams row for every place `UpdateTable` writes. Does the game need it? An imported league writes one for each (`-1` where no club is known). A league made by hand in the Builder writes none, as M3 built it; if the row is needed, that is a bug to fix there.
