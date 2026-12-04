@@ -111,6 +111,21 @@ export interface MatchCandidate {
   why: string;
 }
 
+/** The four positions a squad list knows. */
+export type WorldPosition = 'GK' | 'DF' | 'MF' | 'FW';
+
+/** A player of a club's first team, as the source lists him. Nothing here says which player of the game he is. */
+export interface WorldPlayer {
+  name: string;
+  /** The number on his shirt, 1 to 99. */
+  number: number | null;
+  position: WorldPosition | null;
+  /** His country as the source writes it. Wikipedia writes a three-letter code: `EGY`. */
+  nation: string | null;
+  /** His id at the source, when the source has one for him. */
+  sourceId: string | null;
+}
+
 export interface WorldClub {
   /** `<source>:<id at the source>`. */
   id: string;
@@ -126,6 +141,8 @@ export interface WorldClub {
   colors: string[];
   source: string;
   url: string | null;
+  /** The first team in the source's order; empty when the source lists none. */
+  squad: WorldPlayer[];
   /** null until the matcher has looked at the club. */
   match: ClubMatch | null;
   /** The clubs of the game it could be, best first. */

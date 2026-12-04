@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { countMatches, fcIndex, mappedTeam, matchWorld, type MatchRun, type WorldData } from '../src/index.ts';
+import { countMatches, fcIndex, mappedTeam, matchWorld, type MatchRun, type WorldData, type WorldPlayer } from '../src/index.ts';
 import { decideClub, isWorldTable, matchWorldFile, readWorld, saveMatches, WORLD_SCHEMA_VERSION, WorldDbError } from '../src/node.ts';
 import { club, competition, country, loadWorldDb, SCHEMA_FILE, season, tempDir, writeWorld } from './worlddb-helpers.ts';
 
@@ -84,13 +84,40 @@ describe('world.db: reading', () => {
     const raw = new DatabaseSync(newer);
     raw.exec(`PRAGMA user_version = ${WORLD_SCHEMA_VERSION + 1}`);
     raw.close();
-    expect(() => readWorld(newer)).toThrow(/is version 2 of the world database, and this CompForge reads version 1/);
+    expect(() => readWorld(newer)).toThrow(`is version ${WORLD_SCHEMA_VERSION + 1} of the world database, and this CompForge reads version ${WORLD_SCHEMA_VERSION}`);
+    expect(() => readWorld(newer)).not.toThrow(/brings it up to date/);
     expect(() => saveMatches(newer, { nations: [], clubs: [] })).toThrow(WorldDbError);
+
+    // A file from before the squads: the scraper adds what is missing when it opens it, and the message says so.
+    const older = newFile();
+    writeWorld(older, testland());
+    const old = new DatabaseSync(older);
+    old.exec('DROP TABLE squad_players');
+    old.exec('PRAGMA user_version = 1');
+    old.close();
+    expect(() => readWorld(older)).toThrow(WorldDbError);
+    expect(() => readWorld(older)).toThrow('is version 1 of the world database, and this CompForge reads version 2. The scraper brings it up to date: npm run scraper -- show');
+  });
+
+  it('gives a club its squad in the order the source lists it', () => {
+    const file = newFile();
+    const world = testland();
+    const squad: WorldPlayer[] = [
+      { name: 'Adam Keeper', number: 1, position: 'GK', nation: 'TLD', sourceId: 'title:Adam Keeper' },
+      { name: 'Dan Forward', number: null, position: 'FW', nation: 'NRD', sourceId: null },
+      { name: 'Ben Stopper', number: 4, position: null, nation: null, sourceId: null },
+    ];
+    world.clubs[0]!.squad = squad;
+    writeWorld(file, world);
+    const read = readWorld(file);
+    expect(read.clubs.find((c) => c.id === 'test:harbour')!.squad).toEqual(squad);
+    // A club the source lists no squad for has an empty one.
+    expect(read.clubs.find((c) => c.id === 'test:mill')!.squad).toEqual([]);
   });
 
   it('reads the very schema file the scraper makes the database from', () => {
     const sql = readFileSync(SCHEMA_FILE, 'utf8');
-    for (const table of ['countries', 'competitions', 'seasons', 'clubs', 'club_competition', 'formats', 'standings', 'season_state', 'fc_team_map', 'fc_team_candidates']) {
+    for (const table of ['countries', 'competitions', 'seasons', 'clubs', 'squad_players', 'club_competition', 'formats', 'standings', 'season_state', 'fc_team_map', 'fc_team_candidates']) {
       expect(sql, table).toContain(`CREATE TABLE IF NOT EXISTS ${table} (`);
     }
   });

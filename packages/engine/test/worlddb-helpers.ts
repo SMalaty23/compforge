@@ -11,7 +11,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll } from 'vitest';
 import type { WorldClub, WorldCompetition, WorldCountry, WorldData, WorldSeason } from '../src/index.ts';
-import { isWorldTable, loadDbDir } from '../src/node.ts';
+import { isWorldTable, loadDbDir, WORLD_SCHEMA_VERSION } from '../src/node.ts';
 import type { Db } from '../src/index.ts';
 import { DB_DIR, REPO } from './helpers.ts';
 
@@ -44,7 +44,7 @@ export function country(id: string, name: string, more: Partial<WorldCountry> = 
 export function club(id: string, name: string, countryId: string | null, more: Partial<WorldClub> = {}): WorldClub {
   return {
     id: `test:${id}`, countryId, name, officialName: null, shortName: null, city: null, stadium: null, capacity: null, founded: null,
-    colors: [], source: 'test', url: null, match: null, candidates: [], ...more,
+    colors: [], source: 'test', url: null, squad: [], match: null, candidates: [], ...more,
   };
 }
 
@@ -64,7 +64,7 @@ export function writeWorld(file: string, world: WorldData): void {
   const db = new DatabaseSync(file);
   try {
     db.exec(readFileSync(SCHEMA_FILE, 'utf8'));
-    db.exec('PRAGMA user_version = 1');
+    db.exec(`PRAGMA user_version = ${WORLD_SCHEMA_VERSION}`);
     db.exec('BEGIN');
     const addCountry = db.prepare('INSERT INTO countries (country_id, name, iso2, confederation, fc_nation_id, source) VALUES (?, ?, ?, ?, ?, ?)');
     for (const c of world.countries) addCountry.run(c.id, c.name, c.iso2, c.confederation, c.fcNationId, c.source);
@@ -74,6 +74,8 @@ export function writeWorld(file: string, world: WorldData): void {
       addClub.run(c.id, c.countryId, c.name, c.officialName, c.shortName, c.city, c.stadium, c.capacity, c.founded, c.colors[0] ?? null, c.colors[1] ?? null, c.colors[2] ?? null,
         c.source, c.id.slice(c.source.length + 1), c.url);
     }
+    const addPlayer = db.prepare('INSERT INTO squad_players (club_id, listed, name, number, position, nation, source_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    for (const c of world.clubs) c.squad.forEach((p, i) => addPlayer.run(c.id, i + 1, p.name, p.number, p.position, p.nation, p.sourceId));
     const addComp = db.prepare('INSERT INTO competitions (competition_id, country_id, name, short_name, kind, tier, women, source, source_id, source_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const addSeason = db.prepare('INSERT OR IGNORE INTO seasons (season_id, label) VALUES (?, ?)');
     const addState = db.prepare('INSERT INTO season_state (competition_id, season_id, finished, retrieved) VALUES (?, ?, ?, ?)');
