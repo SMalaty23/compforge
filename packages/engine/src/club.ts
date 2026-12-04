@@ -70,7 +70,7 @@ export const SHEET_BENCH_END = 23;
 export const LINK_RESERVE = '29';
 
 /** The cells of `teams` and of a team sheet that hold a player: the captain and who takes what. */
-const TAKERS = [
+export const TAKERS = [
   'captainid', 'penaltytakerid', 'freekicktakerid', 'leftfreekicktakerid', 'rightfreekicktakerid', 'leftcornerkicktakerid', 'rightcornerkicktakerid', 'longkicktakerid',
 ] as const;
 

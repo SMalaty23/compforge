@@ -7,6 +7,7 @@
  * What exactly counts was read off the stock files, where these rules hold with the
  * exceptions noted on each rule.
  */
+import type { Table } from './db.ts';
 import { compOf, nodeLabel, setting, slotCount, type Model } from './model.ts';
 import { LEVEL, SETTING_KINDS, TASK_COL, TASKS } from './schema.ts';
 import { fmt, plural, toInt } from './util.ts';
@@ -22,6 +23,8 @@ export interface DbLookup {
   teamIds?: { has(teamId: number): boolean };
   /** Clubs per league: the rows of leagueteamlinks.txt by their `leagueid`. A league with none may be missing. */
   leagueSizes?: { get(leagueId: number): number | undefined };
+  /** The loaded tables by lower-case name. With them the rules about the tables themselves are checked (validate-tables.ts). */
+  tables?: ReadonlyMap<string, Table>;
 }
 
 /** The tasks that take the clubs of a league (CLAUDE.md §4.5). */

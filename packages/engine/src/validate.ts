@@ -5,7 +5,8 @@
  *
  * Severity follows §5: an error blocks export, a warning asks for confirmation, an
  * info is a note. Rules that need the FET database (names, leagues, teams) live in
- * validate-db.ts and run when a database is passed in.
+ * validate-db.ts and run when a database is passed in; the rules about its tables
+ * themselves (ids, rows per team, squads) live in validate-tables.ts.
  */
 import {
   canonicalOrder, compOf, dfsOrder, indexes, isLiveNode, nodeLabel, setting, slotCount, subtreeIds,
@@ -18,6 +19,7 @@ import {
 } from './schema.ts';
 import { fmt, plural, toInt } from './util.ts';
 import { validateDb, type DbLookup } from './validate-db.ts';
+import { validateTables } from './validate-tables.ts';
 
 export type Severity = 'error' | 'warn' | 'info';
 
@@ -39,7 +41,9 @@ export type IssueCode =
   // things nobody has classified yet
   | 'settings.unknown-key' | 'tasks.unknown-action'
   // database
-  | 'name.missing' | 'league.missing' | 'league.empty' | 'league.clubs' | 'team.missing' | 'team.missing-special';
+  | 'name.missing' | 'league.missing' | 'league.empty' | 'league.clubs' | 'team.missing' | 'team.missing-special'
+  // the tables of the database themselves
+  | 'db.duplicate-id' | 'db.row-missing' | 'db.ref-missing' | 'squad.outside' | 'squad.twice' | 'squad.two-clubs';
 
 export interface Issue {
   sev: Severity;
@@ -92,7 +96,10 @@ export function validate(model: Model, opts: ValidateOptions = {}): Issue[] {
   checkCompetitions(model, add);
   checkLimits(model, add, opts.limits ?? DEFAULT_LIMITS);
   checkCatalog(model, add);
-  if (opts.db) validateDb(model, opts.db, opts.nameOverrides, add);
+  if (opts.db) {
+    validateDb(model, opts.db, opts.nameOverrides, add);
+    if (opts.db.tables) validateTables(model, opts.db.tables, add);
+  }
   return issues;
 }
 
