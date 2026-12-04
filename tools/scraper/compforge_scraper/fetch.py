@@ -37,7 +37,7 @@ USER_AGENT = "football-data-reader/0.1 (personal use; one request at a time)"
 #: The name robots.txt is asked about.
 PRODUCT = "football-data-reader"
 
-#: Seconds between the starts of two requests. Nothing sets it lower than MIN_PAUSE.
+#: Seconds between the end of one answer and the next request. Nothing sets it lower than MIN_PAUSE.
 DEFAULT_PAUSE = 3.0
 MIN_PAUSE = 1.0
 #: After a site asked to wait, the pause doubles for the rest of the run, up to this.
@@ -428,16 +428,18 @@ class Fetcher:
                 wait = self._last + self.pause - self._clock()
                 if wait > 0:
                     self._sleep(wait)
-            self._last = self._clock()
             self.asked += 1
             said: str
             after: float | None = None
             try:
                 reply = self._transport(url, {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip"}, TIMEOUT)
             except OSError as e:
+                self._last = self._clock()
                 self._log(url, None, str(e))
                 said = f"gave no answer ({e})"
             else:
+                # The pause runs from the end of an answer: a slow answer does not shorten the rest the site gets.
+                self._last = self._clock()
                 self._log(url, reply, None)
                 if reply.status != 429 and reply.status < 500:
                     return reply

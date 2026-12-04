@@ -6,11 +6,12 @@ import gzip
 import json
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from compforge_scraper import fetch
 from compforge_scraper.fetch import Blocked, FetchError, Fetcher, Missing, NotAllowed, NotCached, Reply, Robots
+
+from .fakes import FakeWorld, html
 
 HOST = "pages.example"
 ROBOTS_URL = f"https://{HOST}/robots.txt"
@@ -35,49 +36,6 @@ Disallow: /wiki/Special:EntityData/
 Allow: /wiki/Special:EntityData/*.
 Disallow: /private/*.pdf$
 """
-
-
-def html(text: str, status: int = 200, **headers: str) -> Reply:
-    return Reply(status, {"content-type": "text/html; charset=UTF-8", **headers}, text.encode("utf-8"))
-
-
-class FakeWorld:
-    """A clock that moves only when somebody sleeps, and a site that answers from a list."""
-
-    def __init__(self) -> None:
-        self.seconds = 0.0
-        self.slept: list[float] = []
-        self.answers: dict[str, list[Reply | Exception]] = {ROBOTS_URL: [Reply(200, {"content-type": "text/plain"}, ROBOTS.encode())]}
-        #: (second it was asked, address, headers)
-        self.asked: list[tuple[float, str, dict[str, str]]] = []
-
-    def clock(self) -> float:
-        return self.seconds
-
-    def sleep(self, seconds: float) -> None:
-        self.slept.append(seconds)
-        self.seconds += seconds
-
-    def now(self) -> datetime:
-        return datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc) + timedelta(seconds=self.seconds)
-
-    def answer(self, path: str, *replies: Reply | Exception) -> str:
-        url = f"https://{HOST}{path}"
-        self.answers[url] = list(replies)
-        return url
-
-    def transport(self, url: str, headers: dict[str, str], _timeout: float) -> Reply:
-        self.asked.append((self.seconds, url, dict(headers)))
-        queue = self.answers.get(url)
-        if not queue:
-            return Reply(404, {}, b"")
-        reply = queue[0] if len(queue) == 1 else queue.pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
-
-    def urls(self) -> list[str]:
-        return [url for _second, url, _headers in self.asked]
 
 
 class RobotsTest(unittest.TestCase):
@@ -145,12 +103,10 @@ class RobotsTest(unittest.TestCase):
 class FetcherTest(unittest.TestCase):
     def setUp(self) -> None:
         self.cache = Path(self.enterContext(tempfile.TemporaryDirectory())) / "cache"
-        self.world = FakeWorld()
+        self.world = FakeWorld(HOST, ROBOTS)
 
     def fetcher(self, **options: object) -> Fetcher:
-        made = Fetcher(
-            self.cache, hosts=[HOST], transport=self.world.transport, clock=self.world.clock, sleep=self.world.sleep, now=self.world.now, **options
-        )
+        made = Fetcher(self.cache, hosts=[HOST], **{**self.world.network(), **options})
         self.addCleanup(made.close)
         return made
 
@@ -299,6 +255,19 @@ class FetcherTest(unittest.TestCase):
         self.assertEqual(seconds, [0.0, 3.0, 6.0, 9.0])  # robots.txt, then the three pages
         # Nothing makes it faster than one request a second.
         self.assertEqual(self.fetcher(pause=0).pause, fetch.MIN_PAUSE)
+
+    def test_the_pause_runs_from_the_end_of_an_answer(self) -> None:
+        def slow(url: str, headers: dict[str, str], timeout: float) -> Reply:
+            reply = self.world.transport(url, headers, timeout)
+            self.world.seconds += 5.0  # the site takes five seconds over every answer
+            return reply
+
+        urls = [self.world.answer(f"/wiki/Club_{n}", html(str(n))) for n in range(2)]
+        fetcher = self.fetcher(transport=slow)
+        for url in urls:
+            fetcher.get(url)
+        # Asked at 0, answered at 5; three seconds of rest, and so on. A slow site is not asked sooner.
+        self.assertEqual([second for second, _url, _headers in self.world.asked], [0.0, 8.0, 16.0])
 
     def test_a_crawl_delay_for_everybody_is_kept(self) -> None:
         self.world.answers[ROBOTS_URL] = [Reply(200, {"content-type": "text/plain"}, b"User-agent: *\nCrawl-delay: 10\nDisallow: /w/")]
