@@ -1,0 +1,243 @@
+/**
+ * `data/world.db` on disk. Node only (SQLite comes with Node): the pure engine and the
+ * app's screens never import this file. The app gets the world as JSON from its own dev
+ * server, which calls into here.
+ *
+ * The scraper (Python, `tools/scraper`) makes the file and writes everything about the
+ * real world. This side reads it, and writes only what is about the game: which nation a
+ * country is, which club of the game a real club is, and the review list.
+ *
+ * The tables are defined once, in `tools/scraper/compforge_scraper/schema.sql`. A test
+ * builds a database from that file and runs every statement of this one against it.
+ */
+import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import type { Db } from '../db.ts';
+import { fcIndex } from './fc.ts';
+import { matchWorld, type MatchRun } from './match.ts';
+import type { ClubMatch, MatchCandidate, MatchStatus, WorldClub, WorldCompetition, WorldCountry, WorldData, WorldFormat, WorldKind, WorldSeason, WorldTable } from './types.ts';
+
+/** `PRAGMA user_version` of a world.db this code can read: `SCHEMA_VERSION` of the scraper. */
+export const WORLD_SCHEMA_VERSION = 1;
+
+/** Something about the file that the person at the keyboard can put right. */
+export class WorldDbError extends Error {}
+
+type Row = Record<string, string | number | null>;
+
+function open(file: string, readOnly: boolean): DatabaseSync {
+  if (!existsSync(file)) throw new WorldDbError(`${file} is not there yet. Load a bundle first: npm run scraper -- load <bundle.json>`);
+  let db: DatabaseSync;
+  try {
+    db = new DatabaseSync(file, { readOnly });
+  } catch (e) {
+    throw new WorldDbError(`${file} could not be opened: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+    if (version !== WORLD_SCHEMA_VERSION) {
+      throw new WorldDbError(`${file} is version ${version} of the world database, and this CompForge reads version ${WORLD_SCHEMA_VERSION}`);
+    }
+    db.exec('PRAGMA foreign_keys = ON');
+    return db;
+  } catch (e) {
+    db.close();
+    if (e instanceof WorldDbError) throw e;
+    throw new WorldDbError(`${file} is not a world database: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+function using<T>(file: string, readOnly: boolean, work: (db: DatabaseSync) => T): T {
+  const db = open(file, readOnly);
+  try {
+    return work(db);
+  } finally {
+    db.close();
+  }
+}
+
+function inTransaction<T>(db: DatabaseSync, work: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const out = work();
+    db.exec('COMMIT');
+    return out;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+const all = (db: DatabaseSync, sql: string, ...params: (string | number | null)[]): Row[] => db.prepare(sql).all(...params) as Row[];
+const text = (v: string | number | null | undefined): string | null => (v === null || v === undefined ? null : String(v));
+const num = (v: string | number | null | undefined): number | null => (typeof v === 'number' ? v : null);
+
+function parseFormat(json: string): WorldFormat | null {
+  try {
+    const value: unknown = JSON.parse(json);
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as WorldFormat) : null;
+  } catch {
+    return null;
+  }
+}
+
+function read(db: DatabaseSync): WorldData {
+  const countries: WorldCountry[] = all(db, 'SELECT country_id, name, iso2, confederation, fc_nation_id, source FROM countries ORDER BY name, country_id').map((r) => ({
+    id: String(r.country_id), name: String(r.name), iso2: text(r.iso2), confederation: text(r.confederation), fcNationId: num(r.fc_nation_id), source: String(r.source),
+  }));
+
+  // Seasons: every (competition, season) the scraper wrote anything about.
+  const seasons = new Map<string, Map<number, WorldSeason>>();
+  const seasonOf = (competition: string, season: number): WorldSeason => {
+    let ofComp = seasons.get(competition);
+    if (!ofComp) seasons.set(competition, (ofComp = new Map()));
+    let s = ofComp.get(season);
+    if (!s) ofComp.set(season, (s = { season, label: String(season), finished: false, retrieved: null, format: null, clubs: [], tables: [] }));
+    return s;
+  };
+  const labels = new Map(all(db, 'SELECT season_id, label FROM seasons').map((r) => [Number(r.season_id), String(r.label)]));
+  for (const r of all(db, 'SELECT competition_id, season_id, finished, retrieved FROM season_state')) {
+    const s = seasonOf(String(r.competition_id), Number(r.season_id));
+    s.finished = r.finished === 1;
+    s.retrieved = text(r.retrieved);
+  }
+  for (const r of all(db, 'SELECT competition_id, season_id, club_id FROM club_competition ORDER BY competition_id, season_id, listed, club_id')) {
+    seasonOf(String(r.competition_id), Number(r.season_id)).clubs.push(String(r.club_id));
+  }
+  for (const r of all(db, 'SELECT competition_id, season_id, format FROM formats')) {
+    seasonOf(String(r.competition_id), Number(r.season_id)).format = parseFormat(String(r.format));
+  }
+  const standings = all(db, `SELECT competition_id, season_id, stage, position, club_id, played, won, drawn, lost, goals_for, goals_against, points, note
+    FROM standings ORDER BY competition_id, season_id, stage, position`);
+  for (const r of standings) {
+    const s = seasonOf(String(r.competition_id), Number(r.season_id));
+    const stage = String(r.stage);
+    let table: WorldTable | undefined = s.tables.find((t) => t.stage === stage);
+    if (!table) s.tables.push((table = { stage, rows: [] }));
+    table.rows.push({
+      position: Number(r.position), clubId: String(r.club_id), played: num(r.played), won: num(r.won), drawn: num(r.drawn), lost: num(r.lost),
+      goalsFor: num(r.goals_for), goalsAgainst: num(r.goals_against), points: num(r.points), note: text(r.note),
+    });
+  }
+  for (const ofComp of seasons.values()) for (const s of ofComp.values()) s.label = labels.get(s.season) ?? s.label;
+
+  // Competitions: a country's men's leagues from the top down, then its cups, then the women's.
+  const competitions: WorldCompetition[] = all(db, `SELECT competition_id, country_id, name, short_name, kind, tier, women, source, source_url FROM competitions
+    ORDER BY country_id, women, CASE kind WHEN 'league' THEN 0 WHEN 'playoff' THEN 1 WHEN 'cup' THEN 2 WHEN 'supercup' THEN 3 ELSE 4 END, tier, name, competition_id`).map((r) => ({
+    id: String(r.competition_id), countryId: text(r.country_id), name: String(r.name), shortName: text(r.short_name), kind: String(r.kind) as WorldKind,
+    tier: num(r.tier), women: r.women === 1, source: String(r.source), url: text(r.source_url),
+    seasons: [...(seasons.get(String(r.competition_id))?.values() ?? [])].sort((a, b) => b.season - a.season),
+  }));
+
+  const matches = new Map<string, ClubMatch>(all(db, 'SELECT club_id, fc_team_id, status, score, why FROM fc_team_map').map((r) => [
+    String(r.club_id), { status: String(r.status) as MatchStatus, teamId: num(r.fc_team_id), score: num(r.score), why: text(r.why) },
+  ]));
+  const candidates = new Map<string, MatchCandidate[]>();
+  for (const r of all(db, 'SELECT club_id, fc_team_id, score, why FROM fc_team_candidates ORDER BY club_id, rank')) {
+    const list = candidates.get(String(r.club_id)) ?? [];
+    list.push({ teamId: Number(r.fc_team_id), score: Number(r.score), why: text(r.why) ?? '' });
+    candidates.set(String(r.club_id), list);
+  }
+  const clubs: WorldClub[] = all(db, `SELECT club_id, country_id, name, official_name, short_name, city, stadium, stadium_capacity, founded, color1, color2, color3, source, source_url
+    FROM clubs ORDER BY name, club_id`).map((r) => ({
+    id: String(r.club_id), countryId: text(r.country_id), name: String(r.name), officialName: text(r.official_name), shortName: text(r.short_name),
+    city: text(r.city), stadium: text(r.stadium), capacity: num(r.stadium_capacity), founded: num(r.founded),
+    colors: [r.color1, r.color2, r.color3].flatMap((c) => (typeof c === 'string' && c !== '' ? [c] : [])),
+    source: String(r.source), url: text(r.source_url),
+    match: matches.get(String(r.club_id)) ?? null, candidates: candidates.get(String(r.club_id)) ?? [],
+  }));
+  return { countries, competitions, clubs };
+}
+
+/** Everything in the file, as plain data. Nothing is written. */
+export function readWorld(file: string): WorldData {
+  return using(file, true, read);
+}
+
+const sameMatch = (a: ClubMatch | null, b: ClubMatch): boolean =>
+  a !== null && a.status === b.status && a.teamId === b.teamId && a.score === b.score && a.why === b.why;
+const sameCandidates = (a: readonly MatchCandidate[], b: readonly MatchCandidate[]): boolean =>
+  a.length === b.length && a.every((x, i) => x.teamId === b[i]!.teamId && x.score === b[i]!.score && x.why === b[i]!.why);
+
+export interface SaveResult {
+  /** Clubs whose row or review list was written; 0 when the file already said the same. */
+  clubs: number;
+  /** Countries that got their nation of the game. */
+  countries: number;
+}
+
+/**
+ * Write a matcher run. What was decided by hand stays as it is, and a country keeps the
+ * nation it already has. A club whose rows already say the same is not touched, so running
+ * the matcher again on the same game leaves the file alone.
+ */
+export function saveMatches(file: string, run: MatchRun): SaveResult {
+  return using(file, false, (db) => inTransaction(db, () => {
+    const before = read(db);
+    const clubBefore = new Map(before.clubs.map((c) => [c.id, c]));
+    const countryBefore = new Map(before.countries.map((c) => [c.id, c]));
+    const result: SaveResult = { clubs: 0, countries: 0 };
+
+    const setNation = db.prepare('UPDATE countries SET fc_nation_id = ? WHERE country_id = ? AND fc_nation_id IS NULL');
+    for (const { countryId, nationId } of run.nations) {
+      const country = countryBefore.get(countryId);
+      if (nationId === null || country === undefined || country.fcNationId !== null) continue;
+      setNation.run(nationId, countryId);
+      result.countries++;
+    }
+
+    const setMatch = db.prepare(`INSERT INTO fc_team_map (club_id, fc_team_id, status, score, why) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (club_id) DO UPDATE SET fc_team_id = excluded.fc_team_id, status = excluded.status, score = excluded.score, why = excluded.why`);
+    const clearCandidates = db.prepare('DELETE FROM fc_team_candidates WHERE club_id = ?');
+    const addCandidate = db.prepare('INSERT INTO fc_team_candidates (club_id, rank, fc_team_id, score, why) VALUES (?, ?, ?, ?, ?)');
+    for (const r of run.clubs) {
+      const club = clubBefore.get(r.clubId);
+      if (club === undefined) continue;
+      let wrote = false;
+      const decidedByHand = club.match !== null && (club.match.status === 'confirmed' || club.match.status === 'rejected');
+      if (!decidedByHand && !sameMatch(club.match, r.match)) {
+        setMatch.run(r.clubId, r.match.teamId, r.match.status, r.match.score, r.match.why);
+        wrote = true;
+      }
+      if (!sameCandidates(club.candidates, r.candidates)) {
+        clearCandidates.run(r.clubId);
+        r.candidates.forEach((c, i) => addCandidate.run(r.clubId, i + 1, c.teamId, c.score, c.why));
+        wrote = true;
+      }
+      if (wrote) result.clubs++;
+    }
+    return result;
+  }));
+}
+
+/**
+ * Samer's word on one club: a team id says "it is this club of the game", null says "it is
+ * not in the game", and 'auto' takes the decision back, so the next matcher run decides.
+ */
+export function decideClub(file: string, clubId: string, decision: number | null | 'auto'): void {
+  using(file, false, (db) => inTransaction(db, () => {
+    if (all(db, 'SELECT 1 AS found FROM clubs WHERE club_id = ?', clubId).length === 0) throw new WorldDbError(`no club ${clubId} in ${file}`);
+    if (decision === 'auto') {
+      db.prepare('DELETE FROM fc_team_map WHERE club_id = ?').run(clubId);
+      return;
+    }
+    if (decision !== null && (!Number.isInteger(decision) || decision <= 0)) throw new WorldDbError(`"${decision}" is not a team id`);
+    db.prepare(`INSERT INTO fc_team_map (club_id, fc_team_id, status, score, why) VALUES (?, ?, ?, NULL, NULL)
+      ON CONFLICT (club_id) DO UPDATE SET fc_team_id = excluded.fc_team_id, status = excluded.status, score = NULL, why = NULL`)
+      .run(clubId, decision, decision === null ? 'rejected' : 'confirmed');
+  }));
+}
+
+/**
+ * Look every club of the file up in the game's tables, write what was found, and hand back
+ * the world as the file now has it. Safe to call on every read: it writes only what changed.
+ */
+export function matchWorldFile(file: string, db: Db): { world: WorldData; saved: SaveResult } {
+  const saved = saveMatches(file, matchWorld(readWorld(file), fcIndex(db)));
+  return { world: readWorld(file), saved };
+}
+
+/** The tables of the FET export the matcher reads. */
+export function isWorldTable(name: string): boolean {
+  return /^(languagestrings\d*|leagues|teams|leagueteamlinks|nations)$/i.test(name);
+}

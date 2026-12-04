@@ -4,6 +4,7 @@
  *   compforge validate <compdata-dir>
  *   compforge export <project> <out-dir>
  *   compforge simulate <project>
+ *   compforge world show | match | decide <club> <team>
  *
  * `runCli` takes the arguments and returns the exit code, so the tests can call it
  * directly. Nothing here ever writes into a source folder (CLAUDE.md §0.2).
@@ -11,10 +12,14 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  changedTables, countIssues, dbNames, DEFAULT_LIMITS, diffFiles, FILES, fmt, LEVEL, parse, parseLimits, plural, prepareExport, renderText,
-  simulate, totalLinesChanged, validate, type Db, type Issue, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
+  changedTables, countIssues, countMatches, dbNames, DEFAULT_LIMITS, diffFiles, fcIndex, FILES, fmt, LEVEL, parse, parseLimits, plural, prepareExport, renderText,
+  simulate, totalLinesChanged, validate, type Db, type FcIndex, type Issue, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
+  type WorldClub, type WorldData,
 } from './index.ts';
-import { encodeText, isValidatorTable, loadCompdataDir, loadDbDir, writeCompdataDir, writeTablesDir, type TextEncoding } from './node.ts';
+import {
+  decideClub, encodeText, isValidatorTable, isWorldTable, loadCompdataDir, loadDbDir, matchWorldFile, readWorld, WorldDbError, writeCompdataDir,
+  writeTablesDir, type TextEncoding,
+} from './node.ts';
 import {
   applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, stringsToAdd, type AppliedOperation, type Project,
 } from './project.ts';
@@ -37,6 +42,7 @@ Usage
   compforge validate <compdata-dir> [options]
   compforge export <project> <out-dir> [options]
   compforge simulate <project> [options]
+  compforge world show | match | decide <club> <team-id|none|auto> [options]
 
   validate   Check a folder with the 11 compdata files against every rule.
   export     Load a project, apply its changes to a copy, renumber, validate, dry-run
@@ -45,6 +51,12 @@ Usage
   simulate   Dry-run whole seasons of what an export would write: every competition
              played, clubs moved up and down, and a list of what that caught.
              Approximate: it is not FC's engine. Nothing is written. Needs the database.
+  world      The real world next to the game: data/world.db, which the scraper fills
+             (npm run scraper).
+               show    what is in it, and which of its clubs are in the game
+               match   look every club up in the game's teams and write what was found
+               decide  say which club of the game a real club is (a team id), that it
+                       is not in the game (none), or take that back (auto)
 
 Options
   --db <dir>          FET database exports (teams, leagues, LanguageStrings...).
@@ -58,6 +70,8 @@ Options
   --overwrite         export: replace compdata files already in <out-dir>.
   --seed <n>          simulate: the seed of the random numbers. Default 1.
   --seasons <n>       simulate: how many seasons in a row, 1 to 20. Default 2.
+  --world <file>      world: the world database. Default: data/world.db in the current
+                      folder. Its --db default is reference/db in the current folder.
 
 Exit codes
   0 fine   1 errors (nothing exported; or simulate found a problem)   2 could not run
@@ -65,7 +79,7 @@ Exit codes
 
 class UsageError extends Error {}
 
-const VALUE_FLAGS = new Set(['--db', '--limits', '--seed', '--seasons']);
+const VALUE_FLAGS = new Set(['--db', '--limits', '--seed', '--seasons', '--world']);
 const BOOL_FLAGS = new Set(['--no-db', '--all', '--json', '--accept-warnings', '--overwrite', '--help', '-h', '--version']);
 
 interface Args {
@@ -490,6 +504,133 @@ function cmdSimulate(args: Args, io: CliIo): number {
   return exit;
 }
 
+/** The game's tables for the world commands: --db, else reference/db in the current folder. */
+function worldGame(args: Args, io: CliIo, needed: boolean): { db: Db; fc: FcIndex; dir: string } | null {
+  if (args.flags.has('--no-db')) {
+    if (needed) throw new UsageError('this needs the database: leave --no-db out');
+    return null;
+  }
+  const given = args.values.get('--db');
+  const dir = path.resolve(io.cwd, given ?? path.join('reference', 'db'));
+  if (!isDir(dir)) {
+    if (given !== undefined || needed) throw new UsageError(`database folder not found: ${dir}${given === undefined ? ' (pass --db <dir>)' : ''}`);
+    return null;
+  }
+  const { db } = loadDbDir(dir, isWorldTable);
+  if (!db.tables.has('teams')) {
+    if (given !== undefined || needed) throw new UsageError(`${show(io, dir)} has no teams.txt`);
+    return null;
+  }
+  return { db, fc: fcIndex(db), dir };
+}
+
+const WORLD_KINDS: Record<string, string> = { league: 'league', cup: 'cup', supercup: 'super cup', playoff: 'play-off', other: 'other' };
+
+function printWorld(io: CliIo, world: WorldData, fc: FcIndex | null, all: boolean): void {
+  const counts = countMatches(world.clubs);
+  io.out(`  ${plural(world.countries.length, 'country', 'countries')}, ${plural(world.competitions.length, 'competition')}, ${plural(world.clubs.length, 'club')}`);
+  io.out(`  In the game: ${fmt(counts.matched)}   to review: ${fmt(counts.review)}   not in the game: ${fmt(counts.missing)}${counts.unmatched > 0 ? `   not looked up yet: ${fmt(counts.unmatched)} (compforge world match)` : ''}`);
+  const team = (id: number | null): string => (id === null ? '' : `${id} ${fc?.byTeam.get(id)?.name ?? ''}`.trim());
+
+  for (const country of world.countries) {
+    io.out('');
+    io.out(`  ${country.name} [${country.id}]${country.fcNationId === null ? '' : `: nation ${country.fcNationId} in the game`}`);
+    for (const comp of world.competitions.filter((c) => c.countryId === country.id)) {
+      const what = [WORLD_KINDS[comp.kind] ?? comp.kind, comp.tier === null ? null : `tier ${comp.tier}`, comp.women ? 'women' : null].filter((x) => x !== null).join(', ');
+      const seasons = comp.seasons.map((s) => {
+        const table = s.tables.reduce((n, t) => n + t.rows.length, 0);
+        return `${s.label}: ${plural(s.clubs.length, 'club')}${table === 0 ? '' : s.finished ? ', final table' : ', table'}`;
+      });
+      io.out(`    ${comp.name} (${what}) [${comp.id}]: ${seasons.join('; ') || 'no season'}`);
+    }
+  }
+
+  const line = (club: WorldClub): string => {
+    const facts = [club.city, club.founded === null ? null : String(club.founded)].filter((x) => x !== null).join(', ');
+    return `${club.name} [${club.id}]${facts === '' ? '' : ` (${facts})`}`;
+  };
+  const review = world.clubs.filter((c) => c.match?.status === 'review');
+  if (review.length > 0) {
+    io.out('');
+    io.out(`  To review (${fmt(review.length)}): compforge world decide <club> <team-id | none>`);
+    const shown = all ? review : review.slice(0, 15);
+    for (const club of shown) {
+      io.out(`    ${line(club)}`);
+      for (const c of club.candidates.slice(0, 3)) io.out(`      ${team(c.teamId)}: ${c.why}`);
+    }
+    if (shown.length < review.length) io.out(`    ... and ${fmt(review.length - shown.length)} more (--all shows every one)`);
+  }
+  const matched = world.clubs.filter((c) => c.match?.status === 'auto' || c.match?.status === 'confirmed');
+  if (matched.length > 0 && all) {
+    io.out('');
+    io.out(`  In the game (${fmt(matched.length)})`);
+    for (const club of matched) io.out(`    ${line(club)} = ${team(club.match!.teamId)}${club.match!.status === 'confirmed' ? ' (confirmed)' : ''}`);
+  }
+  const missing = world.clubs.filter((c) => c.match?.status === 'none' || c.match?.status === 'rejected');
+  if (missing.length > 0 && all) {
+    io.out('');
+    io.out(`  Not in the game (${fmt(missing.length)})`);
+    for (const club of missing) io.out(`    ${line(club)}${club.match!.status === 'rejected' ? ' (said by hand)' : ''}`);
+  }
+}
+
+function cmdWorld(args: Args, io: CliIo): number {
+  const [, action, clubArg, teamArg] = args.positional;
+  const file = path.resolve(io.cwd, args.values.get('--world') ?? path.join('data', 'world.db'));
+  const usage = 'usage: compforge world show | match | decide <club> <team-id|none|auto>';
+  try {
+    if (action === 'show' && args.positional.length === 2) {
+      const world = readWorld(file);
+      if (args.flags.has('--json')) {
+        io.out(JSON.stringify({ command: 'world show', world: file, ...countMatches(world.clubs), data: world }, null, 2));
+        return EXIT.OK;
+      }
+      const game = worldGame(args, io, false);
+      io.out(`CompForge world: ${show(io, file)}`);
+      printWorld(io, world, game?.fc ?? null, args.flags.has('--all'));
+      return EXIT.OK;
+    }
+    if (action === 'match' && args.positional.length === 2) {
+      const game = worldGame(args, io, true)!;
+      const { world, saved } = matchWorldFile(file, game.db);
+      if (args.flags.has('--json')) {
+        io.out(JSON.stringify({ command: 'world match', world: file, db: game.dir, written: saved, ...countMatches(world.clubs), data: world }, null, 2));
+        return EXIT.OK;
+      }
+      io.out(`CompForge world match: ${show(io, file)}`);
+      io.out(`  Game: ${show(io, game.dir)}: ${plural(game.fc.clubs.length, 'club')}`);
+      io.out(`  ${saved.clubs + saved.countries === 0 ? 'Nothing new: the file already said the same.' : `Wrote ${plural(saved.clubs, 'club')}${saved.countries > 0 ? ` and ${plural(saved.countries, 'country', 'countries')}` : ''}.`} What was decided by hand is kept.`);
+      printWorld(io, world, game.fc, args.flags.has('--all'));
+      return EXIT.OK;
+    }
+    if (action === 'decide' && clubArg !== undefined && teamArg !== undefined && args.positional.length === 4) {
+      const game = worldGame(args, io, true)!;
+      let decision: number | null | 'auto';
+      if (teamArg === 'none') decision = null;
+      else if (teamArg === 'auto') decision = 'auto';
+      else if (/^\d+$/.test(teamArg)) decision = Number(teamArg);
+      else throw new UsageError(`"${teamArg}" is not a team id, "none" or "auto"`);
+      if (typeof decision === 'number' && !game.fc.byTeam.has(decision)) {
+        throw new UsageError(`no club with team id ${decision} in ${show(io, game.dir)}${game.db.teamIds?.has(decision) ? ' (that team is a national team)' : ''}`);
+      }
+      decideClub(file, clubArg, decision);
+      // Looked up again at once: a club of the game that was confirmed for one club is no longer free for another.
+      const { world } = matchWorldFile(file, game.db);
+      const club = world.clubs.find((c) => c.id === clubArg)!;
+      const now = club.match === null ? 'not looked up'
+        : club.match.teamId === null ? (club.match.status === 'rejected' ? 'not in the game (said by hand)' : 'not in the game')
+        : `${club.match.teamId} ${game.fc.byTeam.get(club.match.teamId)?.name ?? ''}`.trim() + ` (${club.match.status})`;
+      if (args.flags.has('--json')) io.out(JSON.stringify({ command: 'world decide', world: file, club: club.id, match: club.match }, null, 2));
+      else io.out(`${club.name} [${club.id}]: ${now}`);
+      return EXIT.OK;
+    }
+  } catch (e) {
+    if (e instanceof WorldDbError) throw new UsageError(e.message);
+    throw e;
+  }
+  throw new UsageError(usage);
+}
+
 /** Run the CLI. Returns the exit code; never calls process.exit. */
 export function runCli(argv: readonly string[], io: Partial<CliIo> = {}): number {
   const full: CliIo = {
@@ -511,7 +652,8 @@ export function runCli(argv: readonly string[], io: Partial<CliIo> = {}): number
     if (command === 'validate') return cmdValidate(args, full);
     if (command === 'export') return cmdExport(args, full);
     if (command === 'simulate') return cmdSimulate(args, full);
-    throw new UsageError(`unknown command "${command}" (known: validate, export, simulate)`);
+    if (command === 'world') return cmdWorld(args, full);
+    throw new UsageError(`unknown command "${command}" (known: validate, export, simulate, world)`);
   } catch (e) {
     if (e instanceof UsageError) {
       full.err(`compforge: ${e.message}`);

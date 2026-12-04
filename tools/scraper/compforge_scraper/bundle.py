@@ -121,9 +121,12 @@ class Summary:
     warnings: list[str] = field(default_factory=list)
 
     def line(self) -> str:
+        def plural(n: int, one: str, many: str) -> str:
+            return f"{n} {one if n == 1 else many}"
+
         return (
-            f"{self.countries} countries, {self.competitions} competitions with {self.seasons} seasons, "
-            f"{self.clubs} clubs"
+            f"{plural(self.countries, 'country', 'countries')}, {plural(self.competitions, 'competition', 'competitions')} "
+            f"with {plural(self.seasons, 'season', 'seasons')}, {plural(self.clubs, 'club', 'clubs')}"
         )
 
 

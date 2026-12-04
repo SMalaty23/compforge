@@ -1,0 +1,205 @@
+/**
+ * world.db on disk: read as plain data, and written only where it is about the game.
+ * Every database here is made from the scraper's own schema file (worlddb-helpers.ts).
+ */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it } from 'vitest';
+import { countMatches, fcIndex, mappedTeam, matchWorld, type MatchRun, type WorldData } from '../src/index.ts';
+import { decideClub, isWorldTable, matchWorldFile, readWorld, saveMatches, WORLD_SCHEMA_VERSION, WorldDbError } from '../src/node.ts';
+import { club, competition, country, loadWorldDb, SCHEMA_FILE, season, tempDir, writeWorld } from './worlddb-helpers.ts';
+
+const dir = tempDir();
+let files = 0;
+const newFile = (): string => path.join(dir, `world-${++files}.db`);
+
+/** A made-up country with a league of two seasons and a cup. */
+function testland(): WorldData {
+  return {
+    countries: [country('ZZ', 'Testland', { confederation: 'UEFA' })],
+    clubs: [
+      club('harbour', 'Harbour City', 'ZZ', { officialName: 'Harbour City Football Club', shortName: 'HAR', city: 'Port Vale Bay', stadium: 'Quay Road', capacity: 21000, founded: 1899, colors: ['#0a3d91', '#ffffff'], url: 'https://example.org/harbour' }),
+      club('mill', 'Mill Town', 'ZZ', { colors: ['#aa1122'] }),
+      club('north', 'Northgate United', 'ZZ'),
+    ],
+    competitions: [
+      competition('ZZ1', 'Testland First Division', 'ZZ', [
+        season(2026, ['harbour', 'mill']),
+        season(2025, ['mill', 'harbour', 'north'], {
+          finished: true, retrieved: '2026-12-03', format: { teams: 3, games: 2, relegation: 1, champion: true, somethingElse: 'kept' },
+          tables: [{ stage: '', rows: [
+            { position: 1, clubId: 'test:mill', played: 4, won: 3, drawn: 0, lost: 1, goalsFor: 7, goalsAgainst: 3, points: 9, note: 'Champions' },
+            { position: 2, clubId: 'test:harbour', played: 4, won: 2, drawn: 0, lost: 2, goalsFor: 5, goalsAgainst: 5, points: 6, note: null },
+            { position: 3, clubId: 'test:north', played: 4, won: 1, drawn: 0, lost: 3, goalsFor: 2, goalsAgainst: 6, points: 3, note: 'Relegated' },
+          ] }],
+        }),
+      ]),
+      competition('ZZC', 'Testland Cup', 'ZZ', [season(2026, ['north', 'harbour'])], { kind: 'cup', tier: null }),
+    ],
+  };
+}
+
+describe('world.db: reading', () => {
+  it('gives back what the scraper wrote, newest season first', () => {
+    const file = newFile();
+    const world = testland();
+    writeWorld(file, world);
+    const read = readWorld(file);
+    expect(read.countries).toEqual(world.countries);
+    // Clubs come by name.
+    expect(read.clubs).toEqual([...world.clubs].sort((a, b) => a.name.localeCompare(b.name)));
+    // A country's leagues come first, then its cups.
+    expect(read.competitions.map((c) => c.id)).toEqual(['test:ZZ1', 'test:ZZC']);
+    expect(read.competitions).toEqual(world.competitions);
+    expect(read.competitions[0]!.seasons.map((s) => s.season)).toEqual([2026, 2025]);
+    expect(read.competitions[0]!.seasons[1]!.format).toEqual({ teams: 3, games: 2, relegation: 1, champion: true, somethingElse: 'kept' });
+  });
+
+  it('orders a country: men before women, leagues from the top down, then play-offs and cups', () => {
+    const file = newFile();
+    const world = testland();
+    world.competitions.push(
+      competition('ZZW', 'Testland Women', 'ZZ', [season(2026, ['mill'])], { women: true }),
+      competition('ZZ2', 'Testland Second Division', 'ZZ', [season(2026, ['north'])], { tier: 2 }),
+      competition('ZZS', 'Testland Super Cup', 'ZZ', [season(2026, ['mill', 'harbour'])], { kind: 'supercup', tier: null }),
+      competition('ZZP', 'Testland Play-off', 'ZZ', [season(2026, ['north'])], { kind: 'playoff', tier: null }),
+    );
+    writeWorld(file, world);
+    expect(readWorld(file).competitions.map((c) => c.id)).toEqual(['test:ZZ1', 'test:ZZ2', 'test:ZZP', 'test:ZZC', 'test:ZZS', 'test:ZZW']);
+  });
+
+  it('says so when the file is not there, is not a world database, or is from another version', () => {
+    const missing = path.join(dir, 'nowhere.db');
+    expect(() => readWorld(missing)).toThrow(WorldDbError);
+    expect(() => readWorld(missing)).toThrow(/is not there yet\. Load a bundle first/);
+    expect(existsSync(missing)).toBe(false);
+
+    const text = path.join(dir, 'not-a-db.db');
+    writeFileSync(text, 'this is not SQLite');
+    expect(() => readWorld(text)).toThrow(WorldDbError);
+
+    const newer = newFile();
+    writeWorld(newer, testland());
+    const raw = new DatabaseSync(newer);
+    raw.exec(`PRAGMA user_version = ${WORLD_SCHEMA_VERSION + 1}`);
+    raw.close();
+    expect(() => readWorld(newer)).toThrow(/is version 2 of the world database, and this CompForge reads version 1/);
+    expect(() => saveMatches(newer, { nations: [], clubs: [] })).toThrow(WorldDbError);
+  });
+
+  it('reads the very schema file the scraper makes the database from', () => {
+    const sql = readFileSync(SCHEMA_FILE, 'utf8');
+    for (const table of ['countries', 'competitions', 'seasons', 'clubs', 'club_competition', 'formats', 'standings', 'season_state', 'fc_team_map', 'fc_team_candidates']) {
+      expect(sql, table).toContain(`CREATE TABLE IF NOT EXISTS ${table} (`);
+    }
+  });
+});
+
+describe('world.db: what the game side writes', () => {
+  const run: MatchRun = {
+    nations: [{ countryId: 'ZZ', nationId: 111 }, { countryId: 'not-in-the-file', nationId: 14 }],
+    clubs: [
+      { clubId: 'test:harbour', match: { status: 'auto', teamId: 1, score: 0.951, why: 'same name; same country' }, candidates: [{ teamId: 1, score: 0.951, why: 'same name; same country' }, { teamId: 2, score: 0.4, why: 'similar name' }] },
+      { clubId: 'test:mill', match: { status: 'review', teamId: 5, score: 0.6, why: 'similar name' }, candidates: [{ teamId: 5, score: 0.6, why: 'similar name' }] },
+      { clubId: 'test:north', match: { status: 'none', teamId: null, score: null, why: null }, candidates: [] },
+      { clubId: 'test:gone', match: { status: 'none', teamId: null, score: null, why: null }, candidates: [] },
+    ],
+  };
+
+  it('writes a matcher run, and nothing when the file already says the same', () => {
+    const file = newFile();
+    writeWorld(file, testland());
+    expect(saveMatches(file, run)).toEqual({ clubs: 3, countries: 1 });
+    const read = readWorld(file);
+    expect(read.countries[0]!.fcNationId).toBe(111);
+    const byId = new Map(read.clubs.map((c) => [c.id, c]));
+    expect(byId.get('test:harbour')!.match).toEqual(run.clubs[0]!.match);
+    expect(byId.get('test:harbour')!.candidates).toEqual(run.clubs[0]!.candidates);
+    expect(byId.get('test:mill')!.match).toEqual(run.clubs[1]!.match);
+    expect(byId.get('test:north')!.match).toEqual({ status: 'none', teamId: null, score: null, why: null });
+    expect(countMatches(read.clubs)).toEqual({ clubs: 3, matched: 1, review: 1, missing: 1, unmatched: 0 });
+    expect(mappedTeam(byId.get('test:harbour')!)).toBe(1);
+    expect(mappedTeam(byId.get('test:mill')!)).toBe(null);
+
+    expect(saveMatches(file, run)).toEqual({ clubs: 0, countries: 0 });
+    expect(readWorld(file)).toEqual(read);
+
+    // A later run that sees it differently replaces the row and the review list.
+    const later: MatchRun = { nations: [{ countryId: 'ZZ', nationId: 14 }], clubs: [{ clubId: 'test:harbour', match: { status: 'review', teamId: 2, score: 0.5, why: 'similar name' }, candidates: [{ teamId: 2, score: 0.5, why: 'similar name' }] }] };
+    expect(saveMatches(file, later)).toEqual({ clubs: 1, countries: 0 });
+    const again = readWorld(file);
+    expect(again.clubs.find((c) => c.id === 'test:harbour')!.match).toEqual(later.clubs[0]!.match);
+    expect(again.clubs.find((c) => c.id === 'test:harbour')!.candidates).toEqual(later.clubs[0]!.candidates);
+    // The nation a country already has is kept.
+    expect(again.countries[0]!.fcNationId).toBe(111);
+  });
+
+  it('keeps what was decided by hand', () => {
+    const file = newFile();
+    writeWorld(file, testland());
+    saveMatches(file, run);
+    decideClub(file, 'test:harbour', null);
+    decideClub(file, 'test:north', 77);
+    const decided = new Map(readWorld(file).clubs.map((c) => [c.id, c.match]));
+    expect(decided.get('test:harbour')).toEqual({ status: 'rejected', teamId: null, score: null, why: null });
+    expect(decided.get('test:north')).toEqual({ status: 'confirmed', teamId: 77, score: null, why: null });
+
+    // The matcher comes again with its own view: the two decisions stand, the review lists are refreshed.
+    expect(saveMatches(file, run)).toEqual({ clubs: 0, countries: 0 });
+    const after = new Map(readWorld(file).clubs.map((c) => [c.id, c]));
+    expect(after.get('test:harbour')!.match?.status).toBe('rejected');
+    expect(after.get('test:harbour')!.candidates.length).toBe(2);
+    expect(after.get('test:north')!.match).toEqual({ status: 'confirmed', teamId: 77, score: null, why: null });
+
+    // Taking a decision back leaves the club to the next run.
+    decideClub(file, 'test:harbour', 'auto');
+    expect(readWorld(file).clubs.find((c) => c.id === 'test:harbour')!.match).toBe(null);
+    expect(saveMatches(file, run)).toEqual({ clubs: 1, countries: 0 });
+    expect(readWorld(file).clubs.find((c) => c.id === 'test:harbour')!.match?.status).toBe('auto');
+
+    expect(() => decideClub(file, 'test:nobody', 1)).toThrow(/no club test:nobody/);
+    expect(() => decideClub(file, 'test:mill', 0)).toThrow(/is not a team id/);
+    expect(() => decideClub(file, 'test:mill', 1.5)).toThrow(WorldDbError);
+  });
+
+  it('looks a file up in the game and writes what it found', () => {
+    const db = loadWorldDb();
+    const fc = fcIndex(db);
+    // Two clubs of the game under their own names in their own country, and one nobody knows.
+    const [a, b] = fc.clubs.filter((c) => !c.women && c.nationId !== null && c.city !== null && c.founded !== null);
+    const nation = fc.nations.find((n) => n.nationId === a!.nationId)!;
+    const world: WorldData = {
+      countries: [country('AA', nation.name, { iso2: nation.iso2 })],
+      clubs: [
+        club('a', a!.name, 'AA', { city: a!.city, founded: a!.founded }),
+        club('made-up', 'Zzyzx Qwertyuiop', 'AA'),
+      ],
+      competitions: [competition('L', 'A league', 'AA', [season(2026, ['a', 'made-up'])])],
+    };
+    expect(b).toBeDefined();
+    const file = newFile();
+    writeWorld(file, world);
+    expect(readWorld(file).clubs.every((c) => c.match === null)).toBe(true);
+
+    const first = matchWorldFile(file, db);
+    expect(first.saved).toEqual({ clubs: 2, countries: 1 });
+    expect(first.world.countries[0]!.fcNationId).toBe(nation.nationId);
+    const byId = new Map(first.world.clubs.map((c) => [c.id, c]));
+    expect(byId.get('test:a')!.match).toMatchObject({ status: 'auto', teamId: a!.teamId });
+    expect(byId.get('test:made-up')!.match?.status).toBe('none');
+    expect(first.world).toEqual(readWorld(file));
+
+    // The same game and the same world: nothing to write, and the pure matcher agrees with the file.
+    const second = matchWorldFile(file, db);
+    expect(second.saved).toEqual({ clubs: 0, countries: 0 });
+    expect(second.world).toEqual(first.world);
+    const pure = matchWorld(first.world, fc);
+    expect(pure.clubs.map((r) => r.match)).toEqual(first.world.clubs.map((c) => c.match));
+  });
+
+  it('names the tables of the export the matcher needs', () => {
+    for (const name of ['teams', 'leagues', 'leagueteamlinks', 'nations', 'LanguageStrings1', 'languagestrings2']) expect(isWorldTable(name), name).toBe(true);
+    for (const name of ['players', 'teamkits', 'stadiums', 'playernames']) expect(isWorldTable(name), name).toBe(false);
+  });
+});

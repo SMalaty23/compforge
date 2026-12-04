@@ -37,7 +37,7 @@ class BundleTest(unittest.TestCase):
 
     def test_a_bundle_fills_every_table(self) -> None:
         summary = load_bundle(self.conn, parse_bundle(sample.bundle()))
-        self.assertEqual(summary.line(), "1 countries, 2 competitions with 3 seasons, 4 clubs")
+        self.assertEqual(summary.line(), "1 country, 2 competitions with 3 seasons, 4 clubs")
         self.assertEqual(summary.warnings, [])
         self.assertEqual(
             db.counts(self.conn),

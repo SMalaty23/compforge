@@ -11,6 +11,8 @@ import { buildDb, parseTable, serializeTable, type Db, type Table } from './db.t
 import type { CompdataFiles } from './model.ts';
 import { FILES, type FileName } from './schema.ts';
 
+export * from './worlddb/store.ts';
+
 export type TextEncoding = 'utf8' | 'latin1';
 
 /**

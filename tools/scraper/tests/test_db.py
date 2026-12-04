@@ -76,14 +76,14 @@ class WorldDbTest(unittest.TestCase):
 
         code, out, err = self.run_cli("load", str(self.bundle_file(sample.bundle())))
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("testland.json: 1 countries, 2 competitions with 3 seasons, 4 clubs (source: manual)", out)
+        self.assertIn("testland.json: 1 country, 2 competitions with 3 seasons, 4 clubs (source: manual)", out)
 
         code, out, err = self.run_cli("show")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(
             out.splitlines(),
             [
-                "1 countries, 2 competitions, 4 clubs, 0 of them looked up in the game",
+                "1 country, 2 competitions, 4 clubs, 0 of them looked up in the game",
                 "Testland [ZZ]",
                 "  Testland First Division (league, tier 1) [manual:ZZ1]: 2025/26: 4 clubs, table of 4; 2026/27: 3 clubs",
                 "  Testland Cup (cup) [manual:ZZC]: 2026/27: 4 clubs",

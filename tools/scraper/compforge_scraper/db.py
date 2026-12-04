@@ -61,6 +61,11 @@ def connect(path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def plural(n: int, one: str, many: str | None = None) -> str:
+    """ "1 club", "2 clubs", "1 country", "3 countries"."""
+    return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
 def counts(conn: sqlite3.Connection) -> dict[str, int]:
     """How many rows each table holds."""
     return {table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in TABLES}
@@ -71,8 +76,8 @@ def overview(conn: sqlite3.Connection) -> list[str]:
     lines: list[str] = []
     totals = counts(conn)
     lines.append(
-        f"{totals['countries']} countries, {totals['competitions']} competitions, {totals['clubs']} clubs, "
-        f"{totals['fc_team_map']} of them looked up in the game"
+        f"{plural(totals['countries'], 'country', 'countries')}, {plural(totals['competitions'], 'competition')}, "
+        f"{plural(totals['clubs'], 'club')}, {totals['fc_team_map']} of them looked up in the game"
     )
     countries = conn.execute("SELECT country_id, name, fc_nation_id FROM countries ORDER BY name").fetchall()
     for country in countries:
@@ -94,7 +99,7 @@ def overview(conn: sqlite3.Connection) -> list[str]:
             ).fetchall()
             tier = "" if comp["tier"] is None else f", tier {comp['tier']}"
             said = "; ".join(
-                f"{season['label']}: {season['clubs']} clubs" + (f", table of {season['places']}" if season["places"] else "")
+                f"{season['label']}: {plural(season['clubs'], 'club')}" + (f", table of {season['places']}" if season["places"] else "")
                 for season in seasons
             )
             lines.append(f"  {comp['name']} ({comp['kind']}{tier}) [{comp['competition_id']}]" + (f": {said}" if said else ""))
