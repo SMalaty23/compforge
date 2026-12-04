@@ -1,0 +1,152 @@
+-- CompForge world database (CLAUDE.md section 9): data/world.db.
+--
+-- Who writes it: the scraper (tools/scraper) writes everything about the real world;
+-- `compforge world match` and the app write the two fc_team_* tables. The app reads it.
+-- It can always be deleted and built again from the scraper's cache and bundle files,
+-- except for the decisions in fc_team_map (status 'confirmed' and 'rejected').
+--
+-- Ids are text. A country is its ISO 3166 code ('EG'; the four British associations are
+-- 'GB-ENG', 'GB-SCT', 'GB-WLS', 'GB-NIR'). A competition or a club is
+-- '<source>:<id at the source>', so two sources never collide.
+--
+-- Every statement is "IF NOT EXISTS": the file is run on every open.
+
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS countries (
+  country_id    TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  -- ISO 3166-1 alpha-2, upper case. 'GB' for all four British associations.
+  iso2          TEXT,
+  -- As the source names it: 'CAF', 'UEFA', 'AFC', 'CONCACAF', 'CONMEBOL', 'OFC'.
+  confederation TEXT,
+  -- nations.txt `nationid` (Egypt: 111). NULL until `compforge world match` finds it.
+  fc_nation_id  INTEGER,
+  source        TEXT NOT NULL,
+  source_url    TEXT
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS competitions (
+  competition_id TEXT PRIMARY KEY,
+  country_id     TEXT REFERENCES countries (country_id),
+  name           TEXT NOT NULL,
+  short_name     TEXT,
+  kind           TEXT NOT NULL CHECK (kind IN ('league', 'cup', 'supercup', 'playoff', 'other')),
+  -- 1 is the top flight. NULL for anything that is not a league.
+  tier           INTEGER CHECK (tier IS NULL OR tier >= 1),
+  women          INTEGER NOT NULL DEFAULT 0 CHECK (women IN (0, 1)),
+  source         TEXT NOT NULL,
+  source_id      TEXT NOT NULL,
+  source_url     TEXT,
+  UNIQUE (source, source_id)
+) WITHOUT ROWID;
+
+-- A season is named by the year it starts in: 2025 is 2025/26, or the calendar year 2025.
+CREATE TABLE IF NOT EXISTS seasons (
+  season_id  INTEGER PRIMARY KEY,
+  label      TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clubs (
+  club_id          TEXT PRIMARY KEY,
+  country_id       TEXT REFERENCES countries (country_id),
+  -- The name people use: "Al Ahly".
+  name             TEXT NOT NULL,
+  official_name    TEXT,
+  short_name       TEXT,
+  city             TEXT,
+  stadium          TEXT,
+  stadium_capacity INTEGER,
+  founded          INTEGER,
+  -- Club colours as '#rrggbb', the main one first. They feed the kit maker (section 10).
+  color1           TEXT,
+  color2           TEXT,
+  color3           TEXT,
+  source           TEXT NOT NULL,
+  source_id        TEXT NOT NULL,
+  source_url       TEXT,
+  UNIQUE (source, source_id)
+) WITHOUT ROWID;
+
+-- Who played in a competition in a season, in the order the source lists them.
+CREATE TABLE IF NOT EXISTS club_competition (
+  competition_id TEXT NOT NULL REFERENCES competitions (competition_id),
+  season_id      INTEGER NOT NULL REFERENCES seasons (season_id),
+  club_id        TEXT NOT NULL REFERENCES clubs (club_id),
+  listed         INTEGER NOT NULL,
+  PRIMARY KEY (competition_id, season_id, club_id)
+) WITHOUT ROWID;
+
+-- How a competition was played in a season, as JSON. Keys the tools know (all optional):
+--   teams, games (times each pair meets), rounds, champion (true/false),
+--   promotion, promotionPlayoff, relegation, relegationPlayoff (counts of places),
+--   entries (a cup: [{"round": 1, "tier": 3, "clubs": 24}]), notes (text).
+-- Anything else in it is kept as it came.
+CREATE TABLE IF NOT EXISTS formats (
+  competition_id TEXT NOT NULL REFERENCES competitions (competition_id),
+  season_id      INTEGER NOT NULL REFERENCES seasons (season_id),
+  format         TEXT NOT NULL,
+  PRIMARY KEY (competition_id, season_id)
+) WITHOUT ROWID;
+
+-- A table of a season, place by place. For a finished season it is the final table, which
+-- feeds initteams.txt (section 4.7). `stage` is '' for a plain league table, and the
+-- table's name where a season has more than one ("Championship group").
+CREATE TABLE IF NOT EXISTS standings (
+  competition_id TEXT NOT NULL REFERENCES competitions (competition_id),
+  season_id      INTEGER NOT NULL REFERENCES seasons (season_id),
+  stage          TEXT NOT NULL DEFAULT '',
+  position       INTEGER NOT NULL CHECK (position >= 1),
+  club_id        TEXT NOT NULL REFERENCES clubs (club_id),
+  played         INTEGER,
+  won            INTEGER,
+  drawn          INTEGER,
+  lost           INTEGER,
+  goals_for      INTEGER,
+  goals_against  INTEGER,
+  points         INTEGER,
+  -- What the source says about the place: "Champions", "Relegated".
+  note           TEXT,
+  PRIMARY KEY (competition_id, season_id, stage, position)
+) WITHOUT ROWID;
+
+-- Is the table of (competition, season) the final one? 1 = the season is over.
+CREATE TABLE IF NOT EXISTS season_state (
+  competition_id TEXT NOT NULL REFERENCES competitions (competition_id),
+  season_id      INTEGER NOT NULL REFERENCES seasons (season_id),
+  finished       INTEGER NOT NULL CHECK (finished IN (0, 1)),
+  retrieved      TEXT,
+  PRIMARY KEY (competition_id, season_id)
+) WITHOUT ROWID;
+
+-- Scraped club -> the club in the game (teams.txt `teamid`), or NULL: not in the game.
+--   auto       matched by name, country and city; sure enough to use
+--   review     a candidate was found, but somebody has to look (fc_team_id is the best one)
+--   none       nothing in the game looks like it (fc_team_id is NULL)
+--   confirmed  Samer said which club it is
+--   rejected   Samer said it is not in the game (fc_team_id is NULL)
+-- A matcher run never touches a confirmed or rejected row.
+CREATE TABLE IF NOT EXISTS fc_team_map (
+  club_id    TEXT PRIMARY KEY REFERENCES clubs (club_id),
+  fc_team_id INTEGER,
+  status     TEXT NOT NULL CHECK (status IN ('auto', 'review', 'none', 'confirmed', 'rejected')),
+  score      REAL,
+  why        TEXT,
+  CHECK ((status IN ('none', 'rejected')) = (fc_team_id IS NULL))
+) WITHOUT ROWID;
+
+-- The clubs of the game a scraped club could be, best first: the review list.
+CREATE TABLE IF NOT EXISTS fc_team_candidates (
+  club_id    TEXT NOT NULL REFERENCES clubs (club_id),
+  rank       INTEGER NOT NULL CHECK (rank >= 1),
+  fc_team_id INTEGER NOT NULL,
+  score      REAL NOT NULL,
+  why        TEXT,
+  PRIMARY KEY (club_id, rank)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS clubs_by_country ON clubs (country_id);
+CREATE INDEX IF NOT EXISTS competitions_by_country ON competitions (country_id);

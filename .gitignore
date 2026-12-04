@@ -8,6 +8,10 @@ coverage/
 data/
 exports/
 
+# Python (tools/)
+__pycache__/
+*.pyc
+
 # Tauri / Rust build output (M1+)
 target/
 

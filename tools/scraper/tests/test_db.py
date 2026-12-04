@@ -1,0 +1,123 @@
+"""world.db itself: made on first open, opened again as it is, and the command line around it."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from compforge_scraper import SCHEMA_VERSION, db
+from compforge_scraper.cli import main
+
+from . import sample
+
+
+class WorldDbTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def run_cli(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["--db", str(self.dir / "data" / "world.db"), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def bundle_file(self, data: dict, name: str = "testland.json") -> Path:
+        path = self.dir / name
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def test_a_new_database_has_every_table_and_its_version(self) -> None:
+        path = self.dir / "deep" / "world.db"
+        conn = db.connect(path)
+        try:
+            tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            self.assertLessEqual(set(db.TABLES), tables)
+            self.assertLessEqual({"meta", "season_state", "fc_team_candidates"}, tables)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+            self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        finally:
+            conn.close()
+        # Opening it again changes nothing and loses nothing.
+        db.connect(path).close()
+
+    def test_a_database_from_a_newer_version_is_left_alone(self) -> None:
+        path = self.dir / "world.db"
+        db.connect(path).close()
+        raw = sqlite3.connect(path)
+        raw.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+        raw.commit()
+        raw.close()
+        with self.assertRaises(db.WorldDbError) as caught:
+            db.connect(path)
+        self.assertIn("newer CompForge", str(caught.exception))
+
+    def test_the_map_table_keeps_its_own_rules(self) -> None:
+        conn = db.connect(":memory:")
+        self.addCleanup(conn.close)
+        conn.execute("INSERT INTO countries (country_id, name, source) VALUES ('ZZ', 'Testland', 'manual')")
+        conn.execute("INSERT INTO clubs (club_id, country_id, name, source, source_id) VALUES ('manual:a', 'ZZ', 'A', 'manual', 'a')")
+        # "Not in the game" has no team, and a match has one.
+        for team, status in ((5, "none"), (5, "rejected"), (None, "auto"), (None, "confirmed"), (None, "review"), (5, "maybe")):
+            with self.assertRaises(sqlite3.IntegrityError, msg=f"{team} {status}"):
+                conn.execute("INSERT INTO fc_team_map (club_id, fc_team_id, status) VALUES ('manual:a', ?, ?)", (team, status))
+        conn.execute("INSERT INTO fc_team_map (club_id, fc_team_id, status) VALUES ('manual:a', NULL, 'none')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO fc_team_map (club_id, fc_team_id, status) VALUES ('manual:nobody', NULL, 'none')")
+
+    def test_load_and_show(self) -> None:
+        code, out, err = self.run_cli("show")
+        self.assertEqual(code, 1)
+        self.assertIn("is not there yet", out)
+
+        code, out, err = self.run_cli("load", str(self.bundle_file(sample.bundle())))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("testland.json: 1 countries, 2 competitions with 3 seasons, 4 clubs (source: manual)", out)
+
+        code, out, err = self.run_cli("show")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            out.splitlines(),
+            [
+                "1 countries, 2 competitions, 4 clubs, 0 of them looked up in the game",
+                "Testland [ZZ]",
+                "  Testland First Division (league, tier 1) [manual:ZZ1]: 2025/26: 4 clubs, table of 4; 2026/27: 3 clubs",
+                "  Testland Cup (cup) [manual:ZZC]: 2026/27: 4 clubs",
+            ],
+        )
+
+    def test_one_bad_file_loads_none_of_them(self) -> None:
+        good = self.bundle_file(sample.bundle(), "good.json")
+        broken = sample.bundle()
+        broken["clubs"][0]["name"] = ""
+        bad = self.bundle_file(broken, "bad.json")
+        code, out, err = self.run_cli("load", str(good), str(bad))
+        self.assertEqual(code, 2)
+        self.assertIn('Nothing was loaded. clubs[0]: "name" is missing', err)
+        conn = db.connect(self.dir / "data" / "world.db")
+        self.addCleanup(conn.close)
+        self.assertEqual(sum(db.counts(conn).values()), 0)
+
+        code, out, err = self.run_cli("load", str(self.dir / "nowhere.json"))
+        self.assertEqual(code, 2)
+        self.assertIn("Nothing was loaded.", err)
+        (self.dir / "broken.json").write_text("{not json", encoding="utf-8")
+        code, out, err = self.run_cli("load", str(self.dir / "broken.json"))
+        self.assertEqual(code, 2)
+        self.assertIn("is not JSON", err)
+
+    def test_names_outside_latin_1_print(self) -> None:
+        data = sample.bundle()
+        data["countries"][0]["name"] = "Testlanň"
+        self.run_cli("load", str(self.bundle_file(data)))
+        code, out, err = self.run_cli("show")
+        self.assertEqual(code, 0)
+        self.assertIn("Testlanň [ZZ]", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

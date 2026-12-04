@@ -12,9 +12,11 @@
   },
   "scripts": {
     "start": "node apps/desktop/scripts/launch.ts",
-    "test": "npm test --workspaces --if-present",
+    "test": "npm test --workspaces --if-present && npm run test:scraper",
+    "test:scraper": "python -m unittest discover -s tools/scraper/tests -t tools/scraper",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "compforge": "node packages/engine/bin/compforge.mjs",
+    "scraper": "python tools/scraper/world.py",
     "app": "npm run app --workspace @compforge/desktop",
     "ui": "npm run dev --workspace @compforge/desktop"
   },

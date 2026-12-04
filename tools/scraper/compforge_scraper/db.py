@@ -1,0 +1,101 @@
+"""data/world.db: open it, make it, and say what is in it.
+
+The schema is one file, schema.sql, next to this one. The engine's TypeScript side reads
+the same tables (packages/engine/src/world/store.ts) and has a test that builds a database
+from that very file, so the two cannot drift apart unnoticed.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from . import SCHEMA_VERSION
+
+SCHEMA_FILE = Path(__file__).with_name("schema.sql")
+
+#: Tables an overview counts, in the order it lists them.
+TABLES = (
+    "countries",
+    "competitions",
+    "seasons",
+    "clubs",
+    "club_competition",
+    "formats",
+    "standings",
+    "fc_team_map",
+)
+
+
+class WorldDbError(Exception):
+    """The database cannot be used as it is. The message says what to do."""
+
+
+def schema_sql() -> str:
+    return SCHEMA_FILE.read_text(encoding="utf-8")
+
+
+def connect(path: str | Path) -> sqlite3.Connection:
+    """Open world.db, making the file and its tables when they are not there.
+
+    ":memory:" gives a database that lives only as long as the connection (the tests use it).
+    """
+    if str(path) != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise WorldDbError(
+                f"{path} was made by a newer CompForge (schema {version}, this one knows {SCHEMA_VERSION}). "
+                "Update CompForge, or build the database again from the cache."
+            )
+        conn.executescript(schema_sql())
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.commit()
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def counts(conn: sqlite3.Connection) -> dict[str, int]:
+    """How many rows each table holds."""
+    return {table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in TABLES}
+
+
+def overview(conn: sqlite3.Connection) -> list[str]:
+    """What is in the database, as lines for a terminal: countries, then their competitions."""
+    lines: list[str] = []
+    totals = counts(conn)
+    lines.append(
+        f"{totals['countries']} countries, {totals['competitions']} competitions, {totals['clubs']} clubs, "
+        f"{totals['fc_team_map']} of them looked up in the game"
+    )
+    countries = conn.execute("SELECT country_id, name, fc_nation_id FROM countries ORDER BY name").fetchall()
+    for country in countries:
+        nation = "" if country["fc_nation_id"] is None else f" (nation id {country['fc_nation_id']})"
+        lines.append(f"{country['name']} [{country['country_id']}]{nation}")
+        competitions = conn.execute(
+            "SELECT competition_id, name, kind, tier FROM competitions WHERE country_id = ? "
+            "ORDER BY kind != 'league', tier, name",
+            (country["country_id"],),
+        ).fetchall()
+        for comp in competitions:
+            seasons = conn.execute(
+                "SELECT s.season_id, s.label, "
+                " (SELECT COUNT(*) FROM club_competition c WHERE c.competition_id = ? AND c.season_id = s.season_id) AS clubs, "
+                " (SELECT COUNT(*) FROM standings t WHERE t.competition_id = ? AND t.season_id = s.season_id) AS places "
+                "FROM seasons s WHERE EXISTS (SELECT 1 FROM club_competition c WHERE c.competition_id = ? AND c.season_id = s.season_id) "
+                "ORDER BY s.season_id",
+                (comp["competition_id"], comp["competition_id"], comp["competition_id"]),
+            ).fetchall()
+            tier = "" if comp["tier"] is None else f", tier {comp['tier']}"
+            said = "; ".join(
+                f"{season['label']}: {season['clubs']} clubs" + (f", table of {season['places']}" if season["places"] else "")
+                for season in seasons
+            )
+            lines.append(f"  {comp['name']} ({comp['kind']}{tier}) [{comp['competition_id']}]" + (f": {said}" if said else ""))
+    return lines
