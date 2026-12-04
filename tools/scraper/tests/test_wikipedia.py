@@ -1,0 +1,470 @@
+"""Reading article pages, checked on made-up pages in the wiki's own shape. No network."""
+
+from __future__ import annotations
+
+import unittest
+
+from compforge_scraper import wikipedia as wiki
+from compforge_scraper.wikipedia import Link, SeasonName
+
+from . import pages
+
+
+def cell(inner: str, tag: str = "td") -> wiki.Node:
+    """One cell with this inside it."""
+    found = wiki.parse_html(f"<table><tr><{tag}>{inner}</{tag}></tr></table>").find(tag)
+    assert found is not None
+    return found
+
+
+class AddressTest(unittest.TestCase):
+    def test_an_address_is_spelled_the_way_the_wiki_spells_it(self) -> None:
+        self.assertEqual(wiki.url_for("Egyptian Premier League"), "https://en.wikipedia.org/wiki/Egyptian_Premier_League")
+        self.assertEqual(wiki.url_for(" Harbour City F.C. "), "https://en.wikipedia.org/wiki/Harbour_City_F.C.")
+        self.assertEqual(wiki.url_for("First Division (Testland)"), "https://en.wikipedia.org/wiki/First_Division_(Testland)")
+        self.assertEqual(wiki.url_for("Tala'ea El Gaish SC"), "https://en.wikipedia.org/wiki/Tala%27ea_El_Gaish_SC")
+        self.assertEqual(wiki.url_for("2025–26 Testland First Division"), "https://en.wikipedia.org/wiki/2025%E2%80%9326_Testland_First_Division")
+        # A title can never put a query or a fragment into an address.
+        self.assertEqual(wiki.url_for("Who? #1"), "https://en.wikipedia.org/wiki/Who%3F_%231")
+
+    def test_a_link_to_an_article_gives_its_title(self) -> None:
+        for href in (
+            "https://en.wikipedia.org/wiki/Harbour_City_F.C.",
+            "//en.wikipedia.org/wiki/Harbour_City_F.C.",
+            "/wiki/Harbour_City_F.C.",
+            "./Harbour_City_F.C.",
+            "/wiki/Harbour_City_F.C.#History",
+        ):
+            self.assertEqual(wiki.article_title(href), ("Harbour City F.C.", False), href)
+        self.assertEqual(wiki.article_title("/wiki/Tala%27ea_El_Gaish_SC"), ("Tala'ea El Gaish SC", False))
+        self.assertEqual(wiki.article_title("/wiki/2025%E2%80%9326_Testland_First_Division"), ("2025–26 Testland First Division", False))
+        # A colon alone does not make a title something else than an article.
+        self.assertEqual(wiki.article_title("/wiki/Mission:_Possible_F.C."), ("Mission: Possible F.C.", False))
+
+    def test_a_red_link_is_an_article_the_wiki_does_not_have(self) -> None:
+        self.assertEqual(wiki.article_title("https://en.wikipedia.org/wiki/Old_Mill_F.C.?action=edit&redlink=1"), ("Old Mill F.C.", True))
+
+    def test_what_is_not_an_article_is_no_link(self) -> None:
+        for href in (
+            "",
+            "#cite_note-1",
+            "https://example.org/wiki/Harbour_City",
+            "https://en.wikipedia.org/w/index.php?title=Harbour_City",
+            "https://en.wikipedia.org/wiki/File:Kit_body.png",
+            "/wiki/Category:Football_clubs_in_Testland",
+            "/wiki/Special:Search",
+            "/wiki/Template:Infobox_football_club",
+            "/wiki/",
+        ):
+            self.assertIsNone(wiki.article_title(href), href)
+
+    def test_links_come_in_the_order_of_the_page(self) -> None:
+        inside = cell(f'<span class="flagicon"><a href="/wiki/File:Flag.svg"><img src="x"/></a></span> {pages.HARBOUR}, {pages.OLD_MILL} <a href="https://example.org/">site</a>')
+        self.assertEqual(
+            wiki.links(inside),
+            [Link("Harbour City F.C.", "Harbour City"), Link("Old Mill F.C.", "Old Mill", missing=True)],
+        )
+
+
+class PageFactsTest(unittest.TestCase):
+    def test_a_page_says_its_title_and_its_item(self) -> None:
+        facts = wiki.page_facts(pages.harbour_page())
+        self.assertEqual(facts, wiki.PageFacts(title="Harbour City F.C.", item="Q9000011", redirected_from=None))
+
+    def test_a_title_that_redirects_comes_back_as_the_article_it_leads_to(self) -> None:
+        facts = wiki.page_facts(pages.northgate_page(redirected_from="Northgate"))
+        self.assertEqual(facts, wiki.PageFacts(title="Northgate United", item="Q9000013", redirected_from="Northgate"))
+
+    def test_an_article_can_be_without_an_item(self) -> None:
+        facts = wiki.page_facts(pages.page("Riverside Athletic", None, "<p>A club.</p>"))
+        self.assertEqual(facts, wiki.PageFacts(title="Riverside Athletic", item=None, redirected_from=None))
+        # Something that is not an item's id is not taken for one.
+        odd = pages.page("Riverside Athletic", "Q12; DROP", "<p>A club.</p>")
+        self.assertIsNone(wiki.page_facts(odd).item)
+
+    def test_a_title_with_marks_in_it_is_read_whole(self) -> None:
+        facts = wiki.page_facts(pages.page('Rovers "The Blues" F.C.', "Q9000020", "<p>A club.</p>"))
+        self.assertEqual(facts.title, 'Rovers "The Blues" F.C.')
+
+    def test_what_is_not_an_article_page_says_nothing(self) -> None:
+        self.assertIsNone(wiki.page_facts("<html><body><h1>Too many requests</h1></body></html>"))
+        self.assertIsNone(wiki.read_club("<html><body>Please wait.</body></html>"))
+        self.assertIsNone(wiki.read_season(""))
+        self.assertIsNone(wiki.read_league("not a page"))
+
+
+class TextTest(unittest.TestCase):
+    def test_text_is_what_a_reader_sees(self) -> None:
+        inside = cell(
+            "Harbour&nbsp;City\n  Football   Club"
+            "<sup class=\"reference\"><a href=\"#cite_note-1\">[1]</a></sup>"
+            "<style>.x{color:red}</style><script>var x = 1;</script>"
+            '<span style="display: none">hidden</span><span class="mw-editsection">[edit]</span>'
+            '<br/><span style="font-size: 85%;">12th title</span>'
+        )
+        # A line end in the source is a space; a line break is a new line.
+        self.assertEqual(inside.text(), "Harbour City Football Club\n12th title")
+        self.assertEqual(inside.line(), "Harbour City Football Club 12th title")
+
+    def test_a_list_gives_a_line_for_every_item(self) -> None:
+        inside = cell('<div class="plainlist"><ul><li>The Gulls</li><li><i>The Harbourmen</i></li></ul></div>')
+        self.assertEqual(inside.text(), "The Gulls\nThe Harbourmen")
+
+    def test_a_page_that_is_cut_off_is_still_read(self) -> None:
+        root = wiki.parse_html('<div><p>One <b>two</p><table class="wikitable"><tr><td>three</td></tr>')
+        self.assertEqual(root.text(), "One two\nthree")
+        # An end tag nothing opened is passed over.
+        self.assertEqual(wiki.parse_html("</div><p>four</p></span>").text(), "four")
+
+
+class InfoboxTest(unittest.TestCase):
+    def setUp(self) -> None:
+        box = wiki.infobox(wiki.parse_html(pages.harbour_page()))
+        assert box is not None
+        self.box = box
+
+    def test_rows_are_found_by_their_label(self) -> None:
+        self.assertEqual(self.box.title, "Harbour City")
+        self.assertEqual(self.box.words("full name"), "Harbour City Football Club")
+        self.assertEqual(self.box.words("nickname"), "The Gulls")  # "Nickname(s)"
+        self.assertEqual(self.box.words("stadium", "ground"), "Quay Road")
+        self.assertEqual(self.box.words("capacity"), "21,000")  # without its footnote mark
+        self.assertIsNone(self.box.words("chairman"))
+        self.assertIsNone(self.box.value("chairman"))
+
+    def test_the_rows_of_the_kit_drawing_are_not_rows_of_the_box(self) -> None:
+        self.assertEqual(sorted(self.box.rows), ["capacity", "founded", "full name", "ground", "nickname", "short name"])
+        self.assertEqual(len(self.box.wide), 1)  # the cell the kits are drawn in
+
+    def test_the_first_line_of_a_value(self) -> None:
+        box = wiki.infobox(wiki.parse_html(pages.season_before()))
+        self.assertEqual(box.words("champions"), "Harbour City 12th title")
+        self.assertEqual(box.first_line("champions"), "Harbour City")
+        self.assertIsNone(box.first_line("runners-up"))
+
+    def test_a_page_without_a_box(self) -> None:
+        self.assertIsNone(wiki.infobox(wiki.parse_html("<p>Quarry Town is a football club.</p>")))
+
+    def test_the_year_a_club_was_founded(self) -> None:
+        self.assertEqual(wiki.year_in(self.box.value("founded")), 1899)  # from the date the page writes for machines
+        self.assertEqual(wiki.year_in(cell("1921, as Northgate Works")), 1921)
+        self.assertEqual(wiki.year_in(cell("24 April 1907; 119 years ago")), 1907)
+        self.assertIsNone(wiki.year_in(cell("not known")))
+        self.assertIsNone(wiki.year_in(cell("12345")))
+        self.assertIsNone(wiki.year_in(None))
+
+    def test_a_whole_number_in_a_text(self) -> None:
+        self.assertEqual(wiki.count_in("75,000"), 75000)
+        self.assertEqual(wiki.count_in("12 150"), 12150)
+        self.assertEqual(wiki.count_in("14 564"), 14564)
+        self.assertEqual(wiki.count_in("18.525"), 18525)
+        self.assertEqual(wiki.count_in("30,000 (all-seater)"), 30000)
+        self.assertEqual(wiki.count_in("20"), 20)
+        self.assertEqual(wiki.count_in("1st"), 1)
+        self.assertEqual(wiki.count_in("1,234,567"), 1234567)
+        self.assertIsNone(wiki.count_in("about twenty"))
+        self.assertIsNone(wiki.count_in(""))
+        self.assertIsNone(wiki.count_in(None))
+
+
+class KitTest(unittest.TestCase):
+    def colours(self, *drawn: str) -> list[str]:
+        text = pages.club_page("Kit Town", "Q9000030", "Kit Town", [("Founded", "1950")], pages.kits(*drawn) if drawn else None)
+        box = wiki.infobox(wiki.parse_html(text))
+        assert box is not None
+        return wiki.kit_colours(box)
+
+    def test_the_home_kit_gives_the_shirt_first_and_then_what_differs(self) -> None:
+        # Sleeves white, shirt and shorts blue, socks white: two colours, in any spelling of them.
+        self.assertEqual(self.colours(pages.kit("Home colours", "#FFFFFF", "#0A3D91", "#0a3d91", "#FFF")), ["#0a3d91", "#ffffff"])
+
+    def test_at_most_three_colours(self) -> None:
+        self.assertEqual(self.colours(pages.kit("Home colours", "#111111", "#222222", "#333333", "#444444")), ["#222222", "#111111", "#333333"])
+
+    def test_the_home_kit_is_the_one_that_is_read(self) -> None:
+        away_first = self.colours(pages.kit("Away colours", "#111111", "#F2C200", "#111111", "#F2C200"), pages.kit("Home colours", "#cc0000", "#cc0000", "#ffffff", "#cc0000"))
+        self.assertEqual(away_first, ["#cc0000", "#ffffff"])
+        # Kits with other labels: the first one drawn.
+        self.assertEqual(self.colours(pages.kit("2026–27 kit", "#00843D", "#00843D", "#00843D", "#00843D")), ["#00843d"])
+
+    def test_a_colour_that_is_not_written_as_a_number_is_passed_over(self) -> None:
+        self.assertEqual(self.colours(pages.kit("Home colours", "#00843D", "#00843D", "black", "#00843D")), ["#00843d"])
+        self.assertEqual(self.colours(pages.kit("Home colours", "red", "white", "navy", "transparent")), [])
+
+    def test_a_club_without_a_drawing_has_no_colours(self) -> None:
+        self.assertEqual(self.colours(), [])
+
+
+class TableTest(unittest.TestCase):
+    def test_a_cell_that_spans_is_in_every_place_it_covers(self) -> None:
+        root = wiki.parse_html(
+            pages.heading(2, "Results")
+            + '<table class="wikitable"><tbody>'
+            "<tr><th>Round</th><th colspan=\"2\">Tie</th><th>Day</th></tr>"
+            '<tr><td rowspan="2">Semi-finals</td><td>A</td><td>B</td><td rowspan="3">Saturday</td></tr>'
+            "<tr><td>C</td><td>D</td></tr>"
+            "<tr><td>Final</td><td>A</td><td>C</td></tr>"
+            "</tbody></table>"
+        )
+        (table,) = wiki.tables(root)
+        self.assertEqual(table.headings, ["Results"])
+        self.assertEqual(table.head, ["Round", "Tie", "Tie", "Day"])
+        self.assertEqual(
+            [[c.line() for c in row] for row in table.rows],
+            [["Semi-finals", "A", "B", "Saturday"], ["Semi-finals", "C", "D", "Saturday"], ["Final", "A", "C", "Saturday"]],
+        )
+
+    def test_a_table_inside_a_table_keeps_its_rows_to_itself(self) -> None:
+        root = wiki.parse_html(
+            '<table class="wikitable"><tr><th>Team</th><th>Kit</th></tr>'
+            "<tr><td>Harbour City</td><td><table><tr><td>blue</td><td>white</td></tr></table></td></tr></table>"
+        )
+        (table,) = wiki.tables(root)
+        self.assertEqual(len(table.rows), 1)
+        self.assertEqual([c.line() for c in table.rows[0]], ["Harbour City", "blue white"])
+
+    def test_a_table_stands_under_the_headings_above_it(self) -> None:
+        plain = '<table class="wikitable"><tr><th>A</th></tr><tr><td>1</td></tr></table>'
+        root = wiki.parse_html(
+            pages.heading(2, "Teams")
+            + pages.heading(3, "Stadiums and locations")
+            + plain
+            # The older way a heading is written, with the "[edit]" inside it.
+            + '<h2><span class="mw-headline" id="League_table">League table</span><span class="mw-editsection">[edit]</span></h2>'
+            + plain
+            + '<table class="infobox"><tr><td>not a data table</td></tr></table>'
+        )
+        self.assertEqual([t.headings for t in wiki.tables(root)], [["Teams", "Stadiums and locations"], ["League table"]])
+
+
+class LeagueTableTest(unittest.TestCase):
+    def test_a_final_table_is_read_place_by_place(self) -> None:
+        page = wiki.read_season(pages.season_before())
+        (table,) = page.tables
+        self.assertEqual(table.stage, "")  # the page has one league table
+        self.assertEqual([row.position for row in table.rows], [1, 2, 3, 4, 5])
+        first = table.rows[0]
+        self.assertEqual(first.club, Link("Harbour City F.C.", "Harbour City"))
+        self.assertEqual(first.name, "Harbour City")
+        self.assertEqual(
+            (first.played, first.won, first.drawn, first.lost, first.goals_for, first.goals_against, first.points),
+            (8, 6, 1, 1, 17, 6, 19),
+        )
+        self.assertEqual(first.marks, ("C",))
+        self.assertEqual(first.note, "Champions; Qualification for the Continental Cup")
+        # A footnote mark on the points is not part of the number, and a row the last column says nothing about has no note.
+        self.assertEqual(table.rows[2].points, 10)
+        self.assertIsNone(table.rows[1].note)
+        self.assertIsNone(table.rows[2].note)
+        # One cell of the last column speaks for both relegated clubs.
+        self.assertEqual([row.note for row in table.rows[3:]], ["Relegated; Relegation to the Second Division"] * 2)
+        self.assertEqual([row.marks for row in table.rows[3:]], [("R",), ("R",)])
+        # A club the wiki has no article about is still in its place, by name.
+        self.assertEqual(table.rows[4].club, Link("Old Mill F.C.", "Old Mill", missing=True))
+        self.assertEqual(table.rows[4].name, "Old Mill")
+
+    def test_only_league_tables_are_league_tables(self) -> None:
+        # The page also has its list of clubs, a table of managers and one of goal scorers.
+        page = wiki.read_season(pages.season_now())
+        self.assertEqual(len(wiki.tables(wiki.parse_html(pages.season_now()))), 4)
+        (table,) = page.tables
+        self.assertEqual([row.name for row in table.rows], ["Port Vale Bay", "Harbour City", "Riverside Athletic", "Northgate United"])
+        self.assertEqual([row.points for row in table.rows], [6, 4, 1, 0])
+        self.assertEqual(
+            [row.note for row in table.rows],
+            ["Qualification for the Continental Cup", None, None, "Relegation to the Second Division"],
+        )
+        self.assertEqual([row.marks for row in table.rows], [()] * 4)
+
+    def test_points_below_zero_and_a_club_that_is_only_a_name(self) -> None:
+        row: pages.Row = (1, "Works Team", 4, 0, 0, 4, 1, 9, "<span>−</span>3", None)
+        (table,) = wiki.league_tables(wiki.tables(wiki.parse_html(pages.league_table([row]))))
+        self.assertEqual(table.rows[0].points, -3)
+        self.assertIsNone(table.rows[0].club)
+        self.assertEqual(table.rows[0].name, "Works Team")
+
+    def test_a_line_that_is_not_a_place_is_passed_over(self) -> None:
+        table = pages.wikitable(
+            ["Pos", "Team", "Pld", "Pts"],
+            [["1", pages.HARBOUR, "2", "6"], ["—", "Relegation zone", "", ""], ["2", pages.PORT, "2", "3"]],
+        )
+        (found,) = wiki.league_tables(wiki.tables(wiki.parse_html(table)))
+        self.assertEqual([(row.position, row.name) for row in found.rows], [(1, "Harbour City"), (2, "Port Vale Bay")])
+        # Columns the table does not have are not made up.
+        self.assertIsNone(found.rows[0].won)
+        self.assertIsNone(found.rows[0].goals_for)
+
+    def split_season(self, *sections: tuple[int, str]) -> list[str]:
+        """The stages of a page that has a league table under each of these headings."""
+        rows: list[pages.Row] = [(1, pages.HARBOUR, 2, 2, 0, 0, 4, 0, "6", None), (2, pages.PORT, 2, 0, 0, 2, 0, 4, "0", None)]
+        body = "".join(pages.heading(level, text) if text else pages.league_table(rows) for level, text in sections)
+        return [table.stage for table in wiki.league_tables(wiki.tables(wiki.parse_html(body)))]
+
+    def test_several_tables_are_named_by_the_heading_they_stand_under(self) -> None:
+        table = (0, "")
+        self.assertEqual(
+            self.split_season((2, "Regular season"), (3, "League table"), table, (2, "Championship play-offs"), (3, "Table"), table),
+            ["Regular season", "Championship play-offs"],
+        )
+        # Two under one heading are told apart by a number.
+        self.assertEqual(self.split_season((2, "Group stage"), table, table), ["Group stage", "Group stage (2)"])
+        # A heading that says no more than "table" is still better than nothing.
+        self.assertEqual(self.split_season((2, "League table"), table, table), ["League table", "League table (2)"])
+        self.assertEqual(self.split_season(table, table), ["Table", "Table (2)"])
+        # One table needs no name, whatever it stands under.
+        self.assertEqual(self.split_season((2, "Regular season"), table), [""])
+
+
+class ClubListTest(unittest.TestCase):
+    def test_a_seasons_own_list_of_clubs(self) -> None:
+        page = wiki.read_season(pages.season_now())
+        self.assertEqual([entry.name for entry in page.clubs], ["Harbour City", "Northgate United", "Port Vale Bay", "Riverside Athletic"])
+        first = page.clubs[0]
+        self.assertEqual(first.club, Link("Harbour City F.C.", "Harbour City"))
+        self.assertEqual((first.location, first.stadium, first.capacity), ("Bayside (Old Port)", "Quay Road", 21000))
+        self.assertEqual(page.clubs[2].capacity, 12150)
+
+    def test_a_club_without_an_article_is_listed_by_name(self) -> None:
+        page = wiki.read_season(pages.season_before())
+        entry = page.clubs[2]
+        self.assertEqual(entry.club, Link("Old Mill F.C.", "Old Mill", missing=True))
+        self.assertEqual((entry.name, entry.location, entry.stadium, entry.capacity), ("Old Mill", "Millbrook", "The Wheel", 2500))
+
+    def test_a_league_table_is_not_a_list_of_clubs(self) -> None:
+        body = pages.league_table([(1, pages.HARBOUR, 2, 2, 0, 0, 4, 0, "6", None)]) + pages.wikitable(["Club", "Manager"], [[pages.HARBOUR, "A. Coach"]])
+        self.assertEqual(wiki.club_list(wiki.tables(wiki.parse_html(body))), [])
+        # A list needs no more than the club and where it plays.
+        listed = wiki.club_list(wiki.tables(wiki.parse_html(pages.wikitable(["Club", "Ground"], [[pages.HARBOUR, "Quay Road"]]))))
+        self.assertEqual([(entry.name, entry.location, entry.stadium, entry.capacity) for entry in listed], [("Harbour City", None, "Quay Road", None)])
+
+
+class SeasonTest(unittest.TestCase):
+    def test_the_name_of_a_season(self) -> None:
+        for text in ("2025–26", "2025-26", "2025/26", "2025–2026", "2025–26 Testland First Division", " 2025 – 26 "):
+            self.assertEqual(wiki.season_name(text), SeasonName(2025, "2025/26"), text)
+        self.assertEqual(wiki.season_name("2026"), SeasonName(2026, "2026"))
+        self.assertEqual(wiki.season_name("2026 Testland First Division"), SeasonName(2026, "2026"))
+        self.assertEqual(wiki.season_name("1899–1900"), SeasonName(1899, "1899/00"))
+        for text in ("Season 2025", "20255", "First Division", "", None):
+            self.assertIsNone(wiki.season_name(text), text)
+
+    def test_the_days_a_text_names(self) -> None:
+        self.assertEqual(wiki.days_in("8 August 2025 – 29 May 2026"), ["2025-08-08", "2026-05-29"])
+        self.assertEqual(wiki.days_in("August 8, 2025 – May 29, 2026"), ["2025-08-08", "2026-05-29"])
+        # A month with no day is taken to its end.
+        self.assertEqual(wiki.days_in("August 2025 – May 2026"), ["2025-08-31", "2026-05-31"])
+        self.assertEqual(wiki.days_in("21 August 2026 –"), ["2026-08-21"])
+        self.assertEqual(wiki.days_in("from late summer"), [])
+        self.assertEqual(wiki.days_in(None), [])
+
+    def test_a_season_that_is_over(self) -> None:
+        page = wiki.read_season(pages.season_before())
+        self.assertEqual(page.facts.item, "Q9000002")
+        self.assertEqual(page.season, SeasonName(2025, "2025/26"))
+        self.assertEqual(page.competition, Link(pages.LEAGUE, pages.LEAGUE))
+        self.assertEqual(page.champions, (Link("Harbour City F.C.", "Harbour City"),))
+        self.assertEqual(page.relegated, (Link("Quarry Town", "Quarry Town"), Link("Old Mill F.C.", "Old Mill", missing=True)))
+        self.assertEqual(page.promoted, ())
+        self.assertEqual(page.previous, Link("2024–25 Testland First Division", "2024–25"))
+        self.assertEqual(page.following, Link(pages.NOW, "2026–27"))
+        self.assertEqual((page.ends, page.open_ended), ("2026-05-29", False))
+        self.assertTrue(page.names_champions)
+        self.assertTrue(page.over_by("2026-05-29"))
+        self.assertTrue(page.over_by("2026-12-03"))
+
+    def test_a_season_that_is_on(self) -> None:
+        page = wiki.read_season(pages.season_now())
+        self.assertEqual(page.season, SeasonName(2026, "2026/27"))
+        self.assertEqual(page.champions, ())
+        self.assertEqual(page.previous, Link(pages.BEFORE, "2025–26"))
+        self.assertEqual(page.following, Link("2027–28 Testland First Division", "2027–28", missing=True))
+        self.assertEqual((page.ends, page.open_ended), ("2026-08-21", True))
+        self.assertFalse(page.names_champions)
+        self.assertFalse(page.over_by("2027-12-03"))
+
+    def test_champions_who_are_named_early_do_not_end_a_season(self) -> None:
+        # The title is won in April and the page says so at once; the last game is on 29 May.
+        page = wiki.read_season(pages.season_before())
+        self.assertTrue(page.names_champions)
+        self.assertFalse(page.over_by("2026-04-20"))
+        self.assertFalse(page.over_by("2026-05-28"))
+        # The same with no end written yet.
+        open_ended = wiki.read_season(pages.season_before().replace("8 August 2025 – 29 May 2026", "8 August 2025 – present"))
+        self.assertEqual((open_ended.ends, open_ended.open_ended), ("2025-08-08", True))
+        self.assertFalse(open_ended.over_by("2026-12-03"))
+        # A page that gives no dates at all: the champions are all there is to go by.
+        undated = wiki.read_season(pages.season_before().replace("8 August 2025 – 29 May 2026", "see below"))
+        self.assertEqual((undated.ends, undated.open_ended), (None, False))
+        self.assertTrue(undated.over_by("2026-04-20"))
+
+    def test_a_c_in_the_table_names_the_champions_too(self) -> None:
+        text = pages.season_before().replace('<th scope="row" class="infobox-label">Champions</th>', '<th scope="row" class="infobox-label">Top goalscorer</th>')
+        page = wiki.read_season(text)
+        self.assertEqual(page.champions, ())
+        self.assertTrue(page.names_champions)
+        self.assertTrue(page.over_by("2026-12-03"))
+
+    def test_the_title_names_the_season_when_the_box_does_not(self) -> None:
+        page = wiki.read_season(pages.page(pages.NOW, "Q9000003", "<p>The season has not started.</p>"))
+        self.assertEqual(page.season, SeasonName(2026, "2026/27"))
+        self.assertEqual((page.clubs, page.tables, page.previous, page.competition), ((), (), None, None))
+        self.assertIsNone(wiki.read_season(pages.page("Testland Cup", "Q9000040", "<p>A cup.</p>")).season)
+
+
+class LeaguePageTest(unittest.TestCase):
+    def test_a_league_says_where_it_stands_and_which_season_is_on(self) -> None:
+        page = wiki.read_league(pages.league_page())
+        self.assertEqual(page.facts, wiki.PageFacts(pages.LEAGUE, "Q9000001", None))
+        self.assertEqual(
+            (page.name, page.country, page.confederation, page.clubs, page.tier),
+            ("Testland First Division", "Testland", "UEFA", 4, 1),
+        )
+        self.assertEqual(page.current, Link(pages.NOW, pages.NOW))
+        self.assertEqual(page.relegation_to, Link("Testland Second Division", "Testland Second Division"))
+        self.assertIsNone(page.promotion_to)
+
+    def test_a_league_between_two_seasons_links_none(self) -> None:
+        self.assertIsNone(wiki.read_league(pages.league_page(current=False)).current)
+
+    def test_what_a_title_adds_in_brackets_is_not_part_of_the_name(self) -> None:
+        page = wiki.read_league(pages.page("First Division (Testland)", "Q9000050", "<p>A league.</p>"))
+        self.assertEqual(page.name, "First Division")
+        self.assertEqual((page.country, page.clubs, page.tier, page.current), (None, None, None, None))
+
+
+class ClubPageTest(unittest.TestCase):
+    def test_a_club_page(self) -> None:
+        self.assertEqual(
+            wiki.read_club(pages.harbour_page()),
+            wiki.ClubPage(
+                facts=wiki.PageFacts("Harbour City F.C.", "Q9000011", None),
+                name="Harbour City",
+                official_name="Harbour City Football Club",
+                short_name="HAR",
+                founded=1899,
+                stadium="Quay Road",
+                capacity=21000,
+                colors=("#0a3d91", "#ffffff"),
+            ),
+        )
+
+    def test_a_club_page_says_only_what_it_says(self) -> None:
+        page = wiki.read_club(pages.northgate_page())
+        # The words are the page's own; tidying them for the database is the crawl's business.
+        self.assertEqual((page.name, page.short_name), ("Northgate United (The Gate)", "NGU (or Gate)"))
+        self.assertEqual((page.founded, page.stadium, page.capacity, page.colors), (1921, "The Gatehouse", None, ("#00843d",)))
+
+    def test_an_article_without_a_box_is_still_a_club(self) -> None:
+        page = wiki.read_club(pages.page("Quarry Town", "Q9000014", "<p>Quarry Town is a football club.</p>"))
+        self.assertEqual(page, wiki.ClubPage(wiki.PageFacts("Quarry Town", "Q9000014", None), None, None, None, None, None, None, ()))
+
+    def test_the_box_is_found_in_a_long_page(self) -> None:
+        # A table before the box, and a megabyte of article after it.
+        before = '<table class="ambox"><tr><td>This article needs more sources.</td></tr></table>'
+        long_page = pages.harbour_page().replace('<table class="infobox', before + '<table class="infobox', 1).replace("</body>", "<p>" + "history " * 150_000 + "</p></body>")
+        self.assertGreater(len(long_page), 1_000_000)
+        self.assertEqual(wiki.read_club(long_page), wiki.read_club(pages.harbour_page()))
+
+
+if __name__ == "__main__":
+    unittest.main()

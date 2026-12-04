@@ -1,0 +1,815 @@
+"""Reading Wikipedia's article pages: a league, one of its seasons, a club.
+
+Everything here works on the text of a page that is already on disk. Nothing asks the
+network (fetch.py does that), so all of it can be tested and run again offline.
+
+What is read, and from where on the page:
+
+  - what the page is about: its title and its Wikidata item (the page's own settings);
+  - the infobox: label and value rows, the "Current:" season of a league, the seasons before
+    and after a season, the club's home kit;
+  - a season's league tables (the tables with Pos, Team, Pld ... Pts) with the heading they
+    stand under, and its list of clubs (Team, Location, Stadium, Capacity).
+
+It reads what the page says and adds nothing: a number it cannot read is left out.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import urllib.parse
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from typing import Iterator
+
+#: The one wiki that is read. Its article pages are open to programs (CLAUDE.md section 9).
+HOST = "en.wikipedia.org"
+ARTICLE = f"https://{HOST}/wiki/"
+
+#: Titles that start like this are not articles.
+_NAMESPACES = frozenset(
+    "file image category help template special wikipedia portal talk user draft module mediawiki media timedtext book".split()
+)
+
+_VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
+#: Elements a browser puts on a line of their own.
+_BLOCK = frozenset("blockquote caption dd div dl dt h1 h2 h3 h4 h5 h6 li ol p section table td th tr ul".split())
+_SPACE = re.compile(r"[ \t\r\f\v   ]+")
+
+
+def url_for(title: str) -> str:
+    """The address of an article, spelled the way the wiki itself spells it."""
+    return ARTICLE + urllib.parse.quote(title.strip().replace(" ", "_"), safe=";@$!*(),/~:")
+
+
+# ---------------------------------------------------------------------------
+# a small tree of the page
+# ---------------------------------------------------------------------------
+
+
+class Node:
+    """One element of the page: its tag, its attributes, and what is inside it."""
+
+    __slots__ = ("tag", "attrs", "children", "parent")
+
+    def __init__(self, tag: str, attrs: dict[str, str], parent: "Node | None") -> None:
+        self.tag = tag
+        self.attrs = attrs
+        self.children: list[Node | str] = []
+        self.parent = parent
+
+    def classes(self) -> list[str]:
+        return self.attrs.get("class", "").split()
+
+    def has_class(self, name: str) -> bool:
+        return name in self.classes()
+
+    def elements(self) -> list["Node"]:
+        return [child for child in self.children if isinstance(child, Node)]
+
+    def walk(self) -> Iterator["Node"]:
+        """Every element inside this one, in the order of the page."""
+        stack = list(reversed(self.elements()))
+        while stack:
+            node = stack.pop()
+            yield node
+            stack.extend(reversed(node.elements()))
+
+    def find_all(self, tag: str, cls: str | None = None) -> Iterator["Node"]:
+        for node in self.walk():
+            if node.tag == tag and (cls is None or node.has_class(cls)):
+                yield node
+
+    def find(self, tag: str, cls: str | None = None) -> "Node | None":
+        return next(self.find_all(tag, cls), None)
+
+    def inside(self, tag: str) -> "Node | None":
+        """The nearest element of this tag that this one is in."""
+        node = self.parent
+        while node is not None and node.tag != tag:
+            node = node.parent
+        return node
+
+    def _hidden(self) -> bool:
+        if self.tag in ("style", "script"):
+            return True
+        if self.tag == "sup" and (self.has_class("reference") or self.has_class("mw-ref")):
+            return True  # a footnote mark
+        if self.has_class("mw-editsection"):
+            return True  # the "[edit]" next to a heading
+        return "display:none" in self.attrs.get("style", "").replace(" ", "").lower()
+
+    def text(self) -> str:
+        """What a reader sees: no footnote marks, nothing hidden, and a new line where the page starts one
+        (a line break, a list item, a paragraph). A line end in the page's source is a space, as in a browser."""
+        parts: list[str] = []
+
+        def collect(node: Node) -> None:
+            for child in node.children:
+                if isinstance(child, str):
+                    parts.append(child.replace("\r", " ").replace("\n", " "))
+                elif child.tag == "br":
+                    parts.append("\n")
+                elif not child._hidden():
+                    own_line = child.tag in _BLOCK
+                    if own_line:
+                        parts.append("\n")
+                    collect(child)
+                    if own_line:
+                        parts.append("\n")
+
+        collect(self)
+        lines = [_SPACE.sub(" ", line).strip() for line in "".join(parts).split("\n")]
+        return "\n".join(line for line in lines if line)
+
+    def line(self) -> str:
+        """The text on one line."""
+        return self.text().replace("\n", " ")
+
+
+class _Builder(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.root = Node("#root", {}, None)
+        self._at = self.root
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        node = Node(tag, {name: (value or "") for name, value in attrs}, self._at)
+        self._at.children.append(node)
+        if tag not in _VOID:
+            self._at = node
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._at.children.append(Node(tag, {name: (value or "") for name, value in attrs}, self._at))
+
+    def handle_endtag(self, tag: str) -> None:
+        node: Node | None = self._at
+        while node is not None and node.tag != tag:
+            node = node.parent
+        if node is not None and node.parent is not None:  # an end tag with no start is passed over
+            self._at = node.parent
+
+    def handle_data(self, data: str) -> None:
+        self._at.children.append(data)
+
+
+def parse_html(text: str) -> Node:
+    builder = _Builder()
+    builder.feed(text)
+    builder.close()
+    return builder.root
+
+
+# ---------------------------------------------------------------------------
+# links and the page itself
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Link:
+    #: The article it points at, as a title ("Al Ahly SC").
+    title: str
+    #: The words that are linked ("Al Ahly").
+    text: str
+    #: The wiki has no such article (a red link).
+    missing: bool = False
+
+
+def article_title(href: str) -> tuple[str, bool] | None:
+    """The article an address points at and whether it is a red link, or None when it is not an article."""
+    if href.startswith("//"):
+        href = "https:" + href
+    for start in (ARTICLE, "/wiki/", "./"):
+        if href.startswith(start):
+            rest = href[len(start) :]
+            break
+    else:
+        return None
+    rest = rest.split("#", 1)[0]
+    rest, _mark, query = rest.partition("?")
+    title = urllib.parse.unquote(rest).replace("_", " ").strip()
+    if title == "" or title.split(":", 1)[0].strip().lower() in _NAMESPACES and ":" in title:
+        return None
+    return title, "redlink=1" in query
+
+
+def links(node: Node) -> list[Link]:
+    """The article links inside an element, in the order of the page."""
+    out: list[Link] = []
+    for anchor in ([node] if node.tag == "a" else []) + list(node.find_all("a")):
+        found = article_title(anchor.attrs.get("href", ""))
+        if found is not None:
+            out.append(Link(title=found[0], text=anchor.line(), missing=found[1] or anchor.has_class("new")))
+    return out
+
+
+def _links_in(node: Node | None) -> list[Link]:
+    return [] if node is None else links(node)
+
+
+@dataclass(frozen=True)
+class PageFacts:
+    #: The article's own title, which is not the one that was asked for when that one redirects.
+    title: str
+    #: Its Wikidata item ("Q223566"), when it has one.
+    item: str | None
+    redirected_from: str | None
+
+
+def _setting(text: str, key: str) -> str | None:
+    match = re.search(r'"%s":("(?:[^"\\]|\\.)*")' % re.escape(key), text)
+    if match is None:
+        return None
+    try:
+        value = json.loads(match.group(1))
+    except ValueError:
+        return None
+    return value if isinstance(value, str) and value != "" else None
+
+
+def page_facts(text: str) -> PageFacts | None:
+    """What a page says it is about, from the settings every article page carries. None: not an article page."""
+    name = _setting(text, "wgPageName")
+    if name is None:
+        return None
+    item = _setting(text, "wgWikibaseItemId")
+    redirected = _setting(text, "wgRedirectedFrom")
+    return PageFacts(
+        title=name.replace("_", " "),
+        item=item if item is not None and re.fullmatch(r"Q\d+", item) else None,
+        redirected_from=None if redirected is None else redirected.replace("_", " "),
+    )
+
+
+# ---------------------------------------------------------------------------
+# the infobox
+# ---------------------------------------------------------------------------
+
+
+def _label(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace("(s)", "")).strip(" :").lower()
+
+
+@dataclass
+class Infobox:
+    #: The heading of the box: a club's or a competition's name.
+    title: str
+    #: label in lower case ("full name") -> the cell with its value
+    rows: dict[str, Node] = field(default_factory=dict)
+    #: The cells that run the whole width: where a league says "Current:", a season its neighbours, a club its kits.
+    wide: list[Node] = field(default_factory=list)
+    table: Node | None = None
+
+    def value(self, *labels: str) -> Node | None:
+        for label in labels:
+            if label in self.rows:
+                return self.rows[label]
+        return None
+
+    def words(self, *labels: str) -> str | None:
+        cell = self.value(*labels)
+        if cell is None:
+            return None
+        return cell.line() or None
+
+    def first_line(self, *labels: str) -> str | None:
+        cell = self.value(*labels)
+        if cell is None:
+            return None
+        text = cell.text()
+        return text.split("\n", 1)[0] if text else None
+
+
+def infobox(root: Node) -> Infobox | None:
+    """The first infobox of a page."""
+    table = next((t for t in root.find_all("table") if t.has_class("infobox")), None)
+    if table is None:
+        return None
+    caption = table.find("caption")
+    box = Infobox(title=(caption.text().split("\n", 1)[0] if caption is not None else ""), table=table)
+    for row in table.find_all("tr"):
+        if row.inside("table") is not table:
+            continue  # a row of a table inside the box (the kits)
+        cells = [c for c in row.elements() if c.tag in ("th", "td")]
+        if len(cells) == 2 and cells[0].tag == "th":
+            label = _label(cells[0].line())
+            if label and label not in box.rows:
+                box.rows[label] = cells[1]
+        elif len(cells) == 1:
+            box.wide.append(cells[0])
+    return box
+
+
+_YEAR = re.compile(r"\b(1[89]\d\d|20\d\d)\b")
+_NUMBER = re.compile(r"\d{1,3}(?:[,.  ]\d{3})+|\d+")
+
+
+def year_in(cell: Node | None) -> int | None:
+    """The year a "Founded" cell names: the machine-readable date when the page has one, else the first year."""
+    if cell is None:
+        return None
+    dated = next((n for n in cell.walk() if n.has_class("bday")), None)
+    for text in ([dated_text(dated)] if dated is not None else []) + [cell.line()]:
+        match = _YEAR.search(text)
+        if match is not None:
+            return int(match.group(1))
+    return None
+
+
+def dated_text(node: Node) -> str:
+    return "".join(child if isinstance(child, str) else dated_text(child) for child in node.children)
+
+
+def count_in(text: str | None) -> int | None:
+    """The first whole number in a text: "75,000", "14 564", "20"."""
+    if not text:
+        return None
+    match = _NUMBER.search(text)
+    return None if match is None else int(re.sub(r"\D", "", match.group(0)))
+
+
+_COLOR = re.compile(r"background(?:-color)?\s*:\s*(#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?)\s*(?:;|$)")
+
+
+def _hex(value: str) -> str:
+    value = value.lower()
+    return "#" + "".join(ch * 2 for ch in value[1:]) if len(value) == 4 else value
+
+
+def kit_colours(box: Infobox) -> list[str]:
+    """Up to three colours of the home kit as the infobox draws it: the shirt first, then what differs.
+
+    The drawing is a left sleeve, a shirt, a right sleeve, shorts and socks, each a block of one
+    colour with a pattern laid over it. Only the blocks' colours are read, so a striped shirt gives
+    the colour under its stripes. A colour that is not written as #rrggbb is passed over.
+    """
+    if box.table is None:
+        return []
+    kits = next((t for t in box.table.find_all("table") if t.attrs.get("role") == "presentation"), None)
+    if kits is None:
+        return []
+    cells = list(kits.find_all("td"))
+    home = next((c for c in cells if c.line().lower().startswith(("home colours", "home colors", "first colours", "first colors"))), None)
+    home = home or (cells[0] if cells else None)
+    if home is None:
+        return []
+    blocks = []
+    for div in home.find_all("div"):
+        match = _COLOR.search(div.attrs.get("style", ""))
+        if match is not None:
+            blocks.append(_hex(match.group(1)))
+    if len(blocks) == 5:  # sleeve, shirt, sleeve, shorts, socks
+        blocks = [blocks[1], blocks[0], blocks[2], blocks[3], blocks[4]]
+    return list(dict.fromkeys(blocks))[:3]
+
+
+# ---------------------------------------------------------------------------
+# tables
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Table:
+    #: The headings the table stands under, the nearest last: ["Regular season", "League table"].
+    headings: list[str]
+    #: The words of the column heads, as written.
+    head: list[str]
+    #: The rows under the head; every row has a cell for every column (a cell that spans rows is in each of them).
+    rows: list[list[Node]]
+
+
+def _grid(table: Node) -> list[list[Node]]:
+    """The cells of a table laid out as a grid, so that a cell that spans rows or columns is in every place it covers."""
+    grid: list[list[Node]] = []
+    carried: dict[int, tuple[int, Node]] = {}  # column -> (rows still to cover, the cell)
+    for row in table.find_all("tr"):
+        if row.inside("table") is not table:
+            continue
+        out: list[Node] = []
+        column = 0
+        cells = [c for c in row.elements() if c.tag in ("th", "td")]
+
+        def fill_carried() -> None:
+            nonlocal column
+            while column in carried:
+                left, cell = carried[column]
+                out.append(cell)
+                if left <= 1:
+                    del carried[column]
+                else:
+                    carried[column] = (left - 1, cell)
+                column += 1
+
+        for cell in cells:
+            fill_carried()
+            try:
+                down = max(1, int(cell.attrs.get("rowspan", "1") or 1))
+                across = max(1, min(50, int(cell.attrs.get("colspan", "1") or 1)))
+            except ValueError:
+                down, across = 1, 1
+            for _n in range(across):
+                out.append(cell)
+                if down > 1:
+                    carried[column] = (down - 1, cell)
+                column += 1
+        fill_carried()
+        grid.append(out)
+    return grid
+
+
+def tables(root: Node) -> list[Table]:
+    """Every data table of a page (class "wikitable") with the headings above it."""
+    out: list[Table] = []
+    headings: dict[int, str] = {}
+    for node in root.walk():
+        if node.tag in ("h2", "h3", "h4", "h5"):
+            level = int(node.tag[1])
+            for deeper in [n for n in headings if n >= level]:
+                del headings[deeper]
+            headings[level] = node.line()
+        elif node.tag == "table" and node.has_class("wikitable"):
+            grid = _grid(node)
+            if not grid:
+                continue
+            out.append(Table(headings=[headings[n] for n in sorted(headings)], head=[c.line() for c in grid[0]], rows=grid[1:]))
+    return out
+
+
+# -- league tables -------------------------------------------------------------
+
+#: What the head of a column is called -> what it holds.
+_COLUMNS = {
+    "pos": "position", "pos.": "position", "position": "position", "#": "position",
+    "team": "club", "club": "club",
+    "pld": "played", "p": "played", "played": "played", "mp": "played", "gp": "played",
+    "w": "won", "d": "drawn", "l": "lost",
+    "gf": "goals_for", "f": "goals_for", "ga": "goals_against", "a": "goals_against",
+    "pts": "points", "points": "points",
+}  # fmt: skip
+
+#: The letters a table puts after a club, as the tables' own keys spell them out.
+MARKS = {"C": "Champions", "R": "Relegated", "P": "Promoted"}
+
+_GENERIC_HEADINGS = frozenset(["league table", "table", "tables", "standings", "final table", "final standings", "league standings"])
+
+
+@dataclass(frozen=True)
+class TableRow:
+    position: int
+    club: Link | None
+    #: The words in the club's cell when nothing is linked.
+    name: str
+    played: int | None
+    won: int | None
+    drawn: int | None
+    lost: int | None
+    goals_for: int | None
+    goals_against: int | None
+    points: int | None
+    #: The letters after the club: ("C",), ("R",).
+    marks: tuple[str, ...]
+    #: What the last column says about the place, and what the letters stand for.
+    note: str | None
+
+
+@dataclass(frozen=True)
+class LeagueTable:
+    #: The heading it stands under; "" when the page has one league table.
+    stage: str
+    rows: tuple[TableRow, ...]
+
+
+def _whole(text: str) -> int | None:
+    text = text.replace("−", "-").replace("–", "-").replace(" ", "")
+    return int(text) if re.fullmatch(r"[+-]?\d+", text) else None
+
+
+def _league_table(table: Table) -> tuple[TableRow, ...] | None:
+    columns: dict[str, int] = {}
+    note_column: int | None = None
+    for index, head in enumerate(table.head):
+        key = _COLUMNS.get(head.strip().lower())
+        if key is not None and key not in columns:
+            columns[key] = index
+        elif re.search(r"qualification|relegation|promotion|^notes?$", head, re.IGNORECASE):
+            note_column = index
+    if not {"position", "club", "played", "points"} <= set(columns):
+        return None
+
+    def number(cells: list[Node], key: str) -> int | None:
+        index = columns.get(key)
+        return None if index is None or index >= len(cells) else _whole(cells[index].line())
+
+    rows: list[TableRow] = []
+    for cells in table.rows:
+        if len(cells) <= max(columns.values()):
+            continue
+        position = _whole(cells[columns["position"]].line())
+        if position is None or position < 1:
+            continue  # a line across the table, not a place
+        club_cell = cells[columns["club"]]
+        linked = links(club_cell)
+        words = club_cell.line()
+        marks = tuple(re.findall(r"\(([A-Z])\)", words))
+        name = re.sub(r"\s*\([A-Z]\)", "", words).strip()
+        said = [MARKS[m] for m in marks if m in MARKS]
+        if note_column is not None and note_column < len(cells) and cells[note_column] is not club_cell:
+            about = cells[note_column].line()
+            if about:
+                said.append(about)
+        rows.append(
+            TableRow(
+                position=position,
+                club=linked[0] if linked else None,
+                name=name,
+                played=number(cells, "played"),
+                won=number(cells, "won"),
+                drawn=number(cells, "drawn"),
+                lost=number(cells, "lost"),
+                goals_for=number(cells, "goals_for"),
+                goals_against=number(cells, "goals_against"),
+                points=number(cells, "points"),
+                marks=marks,
+                note="; ".join(dict.fromkeys(said)) or None,
+            )
+        )
+    return tuple(rows) if rows else None
+
+
+def league_tables(found: list[Table]) -> list[LeagueTable]:
+    """The league tables among a page's tables, each named by the heading it stands under."""
+    out: list[tuple[str, tuple[TableRow, ...]]] = []
+    for table in found:
+        rows = _league_table(table)
+        if rows is None:
+            continue
+        named = [h for h in table.headings if h.strip().lower() not in _GENERIC_HEADINGS]
+        out.append((named[-1] if named else (table.headings[-1] if table.headings else ""), rows))
+    if len(out) == 1:
+        return [LeagueTable(stage="", rows=out[0][1])]
+    result: list[LeagueTable] = []
+    used: dict[str, int] = {}
+    for stage, rows in out:
+        stage = stage or "Table"
+        used[stage] = used.get(stage, 0) + 1
+        result.append(LeagueTable(stage=stage if used[stage] == 1 else f"{stage} ({used[stage]})", rows=rows))
+    return result
+
+
+# -- the list of a season's clubs ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ListedClub:
+    club: Link | None
+    name: str
+    #: Where the page says the club is. It can be a district ("Gezira") and not the city.
+    location: str | None
+    stadium: str | None
+    capacity: int | None
+
+
+def club_list(found: list[Table]) -> list[ListedClub]:
+    """A season's own list of its clubs: the first table with a club column and a stadium or location column."""
+    for table in found:
+        heads = [h.strip().lower() for h in table.head]
+
+        def column(*names: str) -> int | None:
+            return next((i for i, h in enumerate(heads) if h in names), None)
+
+        club = column("team", "club")
+        place = column("location", "city", "home city", "town", "home town")
+        stadium = column("stadium", "ground", "venue", "home ground")
+        capacity = column("capacity")
+        if club is None or (place is None and stadium is None) or "pts" in heads or "pld" in heads:
+            continue
+        out: list[ListedClub] = []
+        for cells in table.rows:
+            if len(cells) <= club:
+                continue
+            linked = links(cells[club])
+            name = cells[club].line()
+            if name == "":
+                continue
+
+            def words(index: int | None) -> str | None:
+                return None if index is None or index >= len(cells) else (cells[index].line() or None)
+
+            out.append(ListedClub(club=linked[0] if linked else None, name=name, location=words(place), stadium=words(stadium), capacity=count_in(words(capacity))))
+        if out:
+            return out
+    return []
+
+
+# ---------------------------------------------------------------------------
+# what the three kinds of page say
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SeasonName:
+    #: The year the season starts in.
+    year: int
+    #: "2025/26", or "2026" for a season inside one year.
+    label: str
+
+
+def season_name(text: str | None) -> SeasonName | None:
+    """ "2025–26", "2025-26", "2025/26" or "2026" at the start of a text."""
+    if not text:
+        return None
+    match = re.match(r"\s*((?:18|19|20)\d\d)(?:\s*[–−/-]\s*(\d{2}|\d{4}))?(?!\d)", text)
+    if match is None:
+        return None
+    year = int(match.group(1))
+    return SeasonName(year=year, label=f"{year}/{match.group(2)[-2:]}" if match.group(2) else str(year))
+
+
+_MONTHS = "january february march april may june july august september october november december".split()
+_DATED = re.compile(
+    r"\b(?:(?P<day>\d{1,2})\s+)?(?P<month>%s)\s+(?:(?P<day_after>\d{1,2}),\s*)?(?P<year>(?:18|19|20)\d\d)\b" % "|".join(_MONTHS),
+    re.IGNORECASE,
+)
+_OPEN_END = re.compile(r"[–—−-]\s*(?:present|ongoing|tbd|tba|\?+)?\s*$", re.IGNORECASE)
+
+
+def days_in(text: str | None) -> list[str]:
+    """The days a text names, each as "2026-05-29": "29 May 2026", "May 29, 2026". A month with no day
+    ("May 2026") is taken to its end, written "2026-05-31"."""
+    out: list[str] = []
+    for match in _DATED.finditer(text or ""):
+        day = int(match.group("day") or match.group("day_after") or 31)
+        if 1 <= day <= 31:
+            out.append(f"{int(match.group('year')):04d}-{_MONTHS.index(match.group('month').lower()) + 1:02d}-{day:02d}")
+    return out
+
+
+@dataclass(frozen=True)
+class LeaguePage:
+    facts: PageFacts
+    name: str
+    country: str | None
+    confederation: str | None
+    clubs: int | None
+    #: "Level on pyramid": 1 is the top flight.
+    tier: int | None
+    current: Link | None
+    relegation_to: Link | None
+    promotion_to: Link | None
+
+
+def read_league(text: str) -> LeaguePage | None:
+    facts = page_facts(text)
+    if facts is None:
+        return None
+    box = infobox(parse_html(_infobox_part(text)))
+    name = re.sub(r"\s*\([^)]*\)$", "", facts.title)
+    if box is None:
+        return LeaguePage(facts, name, None, None, None, None, None, None, None)
+    current = next((links(cell) for cell in box.wide if cell.line().lower().startswith("current")), [])
+    below = box.value("relegation to")
+    above = box.value("promotion to")
+    return LeaguePage(
+        facts=facts,
+        name=name,
+        country=box.first_line("country"),
+        confederation=box.first_line("confederation"),
+        clubs=count_in(box.words("number of clubs", "number of teams")),
+        tier=count_in(box.words("level on pyramid", "levels on pyramid")),
+        current=current[0] if current else None,
+        relegation_to=(_links_in(below) or [None])[0],
+        promotion_to=(_links_in(above) or [None])[0],
+    )
+
+
+@dataclass(frozen=True)
+class SeasonPage:
+    facts: PageFacts
+    season: SeasonName | None
+    #: The competition the season is of, as its infobox links it.
+    competition: Link | None
+    champions: tuple[Link, ...]
+    relegated: tuple[Link, ...]
+    promoted: tuple[Link, ...]
+    previous: Link | None
+    following: Link | None
+    clubs: tuple[ListedClub, ...]
+    tables: tuple[LeagueTable, ...]
+    #: The last day the infobox's "Dates" name ("2026-05-29"), when they name one.
+    ends: str | None = None
+    #: The dates stop at a dash: "21 August 2026 –".
+    open_ended: bool = False
+
+    @property
+    def names_champions(self) -> bool:
+        """The page says who won: in the infobox, or with a (C) in a table."""
+        return bool(self.champions) or any("C" in row.marks for table in self.tables for row in table.rows)
+
+    def over_by(self, day: str) -> bool:
+        """Whether the season was over on a day ("2026-12-03"), which is the day the page was read.
+
+        It is when the page names its champions and its dates do not say it is still on. The champions
+        alone are not enough: a page names them the day the title is won, which can be weeks before
+        the last game, and the table of that day is not the final one.
+        """
+        if not self.names_champions or self.open_ended:
+            return False
+        return self.ends is None or self.ends <= day
+
+
+def read_season(text: str) -> SeasonPage | None:
+    facts = page_facts(text)
+    if facts is None:
+        return None
+    root = parse_html(text)
+    box = infobox(root)
+    season = season_name(box.words("season") if box is not None else None) or season_name(facts.title)
+    previous = following = competition = None
+    ends: str | None = None
+    open_ended = False
+    champions: list[Link] = []
+    relegated: list[Link] = []
+    promoted: list[Link] = []
+    if box is not None and box.table is not None:
+        caption = box.table.find("caption")
+        competition = (links(caption) or [None])[0] if caption is not None else None
+        champions = _links_in(box.value("champions", "champion", "winners"))
+        relegated = _links_in(box.value("relegated"))
+        promoted = _links_in(box.value("promoted"))
+        dates = box.words("dates", "date", "duration")
+        if dates is not None:
+            ends = max(days_in(dates), default=None)
+            open_ended = _OPEN_END.search(dates) is not None
+        for cell in box.wide:
+            for link in links(cell):
+                other = season_name(link.text) or season_name(link.title)
+                if other is None or season is None:
+                    continue
+                if other.year < season.year and previous is None:
+                    previous = link
+                elif other.year > season.year and following is None:
+                    following = link
+    found = tables(root)
+    return SeasonPage(
+        facts=facts,
+        season=season,
+        competition=competition,
+        champions=tuple(champions),
+        relegated=tuple(relegated),
+        promoted=tuple(promoted),
+        previous=previous,
+        following=following,
+        clubs=tuple(club_list(found)),
+        tables=tuple(league_tables(found)),
+        ends=ends,
+        open_ended=open_ended,
+    )
+
+
+@dataclass(frozen=True)
+class ClubPage:
+    facts: PageFacts
+    #: The name the infobox is headed with: "Al Ahly".
+    name: str | None
+    official_name: str | None
+    short_name: str | None
+    founded: int | None
+    stadium: str | None
+    capacity: int | None
+    colors: tuple[str, ...]
+
+
+def _infobox_part(text: str) -> str:
+    """The part of a page that holds its first infobox. A club's page can be over a megabyte; its infobox is not."""
+    at = text.find('class="infobox')
+    if at < 0:
+        return ""
+    start = text.rfind("<table", 0, at)
+    if start < 0:
+        return ""
+    depth = 0
+    for match in re.finditer(r"<table\b|</table>", text[start:]):
+        depth += 1 if match.group(0) != "</table>" else -1
+        if depth == 0:
+            return text[start : start + match.end()]
+    return text[start:]
+
+
+def read_club(text: str) -> ClubPage | None:
+    facts = page_facts(text)
+    if facts is None:
+        return None
+    box = infobox(parse_html(_infobox_part(text)))
+    if box is None:
+        return ClubPage(facts, None, None, None, None, None, None, ())
+    return ClubPage(
+        facts=facts,
+        name=box.title or None,
+        official_name=box.first_line("full name"),
+        short_name=box.first_line("short name"),
+        founded=year_in(box.value("founded")),
+        stadium=box.first_line("ground", "stadium", "home ground"),
+        capacity=count_in(box.words("capacity")),
+        colors=tuple(kit_colours(box)),
+    )
