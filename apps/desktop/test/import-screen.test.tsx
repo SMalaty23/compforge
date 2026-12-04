@@ -8,7 +8,7 @@ import { columnIndex, type WorldData } from '@compforge/engine';
 import { Screens, type ProjectProps } from '../src/App.tsx';
 import { dbNationName, leagueName, teamName } from '../src/model/names.ts';
 import { builtNationKey } from '../src/model/nation-build.ts';
-import { makeClubs, setRival } from '../src/project/clubs.ts';
+import { makeClubs, setLastAs, setRival } from '../src/project/clubs.ts';
 import type { NationDesign, ProjectState } from '../src/project/design.ts';
 import { applyImport, planImport } from '../src/project/import.ts';
 import { buildWorking } from '../src/project/working.ts';
@@ -421,9 +421,33 @@ describe('Import screen: making the clubs the game does not have', () => {
     expect(list(page(address, outside, nile, squads), 'Nile City').filter((o) => o.includes('*'))).toEqual([`605* ${teamName(ctx, 605)}`]);
   });
 
+  it('lets a club that was not in the league last season take the place of a club that has left it', () => {
+    const before = page(address, made, nile, squads);
+    // Only Delta Port has no place of its own, and only Oasis Rovers went down.
+    expect(before.match(/<select aria-label="The club whose place of last season [^"]+ takes">/g)).toEqual(['<select aria-label="The club whose place of last season Delta Port takes">']);
+    const list = (html: string): string[] =>
+      [...html.match(/<select aria-label="The club whose place of last season Delta Port takes">(.*?)<\/select>/)![1]!.matchAll(/<option value="([^"]*)"( selected="")?>(.*?)<\/option>/g)]
+        .map((m) => `${m[1]}${m[2] ? '*' : ''} ${visibleText(m[3]!)}`);
+    expect(list(before)).toEqual(['* no club', 'test:n5 Oasis Rovers, 4th last season']);
+    expect(visibleText(before)).toContain('It takes the place of');
+    expect(visibleText(before)).toContain("else the like-club's own rival. A club that was not in the league last season can take the place of a club that has left it, "
+      + 'as a club that came out of a merger does: open it to pick whose.');
+
+    const working = buildWorking(squads, made);
+    const picked = setLastAs(workingCtx(working), made, nile, 'd1', 'test:n4', 'test:n5');
+    const html = page(address, picked, nile, squads);
+    expect(list(html)).toEqual([' no club', 'test:n5* Oasis Rovers, 4th last season']);
+    expect(visibleText(html)).toContain('Last season: 4th, the place of Oasis Rovers.');
+    expect(visibleText(html)).not.toContain("Last season: the source has no place for it, so the like-club's stays.");
+    expect(visibleText(html)).toContain('It is in your project as Nile league . Its clubs are as the world database has them today.');
+  });
+
   it('offers to bring made clubs up to date when last season is read differently', () => {
     const split = splitWorld();
     const words = visibleText(page(address, made, split, squads));
+    // A made club says what the file has for it and what the project has, until it is brought up to date.
+    expect(words).toContain('Last season: the file has it 2nd, your project has it 1st. "Bring it up to date" above settles it.');
+    expect(words).toContain('Last season: the file has it 3rd, your project has the like-club\'s place. "Bring it up to date" above settles it.');
     expect(words).toContain('It is in your project as Nile league . It is not as the world database has it today: '
       + 'Last season (2025/26): its first 4 places are Canal Bank of Sinai, Nile City, Delta Port, Delta Stars. '
       + '4 clubs that CompForge makes have another place of last season in the file than in your project. '

@@ -10,7 +10,8 @@
  *   - last season's first places go to initteams, a club that is not in the game as an
  *     empty place (-1). They are read from the final order of the newest finished season:
  *     its table, or, for a season that was split, the championship group's places and then
- *     the relegation group's (Samer, 4 Dec 2026);
+ *     the relegation group's (Samer, 4 Dec 2026). A made club that takes the place of a club
+ *     that has left the league (`lastOfMade`) has that club's place, a kept place too;
  *   - no place goes up or down: that takes a league above or below in the game that gives
  *     or takes as many clubs, and it is set in the Builder.
  *
@@ -25,7 +26,7 @@ import { cached, type Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import { gameNation, groupsInWords, lastTable } from '../model/import.ts';
 import { leagueName, teamName } from '../model/names.ts';
-import { hasLastPlace, withLastPlace } from './clubs.ts';
+import { hasLastPlace, lastOfMade, withLastPlace } from './clubs.ts';
 import { FIRST_ASSET_ID, freeNumber, RESERVED_ASSET_IDS, seasonAt, seasonYear, usedNumbers } from './defaults.ts';
 import { nextDesignId, numberOf, updateDesign, type Design, type FlaggedClub, type ImportedFrom, type ProjectState } from './design.ts';
 import { leagueIdOf, leagueLines } from './league.ts';
@@ -75,8 +76,8 @@ export interface ImportDraft {
   lastSeason: { season: string | null; places: number[] };
   /**
    * Where each club the design makes finished last season, by its id in the world database:
-   * its place in that final order, or null when it has none there (the like-club's place
-   * stays). Only clubs the world database still has are listed.
+   * its place in that final order, the place of the club it takes over from, or null when it
+   * has neither (the like-club's place stays). Only clubs the world database still has are listed.
    */
   madeLast: { club: string; place: number | null }[];
   /** What the import takes without the source saying so, or leaves to the Builder. */
@@ -203,13 +204,15 @@ export function planImport(
   }
 
   // Last season: the first places of the final order, a club of the game or an empty place.
+  // A made club has its own place, or the place of the club that has left the league it takes over from.
   const table = lastTable(comp);
+  const lastOf = lastOfMade(ctx, world, comp, mine?.clubs ?? []);
   const places: number[] = Array.from({ length: Math.min(KEPT_PLACES, clubs.length) }, () => -1);
   for (const row of table?.rows ?? []) {
     const at = row.position - 1;
     if (!Number.isInteger(at) || at < 0 || at >= places.length || places[at] !== -1) continue;
     const club = byId.get(row.clubId);
-    const own = club ? made.get(club.id) : undefined;
+    const own = club ? made.get(club.id) ?? lastOf.takers.get(club.id) : undefined;
     const team = own ?? (club ? mappedTeam(club) : null);
     if (team !== null && (own !== undefined || ctx.teams.has(team)) && !places.includes(team)) places[at] = team;
   }
@@ -233,9 +236,8 @@ export function planImport(
   }
   notes.push('No place goes up or down: that takes a league above or below in the game that gives or takes as many clubs. It is set in the Builder.');
 
-  // A made club's own place of last season follows the same order.
-  const lastPlace = new Map((table?.rows ?? []).map((r) => [r.clubId, r.position]));
-  const madeLast = (mine?.clubs ?? []).filter((c) => byId.has(c.source)).map((c) => ({ club: c.source, place: lastPlace.get(c.source) ?? null }));
+  // A made club's place of last season follows the same order: its own place, or the one it takes.
+  const madeLast = (mine?.clubs ?? []).filter((c) => byId.has(c.source)).map((c) => ({ club: c.source, place: lastOf.place.get(c.source) ?? null }));
 
   const draft: ImportDraft = {
     parent: nation.path, country: nation.name, assetId, reserved: kept?.assetId === assetId, level,

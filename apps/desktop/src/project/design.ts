@@ -79,6 +79,13 @@ export interface MadeClub {
    * is written into teams.txt either way.
    */
   rival?: number;
+  /**
+   * The club of the world database whose place of last season it takes: a club that finished
+   * last season in the league and has left it (Samer, 4 Dec 2026: a club that came out of a
+   * merger takes the place of the club it came out of). It counts only while the source has
+   * no place of its own for this club (`project/clubs.ts`).
+   */
+  lastAs?: string;
   /** The four names the game shows for a team. They go into `strings_to_add.txt`. */
   names: ClubNames;
   /** What is not as the source has it: who kept a like-player's name, what stayed the like-club's. */
@@ -399,6 +406,8 @@ function readMadeClubs(raw: unknown): MadeClub[] {
       spec: club.spec as unknown as ClubSpec,
       // A pick that is not a team id is no pick: the rule gives the club its rival.
       ...(isWhole(club.rival) && club.rival >= 1 && club.rival !== teamId ? { rival: club.rival } : {}),
+      // Whose place of last season it takes: the id of another club of the world database.
+      ...(typeof club.lastAs === 'string' && club.lastAs !== '' && club.lastAs !== club.source ? { lastAs: club.lastAs } : {}),
       names: { full, abbr15, abbr10, abbr3 },
       notes: Array.isArray(club.notes) ? club.notes.filter((n): n is string => typeof n === 'string') : [],
     });

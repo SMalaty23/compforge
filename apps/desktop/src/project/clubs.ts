@@ -14,7 +14,10 @@
  *   - its place in the table as the season starts: its place in that same table;
  *   - last season's place: its place in the final order of the newest finished season, when
  *     that season has one (a split season has: the championship group first, Samer, 4 Dec
- *     2026). It follows the source when the league is brought up to date on the Import screen;
+ *     2026). It follows the source when the league is brought up to date on the Import screen.
+ *     A club the source has no place for can take the place of a club that has left the
+ *     league (Samer, 4 Dec 2026: the two Egyptian clubs that came out of a merger take the
+ *     places of the clubs they came out of); which club that is, is picked by hand;
  *   - its rival: the club Samer picks for it. Until he does: the made club that picked it,
  *     else the made club that is made like its like-club's rival, when there is one;
  *   - its ids: the lowest free team ids from 20000 and player ids from 88151.
@@ -72,6 +75,14 @@ export interface RivalRow {
   by: RivalBy;
 }
 
+/** A club that finished last season in the league and is not in it now, with where it finished. */
+export interface LeftClub {
+  /** Its id in the world database. */
+  id: string;
+  name: string;
+  place: number;
+}
+
 /** A club the design makes, as the screens show it. */
 export interface MadeRow {
   /** Its id in the world database. */
@@ -84,8 +95,14 @@ export interface MadeRow {
   /** Its players: how many come from the squad list, and how many are the like-club's under their own names. */
   players: number;
   listed: number;
-  /** Where it finished last season, when the source said so; null when the like-club's place stays. */
+  /** Where it finished last season as the project has it; null when the like-club's place stays. */
   lastPlace: number | null;
+  /** The same as the world database has it today: its own place, or the place it takes. The two differ until the league is brought up to date. */
+  lastInFile: number | null;
+  /** The source has a place of its own for it. Without one it can take the place of a club that has left the league. */
+  lastOwn: boolean;
+  /** The club whose place of last season it takes, when one was picked for it and the pick counts. */
+  lastFrom: LeftClub | null;
   /** Its rival as it is written into teams.txt: its own, or the like-club's when it has none. `picked`: it was picked by hand. */
   rival: { id: number; name: string; picked: boolean } | null;
   /** What its rival is while nobody picks one, and who says so. */
@@ -111,6 +128,8 @@ export interface ClubsPlan {
   made: MadeRow[];
   /** The clubs a made club's rival can be picked from: the clubs of its league, by name. */
   rivalChoices: { id: number; name: string }[];
+  /** The clubs whose place of last season can be taken, by place: each with the made club that has taken it, by its id in the world database. */
+  lastFree: (LeftClub & { takenBy: string | null })[];
   /** Clubs somebody still has to look at: they can be made once it is said that they are not in the game. */
   toReview: number;
   /** The clubs of the like league, strongest first: what a club can be made like. */
@@ -211,6 +230,7 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
   const nameOf = (team: number): string => madeName.get(team) ?? teamName(ctx, team);
   const rule = rivalRule(ctx, mine);
   const likeRival = rivals(ctx);
+  const lastOf = lastOfMade(ctx, world, comp, mine);
   const made: MadeRow[] = mine.map((club) => {
     const squad = Array.isArray(club.spec.squad) ? club.spec.squad : [];
     // The like-club's own rival: what teams.txt keeps when the club has none of its own.
@@ -223,6 +243,9 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
       like: { id: club.spec.like, name: teamName(ctx, club.spec.like), overall: ctx.teams.get(club.spec.like)?.overall ?? null },
       players: squad.length, listed: squad.filter((p) => p.name !== undefined).length,
       lastPlace: club.spec.lastPosition ?? null,
+      lastInFile: lastOf.place.get(club.source) ?? null,
+      lastOwn: lastOf.own.has(club.source),
+      lastFrom: lastOf.from.get(club.source) ?? null,
       rival: written === undefined ? null : { id: written, name: nameOf(written), picked: club.rival !== undefined && club.rival === club.spec.rival },
       unpicked: without ? { id: without.team, name: nameOf(without.team), by: without.by } : likes === undefined ? null : { id: likes, name: nameOf(likes), by: 'like-club' },
       notes: club.notes, error: built.get(club.source)?.error ?? null,
@@ -243,7 +266,7 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
       : `the order the source lists them in for ${season.label}`,
     lastSeason: last?.season.label ?? null,
     lastGroups: last ? groupsInWords(last.groups) : '',
-    toMake, made, rivalChoices, toReview, choices,
+    toMake, made, rivalChoices, lastFree: lastOf.free, toReview, choices,
   };
 }
 
@@ -341,6 +364,98 @@ export function setRival(ctx: Ctx, state: ProjectState, designId: string, source
       return rival === null ? rest : { ...rest, rival };
     });
     return { ...d, clubs: withRivals(ctx, next) } as Design;
+  });
+}
+
+/** Where the made clubs of a league finished last season, as the world database has it today. */
+export interface LastOfMade {
+  /** A made club's place of last season, by its id in the world database: its own, or the one it takes. A club with none is not in it. */
+  place: Map<string, number>;
+  /** The made clubs the source has a place of their own for. */
+  own: Set<string>;
+  /** A made club -> the club whose place it takes, for the picks that count. */
+  from: Map<string, LeftClub>;
+  /** A club that has left the league -> `teamid` of the made club that takes its place. */
+  takers: Map<string, number>;
+  /** The clubs whose place can be taken, by place, each with the made club that has taken it. */
+  free: (LeftClub & { takenBy: string | null })[];
+}
+
+/**
+ * Last season's place of every made club of a league. Samer decided on 4 Dec 2026 that the
+ * two Egyptian clubs that came out of a merger take the places of the clubs they came out
+ * of. The source does not say which club came out of which, so that is picked by hand
+ * (`MadeClub.lastAs`), and the rest of the rule is Claude's:
+ *
+ *  1. a club that is in the final order of the newest finished season has its place there,
+ *     whatever was picked for it;
+ *  2. else the place of the club that was picked for it, when that place is free to take:
+ *     the club finished that season in the league, is not in the league now, is not in the
+ *     game and is not a club CompForge makes, and no made club before this one took it;
+ *  3. else none: the like-club's place stays.
+ */
+export function lastOfMade(ctx: Ctx, world: WorldData, comp: WorldCompetition, clubs: readonly MadeClub[]): LastOfMade {
+  const rows = [...(lastTable(comp)?.rows ?? [])].sort((a, b) => a.position - b.position);
+  const placeOf = new Map(rows.map((r) => [r.clubId, r.position]));
+  const now = new Set(latestSeason(comp)?.clubs ?? []);
+  const madeHere = new Set(clubs.map((c) => c.source));
+  const byId = new Map(world.clubs.map((c) => [c.id, c]));
+  const left: LeftClub[] = [];
+  for (const row of rows) {
+    const club = byId.get(row.clubId);
+    if (!club || now.has(club.id) || madeHere.has(club.id)) continue;
+    const team = mappedTeam(club);
+    if (team !== null && ctx.teams.has(team)) continue;
+    left.push({ id: club.id, name: club.name, place: row.position });
+  }
+  const leftById = new Map(left.map((l) => [l.id, l]));
+
+  const out: LastOfMade = { place: new Map(), own: new Set(), from: new Map(), takers: new Map(), free: [] };
+  for (const club of clubs) {
+    const mine = placeOf.get(club.source);
+    if (mine !== undefined) {
+      out.place.set(club.source, mine);
+      out.own.add(club.source);
+      continue;
+    }
+    const from = club.lastAs === undefined ? undefined : leftById.get(club.lastAs);
+    if (from === undefined || out.takers.has(from.id)) continue;
+    out.place.set(club.source, from.place);
+    out.from.set(club.source, from);
+    out.takers.set(from.id, club.spec.teamId);
+  }
+  const takenBy = new Map([...out.from].map(([source, from]) => [from.id, source]));
+  out.free = left.map((l) => ({ ...l, takenBy: takenBy.get(l.id) ?? null }));
+  return out;
+}
+
+/** A made club with whose place of last season it takes set, or taken away, its keys in the order the project file has them. */
+function withLastAs(club: MadeClub, from: string | null): MadeClub {
+  const { source, spec, rival, names, notes } = club;
+  return { source, spec, ...(rival !== undefined ? { rival } : {}), ...(from !== null ? { lastAs: from } : {}), names, notes };
+}
+
+/**
+ * Say whose place of last season a made club takes, or take that back (`null`). Only this
+ * club changes: its place of last season, and the league's kept place when it is one. A
+ * pick that cannot count changes nothing: the club has a place of its own, the place is not
+ * free to take (`lastOfMade`), or another made club has taken it.
+ */
+export function setLastAs(ctx: Ctx, state: ProjectState, world: WorldData, designId: string, source: string, from: string | null): ProjectState {
+  const found = importedLeague(state, world, designId);
+  if (!found) return state;
+  return updateDesign(state, designId, (d) => {
+    const clubs = d.clubs ?? [];
+    const club = clubs.find((c) => c.source === source);
+    if (!club || (from === null && club.lastAs === undefined)) return d;
+    // A place another made club has taken stays that club's, wherever the two stand in the list.
+    if (from !== null && lastOfMade(ctx, world, found.comp, clubs).free.some((f) => f.id === from && f.takenBy !== null && f.takenBy !== source)) return d;
+    const picked = clubs.map((c) => (c === club ? withLastAs(c, from) : c));
+    const now = lastOfMade(ctx, world, found.comp, picked);
+    if (from !== null && now.from.get(source)?.id !== from) return d;
+    const placed = withLastPlace(withLastAs(club, from), now.place.get(source) ?? null);
+    const next = { ...d, clubs: picked.map((c) => (c.source === source ? placed : c)) } as Design;
+    return seated(unseated(next, new Set([club.spec.teamId])), [placed]);
   });
 }
 

@@ -7,14 +7,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  applyDbOperations, applyOperations, CLUB_TABLES, columnIndex, parse, parseProject, prepareExport, serializeTable, toInt,
+  applyDbOperations, applyOperations, CLUB_TABLES, columnIndex, parse, parseProject, prepareExport, resolvePath, serializeTable, toInt,
   type WorldData, type WorldSeason, type WorldTableRow,
 } from '@compforge/engine';
 import { loadCompdataDir } from '@compforge/engine/node';
 import type { Ctx } from '../src/model/context.ts';
 import { leagueName, teamCode, teamName } from '../src/model/names.ts';
 import { exportDryRun } from '../src/model/simulate.ts';
-import { hasLastPlace, makeClubs, planClubs, setRival, strengthOrder, unmakeClubs, withLastPlace, type MakeResult } from '../src/project/clubs.ts';
+import { hasLastPlace, lastOfMade, makeClubs, planClubs, setLastAs, setRival, strengthOrder, unmakeClubs, withLastPlace, type MakeResult } from '../src/project/clubs.ts';
 import { madeClubsOf, parseProjectState, updateDesign, type Design, type MadeClub, type NationDesign, type ProjectState } from '../src/project/design.ts';
 import { exportBlocker, exportFileCount, planExport, PROJECT_FILE, STRINGS_TO_ADD } from '../src/project/export.ts';
 import { applyImport, planImport } from '../src/project/import.ts';
@@ -539,6 +539,151 @@ describe('the rival of a made club', () => {
       return parseProjectState(raw).designs[0]!.clubs![1]!.rival;
     };
     expect([read(20003), read('20003'), read(2.5), read(0), read(20001), read(null)]).toEqual([20003, undefined, undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe('a made club that takes the place of a club that has left the league', () => {
+  // 2025/26 ended Nile City, Canal Bank of Sinai, Delta Stars, Oasis Rovers. Oasis Rovers (n5) went
+  // down, and Delta Port (n4) is new: the source has no place of last season for it.
+  const start = importedLeague();
+  const state = made(start);
+  const { ctx, working } = at(state);
+  const OASIS = { id: 'test:n5', name: 'Oasis Rovers', place: 4 };
+  const club = (s: ProjectState, id: string): MadeClub => clubsOf(s).find((c) => c.source === `test:${id}`)!;
+  const rows = (s: ProjectState, data: WorldData = world) => planClubs(at(s).ctx, s, data, at(s).working, 'd1')!;
+  const pick = (s: ProjectState, id: string, from: string | null, data: WorldData = world): ProjectState =>
+    setLastAs(at(s).ctx, s, data, 'd1', `test:${id}`, from === null ? null : `test:${from}`);
+
+  it('says whose place can be taken, and which clubs have none of their own', () => {
+    const plan = planClubs(ctx, state, world, working, 'd1')!;
+    expect(plan.lastFree).toEqual([{ ...OASIS, takenBy: null }]);
+    expect(plan.made.map((r) => [r.source.slice(5), r.lastPlace, r.lastInFile, r.lastOwn, r.lastFrom])).toEqual([
+      ['n2', 3, 3, true, null], ['n1', 1, 1, true, null], ['n4', null, null, false, null], ['n3', 2, 2, true, null],
+    ]);
+    expect(lastSeason(state)).toEqual([20001, 20003, 20000, -1]);
+  });
+
+  it('a pick gives the club that place, and the kept place when it is one', () => {
+    const picked = pick(state, 'n4', 'n5');
+    expect(club(picked, 'n4').lastAs).toBe('test:n5');
+    expect([club(picked, 'n4').spec.lastPosition, club(picked, 'n4').spec.champion]).toEqual([4, undefined]);
+    expect(lastSeason(picked)).toEqual([20001, 20003, 20000, 20002]);
+    // Nothing else changed: the other clubs are the same objects, and the club itself but for its place.
+    for (const id of ['n1', 'n2', 'n3']) expect(club(picked, id)).toBe(club(state, id));
+    const { lastAs: _from, ...rest } = club(picked, 'n4');
+    expect({ ...rest, spec: (({ lastPosition: _place, ...spec }) => spec)(rest.spec) }).toEqual(club(state, 'n4'));
+    expect(Object.keys(club(picked, 'n4'))).toEqual(['source', 'spec', 'lastAs', 'names', 'notes']);
+
+    const plan = rows(picked);
+    expect(plan.made[2]).toMatchObject({ source: 'test:n4', lastPlace: 4, lastInFile: 4, lastOwn: false, lastFrom: OASIS });
+    expect(plan.lastFree).toEqual([{ ...OASIS, takenBy: 'test:n4' }]);
+
+    // The tables have it: last season's place, and the place the league keeps.
+    const { working: built, ctx: now } = at(picked);
+    const links = built.db.tables.get('leagueteamlinks')!;
+    const cells = ['teamid', 'previousyeartableposition', 'champion'].map((c) => columnIndex(links, c));
+    expect(links.rows.filter((r) => r[cells[0]!] === '20002').map((r) => cells.map((c) => r[c]).join(' '))).toEqual(['20002 4 0']);
+    const comp = resolvePath(built.model, 'CAF/EGYP/C9001')!;
+    expect(built.model.rows.initteams.filter((r) => r[0] === String(comp)).map((r) => r[2])).toEqual(['20001', '20003', '20000', '20002']);
+    expect(built.counts.errors).toBe(0);
+    // It is what the import reads today: there is nothing to bring up to date.
+    const plan2 = planImport(now, picked, world, NILE)!;
+    expect(plan2.draft!.lastSeason.places).toEqual([20001, 20003, 20000, 20002]);
+    expect(plan2.draft!.madeLast.find((m) => m.club === 'test:n4')).toEqual({ club: 'test:n4', place: 4 });
+    expect(plan2.existing).toMatchObject({ changed: false, changes: [] });
+
+    // Taken back: everything is as it was.
+    expect(pick(picked, 'n4', null)).toEqual(state);
+  });
+
+  it('only a club that has no place of its own can take one, and only the place of a club that has left', () => {
+    // Nile City has its own place.
+    expect(design(pick(state, 'n1', 'n5'))).toBe(design(state));
+    // Delta Stars is still in the league; a club that is not in last season's order; the club itself.
+    expect(design(pick(state, 'n4', 'n2'))).toBe(design(state));
+    expect(design(pick(state, 'n4', 'nobody'))).toBe(design(state));
+    expect(design(pick(state, 'n4', 'n4'))).toBe(design(state));
+    // Nothing to take back, a club that is not made, a design that is not there.
+    expect(design(pick(state, 'n4', null))).toBe(design(state));
+    expect(design(pick(state, 'nobody', 'n5'))).toBe(design(state));
+    expect(setLastAs(ctx, state, world, 'd9', 'test:n4', 'test:n5')).toEqual(state);
+
+    // A club that has left the league and is in the game keeps its place: it is not to be taken.
+    const inGame = said('n5', { status: 'confirmed', teamId: 605, score: null, why: null });
+    expect(rows(state, inGame).lastFree).toEqual([]);
+    expect(design(pick(state, 'n4', 'n5', inGame))).toBe(design(state));
+    expect(planImport(ctx, state, inGame, NILE)!.draft!.lastSeason.places).toEqual([20001, 20003, 20000, 605]);
+  });
+
+  it('one place goes to one club: the first that took it', () => {
+    // A 2025/26 without Canal Bank of Sinai: two made clubs have no place of their own.
+    const two: WorldData = {
+      ...world,
+      competitions: world.competitions.map((c) => ({
+        ...c,
+        seasons: c.seasons.map((s) => (s.season !== 2025 ? s : {
+          ...s, clubs: s.clubs.filter((id) => id !== 'test:n3'),
+          tables: s.tables.map((t) => ({ ...t, rows: t.rows.filter((r) => r.clubId !== 'test:n3').map((r, i) => ({ ...r, position: i + 1 })) })),
+        })),
+      })),
+    };
+    const before = made(importedLeague(two), { data: two });
+    expect(rows(before, two).lastFree).toEqual([{ id: 'test:n5', name: 'Oasis Rovers', place: 3, takenBy: null }]);
+    const first = pick(before, 'n3', 'n5', two);
+    expect(club(first, 'n3').spec.lastPosition).toBe(3);
+    // Delta Port asks for the same place: it is taken.
+    expect(design(pick(first, 'n4', 'n5', two))).toBe(design(first));
+    // A project file that names it for both: the club that was made first has it.
+    const both = updateDesign(first, 'd1', (d) => ({ ...d, clubs: d.clubs!.map((c) => (c.source === 'test:n4' ? { ...c, lastAs: 'test:n5' } : c)) }));
+    const of = lastOfMade(at(both).ctx, two, two.competitions[0]!, clubsOf(both));
+    expect([...of.from.keys()]).toEqual(['test:n4']);
+    expect(of.takers.get('test:n5')).toBe(20002);
+    expect(of.free).toEqual([{ id: 'test:n5', name: 'Oasis Rovers', place: 3, takenBy: 'test:n4' }]);
+  });
+
+  it("the club's own place wins when the source has one", () => {
+    // In the split 2025/26 Delta Port was in the league: third at the end.
+    const split = splitWorld();
+    const picked = pick(state, 'n4', 'n5');
+    const plan = planImport(at(picked).ctx, picked, split, NILE)!;
+    expect(plan.draft!.madeLast.find((m) => m.club === 'test:n4')!.place).toBe(3);
+    const after = applyImport(picked, split, plan)!.state;
+    expect(club(after, 'n4').spec.lastPosition).toBe(3);
+    expect(lastSeason(after)).toEqual([20003, 20001, 20002, 20000]);
+    expect(rows(after, split).made[2]).toMatchObject({ lastPlace: 3, lastInFile: 3, lastOwn: true, lastFrom: null });
+    // What was picked is kept, and counts again when the source has no place for the club.
+    expect(club(after, 'n4').lastAs).toBe('test:n5');
+    expect(planImport(at(after).ctx, after, world, NILE)!.draft!.madeLast.find((m) => m.club === 'test:n4')!.place).toBe(4);
+  });
+
+  it('stays when the league is brought up to date and when another club is taken out, and goes with its club', () => {
+    const picked = pick(state, 'n4', 'n5');
+    const fresh = applyImport(picked, world, planImport(at(picked).ctx, picked, world, NILE)!)!.state;
+    expect(clubsOf(fresh)).toEqual(clubsOf(picked));
+    expect(lastSeason(fresh)).toEqual(lastSeason(picked));
+
+    const less = unmakeClubs(at(picked).ctx, picked, 'd1', new Set(['test:n2']));
+    expect(club(less, 'n4')).toMatchObject({ lastAs: 'test:n5', spec: { lastPosition: 4 } });
+    expect(lastSeason(less)).toEqual([20001, 20003, -1, 20002]);
+    // A rival that is picked afterwards leaves it alone.
+    expect(club(setRival(at(picked).ctx, picked, 'd1', 'test:n4', 20001), 'n4')).toMatchObject({ rival: 20001, lastAs: 'test:n5' });
+    expect(Object.keys(club(setRival(at(picked).ctx, picked, 'd1', 'test:n4', 20001), 'n4'))).toEqual(['source', 'spec', 'rival', 'lastAs', 'names', 'notes']);
+
+    const gone = unmakeClubs(at(picked).ctx, picked, 'd1', new Set(['test:n4']));
+    expect(lastSeason(gone)).toEqual([20001, 20003, 20000, -1]);
+    expect(rows(gone).lastFree).toEqual([{ ...OASIS, takenBy: null }]);
+  });
+
+  it('is kept in a saved project', () => {
+    const picked = pick(state, 'n4', 'n5');
+    expect(parseProjectState(JSON.parse(JSON.stringify(picked)))).toEqual(picked);
+    // What is not the id of another club is no pick.
+    const read = (lastAs: unknown): string | undefined => {
+      const raw = JSON.parse(JSON.stringify(picked)) as { designs: { clubs: { lastAs?: unknown }[] }[] };
+      raw.designs[0]!.clubs[2]!.lastAs = lastAs;
+      return parseProjectState(raw).designs[0]!.clubs![2]!.lastAs;
+    };
+    expect([read('test:n5'), read(''), read(5), read(null), read('test:n4')]).toEqual(['test:n5', undefined, undefined, undefined, undefined]);
   });
 });
 

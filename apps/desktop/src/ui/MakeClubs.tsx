@@ -9,12 +9,15 @@
  *
  * A made club's rival is picked here (Samer asked for real rivals on 4 Dec 2026; the source
  * names none): among the clubs of its league, with the rule's choice until somebody picks.
+ * So is the club whose place of last season it takes, for a club that was not in the league
+ * last season (Samer, 4 Dec 2026: a club that came out of a merger takes the place of the
+ * club it came out of).
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { missingClubTables, type WorldData } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { ordinal, plural } from '../model/format.ts';
-import { makeClubs, planClubs, setRival, unmakeClubs, type ClubsPlan, type ClubToMake, type LikeChoice, type MadeRow } from '../project/clubs.ts';
+import { makeClubs, planClubs, setLastAs, setRival, unmakeClubs, type ClubsPlan, type ClubToMake, type LikeChoice, type MadeRow } from '../project/clubs.ts';
 import { builderHref } from '../router.ts';
 import type { ProjectHandle } from './NationBuild.tsx';
 
@@ -78,11 +81,25 @@ function unpickedLabel(row: MadeRow): string {
   return `Not picked: ${rival.name}, the rival of ${row.like.name} in the game`;
 }
 
-function Made({ rows, rivals, onRival, onRemove }: {
+/** Where a made club finished last season: as the project has it, and what the file says when that is something else. */
+function lastLine(row: MadeRow): string {
+  if (row.lastPlace === row.lastInFile) {
+    if (row.lastPlace === null) return "Last season: the source has no place for it, so the like-club's stays.";
+    return `Last season: ${ordinal(row.lastPlace)}${row.lastPlace === 1 ? ', the champions' : ''}${row.lastFrom ? `, the place of ${row.lastFrom.name}` : ''}.`;
+  }
+  const file = row.lastInFile === null ? 'the file has no place for it' : `the file has it ${ordinal(row.lastInFile)}`;
+  const mine = row.lastPlace === null ? "your project has the like-club's place" : `your project has it ${ordinal(row.lastPlace)}`;
+  return `Last season: ${file}, ${mine}. "Bring it up to date" above settles it.`;
+}
+
+function Made({ rows, rivals, left, onRival, onLast, onRemove }: {
   rows: readonly MadeRow[];
   /** The clubs a rival is picked from: the clubs of the league, by name. */
   rivals: readonly { id: number; name: string }[];
+  /** The clubs that have left the league, whose place of last season a club can take. */
+  left: ClubsPlan['lastFree'];
   onRival: (source: string, rival: number | null) => void;
+  onLast: (source: string, from: string | null) => void;
   onRemove: (source: string) => void;
 }): ReactNode {
   return (
@@ -91,6 +108,8 @@ function Made({ rows, rivals, onRival, onRemove }: {
         const picked = row.rival?.picked ? row.rival : null;
         // A rival that was picked is on its list, wherever it plays.
         const choices = picked && !rivals.some((c) => c.id === picked.id) ? [...rivals, { id: picked.id, name: picked.name }] : rivals;
+        // Only a club the source has no place for can take another's, and only a place nobody else took.
+        const places = row.lastOwn ? [] : left.filter((c) => c.takenBy === null || c.takenBy === row.source);
         return (
           <li key={row.source} className={row.error !== null ? 'is-broken' : undefined}>
             <details>
@@ -114,11 +133,19 @@ function Made({ rows, rivals, onRival, onRemove }: {
                     {choices.filter((c) => c.id !== row.teamId).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </label>
-                <p className="muted">
-                  {row.lastPlace === null
-                    ? "Last season: the source has no place for it, so the like-club's stays."
-                    : `Last season: ${ordinal(row.lastPlace)}${row.lastPlace === 1 ? ', the champions' : ''}.`}
-                </p>
+                <p className="muted">{lastLine(row)}</p>
+                {places.length > 0 && (
+                  <label className="mk-rival">
+                    <span>It takes the place of</span>
+                    <select
+                      value={row.lastFrom?.id ?? ''} aria-label={`The club whose place of last season ${row.name} takes`}
+                      onChange={(e) => onLast(row.source, e.currentTarget.value === '' ? null : e.currentTarget.value)}
+                    >
+                      <option value="">no club</option>
+                      {places.map((c) => <option key={c.id} value={c.id}>{c.name}, {ordinal(c.place)} last season</option>)}
+                    </select>
+                  </label>
+                )}
                 {row.notes.length > 0 && <ul>{row.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
                 <button type="button" className="imp-btn is-quiet" onClick={() => onRemove(row.source)}>Take it out</button>
               </div>
@@ -219,13 +246,17 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
             {' '}They are in <a href={builderHref(plan.design)}>its league</a>, and an export writes them into the tables for FET.
           </p>
           <Made
-            rows={plan.made} rivals={plan.rivalChoices}
+            rows={plan.made} rivals={plan.rivalChoices} left={plan.lastFree}
             onRival={(source, rival) => project.onChange(setRival(ctx, state, plan.design, source, rival))}
+            onLast={(source, from) => project.onChange(setLastAs(ctx, state, world, plan.design, source, from))}
             onRemove={(source) => project.onChange(unmakeClubs(ctx, state, plan.design, new Set([source])))}
           />
           <p className="muted">
             Open a club to pick its rival among the clubs of its league. The source names no rivals, so until one is picked a club has the club that picked it,
             else the club that is made like its like-club&apos;s rival, else the like-club&apos;s own rival.
+            {plan.lastFree.length > 0 && plan.made.some((row) => !row.lastOwn)
+              ? ' A club that was not in the league last season can take the place of a club that has left it, as a club that came out of a merger does: open it to pick whose.'
+              : ''}
           </p>
           <div className="imp-plan-foot">
             <button type="button" className="imp-btn is-quiet" onClick={() => project.onChange(unmakeClubs(ctx, state, plan.design))}>Take them all out</button>
