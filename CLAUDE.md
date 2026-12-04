@@ -52,7 +52,7 @@ compforge/
   apps/desktop/            Tauri + React app
   packages/engine/         TS compdata engine (parse, model, validate, renumber, templates, simulate)
     test/golden.test.ts    stock round-trip, must be byte-identical
-  tools/scraper/           Python: the real world into data/world.db (§9; no crawler until a source is approved)
+  tools/scraper/           Python: the real world into data/world.db (§9)
   tools/kits/              Python kit generator
   reference/compdata.js    prototype engine (port source)
   reference/stock/*.txt    stock FC 27 compdata (read-only fixtures)
@@ -71,7 +71,8 @@ Starting the app:
 - The project that is being designed is kept in the storage of whatever shows the app, so the launcher's window, the Tauri window and a browser tab each have their own until it is exported.
 
 The world database (M5, §9):
-- `npm run scraper -- load <bundle.json>` puts a bundle into `data/world.db`; `npm run scraper -- show` says what is in it. Python 3.11 or newer, standard library only. `tools/scraper/README.md` has the bundle format.
+- `npm run scraper -- crawl EG` reads Egypt's top league from Wikipedia into `data/world.db`: the pages go into `data/cache/`, a bundle into `data/bundles/`, the bundle into the database. `npm run scraper -- crawl EG --offline` builds the same from the pages on disk, with no network.
+- `npm run scraper -- load <bundle.json>` puts a bundle written by hand into `data/world.db`; `npm run scraper -- show` says what is in it. Python 3.11 or newer, standard library only. `tools/scraper/README.md` has the seed and bundle formats.
 - `npx compforge world show | match | decide <club> <team id | none | auto>` (the engine's command line): what is in it against the game, a run of the matcher, one decision by hand.
 - The Import screen reads it through the dev server, so it works from `CompForge.cmd` and `npm run ui`. **The Tauri window (`npm run app`) cannot read it yet**, and says so.
 
@@ -408,14 +409,26 @@ How M5 built it so far (Claude's design; change it if it is not what Samer wants
 - **The source is Wikipedia + Wikidata (CONFIRMED, Samer, 3 Dec 2026).** He approves a source before a scraping script is written. What was found that day:
   - **Transfermarkt:** its robots.txt and terms could not be read. The fetch tool Claude has is not allowed to open the site (nor the Internet Archive's copy), and nothing was tried to get around that.
   - **Wikipedia / Wikidata:** read. Wikidata's data is public domain (CC0), Wikipedia's text is CC BY-SA. Wikimedia's Robot policy (as edited 16 March 2026) asks a program to honor every line of robots.txt, to say who it is in its User-Agent, to ask for gzip, and to wait as long as a 429 says (`Retry-After`). Dumps exist for big jobs.
-  - **What robots.txt leaves open to a program:** article pages (`en.wikipedia.org/wiki/<Article>`, with no query) and Wikidata's entity files (`www.wikidata.org/wiki/Special:EntityData/<Q…>.json`). Closed: `/w/` and `/api/` (the Action API, the REST API, raw wikitext) and, on query.wikidata.org, `/sparql`. So the scraper reads article pages and entity files and nothing else.
+  - **What robots.txt leaves open to a program:** article pages (`en.wikipedia.org/wiki/<Article>`, with no query) and Wikidata's entity files (`www.wikidata.org/wiki/Special:EntityData/<Q…>.json`). Closed: `/w/` and `/api/` (the Action API, the REST API, raw wikitext) and, on query.wikidata.org, `/sparql`. So a crawl reads article pages and nothing else. Entity files are open to it too and are not read yet: an article page carries the id of its Wikidata item.
   - **Who the scraper says it is (CONFIRMED, Samer, 3 Dec 2026): a generic name with no contact,** `football-data-reader/0.1 (personal use; one request at a time)`. Wikimedia asks for a way to reach whoever runs a program. If it refuses this one, the crawl stops and Samer is asked again.
 - **`world.db` does not know where its data came from.** A country is its ISO code (`EG`; `GB-ENG`, `GB-SCT`, `GB-WLS`, `GB-NIR`). A competition or a club is `<source>:<its id there>`, so two sources never collide and the source can change. A season is the year it starts in. The tables are §9's, plus `standings` (a season's tables, place by place), `season_state` (is the table final) and `fc_team_candidates` (the review list). They are defined once, in `tools/scraper/compforge_scraper/schema.sql`.
-- **Everything enters as a bundle:** one JSON file about a part of the real world (`"format": "compforge-world/1"`). A crawler will write bundles; Samer can write one by hand. Loading is all or nothing, and loading the same bundle twice changes nothing. So `world.db` can be deleted and built again from the bundles with no network. The one thing a rebuild does not bring back is what was decided by hand about a club.
+- **Everything enters as a bundle:** one JSON file about a part of the real world (`"format": "compforge-world/1"`). A crawl writes bundles; Samer can write one by hand. Loading is all or nothing, and loading the same bundle twice changes nothing. So `world.db` can be deleted and built again with no network, from the bundles or from the pages in the cache (`crawl --offline`). The one thing a rebuild does not bring back is what was decided by hand about a club.
 - **Matching (`matchWorld`, pure).** A club is taken as in the game by itself (`auto`) only when its name and something else agree: its country, its city, the year it was founded. What only looks alike goes on a review list (`review`); nothing alike is `none`. Samer's own word (`confirmed`, `rejected`) is never changed by a run. Only `auto` and `confirmed` count as "in the game".
 - **Who writes what:** the scraper writes the real world; `compforge world match` and the app write `fc_team_map` and `fc_team_candidates`; nothing else. The app makes no network call (§2): its dev server reads the file (`GET /__world`, which looks every club up in memory and writes nothing) and writes a decision (`POST /__world/decide`).
 - **Tests use made-up clubs or the game's own clubs under their own names.** No page of any website is in the repo.
-- **Not done yet:** the crawler; squads; making clubs that are not in the game (§4B).
+- **The crawl** (`fetch.py`, `wikipedia.py`, `crawl.py`; `npm run scraper -- crawl EG`):
+  - **A seed** (`tools/scraper/seeds/EG.json`) names a country and the Wikipedia articles of its leagues. From a league's page the crawl goes to the season that is on, to the one before it when the current one is not over, and to the page of every club those name. It asks for nothing else.
+  - **`fetch.py` is the one module that reaches the network.** One request at a time, 3 seconds after the answer to the one before. It reads robots.txt first and obeys it, asks only https addresses of the hosts a crawl names and never one with a query, and sends two headers: who it is and `Accept-Encoding: gzip`. A 429 or 5xx is waited out as long as `Retry-After` says (three tries, then it stops). A refusal (403 and the like) stops the crawl with nothing loaded and is reported with what the site sent; nothing is worked around. Every page is kept in `data/cache/` with a line per request in `requests.jsonl`, so a crawl that stopped goes on where it was and a second run asks for nothing.
+  - **What is read:** a league's name, level and current season; a season's list of clubs with where each plays, its league tables place by place, its champions and who went down; a club's full name, short name, founding year, ground and the colours of its home kit as the page draws it.
+  - **A club is its Wikidata item** (`wikipedia:Q223566` is Al Ahly). An article with no item is known by its title (`title:...`), a club with no article by its name (`name:...`); such an id changes when the wiki gets an article or an item. Two links that lead to one article are one club. Two articles are two clubs: nothing is merged.
+  - **A season is over** when its page names the champions and its dates do not say it is still on. The champions alone are not enough: a page names them the day the title is won.
+  - **It makes nothing up.** A table whose places cannot be read one by one is left out. What does not add up is printed ("look at this: ..."). `city` is the location the season's page gives, which can be a district (Al Ahly: "Gezira"). The colours are the blocks of the kit drawing, so a striped shirt gives the colour under the stripes. How often each pair meets is worked out from a final table.
+- **Egypt, read on 3 Dec 2026** (the files say 4 Dec: they keep UTC). 31 requests in ten minutes, every one answered, so the generic name was accepted. In `world.db`: the Egyptian Premier League (tier 1) with two seasons and 26 clubs.
+  - 2026/27 is on: 20 clubs, a table after 8 games.
+  - 2025/26 is over, and it was a split season: a regular season of 21 clubs that met once, then a championship group of 7 and a relegation group of 14. So it has three tables and no one final order, and an imported league's kept places of last season start empty (§7).
+  - Four clubs that look like two: ENPPI and El Sharkia Enppi, Petrojet and Montakhab El Suez Petrojet. The wiki has the second of each pair as a new club, made in 2026 out of the football sides of two clubs, with an article and an item of its own. They are four clubs in `world.db`.
+  - **None of the 26 is in the game** (`compforge world match`), as §4B says. Imported, the league is asset id 9001 with 20 places and no club, and the validator holds the export.
+- **Not done yet:** cups; the tiers below the top one and other countries (each needs a seed); Wikidata's entity files; squads; making clubs that are not in the game (§4B).
 
 ## 10. Kit maker (Python, `tools/kits`, build last)
 
