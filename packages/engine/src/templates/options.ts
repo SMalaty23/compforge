@@ -189,6 +189,21 @@ export interface LeagueOptions {
   season: SeasonWindow;
   /** The year the season starts in (`schedule_year_real`). */
   yearReal: number;
+  /**
+   * Last season's final places as team ids, champion first (initteams.txt, CLAUDE.md §4.7).
+   * `-1` is a place whose club is not known or not in the game. When it is given, every
+   * kept place gets a row, `-1` where the list ends: in stock every place `UpdateTable`
+   * writes at season end has an initteams row (the EURO qualifiers: 24 kept places, 24
+   * empty rows). Left out, no row is written.
+   */
+  lastSeason?: readonly number[];
+}
+
+/** Last season's places with an empty place for every kept one the list does not reach. */
+export function keptPlaces(lastSeason: readonly number[], recordPlaces: number): number[] {
+  const out = [...lastSeason];
+  while (out.length < recordPlaces) out.push(-1);
+  return out;
 }
 
 export function leagueFromOptions(o: LeagueOptions): LeagueSpec {
@@ -202,6 +217,7 @@ export function leagueFromOptions(o: LeagueOptions): LeagueSpec {
   if (o.leagueId !== undefined) spec.leagueId = o.leagueId;
   if (o.promotesTo !== undefined) spec.promotesTo = o.promotesTo;
   if (o.relegatesTo !== undefined) spec.relegatesTo = o.relegatesTo;
+  if (o.lastSeason !== undefined) spec.lastSeason = keptPlaces(o.lastSeason, o.recordPlaces);
   return spec;
 }
 

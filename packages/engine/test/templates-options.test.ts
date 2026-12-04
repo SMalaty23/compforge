@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addCompetition, cloneModel, cupDays, cupFromOptions, diff, drawCupRounds, fixtureSpan, groupsKnockoutFromOptions, leagueCalendar,
-  leagueDays, leagueFromOptions, leagueObjectives, leagueRounds, LEVEL, nodePath, NO_ZONES, onOrAfter, onOrBefore, parse,
+  keptPlaces, leagueDays, leagueFromOptions, leagueObjectives, leagueRounds, LEVEL, nodePath, NO_ZONES, onOrAfter, onOrBefore, parse,
   playoffFromOptions, planDrawCup, preseasonFromOptions, prepareExport, relegationPlayoffFromOptions, removeNode, renumber, resolvePath,
   SEASON, serialize, slotCount, splitLeagueFromOptions, superCupFromOptions, validate, WEEKDAY, zonesFromCounts,
   type CompetitionSpec, type CupEntry, type Model,
@@ -88,6 +88,50 @@ describe('zones from counts', () => {
     ]);
     // Premier League in stock: CHAMPION 1, AVOID_RELEGATION 17.
     expect(leagueObjectives(20, { ...NO_ZONES, relegation: 3 })).toEqual([{ type: 'CHAMPION', position: 1 }, { type: 'AVOID_RELEGATION', position: 17 }]);
+  });
+});
+
+describe('last season from options', () => {
+  const options = { assetId: 9120, leagueId: 13, teams: 20, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 };
+
+  const initteams = (m: Model, comp: number): string[] => m.rows.initteams.filter((r) => r[0] === String(comp)).map((r) => r.join(','));
+
+  it('writes the places it is given to initteams, and an empty place for every kept one it does not reach', () => {
+    // Two clubs of the game, read off stock's own table of last season, around a place nobody is known for.
+    const [first, second] = stock.rows.initteams.filter((r) => r[2] !== '-1').slice(0, 2).map((r) => Number(r[2])) as [number, number];
+    const spec = leagueFromOptions({ ...options, lastSeason: [first, -1, second] });
+    expect(spec.kind === 'league' && spec.lastSeason).toEqual([first, -1, second, -1]);
+    const m = cloneModel(stock);
+    const { comp } = addCompetition(m, england(m), spec);
+    expect(initteams(m, comp)).toEqual([`${comp},0,${first}`, `${comp},1,-1`, `${comp},2,${second}`, `${comp},3,-1`]);
+    // The validator knows an empty place: nothing is said about the -1.
+    const result = prepareExport(m, { db: loadStockDb(), nameOverrides: { TrophyName_Abbr15_9120: 'A league' } });
+    expect(result.issues.filter((i) => i.file === 'initteams')).toEqual([]);
+    expect(result.errors).toBe(0);
+  });
+
+  it('keeps a list that is longer than the kept places, and fills an empty one', () => {
+    expect(keptPlaces([7, 8, 9], 2)).toEqual([7, 8, 9]);
+    expect(keptPlaces([], 3)).toEqual([-1, -1, -1]);
+    const spec = leagueFromOptions({ ...options, recordPlaces: 2, lastSeason: [] });
+    expect(spec.kind === 'league' && spec.lastSeason).toEqual([-1, -1]);
+  });
+
+  it('writes no row when no table is given: a league made by hand is as it was', () => {
+    const spec = leagueFromOptions(options);
+    expect('lastSeason' in spec).toBe(false);
+    const m = cloneModel(stock);
+    expect(initteams(m, addCompetition(m, england(m), spec).comp)).toEqual([]);
+  });
+
+  it('is the shape stock has: every place UpdateTable writes has an initteams row, empty or not', () => {
+    const rows = new Map<string, number>();
+    for (const r of stock.rows.initteams) rows.set(r[0]!, (rows.get(r[0]!) ?? 0) + 1);
+    const kept = stock.rows.tasks.filter((r) => r[2] === 'UpdateTable');
+    expect(kept.length).toBeGreaterThan(200);
+    // The third parameter is the place in the competition's table, counted from 1; initteams counts from 0.
+    expect(kept.filter((r) => Number(r[6]) < 1 || Number(r[6]) > (rows.get(r[0]!) ?? 0))).toEqual([]);
+    expect(stock.rows.initteams.some((r) => r[2] === '-1')).toBe(true);
   });
 });
 
