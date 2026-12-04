@@ -42,6 +42,8 @@
  * row that was not touched with the one passed in (CLAUDE.md §0.2).
  */
 import { columnIndex, replaceTables, type Db, type Table } from './db.ts';
+import type { Model } from './model.ts';
+import { SETTING_KINDS, TASK_COL, TASKS } from './schema.ts';
 import { toInt } from './util.ts';
 
 /** Every table a club has rows in. `addClub` needs all of them loaded. */
@@ -60,6 +62,73 @@ export function isClubTable(name: string): boolean {
 /** The tables of `CLUB_TABLES` that a database does not have. Empty when a club can be made. */
 export function missingClubTables(db: Db): string[] {
   return CLUB_TABLES.filter((name) => !db.tables.has(name));
+}
+
+/**
+ * New clubs are numbered from here (CLAUDE.md §4B, Samer: "use the biggest free space"). Over
+ * every table that holds a team id the largest unused block is 16832 to 100080.
+ */
+export const FIRST_NEW_TEAM_ID = 20000;
+/**
+ * New players are numbered from here (Samer, 3 Dec 2026). Stock has no player from 88151 to
+ * 116023; the block is inside the range of the game's own ids, so a title update that adds
+ * real players above the highest id cannot collide with it.
+ */
+export const FIRST_NEW_PLAYER_ID = 88151;
+
+/** Every column that holds a team id, in the tables a database may have loaded. */
+const TEAM_ID_COLUMNS: readonly (readonly [table: string, column: string])[] = [
+  ['teams', 'teamid'], ['teams', 'rivalteam'], ['leagueteamlinks', 'teamid'], ['teamstadiumlinks', 'teamid'], ['teamkits', 'teamtechid'],
+  ['formations', 'teamid'], ['default_mentalities', 'teamid'], ['default_teamsheets', 'teamid'], ['defaultteamdata', 'teamid'], ['teamplayerlinks', 'teamid'],
+  ['teamnationlinks', 'teamid'], ['stadiums', 'hometeamid'],
+];
+/** Every column that holds a player's own id. (A team sheet names players too, but only players of a squad.) */
+const PLAYER_ID_COLUMNS: readonly (readonly [table: string, column: string])[] = [
+  ['players', 'playerid'], ['teamplayerlinks', 'playerid'], ['editedplayernames', 'playerid'],
+];
+
+function idsIn(db: Db, columns: readonly (readonly [string, string])[]): Set<number> {
+  const out = new Set<number>();
+  for (const [name, col] of columns) {
+    const table = db.tables.get(name);
+    const at = table ? columnIndex(table, col) : -1;
+    if (!table || at === -1) continue;
+    for (const row of table.rows) {
+      const id = toInt(row[at]);
+      if (!Number.isNaN(id)) out.add(id);
+    }
+  }
+  return out;
+}
+
+/**
+ * Every team id that is in use: in any loaded table that holds one (teamkits.txt alone names
+ * 1,633 teams, more than the 870 of teams.txt) and, with a model, in compdata (`FillWithTeam`,
+ * `info_special_team_id`, initteams). A new club takes an id that is not in here.
+ */
+export function usedTeamIds(db: Db, model?: Model): Set<number> {
+  const out = idsIn(db, TEAM_ID_COLUMNS);
+  if (!model) return out;
+  const add = (cell: string | undefined): void => {
+    const id = toInt(cell);
+    if (!Number.isNaN(id)) out.add(id);
+  };
+  for (const row of model.rows.tasks) for (const col of TASKS[row[TASK_COL.action] ?? '']?.teamParams ?? []) add(row[col]);
+  for (const row of model.rows.settings) if (SETTING_KINDS.get(row[1] ?? '') === 'team-id') add(row[2]);
+  for (const row of model.rows.initteams) add(row[2]);
+  return out;
+}
+
+/** Every player id that is in use in the loaded tables. A new player takes an id that is not in here. */
+export function usedPlayerIds(db: Db): Set<number> {
+  return idsIn(db, PLAYER_ID_COLUMNS);
+}
+
+/** The `count` lowest ids from `from` up that are not in `used`. */
+export function freeIds(used: { has(id: number): boolean }, from: number, count: number): number[] {
+  const out: number[] = [];
+  for (let id = from; out.length < count; id++) if (!used.has(id)) out.push(id);
+  return out;
 }
 
 /** A team sheet (`default_teamsheets`): places 0 to 10 are the eleven, 11 to 22 the bench, the rest the reserves. */

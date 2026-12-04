@@ -2,7 +2,7 @@
  * A real squad laid over the squad of a like-club (CLAUDE.md §4B), the names of its players
  * as the game keeps names, and their countries.
  *
- * The squads here are made up, apart from the checks against the reference tables at the end.
+ * The squads and the names here are made up, apart from the checks against the reference tables at the end.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -172,36 +172,36 @@ describe('layOverSquad', () => {
 
 describe('splitName', () => {
   it('takes the first word as the first name and the rest of a two-word name as the last', () => {
-    expect(splitName('Mohamed Salah')).toEqual({ first: 'Mohamed', last: 'Salah' });
-    expect(splitName('  Emam   Ashour ')).toEqual({ first: 'Emam', last: 'Ashour' });
+    expect(splitName('Karim Fathy')).toEqual({ first: 'Karim', last: 'Fathy' });
+    expect(splitName('  Omar   Nabil ')).toEqual({ first: 'Omar', last: 'Nabil' });
   });
 
   it('keeps a particle with the family name', () => {
-    expect(splitName('Mohamed El Shenawy')).toEqual({ first: 'Mohamed', last: 'El Shenawy' });
-    expect(splitName('Mahmoud Abou El Saoud')).toEqual({ first: 'Mahmoud', last: 'Abou El Saoud' });
-    expect(splitName('Mohamed Ali Ben Hammouda')).toEqual({ first: 'Mohamed Ali', last: 'Ben Hammouda' });
-    expect(splitName('Abdel Rahman El Banouby')).toEqual({ first: 'Abdel Rahman', last: 'El Banouby' });
-    expect(splitName('Virgil van Dijk')).toEqual({ first: 'Virgil', last: 'van Dijk' });
+    expect(splitName('Karim El Masri')).toEqual({ first: 'Karim', last: 'El Masri' });
+    expect(splitName('Tarek Abou El Nour')).toEqual({ first: 'Tarek', last: 'Abou El Nour' });
+    expect(splitName('Sami Ali Ben Khalil')).toEqual({ first: 'Sami Ali', last: 'Ben Khalil' });
+    expect(splitName('Abdel Rahman El Nagar')).toEqual({ first: 'Abdel Rahman', last: 'El Nagar' });
+    expect(splitName('Jan van Dorp')).toEqual({ first: 'Jan', last: 'van Dorp' });
     // A particle is never all there is of a first name.
-    expect(splitName('El Hadji Diouf')).toEqual({ first: 'El Hadji', last: 'Diouf' });
+    expect(splitName('El Hadi Kone')).toEqual({ first: 'El Hadi', last: 'Kone' });
     expect(splitName('Ben Stopper')).toEqual({ first: 'Ben', last: 'Stopper' });
   });
 
   it('puts two given names into the first name', () => {
-    expect(splitName('Hassan Mahmoud Shahin')).toEqual({ first: 'Hassan Mahmoud', last: 'Shahin' });
-    expect(splitName('Houssem Eddine Souissi')).toEqual({ first: 'Houssem Eddine', last: 'Souissi' });
+    expect(splitName('Hassan Mahmoud Fathy')).toEqual({ first: 'Hassan Mahmoud', last: 'Fathy' });
+    expect(splitName('Nour Eddine Salem')).toEqual({ first: 'Nour Eddine', last: 'Salem' });
   });
 
   it('reads a name in quotes as the name he is known by', () => {
-    expect(splitName('Mohamed "Shika" Ibrahim')).toEqual({ first: 'Mohamed', last: 'Ibrahim', common: 'Shika' });
-    expect(splitName('Nabil Emad “Donga”')).toEqual({ first: 'Nabil', last: 'Emad', common: 'Donga' });
-    expect(listedName(splitName('Mohamed "Shika" Ibrahim'))).toBe('Shika');
-    expect(listedName(splitName('Mohamed El Shenawy'))).toBe('Mohamed El Shenawy');
+    expect(splitName('Tarek "Kiko" Mansour')).toEqual({ first: 'Tarek', last: 'Mansour', common: 'Kiko' });
+    expect(splitName('Nader Samir “Koko”')).toEqual({ first: 'Nader', last: 'Samir', common: 'Koko' });
+    expect(listedName(splitName('Tarek "Kiko" Mansour'))).toBe('Kiko');
+    expect(listedName(splitName('Karim El Masri'))).toBe('Karim El Masri');
   });
 
   it('writes a single name into both names, and as the name he is known by', () => {
-    expect(splitName('Zizo')).toEqual({ first: 'Zizo', last: 'Zizo', common: 'Zizo' });
-    expect(listedName(splitName('Zizo'))).toBe('Zizo');
+    expect(splitName('Bibo')).toEqual({ first: 'Bibo', last: 'Bibo', common: 'Bibo' });
+    expect(listedName(splitName('Bibo'))).toBe('Bibo');
     expect(splitName('')).toEqual({ first: '', last: '' });
   });
 });
@@ -243,8 +243,8 @@ describe('a list laid over a club of the game', () => {
   it('makes a club that addClub takes, with the names of the list', () => {
     const like = clubSquad(db, 605);
     const list: ListedPlayer[] = [
-      listed('Mohamed El Shenawy', 'GK', 1, 'EGY'), listed('Mostafa Shobeir', 'GK', 31, 'EGY'),
-      ...many('DF', 9, 'EGY'), ...many('MF', 9, 'NGA'), listed('Zizo', 'FW', 25, 'EGY'), listed('Mohamed "Shika" Ibrahim', 'FW', 9, 'XYZ'), ...many('FW', 6, 'GHA'),
+      listed('Karim El Masri', 'GK', 1, 'EGY'), listed('Adel Sobhy', 'GK', 31, 'EGY'),
+      ...many('DF', 9, 'EGY'), ...many('MF', 9, 'NGA'), listed('Bibo', 'FW', 25, 'EGY'), listed('Tarek "Kiko" Mansour', 'FW', 9, 'XYZ'), ...many('FW', 6, 'GHA'),
     ];
     let next = 88151;
     const nations = fcIndex(db).nations;
@@ -256,15 +256,15 @@ describe('a list laid over a club of the game', () => {
     const at = (column: string): number => columnIndex(players, column);
     const row = (id: number): string[] => players.rows.find((r) => toInt(r[at('playerid')]) === id)!;
     const shown = (id: number): string[] => ['firstnameid', 'lastnameid', 'commonnameid', 'playerjerseynameid'].map((c) => names.get(row(id)[at(c)]) ?? '?');
-    const keeper = laid.players.find((p) => p.name === 'Mohamed El Shenawy')!;
+    const keeper = laid.players.find((p) => p.name === 'Karim El Masri')!;
     expect(keeper.like.slot).toBe(0);
-    expect(shown(keeper.spec.playerId)).toEqual(['Mohamed', 'El Shenawy', '', 'El Shenawy']);
+    expect(shown(keeper.spec.playerId)).toEqual(['Karim', 'El Masri', '', 'El Masri']);
     expect(row(keeper.spec.playerId)[at('nationality')]).toBe('111');
-    expect(shown(laid.players.find((p) => p.name === 'Zizo')!.spec.playerId)).toEqual(['Zizo', 'Zizo', 'Zizo', 'Zizo']);
-    const shika = laid.players.find((p) => p.name === 'Shika')!;
-    expect(shown(shika.spec.playerId)).toEqual(['Mohamed', 'Ibrahim', 'Shika', 'Shika']);
+    expect(shown(laid.players.find((p) => p.name === 'Bibo')!.spec.playerId)).toEqual(['Bibo', 'Bibo', 'Bibo', 'Bibo']);
+    const kiko = laid.players.find((p) => p.name === 'Kiko')!;
+    expect(shown(kiko.spec.playerId)).toEqual(['Tarek', 'Mansour', 'Kiko', 'Kiko']);
     // XYZ is no country: he keeps the like-player's.
-    expect(row(shika.spec.playerId)[at('nationality')]).toBe(row(shika.spec.like)[at('nationality')]);
+    expect(row(kiko.spec.playerId)[at('nationality')]).toBe(row(kiko.spec.like)[at('nationality')]);
     expect(laid.unknownNations).toEqual(['XYZ']);
     // Everybody the like-club's sheet needs is there, so the club could be written.
     expect(made.teamIds!.has(20000)).toBe(true);

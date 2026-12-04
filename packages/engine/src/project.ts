@@ -6,6 +6,7 @@
  * Version 2 holds template specs (src/templates). Version 1 held the prototype's
  * shapes and is no longer read.
  */
+import { addClub, type ClubSpec } from './club.ts';
 import type { Db } from './db.ts';
 import { removeNode } from './edit.ts';
 import { addLeague, type LeagueRowSpec } from './league.ts';
@@ -27,6 +28,12 @@ export type Operation =
    * not compdata, so it is applied by `applyDbOperations`.
    */
   | { op: 'addLeague'; spec: LeagueRowSpec }
+  /**
+   * Make a club the game does not have (CLAUDE.md §4B): its rows in eleven tables, made like an
+   * existing club's, with its squad spelled out. It changes the database, like `addLeague`, and
+   * comes after the operation that writes its league.
+   */
+  | { op: 'addClub'; spec: ClubSpec }
   /** Add a competition from a template under `parent`, a path such as "UEFA/ENGL" ("" is the root). */
   | { op: 'addCompetition'; parent: string; spec: CompetitionSpec }
   /** Remove an object and its whole branch. `node` is a path such as "UEFA/ENGL/C202". */
@@ -91,11 +98,14 @@ export function parseProject(json: unknown): Project {
       } else if (raw.op === 'addLeague') {
         if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
         operations.push({ op: 'addLeague', spec: raw.spec as unknown as LeagueRowSpec });
+      } else if (raw.op === 'addClub') {
+        if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
+        operations.push({ op: 'addClub', spec: raw.spec as unknown as ClubSpec });
       } else if (raw.op === 'removeNode') {
         if (typeof raw.node !== 'string' || raw.node === '') fail(`${at}: "node" must be a path such as "UEFA/ENGL/C202"`);
         operations.push({ op: 'removeNode', node: raw.node as string });
       } else {
-        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addCompetition, removeNode)`);
+        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addClub, addCompetition, removeNode)`);
       }
       return undefined;
     });
@@ -117,16 +127,21 @@ export interface AppliedOperation {
   collateral: { file: DataFile; row: Row }[];
 }
 
+/** True for an operation that writes FET's tables and leaves compdata alone. */
+export function isDbOperation(op: Operation): op is Extract<Operation, { op: 'addLeague' | 'addClub' }> {
+  return op.op === 'addLeague' || op.op === 'addClub';
+}
+
 /**
  * Apply the compdata operations to a model, in place and in order. Throws on the first one
- * that cannot be applied. An operation that writes the database (`addLeague`) is not
- * compdata's and is skipped: `applyDbOperations` applies those.
+ * that cannot be applied. An operation that writes the database (`addLeague`, `addClub`) is
+ * not compdata's and is skipped: `applyDbOperations` applies those.
  */
 export function applyOperations(model: Model, operations: readonly Operation[]): AppliedOperation[] {
   const log: AppliedOperation[] = [];
   operations.forEach((op, i) => {
     try {
-      if (op.op === 'addLeague') return;
+      if (isDbOperation(op)) return;
       if (op.op === 'addCompetition') {
         const parent = resolvePath(model, op.parent);
         if (parent === undefined) throw new Error(`there is no object at "${op.parent}"`);
@@ -175,6 +190,22 @@ export function applyDbOperations(db: Db | undefined, operations: readonly Opera
   const moved = new Map<number, number>();
   let next = db;
   operations.forEach((op, i) => {
+    if (op.op === 'addClub') {
+      try {
+        if (next === undefined) throw new Error('it writes the teams and players tables, and no database tables are loaded');
+        next = addClub(next, op.spec);
+        const players = Array.isArray(op.spec.squad) ? op.spec.squad.length : 0;
+        applied.push({
+          op,
+          objects: 0,
+          collateral: [],
+          text: `made club ${op.spec.teamId} "${op.spec.name.trim()}" like team ${op.spec.like}, with ${plural(players, 'player')}, in league ${op.spec.leagueId}`,
+        });
+      } catch (e) {
+        throw new Error(`operation ${i + 1} (addClub): ${e instanceof Error ? e.message.replace(/^addClub: /, '') : String(e)}`);
+      }
+      return;
+    }
     if (op.op !== 'addLeague') return;
     try {
       if (next === undefined) throw new Error('it writes the leagues table, and no database tables are loaded');

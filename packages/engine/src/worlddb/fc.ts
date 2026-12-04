@@ -64,18 +64,23 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else map.set(key, [value]);
 }
 
-/** Needs `teams`, `leagues`, `leagueteamlinks`, `nations` and the language strings; what is missing is simply not known. */
-export function fcIndex(db: Db): FcIndex {
+/** The nations of nations.txt, each with the name the game shows for it. Empty when the table is not loaded. */
+export function fcNations(db: Db): FcNation[] {
   const nationsTable = reader(db.tables.get('nations'), 'nationid', 'nationname', 'isocountrycode');
   const nations: FcNation[] = [];
-  const realNations = new Set<number>();
   for (const row of nationsTable.rows) {
     const nationId = toInt(nationsTable.cell(row, 'nationid'));
     if (Number.isNaN(nationId)) continue;
     const iso = nationsTable.cell(row, 'isocountrycode').trim().toUpperCase();
     nations.push({ nationId, name: stringText(db, `NationName_${nationId}`) ?? nationsTable.cell(row, 'nationname'), iso2: iso === '' ? null : iso });
-    if (iso !== '') realNations.add(nationId);
   }
+  return nations;
+}
+
+/** Needs `teams`, `leagues`, `leagueteamlinks`, `nations` and the language strings; what is missing is simply not known. */
+export function fcIndex(db: Db): FcIndex {
+  const nations = fcNations(db);
+  const realNations = new Set(nations.filter((n) => n.iso2 !== null).map((n) => n.nationId));
 
   const leaguesTable = reader(db.tables.get('leagues'), 'leagueid', 'countryid', 'leaguename', 'iswomencompetition', 'isinternationalleague');
   const leagues = new Map<number, { name: string; nationId: number | null; women: boolean; international: boolean }>();

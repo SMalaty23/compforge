@@ -9,10 +9,11 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EXIT, runCli, STRINGS_TO_ADD, VERSION } from '../src/cli.ts';
 import {
-  columnIndex, cupFromOptions, FILES, leagueFromOptions, NO_ZONES, parse, resolvePath, SEASON, subtreeIds, validate, type CupSpec,
+  clubNames, clubSquad, columnIndex, cupFromOptions, FILES, FIRST_NEW_PLAYER_ID, layOverSquad, leagueFromOptions, NO_ZONES, parse, resolvePath, SEASON, subtreeIds,
+  teamNameStrings, validate, type ClubSpec, type CupSpec, type ListedPlayer,
 } from '../src/index.ts';
 import { loadCompdataDir } from '../src/node.ts';
-import { crlf, DB_DIR, loadStockDb, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
+import { crlf, DB_DIR, loadClubDb, loadStockDb, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'compforge-cli-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -57,6 +58,13 @@ describe('compforge validate', () => {
     expect(r.out).toContain('Limits: limits.json');
     expect(r.out).toContain('0 errors, 0 warnings, 3 notes');
     expect(r.out.match(/NOTE {3}\[settings\]/g)?.length).toBe(3);
+  });
+
+  it('--clubs reads the squad tables too and checks them', () => {
+    const r = run('validate', 'reference/stock', '--clubs');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('117,094 strings, 57 leagues, 870 teams, 21,623 players');
+    expect(r.out).toContain('0 errors, 0 warnings, 3 notes');
   });
 
   it('--no-db skips the database checks and says so', () => {
@@ -240,6 +248,96 @@ describe('compforge export', () => {
 
     // The rows cannot be written without the tables.
     const blind = run('export', egypt([league]), freshDir(), '--no-db');
+    expect(blind.code).toBe(EXIT.USAGE);
+    expect(blind.err).toContain('operation 2 (addLeague): it writes the leagues table, and no database tables are loaded');
+  });
+
+  it('writes clubs that are not in the game: every table a club has rows in', () => {
+    const db = loadClubDb();
+    const links = db.tables.get('leagueteamlinks')!;
+    const restOfWorld = links.rows.filter((r) => r[columnIndex(links, 'leagueid')] === '76').map((r) => Number(r[columnIndex(links, 'teamid')]));
+    let nextPlayer = FIRST_NEW_PLAYER_ID;
+    const made = (teamId: number, like: number, name: string, tablePosition: number, list: ListedPlayer[]): ClubSpec => {
+      const laid = layOverSquad(clubSquad(db, like), list, { nextPlayerId: () => nextPlayer++ });
+      return { teamId, like, name, leagueId: 9001, tablePosition, squad: laid.players.map((p) => p.spec) };
+    };
+    // Made-up clubs. One player has a name the game does not have, so playernames.txt gets a row.
+    const first = made(20000, 605, 'Nile City', 17, [{ name: 'Karim Qxzyvarro', number: 1, position: 'GK', nation: null }]);
+    const second = made(20001, 112139, 'Delta Stars', 18, []);
+    const players = first.squad.length + second.squad.length;
+    const names = Object.fromEntries([first, second].flatMap((club) => teamNameStrings(club.teamId, clubNames(club.name, null))));
+    const project = (operations: unknown[]): string => writeProject({
+      version: 2,
+      compdata: STOCK_DIR,
+      db: DB_DIR,
+      nameOverrides: { TrophyName_Abbr15_9001: 'Egyptian Premier League', ...names },
+      operations: [
+        { op: 'addNation', parent: 'CAF', spec: { code: 'EGYP', nationId: 111, like: 'AFC/SARB' } },
+        { op: 'addLeague', spec: { leagueId: 9001, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 16) } },
+        ...operations,
+        { op: 'addCompetition', parent: 'CAF/EGYP', spec: leagueFromOptions({ assetId: 9001, teams: 18, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 }) },
+      ],
+    });
+
+    // 16 clubs for a table of 18: refused, and nothing is written.
+    const short = freshDir();
+    const refused = run('export', project([]), short, '--accept-warnings');
+    expect(refused.code).toBe(EXIT.ERRORS);
+    expect(existsSync(short)).toBe(false);
+
+    const out = freshDir();
+    const r = run('export', project([{ op: 'addClub', spec: first }, { op: 'addClub', spec: second }]), out, '--accept-warnings');
+    expect(r.err).toBe('');
+    expect(r.code).toBe(EXIT.OK);
+    // The squad tables are read because the project makes clubs.
+    expect(r.out).toContain('870 teams, 21,623 players');
+    expect(r.out).toContain('Changes: 5 operations');
+    expect(r.out).toContain(`- made club 20000 "Nile City" like team 605, with ${first.squad.length} players, in league 9001`);
+    expect(r.out).toContain(`- made club 20001 "Delta Stars" like team 112139, with ${second.squad.length} players, in league 9001`);
+    expect(r.out).toContain('0 errors, 1 warning, 3 notes');
+    expect(r.out).toContain('9 strings to add in FET');
+    expect(r.out).toContain("12 database tables to import in FET, with the project's rows in them");
+    expect(r.out).toContain('Wrote 24 files');
+    const tables = [
+      'default_mentalities', 'default_teamsheets', 'defaultteamdata', 'formations', 'leagues', 'leagueteamlinks', 'playernames', 'players', 'teamkits', 'teamplayerlinks',
+      'teams', 'teamstadiumlinks',
+    ];
+    expect(readdirSync(out).sort()).toEqual([...FILES.map((f) => `${f}.txt`), ...tables.map((t) => `${t}.txt`), STRINGS_TO_ADD].sort());
+    expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8').split('\r\n')).toEqual([
+      'TrophyName_Abbr15_9001\tEgyptian Premier League',
+      'TeamName_20000\tNile City', 'TeamName_Abbr15_20000\tNile City', 'TeamName_Abbr10_20000\tNile City', 'TeamName_Abbr3_20000\tNIL',
+      'TeamName_20001\tDelta Stars', 'TeamName_Abbr15_20001\tDelta Stars', 'TeamName_Abbr10_20001\tDelta', 'TeamName_Abbr3_20001\tDEL',
+      '',
+    ]);
+
+    // Every table is the reference file with the clubs' rows more: no line of FET's is gone or changed,
+    // but for the 16 clubs that moved to the league.
+    const linesOf = (file: string): string[] => readFileSync(file, 'utf8').split('\r\n');
+    const more = (table: string): number => {
+      const before = new Set(linesOf(path.join(DB_DIR, `${table}.txt`)));
+      const after = linesOf(path.join(out, `${table}.txt`));
+      expect(after.length - before.size, table).toBeGreaterThan(0);
+      return after.filter((l) => !before.has(l)).length;
+    };
+    expect(more('teams')).toBe(2);
+    expect(more('players')).toBe(players);
+    expect(more('teamplayerlinks')).toBe(players);
+    expect(more('playernames')).toBe(1);
+    expect(more('leagueteamlinks')).toBe(2 + 16);
+    for (const table of ['teamstadiumlinks', 'formations', 'default_mentalities', 'default_teamsheets', 'defaultteamdata']) expect(more(table), table).toBe(2);
+    expect(linesOf(path.join(out, 'teams.txt')).length).toBe(linesOf(path.join(DB_DIR, 'teams.txt')).length + 2);
+    // The reference tables themselves are as they were.
+    expect(readFileSync(path.join(DB_DIR, 'teams.txt'), 'utf8')).not.toContain('Nile City');
+    expect(readFileSync(path.join(DB_DIR, 'playernames.txt'), 'utf8')).not.toContain('Qxzyvarro');
+
+    // What was written checks out against the tables that were written with it, the squads included.
+    const again = run('validate', out, '--db', out, '--clubs');
+    expect(again.out).toContain(`872 teams, ${(21623 + players).toLocaleString('en-US')} players`);
+    expect(again.out).toContain('0 errors');
+    expect(again.code).toBe(EXIT.OK);
+
+    // A club cannot be made without the tables.
+    const blind = run('export', project([{ op: 'addClub', spec: first }]), freshDir(), '--no-db');
     expect(blind.code).toBe(EXIT.USAGE);
     expect(blind.err).toContain('operation 2 (addLeague): it writes the leagues table, and no database tables are loaded');
   });

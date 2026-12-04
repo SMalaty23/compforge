@@ -12,7 +12,8 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  changedTables, countIssues, countMatches, dbNames, DEFAULT_LIMITS, diffFiles, fcIndex, FILES, fmt, LEVEL, parse, parseLimits, plural, prepareExport, renderText,
+  changedTables, countIssues, countMatches, dbNames, DEFAULT_LIMITS, diffFiles, fcIndex, FILES, fmt, isClubTable, LEVEL, parse, parseLimits, plural, prepareExport,
+  renderText,
   simulate, totalLinesChanged, validate, type Db, type FcIndex, type Issue, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
   type WorldClub, type WorldData,
 } from './index.ts';
@@ -62,6 +63,9 @@ Options
   --db <dir>          FET database exports (teams, leagues, LanguageStrings...).
                       Default: a "db" folder next to the compdata folder, if there is one.
   --no-db             Skip the name, league and team checks.
+  --clubs             validate: also read the tables a club has rows in (squads,
+                      players, kits, tactics) and check them. export and simulate
+                      read them by themselves when the project makes clubs.
   --limits <file>     Hard limits. Default: limits.json in the current folder, else built in.
   --all               Show every issue (default: the first 15 of each kind).
   --json              Print the result as JSON.
@@ -80,7 +84,7 @@ Exit codes
 class UsageError extends Error {}
 
 const VALUE_FLAGS = new Set(['--db', '--limits', '--seed', '--seasons', '--world']);
-const BOOL_FLAGS = new Set(['--no-db', '--all', '--json', '--accept-warnings', '--overwrite', '--help', '-h', '--version']);
+const BOOL_FLAGS = new Set(['--no-db', '--clubs', '--all', '--json', '--accept-warnings', '--overwrite', '--help', '-h', '--version']);
 
 interface Args {
   positional: string[];
@@ -126,30 +130,39 @@ interface DbChoice {
   note: string;
 }
 
-function chooseDb(args: Args, compdataDir: string, fromProject: string | undefined, io: CliIo): DbChoice {
+/**
+ * `withClubs`: the project makes clubs (CLAUDE.md §4B), so the tables a club has rows in are
+ * read too: squads, players, kits, tactics, about 12 MB. They are left on disk otherwise.
+ */
+function chooseDb(args: Args, compdataDir: string, fromProject: string | undefined, io: CliIo, withClubs = false): DbChoice {
   if (args.flags.has('--no-db')) return { note: 'skipped (--no-db): name, league and team checks not run' };
   const given = args.values.get('--db');
   const explicit = given !== undefined ? path.resolve(io.cwd, given) : fromProject;
   if (explicit !== undefined) {
     if (!isDir(explicit)) throw new UsageError(`database folder not found: ${explicit}`);
-    return describeDb(explicit, '', io);
+    return describeDb(explicit, '', io, withClubs);
   }
   const sibling = path.join(path.dirname(compdataDir), 'db');
   if (isDir(sibling) && readdirSync(sibling).some((e) => /^(leagues|teams)\.txt$/i.test(e))) {
-    return describeDb(sibling, ' (found next to the compdata folder)', io);
+    return describeDb(sibling, ' (found next to the compdata folder)', io, withClubs);
   }
   return { note: 'none given (--db <dir>): name, league and team checks not run' };
 }
 
-function describeDb(dir: string, how: string, io: CliIo): DbChoice {
-  const { db, encodings } = loadDbDir(dir, isValidatorTable);
+function describeDb(dir: string, how: string, io: CliIo, withClubs: boolean): DbChoice {
+  const { db, encodings } = loadDbDir(dir, withClubs ? (name) => isWorldTable(name) || isClubTable(name) : isValidatorTable);
   const parts = [
     db.strings ? `${fmt(db.strings.size)} strings` : 'no LanguageStrings',
     db.leagueIds ? plural(db.leagueIds.size, 'league') : 'no leagues.txt',
     db.teamIds ? plural(db.teamIds.size, 'team') : 'no teams.txt',
   ];
+  const players = db.tables.get('players');
+  if (withClubs) parts.push(players ? plural(players.rows.length, 'player') : 'no players.txt');
   return { db, dir, encodings, note: `${show(io, dir)}${how}: ${parts.join(', ')}` };
 }
+
+/** True when a project makes clubs, which takes the tables a club has rows in. */
+const makesClubs = (project: Project): boolean => project.operations.some((op) => op.op === 'addClub');
 
 function chooseLimits(args: Args, io: CliIo): { limits: Limits; note?: string } {
   const given = args.values.get('--limits');
@@ -203,7 +216,7 @@ function cmdValidate(args: Args, io: CliIo): number {
   if (!isDir(dir)) throw new UsageError(`compdata folder not found: ${dir}`);
 
   const model = parse(loadCompdataDir(dir).files);
-  const dbChoice = chooseDb(args, dir, undefined, io);
+  const dbChoice = chooseDb(args, dir, undefined, io, args.flags.has('--clubs'));
   const { limits, note: limitsNote } = chooseLimits(args, io);
   const issues = validate(model, { db: dbChoice.db, limits });
   const counts = countIssues(issues);
@@ -252,7 +265,7 @@ function cmdExport(args: Args, io: CliIo): number {
   const outDir = path.resolve(io.cwd, outArg);
   if (!isDir(srcDir)) throw new UsageError(`compdata folder not found: ${srcDir}`);
 
-  const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io);
+  const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io, makesClubs(project));
   // The originals are read-only: an export never lands in the folder it was read from.
   if (samePath(outDir, srcDir)) throw new UsageError(`refusing to export into the source folder ${show(io, srcDir)}: pick a new folder`);
   if (dbChoice.dir !== undefined && samePath(outDir, dbChoice.dir)) throw new UsageError(`refusing to export into the database folder ${show(io, dbChoice.dir)}: pick a new folder`);
@@ -423,7 +436,7 @@ function cmdSimulate(args: Args, io: CliIo): number {
   const seed = wholeNumber(args, '--seed', 1, 0, 2_147_483_647);
   const seasons = wholeNumber(args, '--seasons', 2, 1, 20);
 
-  const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io);
+  const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io, makesClubs(project));
   // Who is in which league and how strong a club is are in the database, not in compdata.
   if (!canSimulate(dbChoice.db)) {
     throw new UsageError('simulate needs the database (teams.txt and leagueteamlinks.txt): pass --db <dir>');

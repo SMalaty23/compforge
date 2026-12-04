@@ -5,5 +5,6 @@
  */
 export * from './types.ts';
 export { compareNames, editDistance, fold, nameForms, similarity, type NameForms, type NameKind, type NameScore } from './names.ts';
-export { fcIndex, nationFor, type FcClub, type FcIndex, type FcNation } from './fc.ts';
+export { fcIndex, fcNations, nationFor, type FcClub, type FcIndex, type FcNation } from './fc.ts';
+export { clubFromWorld, clubNames, teamNameStrings, type ClubDraft, type ClubNames, type MakeClubOptions } from './make.ts';
 export { countMatches, matchWorld, withMatches, type ClubResult, type MatchCounts, type MatchOptions, type MatchRun } from './match.ts';
