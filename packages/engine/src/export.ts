@@ -4,8 +4,31 @@
  */
 import { cloneModel, nodeLabel, serialize, type CompdataFiles, type Model } from './model.ts';
 import { renumber, type RenumberResult } from './renumber.ts';
+import type { FileName } from './schema.ts';
 import { toInt } from './util.ts';
 import { countIssues, validate, type Issue, type IssueCounts, type ValidateOptions } from './validate.ts';
+
+/**
+ * How the files of an export are sorted (Samer, 4 Dec 2026: "sort the exports into compdata
+ * and squadfiles"). FET takes the compdata files and the database tables in two different
+ * places, so each kind has a folder of its own inside the export's folder. The app and the
+ * command line both write this layout, and the two writers of the app (the dev server and
+ * the desktop window) take a file in one of these two folders or at the top, nowhere else.
+ *
+ * What is neither stays at the top of the export's folder: the names to add in FET
+ * (`strings_to_add.txt`) and the project file. Where those two go is Claude's choice.
+ */
+export const EXPORT_DIRS = { compdata: 'compdata', tables: 'squadfiles' } as const;
+
+/** A compdata file's place in an export, from the export's folder and always written with `/`: `compdata/compobj.txt`. */
+export function exportCompdataFile(file: FileName): string {
+  return `${EXPORT_DIRS.compdata}/${file}.txt`;
+}
+
+/** A database table's place in an export: `squadfiles/teams.txt`. The file keeps the table's own name, as FET exported it. */
+export function exportTableFile(table: string): string {
+  return `${EXPORT_DIRS.tables}/${table}.txt`;
+}
 
 export interface ExportResult extends IssueCounts {
   /** True when there are no errors. Warnings do not block, but the caller should ask before writing. */

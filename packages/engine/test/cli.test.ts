@@ -9,8 +9,8 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EXIT, runCli, STRINGS_TO_ADD, VERSION } from '../src/cli.ts';
 import {
-  clubNames, clubSquad, columnIndex, cupFromOptions, FILES, FIRST_NEW_PLAYER_ID, layOverSquad, leagueFromOptions, NO_ZONES, parse, resolvePath, SEASON, subtreeIds,
-  teamNameStrings, validate, type ClubSpec, type CupSpec, type ListedPlayer,
+  clubNames, clubSquad, columnIndex, cupFromOptions, EXPORT_DIRS, FILES, FIRST_NEW_PLAYER_ID, layOverSquad, leagueFromOptions, NO_ZONES, parse, resolvePath, SEASON,
+  subtreeIds, teamNameStrings, validate, type ClubSpec, type CupSpec, type ListedPlayer,
 } from '../src/index.ts';
 import { loadCompdataDir } from '../src/node.ts';
 import { crlf, DB_DIR, loadClubDb, loadStockDb, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
@@ -46,6 +46,11 @@ function writeCompdata(files: Record<string, string>): string {
 }
 
 const sameBytes = (a: string, b: string): boolean => readFileSync(a).equals(readFileSync(b));
+
+/** An export is sorted: the compdata files are in one folder of it, the database tables in another. */
+const compdataOf = (out: string): string => path.join(out, EXPORT_DIRS.compdata);
+const tablesOf = (out: string): string => path.join(out, EXPORT_DIRS.tables);
+const COMPDATA_NAMES = FILES.map((f) => `${f}.txt`).sort();
 
 describe('compforge validate', () => {
   it('stock with its database: no errors, no warnings, three notes', () => {
@@ -122,8 +127,11 @@ describe('compforge export', () => {
     expect(r.code).toBe(EXIT.OK);
     expect(r.out).toContain('Result: byte-for-byte the same lines as the source');
     expect(r.out).toContain('Wrote 11 files');
-    expect(readdirSync(out).sort()).toEqual(FILES.map((f) => `${f}.txt`).sort());
-    for (const f of FILES) expect(sameBytes(path.join(out, `${f}.txt`), path.join(STOCK_DIR, `${f}.txt`)), f).toBe(true);
+    expect(r.out).toContain(': 11 compdata files in compdata');
+    // The compdata has a folder of its own. No table was changed, so there is no folder for tables.
+    expect(readdirSync(out)).toEqual(['compdata']);
+    expect(readdirSync(compdataOf(out)).sort()).toEqual(COMPDATA_NAMES);
+    for (const f of FILES) expect(sameBytes(path.join(compdataOf(out), `${f}.txt`), path.join(STOCK_DIR, `${f}.txt`)), f).toBe(true);
   });
 
   it('applies project operations, renumbers and writes a set that validates clean', () => {
@@ -167,9 +175,12 @@ describe('compforge export', () => {
     expect(r.out).toContain('0 errors, 1 warning, 3 notes');
     expect(r.out).toContain(`1 string to add in FET (${STRINGS_TO_ADD}; FET assigns the hash): TrophyName_Abbr15_9992`);
     expect(r.out).toContain('Wrote 12 files');
+    expect(r.out).toContain(`: 11 compdata files in compdata, ${STRINGS_TO_ADD}`);
+    // The names to add are neither compdata nor a table: they stay at the top.
+    expect(readdirSync(out).sort()).toEqual(['compdata', STRINGS_TO_ADD]);
 
     // what was written is a complete, canonical, clean set
-    const written = parse(loadCompdataDir(out).files);
+    const written = parse(loadCompdataDir(compdataOf(out)).files);
     expect(validate(written)).toEqual([]);
     const stock = parse(loadCompdataDir(STOCK_DIR).files);
     const playoffObjects = subtreeIds(stock, resolvePath(stock, 'UEFA/ENGL/C414')!).length;
@@ -178,14 +189,15 @@ describe('compforge export', () => {
     expect(resolvePath(written, 'UEFA/ENGL/C9992/S6/G1')).toBeDefined();
     expect(resolvePath(written, 'UEFA/ENGL/C414')).toBeUndefined();
     expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8')).toBe('TrophyName_Abbr15_9992\tTest Cup\r\n');
-    expect(readFileSync(path.join(out, 'compobj.txt'), 'latin1').endsWith('\r\n')).toBe(true);
+    expect(readFileSync(path.join(compdataOf(out), 'compobj.txt'), 'latin1').endsWith('\r\n')).toBe(true);
     // activeteams is passed through untouched
-    expect(sameBytes(path.join(out, 'activeteams.txt'), path.join(STOCK_DIR, 'activeteams.txt'))).toBe(true);
+    expect(sameBytes(path.join(compdataOf(out), 'activeteams.txt'), path.join(STOCK_DIR, 'activeteams.txt'))).toBe(true);
 
     // a second run into the same folder needs --overwrite
     const again = run('export', good, out, '--accept-warnings');
     expect(again.code).toBe(EXIT.USAGE);
-    expect(again.out).toContain('already has');
+    expect(again.out).toContain('already has compdata/compobj.txt, ');
+    expect(again.out).toContain(`, ${STRINGS_TO_ADD}. Pick an empty folder or pass --overwrite. Nothing was written.`);
     expect(run('export', good, out, '--accept-warnings', '--overwrite').code).toBe(EXIT.OK);
   });
 
@@ -219,17 +231,21 @@ describe('compforge export', () => {
     expect(r.out).toContain('Changes: 3 operations');
     expect(r.out).toContain('- wrote league 9001 "Egypt Premier League (1)" into leagues.txt, made like league 350, and moved 18 clubs to it in leagueteamlinks.txt');
     expect(r.out).toContain('0 errors, 1 warning, 3 notes');
-    expect(r.out).toContain("2 database tables to import in FET, with the project's rows in them: leagues.txt, leagueteamlinks.txt");
+    expect(r.out).toContain("2 database tables to import in FET (folder squadfiles), with the project's rows in them: leagues.txt, leagueteamlinks.txt");
     expect(r.out).toContain('Wrote 14 files');
-    expect(readdirSync(out).sort()).toEqual([...FILES.map((f) => `${f}.txt`), 'leagues.txt', 'leagueteamlinks.txt', STRINGS_TO_ADD].sort());
+    expect(r.out).toContain(`: 11 compdata files in compdata, 2 database tables in squadfiles, ${STRINGS_TO_ADD}`);
+    // Sorted: the compdata in one folder, the two tables in the other, the names to add at the top.
+    expect(readdirSync(out).sort()).toEqual(['compdata', 'squadfiles', STRINGS_TO_ADD]);
+    expect(readdirSync(compdataOf(out)).sort()).toEqual(COMPDATA_NAMES);
+    expect(readdirSync(tablesOf(out)).sort()).toEqual(['leagues.txt', 'leagueteamlinks.txt']);
 
     // leagues.txt is the reference file with one line more; leagueteamlinks.txt the reference file with 18 cells changed.
     const linesOf = (file: string): string[] => readFileSync(file, 'utf8').split('\r\n');
-    const leaguesOut = linesOf(path.join(out, 'leagues.txt'));
+    const leaguesOut = linesOf(path.join(tablesOf(out), 'leagues.txt'));
     const leaguesIn = linesOf(path.join(DB_DIR, 'leagues.txt'));
     expect(leaguesOut.filter((l) => !leaguesIn.includes(l))).toEqual(['0\t1\t111\t2\t2\t9001\t2\t2\tEgypt Premier League (1)\t7\t0\t0\t0']);
     expect(leaguesOut.length).toBe(leaguesIn.length + 1);
-    const linksOut = linesOf(path.join(out, 'leagueteamlinks.txt'));
+    const linksOut = linesOf(path.join(tablesOf(out), 'leagueteamlinks.txt'));
     const linksIn = linesOf(path.join(DB_DIR, 'leagueteamlinks.txt'));
     expect(linksOut.length).toBe(linksIn.length);
     expect(linksOut.filter((l, i) => l !== linksIn[i]).length).toBe(18);
@@ -237,14 +253,14 @@ describe('compforge export', () => {
     expect(readFileSync(path.join(DB_DIR, 'leagues.txt'), 'utf8')).not.toContain('9001');
 
     // What was written checks out against the tables that were written with it.
-    const again = run('validate', out, '--db', out);
+    const again = run('validate', compdataOf(out), '--db', tablesOf(out));
     expect(again.out).toContain('0 errors');
     expect(again.code).toBe(EXIT.OK);
 
     // A second run into the same folder is stopped by the tables too.
     const stopped = run('export', egypt([league]), out, '--accept-warnings');
     expect(stopped.code).toBe(EXIT.USAGE);
-    expect(stopped.out).toContain('leagues.txt');
+    expect(stopped.out).toContain('squadfiles/leagues.txt, squadfiles/leagueteamlinks.txt');
 
     // The rows cannot be written without the tables.
     const blind = run('export', egypt([league]), freshDir(), '--no-db');
@@ -296,13 +312,16 @@ describe('compforge export', () => {
     expect(r.out).toContain(`- made club 20001 "Delta Stars" like team 112139, with ${second.squad.length} players, in league 9001`);
     expect(r.out).toContain('0 errors, 1 warning, 3 notes');
     expect(r.out).toContain('9 strings to add in FET');
-    expect(r.out).toContain("12 database tables to import in FET, with the project's rows in them");
+    expect(r.out).toContain("12 database tables to import in FET (folder squadfiles), with the project's rows in them");
     expect(r.out).toContain('Wrote 24 files');
+    expect(r.out).toContain(`: 11 compdata files in compdata, 12 database tables in squadfiles, ${STRINGS_TO_ADD}`);
     const tables = [
       'default_mentalities', 'default_teamsheets', 'defaultteamdata', 'formations', 'leagues', 'leagueteamlinks', 'playernames', 'players', 'teamkits', 'teamplayerlinks',
       'teams', 'teamstadiumlinks',
     ];
-    expect(readdirSync(out).sort()).toEqual([...FILES.map((f) => `${f}.txt`), ...tables.map((t) => `${t}.txt`), STRINGS_TO_ADD].sort());
+    expect(readdirSync(out).sort()).toEqual(['compdata', 'squadfiles', STRINGS_TO_ADD]);
+    expect(readdirSync(compdataOf(out)).sort()).toEqual(COMPDATA_NAMES);
+    expect(readdirSync(tablesOf(out)).sort()).toEqual(tables.map((t) => `${t}.txt`).sort());
     expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8').split('\r\n')).toEqual([
       'TrophyName_Abbr15_9001\tEgyptian Premier League',
       'TeamName_20000\tNile City', 'TeamName_Abbr15_20000\tNile City', 'TeamName_Abbr10_20000\tNile City', 'TeamName_Abbr3_20000\tNIL',
@@ -315,7 +334,7 @@ describe('compforge export', () => {
     const linesOf = (file: string): string[] => readFileSync(file, 'utf8').split('\r\n');
     const more = (table: string): number => {
       const before = new Set(linesOf(path.join(DB_DIR, `${table}.txt`)));
-      const after = linesOf(path.join(out, `${table}.txt`));
+      const after = linesOf(path.join(tablesOf(out), `${table}.txt`));
       expect(after.length - before.size, table).toBeGreaterThan(0);
       return after.filter((l) => !before.has(l)).length;
     };
@@ -325,13 +344,13 @@ describe('compforge export', () => {
     expect(more('playernames')).toBe(1);
     expect(more('leagueteamlinks')).toBe(2 + 16);
     for (const table of ['teamstadiumlinks', 'formations', 'default_mentalities', 'default_teamsheets', 'defaultteamdata']) expect(more(table), table).toBe(2);
-    expect(linesOf(path.join(out, 'teams.txt')).length).toBe(linesOf(path.join(DB_DIR, 'teams.txt')).length + 2);
+    expect(linesOf(path.join(tablesOf(out), 'teams.txt')).length).toBe(linesOf(path.join(DB_DIR, 'teams.txt')).length + 2);
     // The reference tables themselves are as they were.
     expect(readFileSync(path.join(DB_DIR, 'teams.txt'), 'utf8')).not.toContain('Nile City');
     expect(readFileSync(path.join(DB_DIR, 'playernames.txt'), 'utf8')).not.toContain('Qxzyvarro');
 
     // What was written checks out against the tables that were written with it, the squads included.
-    const again = run('validate', out, '--db', out, '--clubs');
+    const again = run('validate', compdataOf(out), '--db', tablesOf(out), '--clubs');
     expect(again.out).toContain(`872 teams, ${(21623 + players).toLocaleString('en-US')} players`);
     expect(again.out).toContain('0 errors');
     expect(again.code).toBe(EXIT.OK);
@@ -364,6 +383,28 @@ describe('compforge export', () => {
     expect(run('export', 'reference/stock', path.join('reference', 'db', '..', 'STOCK')).code).toBe(EXIT.USAGE);
   });
 
+  it('never writes into the source or database folder through one of its own two folders either', () => {
+    // An export that was sorted before, read again as the source: its compdata folder is not written over.
+    const parent = freshDir();
+    const src = path.join(parent, 'compdata');
+    mkdirSync(src, { recursive: true });
+    const files = tinyFiles();
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(src, `${name}.txt`), text);
+    const over = run('export', src, parent, '--no-db', '--overwrite');
+    expect(over.code).toBe(EXIT.USAGE);
+    expect(over.err).toContain('refusing to export into the source folder');
+    for (const [name, text] of Object.entries(files)) expect(readFileSync(path.join(src, `${name}.txt`), 'utf8'), name).toBe(text);
+    expect(readdirSync(parent)).toEqual(['compdata']);
+
+    // The same for the tables: the database folder is never the export's folder for tables.
+    const tables = path.join(parent, 'squadfiles');
+    mkdirSync(tables);
+    const db = run('export', 'reference/stock', parent, '--db', tables, '--overwrite');
+    expect(db.code).toBe(EXIT.USAGE);
+    expect(db.err).toContain('refusing to export into the database folder');
+    expect(readdirSync(tables)).toEqual([]);
+  });
+
   it('keeps LF line endings and files without a trailing newline as they were', () => {
     const files = tinyFiles();
     const lf: Record<string, string> = {};
@@ -372,7 +413,7 @@ describe('compforge export', () => {
     const src = writeCompdata(lf);
     const out = freshDir();
     expect(run('export', src, out, '--no-db').code).toBe(EXIT.OK);
-    for (const name of Object.keys(lf)) expect(sameBytes(path.join(out, `${name}.txt`), path.join(src, `${name}.txt`)), name).toBe(true);
+    for (const name of Object.keys(lf)) expect(sameBytes(path.join(compdataOf(out), `${name}.txt`), path.join(src, `${name}.txt`)), name).toBe(true);
   });
 
   it('reports a broken project file plainly', () => {

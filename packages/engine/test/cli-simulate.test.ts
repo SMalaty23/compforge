@@ -143,7 +143,9 @@ describe('compforge export, with the dry run in front of it', () => {
     expect(r.code).toBe(EXIT.OK);
     expect(r.out).toContain('Dry run of 2 seasons: nothing to fix');
     expect(r.out).not.toContain('[dry run]');
-    expect(readdirSync(out).length).toBe(11);
+    // Sorted: the 11 compdata files are in the export's compdata folder, and nothing else was written.
+    expect(readdirSync(out)).toEqual(['compdata']);
+    expect(readdirSync(path.join(out, 'compdata')).length).toBe(11);
   });
 
   it('holds the export on what the dry run finds, and writes once that is accepted', () => {
@@ -172,7 +174,9 @@ describe('compforge export, with the dry run in front of it', () => {
     expect(r.code).toBe(EXIT.OK);
     expect(r.out).toContain('Dry run of 2 seasons: 4 problems and 2 warnings');
     expect(r.out).toContain('Wrote 11 files');
-    expect(readdirSync(out).length).toBe(11);
+    // Sorted: the 11 compdata files are in the export's compdata folder, and nothing else was written.
+    expect(readdirSync(out)).toEqual(['compdata']);
+    expect(readdirSync(path.join(out, 'compdata')).length).toBe(11);
   });
 
   it('counts the validator\'s warnings and the dry run\'s together when both hold it', () => {

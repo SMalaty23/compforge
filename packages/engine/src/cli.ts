@@ -12,7 +12,8 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  changedTables, countIssues, countMatches, dbNames, DEFAULT_LIMITS, diffFiles, fcIndex, FILES, fmt, isClubTable, LEVEL, parse, parseLimits, plural, prepareExport,
+  changedTables, countIssues, countMatches, dbNames, DEFAULT_LIMITS, diffFiles, EXPORT_DIRS, exportCompdataFile, exportTableFile, fcIndex, FILES, fmt, isClubTable, LEVEL,
+  parse, parseLimits, plural, prepareExport,
   renderText,
   simulate, totalLinesChanged, validate, type Db, type FcIndex, type Issue, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
   type WorldClub, type WorldData,
@@ -47,7 +48,9 @@ Usage
 
   validate   Check a folder with the 11 compdata files against every rule.
   export     Load a project, apply its changes to a copy, renumber, validate, dry-run
-             it, and write the result to <out-dir>. The source files are never changed.
+             it, and write the result to <out-dir>: the compdata files into its
+             "${EXPORT_DIRS.compdata}" folder, the database tables the project changed into its
+             "${EXPORT_DIRS.tables}" folder. The source files are never changed.
              <project> is a project .json file, or just a compdata folder.
   simulate   Dry-run whole seasons of what an export would write: every competition
              played, clubs moved up and down, and a list of what that caught.
@@ -71,7 +74,7 @@ Options
   --json              Print the result as JSON.
   --accept-warnings   export: write even though there are warnings, or the dry run
                       found something.
-  --overwrite         export: replace compdata files already in <out-dir>.
+  --overwrite         export: replace the files of an export already in <out-dir>.
   --seed <n>          simulate: the seed of the random numbers. Default 1.
   --seasons <n>       simulate: how many seasons in a row, 1 to 20. Default 2.
   --world <file>      world: the world database. Default: data/world.db in the current
@@ -266,9 +269,16 @@ function cmdExport(args: Args, io: CliIo): number {
   if (!isDir(srcDir)) throw new UsageError(`compdata folder not found: ${srcDir}`);
 
   const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io, makesClubs(project));
-  // The originals are read-only: an export never lands in the folder it was read from.
-  if (samePath(outDir, srcDir)) throw new UsageError(`refusing to export into the source folder ${show(io, srcDir)}: pick a new folder`);
-  if (dbChoice.dir !== undefined && samePath(outDir, dbChoice.dir)) throw new UsageError(`refusing to export into the database folder ${show(io, dbChoice.dir)}: pick a new folder`);
+  // An export is sorted into two folders of its own (EXPORT_DIRS): the compdata files in one,
+  // the database tables in the other. The names to add in FET stay at the top of <out-dir>.
+  const compdataOut = path.join(outDir, EXPORT_DIRS.compdata);
+  const tablesOut = path.join(outDir, EXPORT_DIRS.tables);
+  // The originals are read-only: an export never lands in the folder it was read from,
+  // and neither does one of its two folders.
+  for (const dir of [outDir, compdataOut, tablesOut]) {
+    if (samePath(dir, srcDir)) throw new UsageError(`refusing to export into the source folder ${show(io, srcDir)}: pick a new folder`);
+    if (dbChoice.dir !== undefined && samePath(dir, dbChoice.dir)) throw new UsageError(`refusing to export into the database folder ${show(io, dbChoice.dir)}: pick a new folder`);
+  }
 
   const { limits, note: limitsNote } = chooseLimits(args, io);
   const loaded = loadCompdataDir(srcDir);
@@ -306,7 +316,7 @@ function cmdExport(args: Args, io: CliIo): number {
   let exit: number = EXIT.OK;
   let outcome: string;
   let written: string[] = [];
-  const existing = [...FILES.map((f) => `${f}.txt`), ...tableFiles, STRINGS_TO_ADD].filter((name) => existsSync(path.join(outDir, name)));
+  const existing = [...FILES.map(exportCompdataFile), ...tables.map((t) => exportTableFile(t.name)), STRINGS_TO_ADD].filter((name) => existsSync(path.join(outDir, name)));
 
   if (!result.ok || result.files === null) {
     exit = EXIT.ERRORS;
@@ -322,14 +332,20 @@ function cmdExport(args: Args, io: CliIo): number {
     exit = EXIT.USAGE;
     outcome = `Export stopped: ${show(io, outDir)} already has ${existing.join(', ')}. Pick an empty folder or pass --overwrite. Nothing was written.`;
   } else {
-    written = writeCompdataDir(outDir, result.files, loaded.encodings);
-    written.push(...writeTablesDir(outDir, tables, dbChoice.encodings));
+    written = writeCompdataDir(compdataOut, result.files, loaded.encodings);
+    const sorted = [`${plural(written.length, 'compdata file')} in ${EXPORT_DIRS.compdata}`];
+    // No table changed, no folder for tables.
+    if (tables.length > 0) {
+      written.push(...writeTablesDir(tablesOut, tables, dbChoice.encodings));
+      sorted.push(`${plural(tables.length, 'database table')} in ${EXPORT_DIRS.tables}`);
+    }
     if (strings.length > 0) {
       const target = path.join(outDir, STRINGS_TO_ADD);
       writeFileSync(target, encodeText(formatStringsToAdd(strings), 'utf8'));
       written.push(target);
+      sorted.push(STRINGS_TO_ADD);
     }
-    outcome = `Wrote ${plural(written.length, 'file')} to ${show(io, outDir)}`;
+    outcome = `Wrote ${plural(written.length, 'file')} to ${show(io, outDir)}: ${sorted.join(', ')}`;
   }
 
   if (json) {
@@ -379,7 +395,7 @@ function cmdExport(args: Args, io: CliIo): number {
   }
   if (tableFiles.length > 0) {
     io.out('');
-    io.out(`  ${plural(tableFiles.length, 'database table')} to import in FET, with the project's rows in ${tableFiles.length === 1 ? 'it' : 'them'}: ${tableFiles.join(', ')}`);
+    io.out(`  ${plural(tableFiles.length, 'database table')} to import in FET (folder ${EXPORT_DIRS.tables}), with the project's rows in ${tableFiles.length === 1 ? 'it' : 'them'}: ${tableFiles.join(', ')}`);
   }
   io.out('');
   io.out(`  ${outcome}`);
