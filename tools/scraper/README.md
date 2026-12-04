@@ -13,8 +13,18 @@ What was decided about a club on the game side (`fc_team_map`, section 9) is the
 
 ## Who may touch the network
 
-Nothing in this folder does today. A crawler is written only for a source Samer approved (CLAUDE.md section 9),
-and when there is one, it is the only module that makes requests; this file will name it.
+One module: `compforge_scraper/fetch.py`. Everything else works on what it kept on disk. The source is Wikipedia
+and Wikidata, which Samer approved on 3 Dec 2026 (CLAUDE.md section 9). The fetcher
+
+- asks only the hosts a crawl names, only over https, and never an address with a query in it;
+- reads the host's robots.txt first and obeys it (a copy is good for a day);
+- makes one request at a time, 3 seconds apart, and lets one crawl run at a time;
+- says who it is with a plain name and no contact in it: `football-data-reader/0.1 (personal use; one request at a time)`;
+- waits when the site says "later" (429 or 5xx: as long as `Retry-After` says, three tries at most), and stops the
+  crawl when the site refuses (403 and the like). It reports that and works around nothing;
+- keeps every page in `data/cache/`, with a line for every request in `data/cache/requests.jsonl`.
+
+The tests never touch the network: the fetcher takes its transport and its clock from outside.
 
 ## A bundle
 
