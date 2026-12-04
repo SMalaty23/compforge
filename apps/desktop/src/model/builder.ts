@@ -78,6 +78,8 @@ export interface LeagueRowVM {
   error: string | null;
   /** How many clubs its table has places for, when the design says. */
   places: number | null;
+  /** Clubs CompForge makes for it: they are in the league besides the clubs that are picked. */
+  made: number;
   /** The name it gets in FET's table when none is typed. */
   defaultName: string;
   /** The existing leagues its row can be made like. */
@@ -180,6 +182,7 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
         spec: mine.spec,
         error: mine.error,
         places: leaguePlacesOf(design),
+        made: working.clubs.filter((c) => c.design === design.id && c.error === null).length,
         defaultName: mine.spec ? leagueTableName(ctx.nations.get(mine.spec.countryId)?.name ?? '', design.name, mine.leagueId, mine.spec.level) : '',
         likes: leagues.filter((l) => !working.leagues.some((w) => w.leagueId === l.value)).map(({ value, label }) => ({ value, label })),
         sources: leagues.filter((l) => l.value !== mine.leagueId && l.clubs > 0),

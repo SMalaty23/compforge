@@ -3,7 +3,7 @@
  * clubs of the game under their own names (read from the game's tables) and made-up ones,
  * each looked up by the engine's matcher. No page of any website is in these tests.
  */
-import { fcIndex, matchWorld, withMatches, type FcClub, type FcIndex, type FcNation, type WorldData } from '@compforge/engine';
+import { fcIndex, matchWorld, withMatches, type FcClub, type FcIndex, type FcNation, type WorldData, type WorldPlayer, type WorldPosition } from '@compforge/engine';
 import { club, competition, country, season } from '../../../packages/engine/test/worlddb-helpers.ts';
 import { builtNationKey } from '../src/model/nation-build.ts';
 import { stockCtx, stockWorkspace } from './helpers.ts';
@@ -164,4 +164,50 @@ export function importWorld(): ImportSample {
   };
   importSample = { world: lookedUp(world), nation, first, second, third, tier };
   return importSample;
+}
+
+/** A squad list of made-up players: so many keepers, backs, midfielders and forwards, numbered from 1. */
+export function squadList(tag: string, counts: readonly [gk: number, df: number, mf: number, fw: number], nation: string | null = 'EGY'): WorldPlayer[] {
+  const kinds: [WorldPosition, string][] = [['GK', 'Keeper'], ['DF', 'Back'], ['MF', 'Middle'], ['FW', 'Front']];
+  const out: WorldPlayer[] = [];
+  kinds.forEach(([position, word], k) => {
+    for (let i = 0; i < counts[k]!; i++) out.push({ name: `${word} ${tag}${out.length + 1}`, number: out.length + 1, position, nation, sourceId: null });
+  });
+  return out;
+}
+
+let clubsSample: WorldData | undefined;
+
+/**
+ * A world for making clubs: Egypt with a top league of four made-up clubs, none of them in
+ * the game.
+ *   n1 Nile City            three letters from the source, colours, a founding year, a squad list of 25
+ *   n2 Delta Stars          a founding year, a squad list of 16
+ *   n3 Canal Bank of Sinai  no squad list, no colours, no founding year
+ *   n4 Delta Port           colours, a squad list of 20
+ * 2026/27: a table after 3 games (n2, n1, n4, n3). 2025/26 is over: n1, n3, n2, then n5,
+ * a club that went down.
+ */
+export function clubsWorld(): WorldData {
+  if (clubsSample) return clubsSample;
+  const none = { status: 'none' as const, teamId: null, score: null, why: null };
+  const played = (position: number, clubId: string): ReturnType<typeof row> => ({ ...row(position, clubId), played: 3, points: 10 - position * 2 });
+  const world: WorldData = {
+    countries: [country('EG', 'Egypt', { fcNationId: 111 })],
+    clubs: [
+      club('n1', 'Nile City', 'EG', { shortName: 'NCY', founded: 1931, colors: ['#cc0000', '#ffffff'], squad: squadList('Nile', [3, 8, 8, 6]) }),
+      club('n2', 'Delta Stars', 'EG', { founded: 1950, squad: squadList('Delta', [2, 5, 5, 4], 'NGA') }),
+      club('n3', 'Canal Bank of Sinai', 'EG'),
+      club('n4', 'Delta Port', 'EG', { colors: ['#0044aa'], squad: squadList('Port', [2, 7, 7, 4]) }),
+      club('n5', 'Oasis Rovers', 'EG'),
+    ].map((c) => ({ ...c, match: none })),
+    competitions: [
+      competition('N1', 'Nile league', 'EG', [
+        season(2026, ['n1', 'n2', 'n3', 'n4'], { format: { teams: 4, games: 2 }, tables: [{ stage: '', rows: [played(1, 'n2'), played(2, 'n1'), played(3, 'n4'), played(4, 'n3')] }] }),
+        season(2025, ['n1', 'n2', 'n3', 'n5'], { finished: true, tables: [{ stage: '', rows: [row(1, 'n1'), row(2, 'n3'), row(3, 'n2'), row(4, 'n5')] }] }),
+      ]),
+    ],
+  };
+  clubsSample = world;
+  return clubsSample;
 }

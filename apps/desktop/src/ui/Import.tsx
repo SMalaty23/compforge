@@ -14,11 +14,13 @@ import { fold, plural } from '../model/format.ts';
 import {
   findGameClubs, importView, NOTHING_ADDED, projectAdds,
   type Budget, type BudgetCounter, type GameClub, type ImportClub, type ImportCompetition, type ImportCountry, type ImportOpen, type ImportPage, type ImportVM,
+  type MadeClubs,
 } from '../model/import.ts';
 import { applyImport, planImport, type ImportDraft, type ImportPlan } from '../project/import.ts';
 import { builderHref, importHref, worldHref } from '../router.ts';
 import type { Decision, WorldLoad } from '../workspace/world.ts';
 import { Dotted } from './bits.tsx';
+import { MakeClubsPanel } from './MakeClubs.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
 
 /** Where reading the world database stands. */
@@ -208,7 +210,7 @@ const times = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${
 
 /** What an import would make, as short lines. Counts only: which club is which is on the list below. */
 export function draftLines(draft: ImportDraft): string[] {
-  const { teams, flagged } = draft;
+  const { teams, flagged, made } = draft;
   const inGame = draft.clubs.length;
   const lines = [`${plural(teams, 'place')} in its table, and each pair of clubs meets ${times(draft.games)}.`];
 
@@ -221,6 +223,7 @@ export function draftLines(draft: ImportDraft): string[] {
     : inGame === teams
       ? `All ${teams} of its clubs are in the game and go into its league.${leaves}`
       : `${inGame} of its ${plural(teams, 'club')} ${inGame === 1 ? 'is in the game and goes' : 'are in the game and go'} into its league.${leaves}`);
+  if (made > 0) lines.push(`${made === teams ? `All ${made}` : made} of its clubs ${made === 1 ? 'is' : 'are'} made by CompForge, like clubs of the game, and ${made === 1 ? 'is' : 'are'} in its league.`);
 
   if (flagged.length > 0) {
     const count = (why: string): number => flagged.filter((f) => f.why === why).length;
@@ -259,7 +262,7 @@ function ImportPanel({ plan, onImport }: { plan: ImportPlan; onImport: (() => vo
           <>
             <p>
               The world database says something else about its clubs than when it was imported: then {existing.was} of them {existing.was === 1 ? 'was' : 'were'} in the game,
-              now {draft.clubs.length} of {draft.teams} {draft.clubs.length === 1 ? 'is' : 'are'}.
+              now {draft.clubs.length} of {draft.teams} {draft.clubs.length === 1 ? 'is' : 'are'}{draft.made > 0 ? `, and ${draft.made} ${draft.made === 1 ? 'is' : 'are'} made` : ''}.
             </p>
             <div className="imp-plan-foot">
               <button type="button" className="imp-btn is-primary" disabled={onImport === null} onClick={onImport ?? undefined}>Bring it up to date</button>
@@ -377,7 +380,8 @@ function Decide({ ctx, club, world }: { ctx: Ctx; club: ImportClub; world: World
 }
 
 function ClubRow({ ctx, club, world, hasPlaces }: { ctx: Ctx; club: ImportClub; world: WorldUi; hasPlaces: boolean }): ReactNode {
-  const tone = STATUS_TONE[club.status];
+  // A club CompForge makes is in the game by that: what the matcher said about it is on the row below.
+  const tone = club.made !== null ? 'in' : STATUS_TONE[club.status];
   return (
     <li className={`imp-club is-${tone}`}>
       {/* A club somebody has to look at is unfolded from the start. */}
@@ -390,8 +394,9 @@ function ClubRow({ ctx, club, world, hasPlaces }: { ctx: Ctx; club: ImportClub; 
             <span className="imp-club-facts"><Dotted parts={[club.city, club.founded !== null && String(club.founded)]} /></span>
           </span>
           <span className="imp-status">
-            <span className={`imp-pill is-${tone}`}>{STATUS_WORDS[club.status]}</span>
-            {club.team !== null && (
+            <span className={`imp-pill is-${tone}`}>{club.made !== null ? 'Made by CompForge' : STATUS_WORDS[club.status]}</span>
+            {club.made !== null && <span className="imp-team">team {club.made.teamId} · like {club.made.like.name}</span>}
+            {club.made === null && club.team !== null && (
               <span className="imp-team">{club.status === 'review' ? 'might be ' : ''}{club.team.name}{club.team.league === '' ? '' : ` · ${club.team.league}`}</span>
             )}
           </span>
@@ -402,8 +407,10 @@ function ClubRow({ ctx, club, world, hasPlaces }: { ctx: Ctx; club: ImportClub; 
   );
 }
 
-function OpenCompetition({ ctx, open, world, plan, onImport }: {
+function OpenCompetition({ ctx, open, world, plan, onImport, clubs: makeClubs }: {
   ctx: Ctx; open: ImportOpen; world: WorldUi; plan: ImportPlan | null; onImport: (() => void) | null;
+  /** The panel that makes the clubs the game does not have, for a competition that is in the project. */
+  clubs: ReactNode;
 }): ReactNode {
   const { competition, clubs } = open;
   const { counts } = competition;
@@ -417,6 +424,7 @@ function OpenCompetition({ ctx, open, world, plan, onImport }: {
       </div>
       {open.format.length > 0 && <p className="muted">The source says: {open.format.join(' · ')}.</p>}
       {plan !== null && <ImportPanel plan={plan} onImport={onImport} />}
+      {makeClubs}
       <BudgetPanel budget={open.budget} />
       <div className="imp-clubs-head">
         <h3 className="budget-title">{plural(clubs.length, 'club')}</h3>
@@ -425,6 +433,7 @@ function OpenCompetition({ ctx, open, world, plan, onImport }: {
             `${fmt(counts.matched)} in the game`,
             counts.review + counts.unmatched > 0 && `${fmt(counts.review + counts.unmatched)} to review`,
             `${fmt(counts.missing)} not in the game`,
+            open.budget.made > 0 && `${fmt(open.budget.made)} of them made`,
             competition.finalTable !== null && `places of ${competition.finalTable}`,
           ]} />
         </span>
@@ -444,8 +453,8 @@ function OpenCompetition({ ctx, open, world, plan, onImport }: {
   );
 }
 
-function CountryPage({ ctx, page, world, plan, onImport }: {
-  ctx: Ctx; page: ImportPage; world: WorldUi; plan: ImportPlan | null; onImport: (() => void) | null;
+function CountryPage({ ctx, page, world, plan, onImport, clubs }: {
+  ctx: Ctx; page: ImportPage; world: WorldUi; plan: ImportPlan | null; onImport: (() => void) | null; clubs: ReactNode;
 }): ReactNode {
   const { country } = page;
   return (
@@ -464,7 +473,7 @@ function CountryPage({ ctx, page, world, plan, onImport }: {
           {page.competitions.map((comp) => <CompetitionCard key={comp.id} country={country.id} comp={comp} open={comp.id === page.open?.competition.id} />)}
         </div>
       )}
-      {page.open && <OpenCompetition key={page.open.competition.id} ctx={ctx} open={page.open} world={world} plan={plan} onImport={onImport} />}
+      {page.open && <OpenCompetition key={page.open.competition.id} ctx={ctx} open={page.open} world={world} plan={plan} onImport={onImport} clubs={clubs} />}
     </main>
   );
 }
@@ -498,10 +507,19 @@ export function ImportScreen({ ctx, world, country, competition, project }: {
   const data = state.step === 'done' && state.load.state === 'ready' ? state.load.world : null;
   const working = project?.working;
   const adds = useMemo(() => (working ? projectAdds(working) : NOTHING_ADDED), [working]);
-  const vm = useMemo(() => (data ? importView(ctx, data, country, competition, adds) : null), [ctx, data, country, competition, adds]);
+  const projectState = project?.state;
+  // The clubs the project makes, by the competition of the world database they are made for.
+  const made = useMemo(() => {
+    const out = new Map<string, MadeClubs>();
+    for (const design of projectState?.designs ?? []) {
+      if (!design.imported || !design.clubs || design.clubs.length === 0) continue;
+      out.set(design.imported.competition, new Map(design.clubs.map((c) => [c.source, { teamId: c.spec.teamId, like: c.spec.like }])));
+    }
+    return out;
+  }, [projectState]);
+  const vm = useMemo(() => (data ? importView(ctx, data, country, competition, adds, undefined, made) : null), [ctx, data, country, competition, adds, made]);
   // What importing the open competition would make. Without a project there is nothing to import into.
   const openId = vm?.page?.open?.competition.id ?? null;
-  const projectState = project?.state;
   const plan = useMemo(
     () => (projectState && data && openId !== null ? planImport(ctx, projectState, data, openId) : null),
     [ctx, projectState, data, openId],
@@ -539,7 +557,10 @@ export function ImportScreen({ ctx, world, country, competition, project }: {
     <div className="world">
       <Sidebar vm={vm} selected={vm.page?.country.id ?? null} file={state.load.file} onReload={world.onReload} />
       {vm.page ? (
-        <CountryPage ctx={ctx} page={vm.page} world={world} plan={plan} onImport={onImport} />
+        <CountryPage
+          ctx={ctx} page={vm.page} world={world} plan={plan} onImport={onImport}
+          clubs={project && data && plan?.existing ? <MakeClubsPanel ctx={ctx} world={data} project={project} design={plan.existing.id} /> : null}
+        />
       ) : (
         <main className="world-main">
           <div className="empty-state">

@@ -166,6 +166,151 @@
   flex-wrap: wrap;
 }
 
+/* ---------------------------------------------------------------- clubs that are made */
+
+.mk {
+  max-width: 880px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--coral);
+  border-radius: var(--radius);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.mk p {
+  margin: 0;
+}
+
+.mk a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
+.mk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.mk-table th,
+.mk-table td {
+  padding: 4px 10px 4px 0;
+  text-align: left;
+  vertical-align: baseline;
+  border-top: 1px solid var(--line-soft);
+}
+
+.mk-table thead th {
+  border-top: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.mk-table tbody th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mk-table .mk-place {
+  width: 26px;
+  text-align: right;
+  font-family: var(--font-title);
+  font-size: 16px;
+  color: var(--muted);
+}
+
+.mk-table select {
+  max-width: 220px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.mk-about {
+  color: var(--ink-soft);
+}
+
+.mk-made {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.mk-made > li + li {
+  border-top: 1px solid var(--line-soft);
+}
+
+.mk-made summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.mk-made summary::-webkit-details-marker {
+  display: none;
+}
+
+.mk-made summary:hover,
+.mk-made details[open] > summary {
+  background: var(--panel-deep);
+}
+
+.mk-made > li.is-broken summary {
+  box-shadow: inset 3px 0 0 var(--coral);
+}
+
+.mk-code {
+  margin-left: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.mk-made-about {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.mk-made-more {
+  padding: 8px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  background: var(--panel-deep);
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.mk-made-more ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mk-error {
+  color: var(--coral-soft);
+}
+
 /* ---------------------------------------------------------------- game budget */
 
 .budget {

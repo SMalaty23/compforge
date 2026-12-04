@@ -8,13 +8,13 @@
  * export would write. The source model is never changed (CLAUDE.md section 0.2).
  */
 import {
-  addCompetition, addLeague, addNation, changedTables, cloneModel, columnIndex, DATA_FILES, nodePath, prepareExport, resolvePath, serialize, stringsToAdd, toInt,
-  totalLinesChanged,
-  type CompdataFiles, type Db, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation, type Table,
+  addClub, addCompetition, addLeague, addNation, changedTables, cloneModel, columnIndex, DATA_FILES, nodePath, prepareExport, replaceTables, resolvePath, serialize,
+  stringsToAdd, teamNameStrings, toInt, totalLinesChanged,
+  type ClubSpec, type CompdataFiles, type Db, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation, type Table,
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
-import { extraNamesOf, partsOf, specOf, type ProjectState } from './design.ts';
-import { leagueRowOf } from './league.ts';
+import { extraNamesOf, partsOf, specOf, type MadeClub, type ProjectState } from './design.ts';
+import { leagueIdOf, leagueRowOf } from './league.ts';
 
 export interface BuiltDesign {
   id: string;
@@ -45,9 +45,26 @@ export interface BuiltLeague {
   error: string | null;
 }
 
+/** A club the project makes in FET's database tables (CLAUDE.md section 4B). */
+export interface BuiltClub {
+  /** The design whose league it plays in. */
+  design: string;
+  /** Its id in the world database. */
+  source: string;
+  teamId: number;
+  name: string;
+  /** `teamid` of the club of the game it is made like. */
+  like: number;
+  players: number;
+  /** The league it was written into. */
+  leagueId: number | null;
+  /** Why it is not written, in the engine's words. */
+  error: string | null;
+}
+
 export interface Working {
   model: Model;
-  /** The database every screen reads and the export is checked against: the loaded one, with the project's leagues written in. */
+  /** The database every screen reads and the export is checked against: the loaded one, with the project's leagues and clubs written in. */
   db: Db;
   /** The tables the project changed. An export writes them out for import in FET. */
   tables: Table[];
@@ -58,6 +75,8 @@ export interface Working {
   nations: BuiltNation[];
   /** The leagues the project writes into the database, one per design that is played in a new league. */
   leagues: BuiltLeague[];
+  /** The clubs the project makes, design by design. */
+  clubs: BuiltClub[];
   /** Local names of the designed competitions, by string id. */
   nameOverrides: ReadonlyMap<string, string>;
   /** What an export would write, or null while the validator has errors. */
@@ -71,7 +90,45 @@ export interface Working {
   strings: [stringId: string, text: string][];
 }
 
-const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^(addCompetition|addNation|addLeague): /, '');
+const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^(addCompetition|addNation|addLeague|addClub): /, '');
+
+/** The clubs of a project written into a database: the tables that changed, and what went wrong, club by club. */
+interface ClubsStep {
+  key: string;
+  tables: Table[];
+  errors: (string | null)[];
+}
+
+/**
+ * The last clubs step per loaded database. Writing twenty clubs takes about half a second
+ * and the working model is built again on every change of a design, so the step is done
+ * again only when a club, or which clubs moved to which league, has changed.
+ */
+const clubSteps = new WeakMap<Db, ClubsStep>();
+
+/**
+ * `db` with the clubs written in. They come after every league row: a club's rows depend on
+ * the loaded tables, on the clubs before it and on which clubs the leagues moved (`moves`),
+ * never on what a league's own row says. So a step that was done for the same clubs and the
+ * same moves is put on top of `db` as it is.
+ */
+function withClubs(loaded: Db, db: Db, specs: readonly ClubSpec[], moves: unknown): { db: Db; errors: (string | null)[] } {
+  if (specs.length === 0) return { db, errors: [] };
+  const key = JSON.stringify([moves, specs.map((spec) => [spec, db.leagueIds?.has(spec.leagueId) ?? null])]);
+  const done = clubSteps.get(loaded);
+  if (done?.key === key) return { db: replaceTables(db, done.tables), errors: done.errors };
+  let next = db;
+  const errors = specs.map((spec) => {
+    try {
+      next = addClub(next, spec);
+      return null;
+    } catch (e) {
+      return clean(e);
+    }
+  });
+  clubSteps.set(loaded, { key, tables: changedTables(db, next), errors });
+  return { db: next, errors };
+}
 
 /** team id -> the league it is in, in a database's leagueteamlinks. */
 function leagueOfTeam(db: Db): Map<number, number> {
@@ -91,9 +148,11 @@ const untouched = new WeakMap<Model, Working>();
 export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | 'counts'>, state: ProjectState): Working {
   if (state.designs.length === 0 && (state.nations ?? []).length === 0) {
     let same = untouched.get(base.model);
-    if (!same) {
+    // The database of a workspace is another one once the squad tables are read (workspace/load.ts).
+    if (!same || same.db !== base.db) {
       same = {
-        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], nameOverrides: new Map(),
+        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], clubs: [],
+        nameOverrides: new Map(),
         files: base.counts.errors === 0 ? serialize(base.model) : null,
         added: [], renumbered: { objects: 0, lines: 0 }, operations: [], strings: [],
       };
@@ -112,6 +171,8 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
   /** Where each club that moves was put: a club plays in one league. */
   const moved = new Map<number, number>();
   let homes: Map<number, number> | null = null;
+  /** The clubs the designs make, with the league each plays in. They are written after every league row (`withClubs`). */
+  const toMake: { design: string; club: MadeClub; leagueId: number | null }[] = [];
   // Nations first: competitions go under them.
   for (const nation of state.nations ?? []) {
     try {
@@ -172,9 +233,30 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
       if (written !== null && design.name.trim() !== '') {
         for (const key of [`LeagueName_${written}`, `LeagueName_Abbr15_${written}`]) names.set(key, design.name.trim());
       }
+      for (const club of design.clubs ?? []) toMake.push({ design: design.id, club, leagueId: leagueIdOf(design) });
     } catch (e) {
       designs.push({ id: design.id, path: null, paths: [], error: clean(e) });
+      for (const club of design.clubs ?? []) toMake.push({ design: design.id, club, leagueId: null });
     }
+  }
+
+  // The clubs the project makes: into the league of their design, whatever their own spec says.
+  const clubs: BuiltClub[] = [];
+  const specs = toMake.flatMap((m) => (m.leagueId === null ? [] : [{ ...m.club.spec, leagueId: m.leagueId }]));
+  const made = withClubs(base.db, db, specs, [...moved]);
+  db = made.db;
+  let at = 0;
+  for (const { design, club, leagueId } of toMake) {
+    const spec = leagueId === null ? null : specs[at]!;
+    const error = spec === null ? 'its competition cannot be built yet, so there is no league to put it in' : (made.errors[at++] ?? null);
+    clubs.push({
+      design, source: club.source, teamId: club.spec.teamId, name: club.names.full, like: club.spec.like,
+      players: Array.isArray(club.spec.squad) ? club.spec.squad.length : 0, leagueId, error,
+    });
+    if (spec === null || error !== null) continue;
+    operations.push({ op: 'addClub', spec });
+    // Its four names: what the screens show for it, and what has to be added in FET (CLAUDE.md section 4.9).
+    for (const [key, text] of teamNameStrings(spec.teamId, club.names)) names.set(key, text);
   }
 
   const overrides = Object.fromEntries(names);
@@ -195,6 +277,7 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     designs,
     nations,
     leagues,
+    clubs,
     nameOverrides: names,
     files: result.files,
     added,

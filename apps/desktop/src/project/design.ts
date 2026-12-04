@@ -9,8 +9,9 @@
 import {
   blocksFromOptions, cupFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, playoffFromOptions, preseasonFromOptions,
   relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
-  type BlocksOptions, type CompetitionSpec, type CupOptions, type GroupsKnockoutOptions, type Half, type HalfSeasonFinals, type LeagueOptions, type Model,
-  type NationSpec, type PlayoffOptions, type PreseasonOptions, type RelegationPlayoffOptions, type SplitLeagueOptions, type SuperCupOptions,
+  type BlocksOptions, type ClubNames, type ClubSpec, type CompetitionSpec, type CupOptions, type GroupsKnockoutOptions, type Half, type HalfSeasonFinals,
+  type LeagueOptions, type Model, type NationSpec, type PlayoffOptions, type PreseasonOptions, type RelegationPlayoffOptions, type SplitLeagueOptions,
+  type SuperCupOptions,
 } from '@compforge/engine';
 
 /**
@@ -61,6 +62,23 @@ export interface ImportedFrom {
   lastSeason: string | null;
 }
 
+/**
+ * A club CompForge makes (CLAUDE.md section 4B): a club of the world database that the game
+ * does not have, written into FET's tables like a club of the game. It is kept whole, so the
+ * project builds the same without the world database, and its ids never change once made
+ * (its names are added in FET under its team id).
+ */
+export interface MadeClub {
+  /** Its id in the world database. */
+  source: string;
+  /** What the engine's `addClub` is given. Its league is the design's own, whatever this says. */
+  spec: ClubSpec;
+  /** The four names the game shows for a team. They go into `strings_to_add.txt`. */
+  names: ClubNames;
+  /** What is not as the source has it: who kept a like-player's name, what stayed the like-club's. */
+  notes: string[];
+}
+
 interface DesignBase {
   /** Stable handle inside the project (`d3`). Not written to compdata. */
   id: string;
@@ -72,6 +90,8 @@ interface DesignBase {
   league?: LeagueChoices;
   /** Set on a design that was imported from the world database. */
   imported?: ImportedFrom;
+  /** The clubs CompForge makes for its league, in the order they were made. */
+  clubs?: MadeClub[];
 }
 
 /**
@@ -352,6 +372,37 @@ function readImported(raw: unknown): ImportedFrom | null {
   };
 }
 
+const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
+
+/**
+ * The made clubs of a saved design, keeping only what has the shape of one. What is inside a
+ * club's spec is checked by the engine when the club is written: a spec that does not work
+ * shows its error, like a design that does not build.
+ */
+function readMadeClubs(raw: unknown): MadeClub[] {
+  const out: MadeClub[] = [];
+  for (const club of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(club) || typeof club.source !== 'string' || !isRecord(club.spec) || !isRecord(club.names)) continue;
+    const { teamId, like, name, squad } = club.spec;
+    if (!isWhole(teamId) || !isWhole(like) || typeof name !== 'string' || !Array.isArray(squad)) continue;
+    const { full, abbr15, abbr10, abbr3 } = club.names;
+    if (typeof full !== 'string' || typeof abbr15 !== 'string' || typeof abbr10 !== 'string' || typeof abbr3 !== 'string') continue;
+    if (out.some((c) => c.source === club.source || c.spec.teamId === teamId)) continue;
+    out.push({
+      source: club.source,
+      spec: club.spec as unknown as ClubSpec,
+      names: { full, abbr15, abbr10, abbr3 },
+      notes: Array.isArray(club.notes) ? club.notes.filter((n): n is string => typeof n === 'string') : [],
+    });
+  }
+  return out;
+}
+
+/** Every club the project makes, design by design. */
+export function madeClubsOf(state: ProjectState): MadeClub[] {
+  return state.designs.flatMap((d) => d.clubs ?? []);
+}
+
 /**
  * Read a saved project. Anything that is not a design of a known kind is dropped rather
  * than trusted; a design whose choices no longer work shows its error in the Builder.
@@ -367,10 +418,11 @@ export function parseProjectState(json: unknown): ProjectState {
     // A board of blocks is drawn straight from the design, so its two lists have to be lists.
     if (raw.kind === 'blocks' && (!Array.isArray(raw.options.blocks) || !Array.isArray(raw.options.wires))) continue;
     seen.add(raw.id);
-    const { league: _league, imported: _imported, ...rest } = raw;
+    const { league: _league, imported: _imported, clubs: _clubs, ...rest } = raw;
     const league = readLeagueChoices(raw.league);
     const imported = readImported(raw.imported);
-    designs.push({ ...rest, ...(league ? { league } : {}), ...(imported ? { imported } : {}) } as unknown as Design);
+    const clubs = readMadeClubs(raw.clubs);
+    designs.push({ ...rest, ...(league ? { league } : {}), ...(imported ? { imported } : {}), ...(clubs.length > 0 ? { clubs } : {}) } as unknown as Design);
   }
   const nations: NationDesign[] = [];
   for (const raw of Array.isArray(json.nations) ? (json.nations as unknown[]) : []) {

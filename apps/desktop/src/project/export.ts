@@ -1,7 +1,9 @@
 /**
  * What an export writes (CLAUDE.md sections 0.2, 4.9, 4B, 7): the 11 compdata files of the
- * working model, the database tables the project changed (`leagues`, `leagueteamlinks`),
- * the names to add in FET, and the project itself, into a NEW folder under `exports/`.
+ * working model, the database tables the project changed (`leagues` and `leagueteamlinks`
+ * for a new league; `teams`, `players` and the other tables a club has rows in when it
+ * makes clubs), the names to add in FET, and the project itself, into a NEW folder under
+ * `exports/`.
  * The stock files are never changed, and nothing is written while the validator has
  * errors or a design cannot be built.
  *
@@ -48,6 +50,8 @@ export function exportBlocker(working: Working): string | null {
   if (broken > 0) return `${broken === 1 ? 'One competition' : `${broken} competitions`} cannot be built yet. Open ${broken === 1 ? 'it' : 'them'} in the Builder to see why.`;
   const unwritten = working.leagues.filter((l) => l.error !== null).length;
   if (unwritten > 0) return `${unwritten === 1 ? 'One new league' : `${unwritten} new leagues`} cannot be written into the database yet. Open ${unwritten === 1 ? 'its competition' : 'their competitions'} in the Builder to see why.`;
+  const unmade = working.clubs.filter((c) => c.error !== null).length;
+  if (unmade > 0) return `${unmade === 1 ? 'One club' : `${unmade} clubs`} cannot be written into the database yet. Open ${unmade === 1 ? 'its' : 'their'} league on the Import screen to see why.`;
   if (working.counts.errors > 0 || working.files === null) {
     return `The validator has ${working.counts.errors === 1 ? 'an error' : `${working.counts.errors} errors`}. Nothing is exported until ${working.counts.errors === 1 ? 'it is' : 'they are'} fixed.`;
   }

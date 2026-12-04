@@ -4,8 +4,9 @@
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isClubTable } from '@compforge/engine';
 import { loadCompdataDir, loadDbDir } from '@compforge/engine/node';
-import { buildWorkspace, type Workspace } from '../src/workspace/load.ts';
+import { buildWorkspace, withTables, type Workspace } from '../src/workspace/load.ts';
 import { createCtx, type Ctx } from '../src/model/context.ts';
 
 export const APP_DIR = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -32,4 +33,19 @@ export function stockWorkspace(): Workspace {
 export function stockCtx(): Ctx {
   ctx ??= createCtx(stockWorkspace().model, stockWorkspace().db);
   return ctx;
+}
+
+let squads: Workspace | undefined;
+
+/**
+ * The stock data with the tables a club has rows in read too (players, squads, kits,
+ * tactics: about 12 MB more), as the app has it once a club is made. Read once per test file.
+ */
+export function clubWorkspace(): Workspace {
+  if (!squads) {
+    const small = stockWorkspace();
+    const more = loadDbDir(DB_DIR, (name) => isClubTable(name) && !small.db.tables.has(name.toLowerCase()));
+    squads = withTables(small, [...more.db.tables.values()], { ...small.dbEncodings, ...Object.fromEntries(more.encodings) });
+  }
+  return squads;
 }

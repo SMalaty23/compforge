@@ -1,10 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { FILES, serialize } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
-import { buildWorkspace, decodeBytes, decodeFile, encodeText } from '../src/workspace/load.ts';
-import { startRoute } from '../src/workspace/source.ts';
-import { STOCK_DIR, stockWorkspace } from './helpers.ts';
+import { buildWorkspace, decodeBytes, decodeFile, encodeText, hasClubTables, loadClubTables } from '../src/workspace/load.ts';
+import { startRoute, type DataSource } from '../src/workspace/source.ts';
+import { DB_DIR, STOCK_DIR, stockWorkspace } from './helpers.ts';
 
 describe('decodeBytes', () => {
   it('reads UTF-8 and keeps a byte-order mark in the text', () => {
@@ -78,6 +78,52 @@ describe('the stock workspace', () => {
     const ws2 = buildWorkspace({ compobj: '0,0,FIFA,FIFA,-1\r\n' }, [], { source: 'test', compdataDir: '', dbDir: '' });
     expect(ws2.missingFiles).toContain('settings');
     expect(ws2.counts.errors).toBeGreaterThan(0);
+  });
+});
+
+describe('the tables a club has rows in', () => {
+  const ws = stockWorkspace();
+  const never = async (): Promise<never> => {
+    throw new Error('not asked for in this test');
+  };
+  /** The reference folder as a data source, noting every table it is asked for. */
+  const source = (asked: string[]): DataSource => ({
+    label: 'test',
+    list: async () => ({ compdataDir: STOCK_DIR, dbDir: DB_DIR, compdata: [], db: readdirSync(DB_DIR).filter((n) => n.toLowerCase().endsWith('.txt')).map((n) => n.slice(0, -4)) }),
+    read: async (kind, name) => {
+      asked.push(`${kind}/${name.toLowerCase()}`);
+      return new Uint8Array(readFileSync(path.join(DB_DIR, `${name}.txt`)));
+    },
+    write: never, world: never, decideClub: never,
+  });
+
+  it('are left on disk until a club is made, and then read once', async () => {
+    expect(hasClubTables(ws)).toBe(false);
+    const asked: string[] = [];
+    const more = await loadClubTables(source(asked), ws);
+    expect(hasClubTables(more)).toBe(true);
+    // The nine that were missing: teams and leagueteamlinks were read at the start.
+    expect([...asked].sort()).toEqual([
+      'db/default_mentalities', 'db/default_teamsheets', 'db/defaultteamdata', 'db/formations', 'db/playernames', 'db/players', 'db/teamkits', 'db/teamplayerlinks', 'db/teamstadiumlinks',
+    ]);
+    expect(more.db.tables.get('players')!.rows.length).toBeGreaterThan(20000);
+    // What was loaded is kept as it was: the same tables, the same names, the same model.
+    for (const name of ['teams', 'leagues', 'leagueteamlinks', 'languagestrings1']) expect(more.db.tables.get(name), name).toBe(ws.db.tables.get(name));
+    expect(more.db.strings).toBe(ws.db.strings);
+    expect(more.model).toBe(ws.model);
+    expect(more.origin).toBe(ws.origin);
+    // How each was decoded is kept, so an export writes it back the same way.
+    expect(more.dbEncodings).toMatchObject({ ...ws.dbEncodings, players: 'utf8', playernames: 'utf8', teamkits: 'utf8' });
+    // Checked again with them: the validator has rules about the squads, and nothing against stock's.
+    expect(more.counts).toMatchObject({ errors: 0, warnings: 0 });
+    expect(more.issues.length).toBeGreaterThanOrEqual(ws.issues.length);
+    // The workspace it was read into is as it was.
+    expect(hasClubTables(ws)).toBe(false);
+
+    // A workspace that has them all comes back as it is, and nothing is read.
+    const again: string[] = [];
+    expect(await loadClubTables(source(again), more)).toBe(more);
+    expect(again).toEqual([]);
   });
 });
 

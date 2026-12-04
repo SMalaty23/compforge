@@ -1,5 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { loadWorkspace, type Workspace } from './workspace/load.ts';
+import { missingClubTables } from '@compforge/engine';
+import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, startRoute } from './workspace/source.ts';
 import type { Decision } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
@@ -7,12 +8,13 @@ import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
 import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
-import { EMPTY_PROJECT, parseProjectState, type ProjectState } from './project/design.ts';
+import { EMPTY_PROJECT, madeClubsOf, parseProjectState, type ProjectState } from './project/design.ts';
 import { exportBlocker, exportFileCount, planExport, tableFile } from './project/export.ts';
 import { buildWorking, type Working } from './project/working.ts';
 import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
 import { BuilderScreen } from './ui/Builder.tsx';
+import type { SquadsUi } from './ui/NationBuild.tsx';
 import { CompetitionScreen } from './ui/Competition.tsx';
 import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Import.tsx';
 import { Shell, type ExportPhase, type ExportUi } from './ui/Shell.tsx';
@@ -65,6 +67,12 @@ function builderHome(world: string | null): string {
   return world !== null && !world.startsWith('db:') && !world.startsWith('~') && world.includes('/') ? world : 'UEFA/ENGL';
 }
 
+/** Which of the tables a club has rows in a workspace still lacks, as a sentence; null when it has them all. */
+function missingSquads(ws: Workspace): string | null {
+  const missing = missingClubTables(ws.db);
+  return missing.length === 0 ? null : `the database folder has no ${missing.map((m) => `${m}.txt`).join(', ')}`;
+}
+
 export interface ProjectProps {
   state: ProjectState;
   working: Working;
@@ -72,6 +80,8 @@ export interface ProjectProps {
   onChange: (next: ProjectState, open?: string | null, address?: string) => void;
   phase: ExportPhase;
   onExport: () => void;
+  /** Reading the tables a club has rows in, which making a club takes. Without it a screen cannot ask for them. */
+  squads?: SquadsUi;
 }
 
 /**
@@ -96,6 +106,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb }: {
     blocked: exportBlocker(working),
     designs: state.designs.length,
     nations: (state.nations ?? []).length,
+    clubs: working.clubs.length,
     files: exportFileCount(working),
     added: working.added,
     strings: working.strings.length,
@@ -124,7 +135,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb }: {
       page = (
         <ImportScreen
           ctx={ctx} world={worldDb ?? NO_WORLD} country={route.country} competition={route.competition}
-          {...(project ? { project: { state, working, onChange: project.onChange } } : {})}
+          {...(project ? { project: { state, working, onChange: project.onChange, ...(project.squads ? { squads: project.squads } : {}) } } : {})}
         />
       );
       break;
@@ -145,14 +156,28 @@ export function App(): ReactNode {
   const [worldDb, setWorldDb] = useState<WorldState>({ step: 'idle' });
   const [deciding, setDeciding] = useState<string | null>(null);
   const [decideError, setDecideError] = useState<string | null>(null);
+  const [squads, setSquads] = useState<{ step: SquadsUi['step']; message: string | null }>({ step: 'idle', message: null });
+  /** The squad tables are read once: true from the moment they are asked for. */
+  const squadsAsked = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const ws = await loadWorkspace(currentSource(), (step) => {
+        const source = currentSource();
+        let ws = await loadWorkspace(source, (step) => {
           if (!cancelled) setLoad({ state: 'loading', step });
         });
+        // A project that makes clubs needs the squad tables before it can be built at all (CLAUDE.md section 4B).
+        if (!cancelled && madeClubsOf(readProject()).length > 0) {
+          setLoad({ state: 'loading', step: 'Reading the squads' });
+          squadsAsked.current = true;
+          ws = await loadClubTables(source, ws);
+          const missing = missingSquads(ws);
+          // A folder that does not have them all: the clubs say so one by one, and they can be asked for again.
+          if (missing !== null) squadsAsked.current = false;
+          if (!cancelled) setSquads(missing === null ? { step: 'ready', message: null } : { step: 'failed', message: missing });
+        }
         if (!cancelled) setLoad({ state: 'ready', ws });
       } catch (e) {
         if (!cancelled) setLoad({ state: 'failed', message: e instanceof Error ? e.message : String(e) });
@@ -162,6 +187,35 @@ export function App(): ReactNode {
       cancelled = true;
     };
   }, []);
+
+  // The tables a club has rows in (squads, players, kits, tactics: about 12 MB) are read when a club is to be made, once.
+  const loaded = useRef<Workspace | null>(null);
+  loaded.current = load.state === 'ready' ? load.ws : null;
+  const loadSquads = useCallback((): void => {
+    const ws = loaded.current;
+    if (ws === null || squadsAsked.current) return;
+    if (hasClubTables(ws)) {
+      setSquads({ step: 'ready', message: null });
+      return;
+    }
+    squadsAsked.current = true;
+    setSquads({ step: 'loading', message: null });
+    void (async () => {
+      try {
+        const next = await loadClubTables(currentSource(), ws);
+        const missing = missingSquads(next);
+        // Nothing is gained by a workspace that still lacks one: it stays as it is, and the screen says which.
+        if (missing !== null) throw new Error(missing);
+        setLoad({ state: 'ready', ws: next });
+        setSquads({ step: 'ready', message: null });
+      } catch (e) {
+        // It can be asked for again.
+        squadsAsked.current = false;
+        setSquads({ step: 'failed', message: e instanceof Error ? e.message : String(e) });
+      }
+    })();
+  }, []);
+  const squadsUi = useMemo<SquadsUi>(() => ({ ...squads, onLoad: loadSquads }), [squads, loadSquads]);
 
   // Started with an address to open on, and none in the address bar yet: go there.
   useEffect(() => {
@@ -249,6 +303,12 @@ export function App(): ReactNode {
   // The screens read the database with the project's leagues written in, as an export would hand it to FET.
   const ctx = useMemo(() => (base && working ? createCtx(working.model, working.db, working.nameOverrides) : null), [base, working]);
 
+  // A project that came to make clubs some other way (a project file that was opened) reads the squads too.
+  const makesClubs = useMemo(() => madeClubsOf(project).length > 0, [project]);
+  useEffect(() => {
+    if (base && makesClubs && !hasClubTables(base)) loadSquads();
+  }, [base, makesClubs, loadSquads]);
+
   const onChange = useCallback((next: ProjectState, open?: string | null, address?: string): void => {
     setProject(next);
     store(PROJECT_KEY, next);
@@ -303,5 +363,5 @@ export function App(): ReactNode {
       </div>
     );
   }
-  return <Screens ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport }} world={worldUi} />;
+  return <Screens ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport, squads: squadsUi }} world={worldUi} />;
 }

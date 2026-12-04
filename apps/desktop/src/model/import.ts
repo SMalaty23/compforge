@@ -154,6 +154,8 @@ export interface ImportClub {
   team: GameClub | null;
   why: string | null;
   candidates: ImportCandidate[];
+  /** Set when CompForge makes it for the open competition's design: the team id it has, and the club of the game it is made like. */
+  made: { teamId: number; like: GameClub } | null;
 }
 
 /** How much of the game a thing takes: what it held when it was loaded, what the project added, and the most it takes. */
@@ -170,8 +172,10 @@ export interface Budget {
   /** The open competition's clubs against the one limit that is known: clubs in one league. */
   league: { clubs: number; limit: number; over: boolean } | null;
   counters: BudgetCounter[];
-  /** Clubs of the open competition that are not in the game: they would have to be made. */
+  /** Clubs of the open competition that are not in the game and are not made yet. */
   toMake: number;
+  /** Clubs of it that CompForge makes (CLAUDE.md section 4B). */
+  made: number;
   /** Clubs of it that somebody still has to look at. */
   toReview: number;
 }
@@ -204,19 +208,27 @@ export interface ImportVM {
 /** What the project has added to the game so far, as far as the budget counts it. */
 export interface ProjectAdds {
   leagues: number;
+  /** Clubs it makes (CLAUDE.md section 4B). */
+  teams: number;
   competitions: number;
   objects: number;
 }
 
-export const NOTHING_ADDED: ProjectAdds = { leagues: 0, competitions: 0, objects: 0 };
+export const NOTHING_ADDED: ProjectAdds = { leagues: 0, teams: 0, competitions: 0, objects: 0 };
 
-export function projectAdds(working: Pick<Working, 'leagues' | 'designs' | 'added'>): ProjectAdds {
+export function projectAdds(working: Pick<Working, 'leagues' | 'clubs' | 'designs' | 'added'>): ProjectAdds {
   return {
     leagues: working.leagues.filter((l) => l.error === null).length,
+    teams: working.clubs.filter((c) => c.error === null).length,
     competitions: working.designs.reduce((n, d) => n + d.paths.length, 0),
     objects: working.added.find((a) => a.file === 'compobj')?.lines ?? 0,
   };
 }
+
+/** The clubs CompForge makes for one competition of the world database: world club id -> its team id and the club it is made like. */
+export type MadeClubs = ReadonlyMap<string, { teamId: number; like: number }>;
+
+const NONE_MADE: MadeClubs = new Map();
 
 const KIND_WORDS: Readonly<Record<WorldKind, string>> = { league: 'League', cup: 'Cup', supercup: 'Super cup', playoff: 'Play-off', other: 'Other' };
 
@@ -280,8 +292,9 @@ function competitionRow(comp: WorldCompetition, clubs: readonly WorldClub[], lim
   };
 }
 
-function clubRow(ctx: Ctx, club: WorldClub, lastPlace: number | null): ImportClub {
+function clubRow(ctx: Ctx, club: WorldClub, lastPlace: number | null, made: MadeClubs): ImportClub {
   const match = club.match;
+  const own = made.get(club.id);
   return {
     id: club.id,
     name: club.name,
@@ -293,6 +306,7 @@ function clubRow(ctx: Ctx, club: WorldClub, lastPlace: number | null): ImportClu
     team: match !== null && match.teamId !== null ? gameClub(ctx, match.teamId) : null,
     why: match?.why ?? null,
     candidates: club.candidates.map((c) => ({ ...gameClub(ctx, c.teamId), percent: Math.round(c.score * 100), why: c.why })),
+    made: own ? { teamId: own.teamId, like: gameClub(ctx, own.like) } : null,
   };
 }
 
@@ -304,27 +318,36 @@ function countObjects(ctx: Ctx): { competitions: number; objects: number } {
   });
 }
 
-/** The game budget for one competition of the world database. `ctx` is the working data: the game with the project in it. */
-export function budgetOf(ctx: Ctx, competition: Pick<ImportCompetition, 'kind' | 'clubs' | 'counts'>, adds: ProjectAdds, limits: Readonly<Limits> = DEFAULT_LIMITS): Budget {
+/**
+ * The game budget for one competition of the world database. `ctx` is the working data: the
+ * game with the project in it. `made` is how many of the competition's clubs CompForge makes.
+ */
+export function budgetOf(
+  ctx: Ctx, competition: Pick<ImportCompetition, 'kind' | 'clubs' | 'counts'>, adds: ProjectAdds, limits: Readonly<Limits> = DEFAULT_LIMITS, made = 0,
+): Budget {
   const { competitions, objects } = countObjects(ctx);
   const limit = limits.maxTeamsPerLeague;
   return {
     league: competition.kind === 'league' && limit !== null ? { clubs: competition.clubs, limit, over: competition.clubs > limit } : null,
     counters: [
       { key: 'leagues', label: 'Leagues in the database', stock: ctx.leagues.size - adds.leagues, yours: adds.leagues, limit: limits.maxLeagues },
-      // CompForge cannot make a club yet, so the project adds none.
-      { key: 'teams', label: 'Teams in the database', stock: ctx.teams.size, yours: 0, limit: limits.maxTeams },
+      { key: 'teams', label: 'Teams in the database', stock: ctx.teams.size - adds.teams, yours: adds.teams, limit: limits.maxTeams },
       { key: 'competitions', label: 'Competitions', stock: competitions - adds.competitions, yours: adds.competitions, limit: limits.maxCompetitions },
       { key: 'objects', label: 'Objects in compobj', stock: objects - adds.objects, yours: adds.objects, limit: limits.maxCompobjRows },
     ],
-    toMake: competition.counts.missing,
+    toMake: Math.max(0, competition.counts.missing - made),
+    made,
     toReview: competition.counts.review + competition.counts.unmatched,
   };
 }
 
+/**
+ * `made` says which clubs of a competition CompForge makes, by the competition's id in the
+ * world database: they are shown as made, and the budget counts them.
+ */
 export function importView(
   ctx: Ctx, world: WorldData, countryId: string | null, competitionId: string | null,
-  adds: ProjectAdds = NOTHING_ADDED, limits: Readonly<Limits> = DEFAULT_LIMITS,
+  adds: ProjectAdds = NOTHING_ADDED, limits: Readonly<Limits> = DEFAULT_LIMITS, made: ReadonlyMap<string, MadeClubs> = new Map(),
 ): ImportVM {
   const clubById = new Map(world.clubs.map((c) => [c.id, c]));
   /** The clubs of a competition's newest season, in the order the source lists them. */
@@ -364,11 +387,13 @@ export function importView(
     if (openComp) {
       const competition = competitions[comps.indexOf(openComp)]!;
       const places = new Map((lastTable(openComp)?.rows ?? []).map((r) => [r.clubId, r.position]));
+      const own = made.get(openComp.id) ?? NONE_MADE;
+      const clubs = clubsOf(openComp).map((club) => clubRow(ctx, club, places.get(club.id) ?? null, own));
       open = {
         competition,
         format: formatFacts(latestSeason(openComp)?.format ?? null),
-        clubs: clubsOf(openComp).map((club) => clubRow(ctx, club, places.get(club.id) ?? null)),
-        budget: budgetOf(ctx, competition, adds, limits),
+        clubs,
+        budget: budgetOf(ctx, competition, adds, limits, clubs.filter((c) => c.made !== null).length),
       };
     }
     page = { country, sources: [...new Set(comps.map((c) => c.source))].sort(), competitions, open };

@@ -1,0 +1,192 @@
+/**
+ * Making the clubs of an imported league that the game does not have (CLAUDE.md sections 4B
+ * and 9). Samer decided that CompForge makes them through FET's tables: each like a club of
+ * the game, with the players of its squad list under their real names.
+ *
+ * The panel lists what would be made and like which club, makes them at one click, and
+ * lists what was made with what stayed the like-club's. The tables a club has rows in (the
+ * squads, about 12 MB) are read the first time a club is made.
+ */
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { missingClubTables, type WorldData } from '@compforge/engine';
+import type { Ctx } from '../model/context.ts';
+import { plural } from '../model/format.ts';
+import { makeClubs, planClubs, unmakeClubs, type ClubsPlan, type ClubToMake, type LikeChoice, type MadeRow } from '../project/clubs.ts';
+import { builderHref } from '../router.ts';
+import type { ProjectHandle } from './NationBuild.tsx';
+
+const fmt = (n: number): string => n.toLocaleString('en-GB');
+
+const likeLabel = (club: LikeChoice): string => `${club.name}${club.overall === null ? '' : ` · ${club.overall}`}`;
+
+/** "20000 to 20019", or the one id. */
+const span = (ids: readonly number[]): string => {
+  const [low, high] = [Math.min(...ids), Math.max(...ids)];
+  return low === high ? String(low) : `${low} to ${high}`;
+};
+
+/** What the source gives a club, in a few words. */
+function sourceGives(row: ClubToMake): string {
+  const squad = row.listed === 0 ? "no squad list: the like-club's players stay, under their own names" : `${plural(row.listed, 'player')} on its squad list`;
+  const lacks = [!row.colors && 'colours', !row.founded && 'founding year'].filter((w): w is string => typeof w === 'string');
+  return lacks.length === 0 ? squad : `${squad}; no ${lacks.join(' and no ')}`;
+}
+
+function ToMake({ plan, likes, onLike }: { plan: ClubsPlan; likes: ReadonlyMap<string, number>; onLike: (club: string, like: number) => void }): ReactNode {
+  return (
+    <table className="mk-table">
+      <thead>
+        <tr>
+          <th className="mk-place" scope="col" title="Its place in the league's table as the season starts">#</th>
+          <th scope="col">Club</th>
+          <th scope="col">Made like</th>
+          <th scope="col">From the source</th>
+        </tr>
+      </thead>
+      <tbody>
+        {plan.toMake.map((row) => {
+          const like = likes.get(row.id) ?? row.like;
+          return (
+            <tr key={row.id}>
+              <td className="mk-place">{row.place}</td>
+              <th scope="row">{row.name}</th>
+              <td>
+                {plan.choices.length === 0 ? <span className="muted">no club to make it like</span> : (
+                  <select value={like ?? ''} aria-label={`The club of the game ${row.name} is made like`} onChange={(e) => onLike(row.id, Number(e.currentTarget.value))}>
+                    {plan.choices.map((c) => <option key={c.id} value={c.id}>{likeLabel(c)}</option>)}
+                  </select>
+                )}
+              </td>
+              <td className="mk-about">{sourceGives(row)}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function Made({ rows, onRemove }: { rows: readonly MadeRow[]; onRemove: (source: string) => void }): ReactNode {
+  return (
+    <ul className="mk-made">
+      {rows.map((row) => (
+        <li key={row.source} className={row.error !== null ? 'is-broken' : undefined}>
+          <details>
+            <summary>
+              <span className="mk-made-name"><b>{row.name}</b> <span className="mk-code">{row.abbr3}</span></span>
+              <span className="mk-made-about">
+                team {row.teamId} · like {row.like.name} · {row.listed === 0
+                  ? `${plural(row.players, 'player')}, the like-club's`
+                  : `${plural(row.players, 'player')}: ${row.listed} of its list${row.players > row.listed ? `, ${row.players - row.listed} the like-club's` : ''}`}
+              </span>
+            </summary>
+            <div className="mk-made-more">
+              {row.error !== null && <p className="mk-error" role="alert">It is not written yet: {row.error}.</p>}
+              {row.notes.length > 0 && <ul>{row.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
+              <button type="button" className="imp-btn is-quiet" onClick={() => onRemove(row.source)}>Take it out</button>
+            </div>
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; world: WorldData; project: ProjectHandle; design: string }): ReactNode {
+  const { state, working, squads } = project;
+  const plan = useMemo(() => planClubs(ctx, state, world, working, design), [ctx, state, world, working, design]);
+  const [likes, setLikes] = useState<ReadonlyMap<string, number>>(new Map());
+  /** A click on "Make" that waits for the squad tables. */
+  const [waiting, setWaiting] = useState(false);
+  const [said, setSaid] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
+  const ready = missingClubTables(ctx.db).length === 0;
+
+  const make = (): void => {
+    const done = makeClubs(ctx, state, world, working, design, likes);
+    if (!done.ok) {
+      setSaid({ tone: 'warn', text: done.why });
+      return;
+    }
+    setSaid(done.failed.length === 0
+      ? { tone: 'ok', text: `Made ${plural(done.made, 'club')}.` }
+      : { tone: 'warn', text: `Made ${plural(done.made, 'club')}. Not made: ${done.failed.map((f) => `${f.name} (${f.why})`).join('; ')}.` });
+    project.onChange(done.state);
+  };
+  // The squads arrive a moment after they are asked for: the clubs are made then.
+  useEffect(() => {
+    if (!waiting || !ready) return;
+    setWaiting(false);
+    make();
+    // `make` reads what this render has; it runs once, when the tables are in.
+  }, [waiting, ready]);
+
+  if (!plan || (plan.toMake.length === 0 && plan.made.length === 0 && plan.toReview === 0)) return null;
+
+  const onMake = (): void => {
+    setSaid(null);
+    if (ready) make();
+    else if (squads) {
+      setWaiting(true);
+      squads.onLoad();
+    } else setSaid({ tone: 'warn', text: 'The squad tables are not read, and this window cannot read them.' });
+  };
+  const failedToRead = waiting && squads?.step === 'failed';
+  const reading = waiting && !failedToRead;
+  const players = plan.made.reduce((n, row) => n + row.players, 0);
+
+  return (
+    <section className="mk" aria-label="Clubs that are not in the game">
+      <h3 className="budget-title">Clubs that are not in the game</h3>
+
+      {plan.toMake.length > 0 && (
+        <>
+          <p>
+            {plural(plan.toMake.length, 'club')} of this league {plan.toMake.length === 1 ? 'is' : 'are'} not in the game. CompForge can make {plan.toMake.length === 1 ? 'it' : 'them'} in
+            FET&apos;s tables: each one like a club of {plan.likeLeague?.name ?? 'the game'}, with the players of its squad list under their real names.
+          </p>
+          <ToMake plan={plan} likes={likes} onLike={(club, like) => setLikes(new Map(likes).set(club, like))} />
+          <p className="muted">
+            The clubs are in the order of {plan.order}, laid over the clubs of {plan.likeLeague?.name ?? 'the league'} from the strongest down (the number is the club&apos;s rating).
+            A made club keeps the like-club&apos;s stadium, city, kits, crest, ratings and tactics; its players have the like-club&apos;s abilities and looks, with generic faces.
+            {' '}{plan.lastSeason === null
+              ? "The source has no one final table of last season, so a made club's place of last season is the like-club's as well."
+              : `Its place of last season is read from ${plan.lastSeason}; a club that is not in that table keeps the like-club's.`}
+          </p>
+          <div className="imp-plan-foot">
+            <button type="button" className="imp-btn is-primary" disabled={reading || plan.choices.length === 0} onClick={onMake}>
+              {reading ? 'Reading the squads of the game...' : `Make ${plan.toMake.length === 1 ? 'this club' : `these ${plan.toMake.length} clubs`}`}
+            </button>
+            {!ready && !reading && <span className="muted">The squads of the game are read first (about 12 MB), which takes a moment.</span>}
+          </div>
+          {failedToRead && (
+            <p className="imp-note is-warn" role="alert">
+              The squads could not be read: {squads?.message}. <button type="button" className="more" onClick={onMake}>Try again</button>
+            </p>
+          )}
+        </>
+      )}
+      {plan.toReview > 0 && (
+        <p className="muted">
+          {plural(plan.toReview, 'club')} still {plan.toReview === 1 ? 'has' : 'have'} to be looked at below. A club can be made once it is said that it is not in the game.
+        </p>
+      )}
+      {said !== null && <p className={`imp-note is-${said.tone}`} role="status">{said.text}</p>}
+
+      {plan.made.length > 0 && (
+        <>
+          <p>
+            <b>{plural(plan.made.length, 'club')} made by CompForge</b>: team {plan.made.length === 1 ? 'id' : 'ids'} {span(plan.made.map((r) => r.teamId))}, {fmt(players)} players.
+            {' '}They are in <a href={builderHref(plan.design)}>its league</a>, and an export writes them into the tables for FET.
+          </p>
+          <Made rows={plan.made} onRemove={(source) => project.onChange(unmakeClubs(ctx, state, plan.design, new Set([source])))} />
+          <div className="imp-plan-foot">
+            <button type="button" className="imp-btn is-quiet" onClick={() => project.onChange(unmakeClubs(ctx, state, plan.design))}>Take them all out</button>
+            <span className="muted">
+              Each has four names to add in FET (strings_to_add.txt). Its ids stay as they are for as long as it is in the project.
+            </span>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

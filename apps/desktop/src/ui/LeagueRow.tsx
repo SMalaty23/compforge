@@ -4,9 +4,9 @@
  * says what goes in: which existing league its row is made like, its level, its name in
  * FET's table, and the clubs that play in it.
  *
- * CompForge cannot make a new club yet, so a new league is filled with clubs that are
- * already in the game. A club plays in one league: picking it here takes it out of the
- * league it is in now.
+ * The clubs picked here are clubs that are already in the game. A club plays in one league:
+ * picking it here takes it out of the league it is in now. Clubs the game does not have are
+ * made on the Import screen (CLAUDE.md section 4B), and are in the league besides these.
  */
 import type { ReactNode } from 'react';
 import type { LeagueRowVM } from '../model/builder.ts';
@@ -21,15 +21,16 @@ export function LeagueRowForm({ ctx, row, choices, onChange }: {
 }): ReactNode {
   const set = (change: Partial<LeagueChoices>): void => onChange({ ...choices, ...change });
   const clubs = choices.clubs ?? [];
-  const room = row.places === null ? null : row.places - clubs.length;
+  const room = row.places === null ? null : row.places - clubs.length - row.made;
   /** Every club a league has now that can still be picked, up to the places that are free. */
   const take = (league: number): void => {
     const pool = (ctx.links.get(league) ?? []).map((l) => l.teamId).filter((id) => !clubs.includes(id) && !row.taken.has(id));
     set({ clubs: [...clubs, ...(room === null ? pool : pool.slice(0, Math.max(0, room)))] });
   };
+  const made = row.made === 0 ? '' : `, and ${row.made} made by CompForge`;
   const count = row.places === null
-    ? plural(clubs.length, 'club')
-    : `${clubs.length} of the ${plural(row.places, 'club')} its table has places for`;
+    ? `${plural(clubs.length, 'club')}${made}`
+    : `${clubs.length} of the ${plural(row.places, 'club')} its table has places for${made}`;
 
   return (
     <fieldset className="bgroup bleague">
@@ -73,8 +74,9 @@ export function LeagueRowForm({ ctx, row, choices, onChange }: {
             {clubs.length > 0 && <button type="button" className="bchip" onClick={() => set({ clubs: [] })}>Take them all out</button>}
           </div>
           <p className="bnote">
-            CompForge cannot make a new club yet, so these are clubs that are already in the game. A club plays in one league: each one here leaves the
-            league it is in now, and only its league changes in <code>leagueteamlinks</code> (its table place and form stay as FET exported them).
+            These are clubs that are already in the game. A club plays in one league: each one here leaves the league it is in now, and only its league
+            changes in <code>leagueteamlinks</code> (its table place and form stay as FET exported them). Clubs the game does not have are made on the
+            Import screen.
           </p>
         </>
       )}

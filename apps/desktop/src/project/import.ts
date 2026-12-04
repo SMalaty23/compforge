@@ -4,7 +4,9 @@
  *
  * Only what is known goes in:
  *   - its clubs that are in the game (the matcher is sure, or Samer said so) are put into
- *     its league; every other club is flagged on the design, never invented;
+ *     its league; every other club is flagged on the design, never invented. A club that
+ *     is not in the game can then be made (`project/clubs.ts`): a made club is in its league
+ *     and is not flagged;
  *   - last season's first places go to initteams, a club that is not in the game as an
  *     empty place (-1);
  *   - no place goes up or down: that takes a league above or below in the game that gives
@@ -56,6 +58,8 @@ export interface ImportDraft {
   yearReal: number;
   /** Team ids of the clubs that go in, in the source's order. */
   clubs: number[];
+  /** Clubs of it that CompForge makes for the design it already is (CLAUDE.md section 4B). They are in its league too. */
+  made: number;
   /** The clubs that are left out, with why. */
   flagged: FlaggedClub[];
   /** The leagues the clubs that go in play in now, by name: each club leaves its league. */
@@ -100,8 +104,9 @@ function homes(ctx: Ctx): Map<number, number> {
 }
 
 const sameList = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
+/** The same clubs flagged for the same reasons, in whatever order. */
 const sameFlags = (a: readonly FlaggedClub[], b: readonly FlaggedClub[]): boolean =>
-  a.length === b.length && a.every((v, i) => v.id === b[i]!.id && v.why === b[i]!.why);
+  a.length === b.length && a.every((v) => b.some((w) => w.id === v.id && w.why === v.why));
 
 /**
  * What importing a competition of the world database would make, or why it cannot be
@@ -157,10 +162,17 @@ export function planImport(
   const kept = comp.tier === null ? undefined : RESERVED_ASSET_IDS.find((r) => r.nationId === nation.nationId && r.tier === comp.tier);
   const assetId = mine ? numberOf(mine) : kept && !usedNumbers(ctx, state).has(kept.assetId) ? kept.assetId : freeNumber(ctx, state, FIRST_ASSET_ID);
 
-  // Its clubs: in the game, or flagged with why.
+  // Its clubs: in the game, made for this design, or flagged with why.
+  const made = new Map((mine?.clubs ?? []).map((c) => [c.source, c.spec.teamId]));
   const inGame: number[] = [];
   const flagged: FlaggedClub[] = [];
+  let madeHere = 0;
   for (const club of clubs) {
+    // A club that was made stays made, whatever is said about it afterwards: taking it out is done by hand.
+    if (made.has(club.id)) {
+      madeHere++;
+      continue;
+    }
     const team = mappedTeam(club);
     if (team !== null && ctx.teams.has(team)) {
       if (inGame.includes(team)) flagged.push({ id: club.id, name: club.name, why: 'taken' });
@@ -185,8 +197,9 @@ export function planImport(
     const at = row.position - 1;
     if (!Number.isInteger(at) || at < 0 || at >= places.length || places[at] !== -1) continue;
     const club = byId.get(row.clubId);
-    const team = club ? mappedTeam(club) : null;
-    if (team !== null && ctx.teams.has(team) && !places.includes(team)) places[at] = team;
+    const own = club ? made.get(club.id) : undefined;
+    const team = own ?? (club ? mappedTeam(club) : null);
+    if (team !== null && (own !== undefined || ctx.teams.has(team)) && !places.includes(team)) places[at] = team;
   }
 
   const said = season.format?.games;
@@ -206,7 +219,7 @@ export function planImport(
   const draft: ImportDraft = {
     parent: nation.path, country: nation.name, assetId, reserved: kept?.assetId === assetId, level,
     teams: clubs.length, games: games ?? DEFAULT_GAMES, season: season.label, window: seasonAt(ctx, nation.path), yearReal: year,
-    clubs: inGame, flagged,
+    clubs: inGame, made: madeHere, flagged,
     leaves: [...leaving].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([league, n]) => ({ league: leagueName(ctx, league), clubs: n })),
     lastSeason: { season: table?.season.label ?? null, places },
     notes,

@@ -9,7 +9,7 @@
  */
 import type { ReactNode } from 'react';
 import { plural } from '../model/format.ts';
-import type { FlaggedClub, ImportedFrom } from '../project/design.ts';
+import type { FlaggedClub, ImportedFrom, MadeClub } from '../project/design.ts';
 import { importHref } from '../router.ts';
 
 /** More names than this are counted, not listed. */
@@ -25,9 +25,11 @@ function Flagged({ title, clubs, children }: { title: string; clubs: readonly Fl
   );
 }
 
-export function ImportedNote({ imported }: { imported: ImportedFrom }): ReactNode {
-  const of = (why: FlaggedClub['why']): FlaggedClub[] => imported.flagged.filter((f) => f.why === why);
+export function ImportedNote({ imported, made = [] }: { imported: ImportedFrom; made?: readonly MadeClub[] }): ReactNode {
+  const madeIds = new Set(made.map((c) => c.source));
+  const of = (why: FlaggedClub['why']): FlaggedClub[] => imported.flagged.filter((f) => f.why === why && !madeIds.has(f.id));
   const inGame = imported.teams.length;
+  const players = made.reduce((n, c) => n + (Array.isArray(c.spec.squad) ? c.spec.squad.length : 0), 0);
   return (
     <fieldset className="bgroup bimported">
       <legend>From the world database</legend>
@@ -36,8 +38,15 @@ export function ImportedNote({ imported }: { imported: ImportedFrom }): ReactNod
         {inGame === 0 ? 'none' : inGame} of its {plural(imported.clubs, 'club')} {inGame === 1 ? 'was' : 'were'} in the game{inGame === 0 ? '' : ` and went into its league`}.{' '}
         <a href={importHref(imported.country, imported.competition)}>Open it on the Import screen</a> to say which club is which, or to bring this up to date.
       </p>
+      {made.length > 0 && (
+        <p className="bnote bimported-list">
+          <b>Made by CompForge ({made.length}):</b> {made.slice(0, MOST_NAMES).map((c) => c.names.full).join(', ')}{made.length > MOST_NAMES ? `, and ${made.length - MOST_NAMES} more` : ''}.{' '}
+          Each is written into FET&apos;s tables like a club of the game, {players.toLocaleString('en-GB')} players in all, and is in this league.
+          They are made and taken out again on the Import screen.
+        </p>
+      )}
       <Flagged title="Not in the game" clubs={of('missing')}>
-        CompForge cannot make a club yet (CLAUDE.md section 4B). Until it can, the table needs clubs that are in the game, or fewer places.
+        CompForge can make them, each like a club of the game: on the Import screen. Until then the table needs clubs that are in the game, or fewer places.
       </Flagged>
       <Flagged title="To review" clubs={of('review')}>
         A club of the game might be each of them. Say so on the Import screen.

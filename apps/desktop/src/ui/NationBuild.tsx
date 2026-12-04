@@ -13,12 +13,26 @@ import type { Working } from '../project/working.ts';
 import { builderHref, worldHref } from '../router.ts';
 import { NumberField, SelectField, TextField } from './fields.tsx';
 
+/**
+ * Reading the tables a club has rows in (squads, players, kits, tactics: about 12 MB). They
+ * are left on disk until a club is to be made (CLAUDE.md section 4B).
+ */
+export interface SquadsUi {
+  step: 'idle' | 'loading' | 'ready' | 'failed';
+  /** Why they could not be read, or null. */
+  message: string | null;
+  /** Read them. Asking twice reads them once. */
+  onLoad: () => void;
+}
+
 /** What a screen needs to change the project and go somewhere afterwards. */
 export interface ProjectHandle {
   state: ProjectState;
   working: Working;
   /** A new project state; `address` is where to go next (a `#/...` link). */
   onChange: (next: ProjectState, open?: string | null, address?: string) => void;
+  /** Set where clubs can be made. */
+  squads?: SquadsUi;
 }
 
 const SEASON_STARTS = [

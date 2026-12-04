@@ -181,7 +181,7 @@ describe('Import: the game budget', () => {
     // The game's own share is the same with and without the project.
     expect(budget.counters.map((c) => c.stock)).toEqual(stock.counters.map((c) => c.stock));
     expect(budget.counters.map((c) => c.yours)).toEqual([1, 0, 2, adds.objects]);
-    expect(projectAdds({ leagues: [], designs: [], added: [] })).toEqual(NOTHING_ADDED);
+    expect(projectAdds({ leagues: [], designs: [], added: [], clubs: [] })).toEqual(NOTHING_ADDED);
   });
 });
 

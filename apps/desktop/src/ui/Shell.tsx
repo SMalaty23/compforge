@@ -29,10 +29,15 @@ export type ExportPhase =
   | { step: 'done'; dir: string; files: number }
   | { step: 'failed'; message: string };
 
-/** What the project adds, in words: "1 country and 2 competitions". Null when it adds nothing. */
-export function yours(ui: Pick<ExportUi, 'designs' | 'nations'>): string | null {
-  const parts = [(ui.nations ?? 0) > 0 && plural(ui.nations ?? 0, 'country', 'countries'), ui.designs > 0 && plural(ui.designs, 'competition')].filter((p): p is string => typeof p === 'string');
-  return parts.length === 0 ? null : parts.join(' and ');
+/** What the project adds, in words: "1 country and 2 competitions", "1 country, 1 competition and 20 clubs". Null when it adds nothing. */
+export function yours(ui: Pick<ExportUi, 'designs' | 'nations' | 'clubs'>): string | null {
+  const parts = [
+    (ui.nations ?? 0) > 0 && plural(ui.nations ?? 0, 'country', 'countries'),
+    ui.designs > 0 && plural(ui.designs, 'competition'),
+    (ui.clubs ?? 0) > 0 && plural(ui.clubs ?? 0, 'club'),
+  ].filter((p): p is string => typeof p === 'string');
+  if (parts.length === 0) return null;
+  return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
 /** Everything the Export to FET button needs to know. The writing itself is done by whoever owns the data source. */
@@ -43,13 +48,15 @@ export interface ExportUi {
   designs: number;
   /** Countries the project adds. */
   nations?: number;
+  /** Clubs the project makes (CLAUDE.md section 4B). */
+  clubs?: number;
   /** Files an export writes. */
   files: number;
   /** Lines the project adds to each compdata file. */
   added: { file: FileName; lines: number }[];
   /** Names that have to be added in FET. */
   strings: number;
-  /** Database tables the project wrote rows into (`leagues.txt`), to import in FET. */
+  /** Database tables the project wrote rows into (`leagues.txt`; `teams.txt`, `players.txt` and more when it makes clubs), to import in FET. */
   tables?: string[];
   /**
    * Play the dry run of what would be written and say what it found. It is only called when
@@ -212,7 +219,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           </p>
           {(ui.tables ?? []).length > 0 && (
             <p className="muted">
-              {listed(ui.tables ?? [])} {ui.tables!.length === 1 ? 'is a database table' : 'are database tables'} with your new league in {ui.tables!.length === 1 ? 'it' : 'them'}:
+              {listed(ui.tables ?? [])} {ui.tables!.length === 1 ? 'is a database table' : 'are database tables'} with your new league and its clubs in {ui.tables!.length === 1 ? 'it' : 'them'}:
               import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
             </p>
           )}

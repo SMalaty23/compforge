@@ -422,7 +422,7 @@ function Inspector({ ctx, vm, open, state, onChange, board }: {
       {design.kind === 'superCup' && <SuperCupForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'preseason' && <PreseasonForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'blocks' && board && <BlocksForm ctx={board.ctx} vm={vm} options={design.options} flow={board.flow} setOptions={board.setOptions} onPick={board.onPick} />}
-      {design.imported && <ImportedNote imported={design.imported} />}
+      {design.imported && <ImportedNote imported={design.imported} made={design.clubs ?? []} />}
       {open.league && (
         <LeagueRowForm ctx={ctx} row={open.league} choices={design.league ?? {}} onChange={(league) => change((d) => ({ ...d, league }) as Design)} />
       )}

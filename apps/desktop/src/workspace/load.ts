@@ -3,12 +3,16 @@
  * Builder adds lives in a project on top of them, and an export goes to a new folder.
  */
 import {
-  buildDb, countIssues, FILES, parse, parseTable, validate,
+  buildDb, countIssues, FILES, isClubTable, missingClubTables, parse, parseTable, replaceTables, validate,
   type CompdataFiles, type Db, type FileName, type Issue, type IssueCounts, type Model, type Table,
 } from '@compforge/engine';
 import type { DataSource } from './source.ts';
 
-/** The database tables the screens read. The rest (players, kits, squads: about 12 MB) is left on disk. */
+/**
+ * The database tables the screens read. The rest is left on disk until it is needed: the
+ * tables a club has rows in (players, squads, kits, tactics: about 12 MB) are read when the
+ * project makes a club (`loadClubTables`).
+ */
 const UI_TABLES = /^(languagestrings\d*|leagues|teams|nations|leagueteamlinks)$/i;
 
 /** How a file's bytes were read, so an export can write the same bytes back. */
@@ -108,4 +112,34 @@ export async function loadWorkspace(source: DataSource, onStep: (step: string) =
 
   onStep('Checking');
   return buildWorkspace(files, tables, { source: source.label, compdataDir: listing.compdataDir, dbDir: listing.dbDir }, encodings, dbEncodings);
+}
+
+/** True when every table a club has rows in is loaded (CLAUDE.md section 4B). */
+export function hasClubTables(ws: Pick<Workspace, 'db'>): boolean {
+  return missingClubTables(ws.db).length === 0;
+}
+
+/**
+ * The workspace with the tables a club has rows in read too, so a club can be made and the
+ * validator checks the squads. The tables that were loaded already are kept as they are;
+ * a workspace that has them all comes back as it is. Pure but for the reads.
+ */
+export async function loadClubTables(source: DataSource, ws: Workspace): Promise<Workspace> {
+  if (hasClubTables(ws)) return ws;
+  const listing = await source.list();
+  const wanted = listing.db.filter((name) => isClubTable(name.toLowerCase()) && !ws.db.tables.has(name.toLowerCase()));
+  const dbEncodings: NonNullable<Workspace['dbEncodings']> = { ...ws.dbEncodings };
+  const tables = await Promise.all(wanted.map(async (name) => {
+    const { text, encoding } = decodeFile(await source.read('db', name));
+    dbEncodings[name.toLowerCase()] = encoding;
+    return parseTable(name, text);
+  }));
+  return withTables(ws, tables, dbEncodings);
+}
+
+/** A workspace with more tables in its database, checked again: the validator has rules about the squads. */
+export function withTables(ws: Workspace, tables: readonly Table[], dbEncodings: NonNullable<Workspace['dbEncodings']> = ws.dbEncodings ?? {}): Workspace {
+  const db = replaceTables(ws.db, tables);
+  const issues = validate(ws.model, { db });
+  return { ...ws, db, issues, counts: countIssues(issues), dbEncodings };
 }

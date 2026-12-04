@@ -6,19 +6,21 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { WorldData } from '@compforge/engine';
 import { Screens, type ProjectProps } from '../src/App.tsx';
-import { dbNationName, teamName } from '../src/model/names.ts';
+import { dbNationName, leagueName, teamName } from '../src/model/names.ts';
 import { builtNationKey } from '../src/model/nation-build.ts';
+import { makeClubs } from '../src/project/clubs.ts';
 import type { NationDesign, ProjectState } from '../src/project/design.ts';
 import { applyImport, planImport } from '../src/project/import.ts';
 import { buildWorking } from '../src/project/working.ts';
 import { builderHref, importHref, parseHash, worldHref } from '../src/router.ts';
 import { BuilderScreen } from '../src/ui/Builder.tsx';
 import { draftLines, NO_WORLD, type WorldState, type WorldUi } from '../src/ui/Import.tsx';
+import type { SquadsUi } from '../src/ui/NationBuild.tsx';
 import type { Workspace } from '../src/workspace/load.ts';
-import { stockCtx, stockWorkspace } from './helpers.ts';
+import { clubWorkspace, stockCtx, stockWorkspace } from './helpers.ts';
 import { workingCtx } from './project-helpers.ts';
 import { visibleText } from './render.ts';
-import { importWorld, sampleWorld } from './world-helpers.ts';
+import { clubsWorld, importWorld, sampleWorld } from './world-helpers.ts';
 
 const ws = stockWorkspace();
 const ctx = stockCtx();
@@ -130,10 +132,10 @@ const NO_PROJECT: ProjectState = { version: 1, designs: [] };
 const withEgypt: ProjectState = { version: 1, designs: [], nations: [EGYPT] };
 
 /** The Import screen with a project open, as the app renders it: every screen reads the working data. */
-function page(hash: string, state: ProjectState, data: WorldData = sample.world): string {
-  const working = buildWorking(ws, state);
-  const inProject: Workspace = { ...ws, model: working.model, issues: working.issues, counts: working.counts };
-  const props: ProjectProps = { state, working, onChange: () => {}, phase: { step: 'idle' }, onExport: () => {} };
+function page(hash: string, state: ProjectState, data: WorldData = sample.world, base: Workspace = ws, squads?: SquadsUi): string {
+  const working = buildWorking(base, state);
+  const inProject: Workspace = { ...base, model: working.model, issues: working.issues, counts: working.counts };
+  const props: ProjectProps = { state, working, onChange: () => {}, phase: { step: 'idle' }, onExport: () => {}, ...(squads ? { squads } : {}) };
   return renderToString(
     <Screens
       ws={inProject} ctx={workingCtx(working)} route={parseHash(hash)} memory={{ world: null, competition: null }} project={props}
@@ -251,7 +253,7 @@ describe('Builder: a design that was imported', () => {
     const words = visibleText(html);
     expect(words).toContain('From the world database Imported from test with its clubs of 2026/27: 2 of its 4 clubs were in the game and went into its league.');
     expect(html).toContain(`<a href="${importHref('AA', 'test:T2')}">Open it on the Import screen</a>`);
-    expect(words).toContain('Not in the game (1): Zzyzx Qwertyuiop. CompForge cannot make a club yet (CLAUDE.md section 4B). Until it can, the table needs clubs that are in the game, or fewer places.');
+    expect(words).toContain('Not in the game (1): Zzyzx Qwertyuiop. CompForge can make them, each like a club of the game: on the Import screen. Until then the table needs clubs that are in the game, or fewer places.');
     expect(words).toContain(`To review (1): ${sample.first.name} II. A club of the game might be each of them. Say so on the Import screen.`);
     expect(words).toContain("Last season's places were read from 2025/26: a place whose club is not in the game starts empty.");
     // Its league is the one CompForge writes, with the two clubs of the game in it.
@@ -275,5 +277,121 @@ describe('Builder: a design that was imported', () => {
     const state: ProjectState = { version: 1, designs: [{ ...importedInto(NO_PROJECT, 'T2').designs[0]! }] };
     delete (state.designs[0] as { imported?: unknown }).imported;
     expect(visibleText(builder(state, 'd1'))).not.toContain('From the world database');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// clubs the game does not have
+// ---------------------------------------------------------------------------
+
+describe('Import screen: making the clubs the game does not have', () => {
+  /** The game with the squads read, and a league of four made-up clubs (world-helpers.ts). */
+  const squads = clubWorkspace();
+  const nile = clubsWorld();
+  const address = importHref('EG', 'test:N1');
+  const imported = (base: Workspace): ProjectState => applyImport(withEgypt, nile, planImport(workingCtx(buildWorking(base, withEgypt)), withEgypt, nile, 'test:N1')!)!.state;
+  const start = imported(squads);
+  const made = ((): ProjectState => {
+    const working = buildWorking(squads, start);
+    const done = makeClubs(workingCtx(working), start, nile, working, 'd1');
+    if (!done.ok) throw new Error(done.why);
+    return done.state;
+  })();
+  const saudi = leagueName(ctx, 350);
+  const likeOf = (state: ProjectState, source: string): string => teamName(ctx, state.designs[0]!.clubs!.find((c) => c.source === source)!.spec.like);
+  const idle: SquadsUi = { step: 'idle', message: null, onLoad: () => {} };
+
+  it('offers to make them, each like a club of the league its own league is made like', () => {
+    const html = page(address, start, nile, squads);
+    const words = visibleText(html);
+    expect(words).toContain(`Clubs that are not in the game 4 clubs of this league are not in the game. CompForge can make them in FET's tables: each one like a club of ${saudi}, with the players of its squad list under their real names.`);
+    // From the top of the table down, and what the source gives for each.
+    const rows = [...html.matchAll(/<tr><td class="mk-place">(\d+)<\/td><th scope="row">([^<]+)<\/th>.*?<td class="mk-about">([^<]+)<\/td><\/tr>/g)].map((m) => `${m[1]} ${m[2]}: ${m[3]}`);
+    expect(rows).toEqual([
+      '1 Delta Stars: 16 players on its squad list; no colours',
+      '2 Nile City: 25 players on its squad list',
+      '3 Delta Port: 20 players on its squad list; no founding year',
+      "4 Canal Bank of Sinai: no squad list: the like-club&#x27;s players stay, under their own names; no colours and no founding year",
+    ]);
+    // The like-club is a choice: the strongest club of the like league is picked for the top of the table.
+    const strongest = [...ctx.links.get(350)!].map((l) => ({ id: l.teamId, overall: ctx.teams.get(l.teamId)!.overall ?? -1 })).sort((a, b) => b.overall - a.overall || a.id - b.id)[0]!;
+    expect(html).toMatch(new RegExp(`aria-label="The club of the game Delta Stars is made like"><option value="${strongest.id}" selected="">[^<]+ · ${strongest.overall}</option>`));
+    expect(html.match(/<select aria-label="The club of the game [^"]+ is made like">/g)).toHaveLength(4);
+    expect(words).toContain(`The clubs are in the order of the table of 2026/27 after 3 games, laid over the clubs of ${saudi} from the strongest down (the number is the club's rating).`);
+    expect(words).toContain("A made club keeps the like-club's stadium, city, kits, crest, ratings and tactics; its players have the like-club's abilities and looks, with generic faces. "
+      + "Its place of last season is read from 2025/26; a club that is not in that table keeps the like-club's.");
+    expect(html).toMatch(/<button type="button" class="imp-btn is-primary">Make these 4 clubs<\/button>/);
+    // The squads are read: nothing to wait for.
+    expect(words).not.toContain('The squads of the game are read first');
+    // The league itself is in the project; the panel sits under the one that says so, above the budget.
+    expect(words).toContain('It is in your project as Nile league . Its clubs are as the world database has them today.');
+    expect(words.indexOf('Import into the Builder')).toBeLessThan(words.indexOf('Clubs that are not in the game'));
+    expect(words.indexOf('Clubs that are not in the game')).toBeLessThan(words.indexOf('Game budget'));
+  });
+
+  it('says that the squads of the game are read first when they are not', () => {
+    const words = visibleText(page(address, imported(ws), nile, ws, idle));
+    expect(words).toContain('Make these 4 clubs The squads of the game are read first (about 12 MB), which takes a moment.');
+  });
+
+  it('says nothing for a league that has no club to make, or is not in the project', () => {
+    // Not imported yet: the import comes first.
+    expect(visibleText(page(address, withEgypt, nile, squads))).not.toContain('Clubs that are not in the game');
+    // Every club of it is a club of the game (two of them the same one, which is flagged, not made).
+    const state = importedInto(NO_PROJECT, 'T2');
+    const all: WorldData = {
+      ...sample.world,
+      clubs: sample.world.clubs.map((c) => (c.id === 'test:second-team' ? { ...c, match: { status: 'confirmed', teamId: sample.third.teamId, score: null, why: null } }
+        : c.id === 'test:made-up' ? { ...c, match: { status: 'confirmed', teamId: sample.second.teamId, score: null, why: null } } : c)),
+    };
+    expect(visibleText(page(importHref('AA', 'test:T2'), state, all))).not.toContain('Clubs that are not in the game');
+    // A club somebody still has to look at cannot be made yet, and the panel says so.
+    const words = visibleText(page(importHref('AA', 'test:T2'), state));
+    expect(words).toContain('1 club of this league is not in the game. CompForge can make it in FET');
+    expect(words).toContain('1 club still has to be looked at below. A club can be made once it is said that it is not in the game.');
+    expect(words).toContain('Make this club');
+  });
+
+  it('lists the clubs it has made, with what stayed the like-club\'s', () => {
+    const html = page(address, made, nile, squads);
+    const words = visibleText(html);
+    const players = made.designs[0]!.clubs!.reduce((n, c) => n + c.spec.squad.length, 0);
+    expect(words).toContain(`4 clubs made by CompForge : team ids 20000 to 20003, ${players} players. They are in its league , and an export writes them into the tables for FET.`);
+    expect(html).toContain(`<a href="${builderHref('d1')}">its league</a>`);
+    expect(words).toContain(`Delta Stars DEL team 20000 · like ${likeOf(made, 'test:n2')} · 23 players: 16 of its list, 7 the like-club's`);
+    expect(words).toContain(`Canal Bank of Sinai CAN team 20003 · like ${likeOf(made, 'test:n3')} · 20 players, the like-club's`);
+    expect(words).toContain("No squad list: all 20 players are the like-club's, under their own names.");
+    expect(words).toContain("The source gives no colours and no founding year for it: they are the like-club's.");
+    expect(html.match(/<button type="button" class="imp-btn is-quiet">Take it out<\/button>/g)).toHaveLength(4);
+    expect(words).toContain('Take them all out Each has four names to add in FET (strings_to_add.txt). Its ids stay as they are for as long as it is in the project.');
+    // Nothing is left to make.
+    expect(words).not.toContain('Make these');
+    expect(words).not.toContain('It is not written yet');
+    // The list of the league's clubs says the same, club by club, and the budget counts them.
+    expect(words).toContain('4 clubs 0 in the game · 4 not in the game · 4 of them made · places of 2025/26');
+    expect(words).toContain(`Nile City 1931 Made by CompForge team 20001 · like ${likeOf(made, 'test:n1')}`);
+    expect(words).toContain(`Teams in the database ${ctx.teams.size + 4} 4 of them yours`);
+    // The footer and the export count them with the rest of the project.
+    expect(words).toContain('Stock FC 27 data and 1 country, 1 competition and 4 clubs of yours (not written anywhere until you export)');
+    expect(words).toContain('It is in your project as Nile league . Its clubs are as the world database has them today.');
+  });
+
+  it('says so while a made club is not written, because the squads are not read yet', () => {
+    const words = visibleText(page(address, made, nile, ws, { step: 'loading', message: null, onLoad: () => {} }));
+    expect(words).toMatch(/It is not written yet: a club has rows in 11 tables, and teamstadiumlinks\.txt, .*playernames\.txt are not loaded\./);
+    expect(words).toContain(`Teams in the database ${ctx.teams.size} limit not known`);
+  });
+
+  it('the Builder lists them with the league they are in', () => {
+    const working = buildWorking(squads, made);
+    const words = visibleText(renderToString(<BuilderScreen ctx={workingCtx(working)} state={made} working={working} openId="d1" home="UEFA/ENGL" onChange={() => {}} />));
+    const players = made.designs[0]!.clubs!.reduce((n, c) => n + c.spec.squad.length, 0);
+    expect(words).toContain('Imported from test with its clubs of 2026/27: none of its 4 clubs were in the game.');
+    expect(words).toContain(`Made by CompForge (4): Delta Stars, Nile City, Delta Port, Canal Bank of Sinai. Each is written into FET's tables like a club of the game, ${players} players in all, and is in this league. They are made and taken out again on the Import screen.`);
+    expect(words).not.toContain('Not in the game (');
+    expect(words).toContain('Clubs: 0 of the 4 clubs its table has places for, and 4 made by CompForge');
+    // Four places and four clubs: the validator has nothing against the table, and the board shows the league with its clubs.
+    expect(words).not.toMatch(/Error C9001\/S1\/G1 has 4 places/);
+    expect(words).toContain('4 clubs in the database');
   });
 });
