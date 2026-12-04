@@ -173,3 +173,72 @@ export function latestSeason(comp: Pick<WorldCompetition, 'seasons'>): WorldSeas
 export function lastFinishedSeason(comp: Pick<WorldCompetition, 'seasons'>): WorldSeason | undefined {
   return comp.seasons.find((s) => s.finished && s.tables.some((t) => t.rows.length > 0));
 }
+
+/** The order a season ended in: every club once, the champion first. */
+export interface FinalOrder {
+  /** The rows of the tables it was read from, each with its final place as `position`. */
+  rows: WorldTableRow[];
+  /** `table`: one table has the order. `groups`: the season ended in groups, read one after the other. */
+  from: 'table' | 'groups';
+  /** `groups`: the names of the groups in the order they were read, the top group first. Empty for `table`. */
+  groups: string[];
+}
+
+/**
+ * The final order of a season, or null when its tables do not give one.
+ *
+ *  - A season with one table: that table, as it is.
+ *  - A season that was split (CONFIRMED, Samer, 4 Dec 2026; he was asked about Egypt's
+ *    2025/26, a regular season and then a championship group of 7 and a relegation group
+ *    of 14): the championship group's places first, then the relegation group's. In the
+ *    data that is one table every club is in and groups that divide its clubs between them
+ *    by place; the group of its top clubs comes first. Stock's own split leagues keep their
+ *    first places from the championship group (CLAUDE.md §4.8). More than two groups are
+ *    read the same way, one after the other; that part is Claude's reading.
+ *
+ * Anything else has no one order, and nothing is made up for it: two zones side by side, a
+ * group that only some of the clubs play in, groups that are not runs of the table before
+ * them, a table that names a club or a place twice.
+ */
+export function finalOrder(season: Pick<WorldSeason, 'tables'>): FinalOrder | null {
+  const plain = season.tables.find((t) => t.stage === '') ?? (season.tables.length === 1 ? season.tables[0] : undefined);
+  if (plain) return plain.rows.length > 0 ? { rows: plain.rows, from: 'table', groups: [] } : null;
+
+  const tables = season.tables.filter((t) => t.rows.length > 0);
+  if (tables.length < 3) return null;
+  for (const table of tables) {
+    const n = table.rows.length;
+    if (new Set(table.rows.map((r) => r.clubId)).size !== n || new Set(table.rows.map((r) => r.position)).size !== n) return null;
+  }
+  // The table before the groups: every club of every other table is in it, and the others divide its clubs between them.
+  const before = tables.filter((table) => {
+    const own = new Set(table.rows.map((r) => r.clubId));
+    const seen = new Set<string>();
+    for (const other of tables) {
+      if (other === table) continue;
+      for (const row of other.rows) {
+        if (!own.has(row.clubId) || seen.has(row.clubId)) return false;
+        seen.add(row.clubId);
+      }
+    }
+    return seen.size === own.size;
+  });
+  if (before.length !== 1) return null;
+  const regular = before[0]!;
+  const placeIn = new Map(regular.rows.map((r) => [r.clubId, r.position]));
+  const groups = tables
+    .filter((table) => table !== regular)
+    .map((table) => {
+      const places = table.rows.map((r) => placeIn.get(r.clubId)!);
+      return { table, top: Math.min(...places), bottom: Math.max(...places) };
+    })
+    .sort((a, b) => a.top - b.top);
+  // Each group is a run of the table before it: the top group has its first clubs, the next one the clubs after them.
+  for (let i = 1; i < groups.length; i++) if (groups[i - 1]!.bottom >= groups[i]!.top) return null;
+
+  const rows: WorldTableRow[] = [];
+  for (const group of groups) {
+    for (const row of [...group.table.rows].sort((a, b) => a.position - b.position)) rows.push({ ...row, position: rows.length + 1 });
+  }
+  return { rows, from: 'groups', groups: groups.map((g) => g.table.stage) };
+}
