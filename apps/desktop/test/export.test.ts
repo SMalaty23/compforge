@@ -1,15 +1,17 @@
 /**
  * What an export writes (CLAUDE.md sections 0.2, 4.9, 7): the compdata of the working
- * model, the names to add in FET and the project, and what stands in its way.
+ * model, the names to add in FET and the project, and what stands in its way. The files
+ * are sorted: the compdata in the export's `compdata` folder (and the database tables in
+ * its `squadfiles` folder: league-row.test.tsx and clubs.test.ts), the rest at the top.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { applyOperations, cloneModel, FILES, parse, parseProject, prepareExport, removeNode, resolvePath } from '@compforge/engine';
+import { applyOperations, cloneModel, exportCompdataFile, FILES, parse, parseProject, prepareExport, removeNode, resolvePath } from '@compforge/engine';
 import { loadCompdataDir } from '@compforge/engine/node';
 import { describe, expect, it } from 'vitest';
 import { EMPTY_PROJECT, type NationDesign, type ProjectState } from '../src/project/design.ts';
 import { exportDryRun } from '../src/model/simulate.ts';
-import { exportBlocker, exportFileCount, exportFolder, planExport, PROJECT_FILE, STRINGS_TO_ADD } from '../src/project/export.ts';
+import { exportBlocker, exportDirOf, exportFileCount, exportFolder, planExport, PROJECT_FILE, STRINGS_TO_ADD } from '../src/project/export.ts';
 import { buildWorking } from '../src/project/working.ts';
 import { decodeBytes } from '../src/workspace/load.ts';
 import { STOCK_DIR, stockWorkspace } from './helpers.ts';
@@ -92,9 +94,12 @@ describe('an export', () => {
     const check = planExport(ws, EMPTY_PROJECT, working, WHEN);
     if (!check.ok) throw new Error(check.reason);
     expect(check.plan.folder).toBe('compforge-20261128-154210');
-    expect(check.plan.files.map((f) => f.name)).toEqual([...FILES.map((f) => `${f}.txt`), PROJECT_FILE]);
+    // Sorted: the 11 compdata files in the export's compdata folder, the project file at the top. No table changed, so none goes out.
+    expect(check.plan.files.map((f) => f.name)).toEqual([...FILES.map((f) => `compdata/${f}.txt`), 'project.json']);
+    expect(check.plan.files.map((f) => f.name)).toEqual([...FILES.map(exportCompdataFile), PROJECT_FILE]);
+    expect(check.plan.tables).toEqual([]);
     for (const f of FILES) {
-      expect(Buffer.from(file(check.plan.files, `${f}.txt`)).equals(readFileSync(path.join(STOCK_DIR, `${f}.txt`))), `${f}.txt`).toBe(true);
+      expect(Buffer.from(file(check.plan.files, exportCompdataFile(f))).equals(readFileSync(path.join(STOCK_DIR, `${f}.txt`))), `${f}.txt`).toBe(true);
     }
     expect(check.plan).toMatchObject({ strings: 0, warnings: 0 });
   });
@@ -109,12 +114,14 @@ describe('an export', () => {
     const check = planExport(ws, state, working, WHEN);
     if (!check.ok) throw new Error(check.reason);
     const { files } = check.plan;
-    expect(files.map((f) => f.name)).toEqual([...FILES.map((f) => `${f}.txt`), STRINGS_TO_ADD, PROJECT_FILE]);
+    // The names to add are neither compdata nor a table: they stay at the top of the export, like the project file.
+    expect(files.map((f) => f.name)).toEqual([...FILES.map(exportCompdataFile), STRINGS_TO_ADD, PROJECT_FILE]);
+    expect(files.map((f) => f.name).slice(-2)).toEqual(['strings_to_add.txt', 'project.json']);
     expect(check.plan).toMatchObject({ strings: 2, warnings: 2 });
 
     // The compdata is what the working model serialises to, in the stock files' own line endings.
-    for (const f of FILES) expect(decodeBytes(file(files, `${f}.txt`)), f).toBe(working.files![f]);
-    expect(decodeBytes(file(files, 'compobj.txt'))).toMatch(/\r\n$/);
+    for (const f of FILES) expect(decodeBytes(file(files, exportCompdataFile(f))), f).toBe(working.files![f]);
+    expect(decodeBytes(file(files, 'compdata/compobj.txt'))).toMatch(/\r\n$/);
 
     // Names go out without a hash: FET makes that (CLAUDE.md section 4.9).
     expect(decodeBytes(file(files, STRINGS_TO_ADD))).toBe('TrophyName_Abbr15_9002\tNorthern League\r\nTrophyName_Abbr15_9003\tThistle Cup\r\n');
@@ -160,6 +167,14 @@ describe('an export', () => {
     expect(prepareExport(again, { db: ws.db, nameOverrides: project.nameOverrides }).files).toEqual(working.files);
     // Egypt's weather is Saudi Arabia's, an hour later.
     const egyptId = resolvePath(working.model, 'CAF/EGYP')!;
-    expect(decodeBytes(file(check.plan.files, 'weather.txt'))).toContain(`${egyptId},1,70,10,10,0,10,1515,1615\r\n`);
+    expect(decodeBytes(file(check.plan.files, 'compdata/weather.txt'))).toContain(`${egyptId},1,70,10,10,0,10,1515,1615\r\n`);
+  });
+
+  it('knows its own folder from the path a writer gives back, whatever the system puts between folders', () => {
+    expect(exportDirOf('C:\\repo\\exports\\compforge-1\\compdata\\compobj.txt', 'compdata/compobj.txt')).toBe('C:\\repo\\exports\\compforge-1');
+    expect(exportDirOf('/repo/exports/compforge-1/squadfiles/teams.txt', 'squadfiles/teams.txt')).toBe('/repo/exports/compforge-1');
+    expect(exportDirOf('C:\\repo\\exports\\compforge-1\\project.json', 'project.json')).toBe('C:\\repo\\exports\\compforge-1');
+    // A writer that answers with another path: the folder that file is in.
+    expect(exportDirOf('/somewhere/else/file.txt', 'compdata/compobj.txt')).toBe('/somewhere/else');
   });
 });

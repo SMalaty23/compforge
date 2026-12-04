@@ -167,10 +167,24 @@ fn is_export_folder(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// A file an export may hold: a plain name that ends in `.txt` or `.json`.
-fn is_export_file(name: &str) -> bool {
+/// The folders an export sorts its files into: the compdata files, and the database tables
+/// to import in FET. They are the engine's `EXPORT_DIRS`; a test of the app holds the two together.
+const EXPORT_SUBFOLDERS: [&str; 2] = ["compdata", "squadfiles"];
+
+/// A file name of an export: a plain name that ends in `.txt` or `.json`.
+fn is_export_name(name: &str) -> bool {
     name.rsplit_once('.')
         .is_some_and(|(stem, ext)| is_safe_name(stem) && (ext == "txt" || ext == "json"))
+}
+
+/// A file an export may hold: a file name at the top of the export's folder, or in one of
+/// the export's own two folders (`compdata/compobj.txt`, written with `/`). Nowhere else,
+/// and never deeper.
+fn is_export_file(file: &str) -> bool {
+    match file.split_once('/') {
+        None => is_export_name(file),
+        Some((folder, name)) => EXPORT_SUBFOLDERS.contains(&folder) && is_export_name(name),
+    }
 }
 
 /// `path` with links and `..` resolved as far as it exists, and the part that does not
@@ -196,8 +210,9 @@ fn resolved(path: &Path) -> PathBuf {
     }
 }
 
-/// The file one export call may write: `<exports>/<folder>/<file>`, both names checked,
-/// and never inside the reference data.
+/// The file one export call may write: `<exports>/<folder>/<file>`, every name checked,
+/// and never inside the reference data. `file` is at the top of the export's folder or in
+/// one of its own two folders.
 fn export_target(exports: &Path, reference: &Path, folder: &str, file: &str) -> Result<PathBuf, String> {
     if !is_export_folder(folder) {
         return Err(format!("\"{folder}\" is not an export folder name"));
@@ -209,7 +224,8 @@ fn export_target(exports: &Path, reference: &Path, folder: &str, file: &str) -> 
     if resolved(&dir).starts_with(resolved(reference)) {
         return Err(format!("{} is inside the reference data, which is never written to", dir.display()));
     }
-    Ok(dir.join(file))
+    // Part by part, so the path is the system's own whatever it puts between folders.
+    Ok(file.split('/').fold(dir, |at, part| at.join(part)))
 }
 
 /// Write a file that is not there yet. A file that exists is never replaced.
@@ -324,6 +340,19 @@ mod tests {
     }
 
     #[test]
+    fn an_export_file_is_at_the_top_or_in_one_of_the_two_folders() {
+        for good in ["compdata/compobj.txt", "squadfiles/teams.txt", "squadfiles/default_teamsheets.txt"] {
+            assert!(is_export_file(good), "{good:?} should be allowed");
+        }
+        for bad in [
+            "other/compobj.txt", "Compdata/compobj.txt", "compdata/", "compdata", "/compobj.txt", "compdata//compobj.txt", "compdata/a/compobj.txt",
+            "compdata/../compobj.txt", "../compdata/compobj.txt", "compdata\\compobj.txt", "compdata/compobj", "compdata/a.exe", "squadfiles/a b.txt",
+        ] {
+            assert!(!is_export_file(bad), "{bad:?} should be refused");
+        }
+    }
+
+    #[test]
     fn an_export_never_lands_in_the_reference_data() {
         let reference = reference_root();
         assert!(export_target(&reference, &reference, "x", "compobj.txt").is_err());
@@ -334,8 +363,11 @@ mod tests {
         let beside = reference.parent().unwrap().join("exports");
         let target = export_target(&beside, &reference, "compforge-test", "compobj.txt").unwrap();
         assert!(target.ends_with(Path::new("exports").join("compforge-test").join("compobj.txt")));
+        let sorted = export_target(&beside, &reference, "compforge-test", "compdata/compobj.txt").unwrap();
+        assert!(sorted.ends_with(Path::new("exports").join("compforge-test").join("compdata").join("compobj.txt")));
         assert!(export_target(&beside, &reference, "../reference", "compobj.txt").is_err());
         assert!(export_target(&beside, &reference, "compforge-test", "../compobj.txt").is_err());
+        assert!(export_target(&beside, &reference, "compforge-test", "compdata/../../reference/stock/compobj.txt").is_err());
     }
 
     #[test]

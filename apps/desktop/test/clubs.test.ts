@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  applyDbOperations, applyOperations, CLUB_TABLES, columnIndex, parse, parseProject, prepareExport, resolvePath, serializeTable, toInt,
+  applyDbOperations, applyOperations, CLUB_TABLES, columnIndex, exportTableFile, FILES, parse, parseProject, prepareExport, resolvePath, serializeTable, toInt,
   type WorldData, type WorldSeason, type WorldTableRow,
 } from '@compforge/engine';
 import { loadCompdataDir } from '@compforge/engine/node';
@@ -860,12 +860,17 @@ describe('an export with made clubs', () => {
     expect(check.plan).toMatchObject({ strings: 19, warnings: 1 });
     expect(files).toHaveLength(exportFileCount(working));
     expect(files).toHaveLength(11 + 12 + 2);
+    // Sorted (Samer): 11 compdata files in the export's compdata folder, the 12 tables in its squadfiles folder, the other two at the top.
+    const inFolder = (folder: string): string[] => files.map((f) => f.name).filter((n) => n.startsWith(`${folder}/`)).map((n) => n.slice(folder.length + 1));
+    expect(inFolder('compdata').sort()).toEqual(FILES.map((f) => `${f}.txt`).sort());
+    expect(inFolder('squadfiles').sort()).toEqual(tables);
+    expect(files.map((f) => f.name).filter((n) => !n.includes('/'))).toEqual([STRINGS_TO_ADD, PROJECT_FILE]);
     expect(decodeBytes(file(files, STRINGS_TO_ADD))).toContain('TeamName_20000\tDelta Stars\r\nTeamName_Abbr15_20000\tDelta Stars\r\nTeamName_Abbr10_20000\tDelta\r\nTeamName_Abbr3_20000\tDEL\r\n');
 
     // A table goes out whole and in FET's form: the four new rows where their ids belong, every other row as FET exported it.
     const stock = base.db.tables.get('teams')!;
     const id = columnIndex(stock, 'teamid');
-    const lines = decodeBytes(file(files, 'teams.txt')).split('\r\n');
+    const lines = decodeBytes(file(files, 'squadfiles/teams.txt')).split('\r\n');
     const isNew = (line: string): boolean => /^2000[0-3]$/.test(line.split('\t')[id] ?? '');
     expect(lines.filter(isNew).map((l) => l.split('\t')[id])).toEqual(['20000', '20001', '20002', '20003']);
     expect(lines.filter((l) => !isNew(l)).join('\r\n') === serializeTable(stock)).toBe(true);
@@ -878,7 +883,7 @@ describe('an export with made clubs', () => {
     expect(project.builder).toEqual(JSON.parse(JSON.stringify(state)));
     // Built again the way `compforge export project.json` does it: the same tables and the same compdata, byte for byte.
     const again = applyDbOperations(base.db, project.operations).db!;
-    for (const name of [...CLUB_TABLES, 'leagues']) expect(decodeBytes(file(files, `${name}.txt`)) === serializeTable(again.tables.get(name)!), name).toBe(true);
+    for (const name of [...CLUB_TABLES, 'leagues']) expect(decodeBytes(file(files, exportTableFile(name))) === serializeTable(again.tables.get(name)!), name).toBe(true);
     const model = parse(loadCompdataDir(project.compdata).files);
     applyOperations(model, project.operations);
     expect(prepareExport(model, { db: again, nameOverrides: project.nameOverrides }).files).toEqual(working.files);

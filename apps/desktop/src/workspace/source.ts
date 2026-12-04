@@ -26,7 +26,9 @@ export interface DataSource {
   list(): Promise<DataListing>;
   read(kind: DataKind, name: string): Promise<Uint8Array>;
   /**
-   * Write one file of an export into `exports/<folder>/`. Never overwrites, and never
+   * Write one file of an export into `exports/<folder>/`. `name` is the file's place in
+   * that folder, written with `/`: at the top (`project.json`) or in one of the export's own
+   * two folders (`compdata/compobj.txt`, `squadfiles/teams.txt`). Never overwrites, and never
    * writes anywhere else. Returns the full path of the file that was written.
    */
   write(folder: string, name: string, bytes: Uint8Array): Promise<string>;
@@ -70,7 +72,9 @@ const devServerSource: DataSource = {
     return new Uint8Array(await res.arrayBuffer());
   },
   write: async (folder, name, bytes) => {
-    const res = await fetch(`/__export/${encodeURIComponent(folder)}/${encodeURIComponent(name)}`, { method: 'POST', body: bytes as BodyInit });
+    // The file's own folder, when it has one, is a part of the address.
+    const file = name.split('/').map(encodeURIComponent).join('/');
+    const res = await fetch(`/__export/${encodeURIComponent(folder)}/${file}`, { method: 'POST', body: bytes as BodyInit });
     const text = await res.text();
     if (!res.ok) throw new Error(text || `dev server: ${res.status} ${res.statusText}`);
     return text;

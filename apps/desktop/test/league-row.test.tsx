@@ -228,21 +228,23 @@ describe('an export with a new league', () => {
     return decodeBytes(check.plan.files.find((f) => f.name === name)!.bytes);
   };
 
-  it('writes the two tables next to the compdata, whole, with only the project\'s rows different', () => {
+  it('writes the two tables into a folder of their own, whole, with only the project\'s rows different', () => {
     if (!check.ok) throw new Error(check.reason);
     expect(exportFileCount(working)).toBe(15);
-    expect(check.plan.files.map((f) => f.name).slice(11)).toEqual(['leagues.txt', 'leagueteamlinks.txt', STRINGS_TO_ADD, PROJECT_FILE]);
+    // Sorted (Samer): the compdata in the export's compdata folder, the two tables in its squadfiles folder, the rest at the top.
+    expect(check.plan.files.map((f) => f.name).slice(0, 11).every((n) => /^compdata\/[a-z]+\.txt$/.test(n))).toBe(true);
+    expect(check.plan.files.map((f) => f.name).slice(11)).toEqual(['squadfiles/leagues.txt', 'squadfiles/leagueteamlinks.txt', STRINGS_TO_ADD, PROJECT_FILE]);
     expect(check.plan.tables).toEqual(['leagues.txt', 'leagueteamlinks.txt']);
 
     const before = (name: string): string[] => serializeTable(base.db.tables.get(name)!).split('\r\n');
-    const leagues = file('leagues.txt').split('\r\n');
+    const leagues = file('squadfiles/leagues.txt').split('\r\n');
     expect(leagues.filter((l) => !before('leagues').includes(l))).toEqual(['0\t1\t111\t2\t2\t9001\t2\t2\tEgyptian Premier League (1)\t7\t0\t0\t0']);
     expect(leagues.length).toBe(before('leagues').length + 1);
-    const links = file('leagueteamlinks.txt').split('\r\n');
+    const links = file('squadfiles/leagueteamlinks.txt').split('\r\n');
     const was = before('leagueteamlinks');
     expect(links.length).toBe(was.length);
     expect(links.filter((l, i) => l !== was[i]).length).toBe(18);
-    expect(file('leagueteamlinks.txt')).toMatch(/\r\n$/);
+    expect(file('squadfiles/leagueteamlinks.txt')).toMatch(/\r\n$/);
   });
 
   it('lists the league\'s names for FET with the competition\'s', () => {

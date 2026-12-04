@@ -9,7 +9,7 @@ import { createCtx, type Ctx } from './model/context.ts';
 import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
 import { EMPTY_PROJECT, madeClubsOf, parseProjectState, type ProjectState } from './project/design.ts';
-import { exportBlocker, exportFileCount, planExport, tableFile } from './project/export.ts';
+import { exportBlocker, exportDirOf, exportFileCount, planExport, tableFile } from './project/export.ts';
 import { buildWorking, type Working } from './project/working.ts';
 import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
@@ -332,7 +332,7 @@ export function App(): ReactNode {
         // One file after the other, so a failure says which file it stopped at.
         for (const file of check.plan.files) {
           const written = await source.write(check.plan.folder, file.name, file.bytes);
-          dir = written.slice(0, Math.max(written.lastIndexOf('/'), written.lastIndexOf('\\')));
+          dir = exportDirOf(written, file.name);
         }
         setPhase({ step: 'done', dir, files: check.plan.files.length });
       } catch (e) {

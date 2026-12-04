@@ -8,7 +8,7 @@
  * refuses an export: the simulator is approximate (Samer: "warn, then let me export").
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { compOf, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
+import { compOf, EXPORT_DIRS, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
 import type { ExportDryRun } from '../model/simulate.ts';
@@ -56,7 +56,10 @@ export interface ExportUi {
   added: { file: FileName; lines: number }[];
   /** Names that have to be added in FET. */
   strings: number;
-  /** Database tables the project wrote rows into (`leagues.txt`; `teams.txt`, `players.txt` and more when it makes clubs), to import in FET. */
+  /**
+   * Database tables the project wrote rows into (`leagues.txt`; `teams.txt`, `players.txt` and more when it makes clubs), to import in FET.
+   * An export puts them in a folder of their own, next to the folder with the compdata files (the engine's `EXPORT_DIRS`).
+   */
   tables?: string[];
   /**
    * Play the dry run of what would be written and say what it found. It is only called when
@@ -215,12 +218,12 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           <p className="export-path">{phase.dir}</p>
           <p className="muted">
             {ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (FET gives each its hash), then `}
-            {ui.strings > 0 ? 'import' : 'Import'} the compdata files from that folder. project.json in it is this project: the command line can build the same files again from it.
+            {ui.strings > 0 ? 'import' : 'Import'} the compdata files from its <code>{EXPORT_DIRS.compdata}</code> folder. project.json in it is this project: the command line can build the same files again from it.
           </p>
           {(ui.tables ?? []).length > 0 && (
             <p className="muted">
-              {listed(ui.tables ?? [])} {ui.tables!.length === 1 ? 'is a database table' : 'are database tables'} with your new league and its clubs in {ui.tables!.length === 1 ? 'it' : 'them'}:
-              import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
+              Its <code>{EXPORT_DIRS.tables}</code> folder has the {ui.tables!.length === 1 ? 'database table' : `${ui.tables!.length} database tables`} with your new league and its clubs
+              in {ui.tables!.length === 1 ? 'it' : 'them'}: import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
             </p>
           )}
           <button type="button" className="export-again" onClick={ui.onConfirm}>Export again, to another new folder</button>
@@ -230,7 +233,8 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
       ) : (
         <>
           <p>
-            Writes {plural(ui.files, 'file')} to a new folder under <code>exports/</code>.{' '}
+            Writes {plural(ui.files, 'file')} to a new folder under <code>exports/</code>, sorted: the compdata files in its <code>{EXPORT_DIRS.compdata}</code> folder
+            {(ui.tables ?? []).length > 0 && <>, the database tables in its <code>{EXPORT_DIRS.tables}</code> folder</>}.{' '}
             {yours(ui) === null ? 'Nothing was added, so the compdata comes out exactly as it went in.' : `It holds the stock data and your ${yours(ui)}.`}
           </p>
           {ui.added.length > 0 && <p className="export-added">{ui.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}</p>}

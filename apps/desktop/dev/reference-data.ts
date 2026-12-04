@@ -2,9 +2,11 @@
  * Dev-only stand-in for the Rust commands, so `npm run dev` also works in a plain browser
  * tab. It serves the same listing and the same raw bytes from `reference/`, and writes the
  * files of an export into a new folder under `exports/` with the same rules as the Rust
- * side: `reference/` is only ever read, and a file that is there is never replaced. It
- * exists only in the Vite dev server (`apply: 'serve'`). The built app never contains it:
- * there everything goes through Tauri (src-tauri/src/lib.rs).
+ * side: `reference/` is only ever read, a file that is there is never replaced, and a file
+ * goes to the top of the export's folder or into one of the export's own two folders
+ * (compdata and squadfiles), nowhere else. It exists only in the Vite dev server
+ * (`apply: 'serve'`). The built app never contains it: there everything goes through Tauri
+ * (src-tauri/src/lib.rs).
  */
 import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -24,6 +26,26 @@ const SAFE_NAME = /^[A-Za-z0-9_]+$/;
 const EXPORT_FOLDER = /^[A-Za-z0-9_-]{1,64}$/;
 /** A file an export may hold: a plain name that ends in `.txt` or `.json`. */
 const EXPORT_FILE = /^[A-Za-z0-9_]{1,64}\.(txt|json)$/;
+/**
+ * The folders an export sorts its files into: a file is in one of them or at the top. They
+ * are the engine's `EXPORT_DIRS`, spelled out here as the Rust side spells them out, and a
+ * test holds the three together. They are not imported from the engine: a dev server that
+ * is running keeps the engine it started with, so a name the engine gained since would
+ * stop it from restarting itself when this file changes, and it would go on with its old code.
+ */
+export const EXPORT_SUBFOLDERS: readonly string[] = ['compdata', 'squadfiles'];
+
+/**
+ * A file's place inside an export's folder, part by part, or null when it may not be
+ * there: `project.json` at the top, `compdata/compobj.txt` in one of the export's own
+ * folders. It is written with `/`, one folder deep at most, and both parts are plain names.
+ */
+function exportFileParts(file: string): string[] | null {
+  const parts = file.split('/');
+  if (!EXPORT_FILE.test(parts.at(-1) ?? '')) return null;
+  if (parts.length === 1) return parts;
+  return parts.length === 2 && EXPORT_SUBFOLDERS.includes(parts[0]!) ? parts : null;
+}
 
 function listTxt(dir: string): string[] {
   try {
@@ -61,17 +83,20 @@ export function exportsRoot(): string {
 
 /**
  * The file one export call may write, `<exports>/<folder>/<file>`, or why it may not be
- * written. Both names are checked, and the place is never inside the reference data.
+ * written. `file` is a name at the top of the export's folder or in one of its own two
+ * folders (`compdata/compobj.txt`). Every name is checked, and the place is never inside
+ * the reference data.
  */
 export function exportTarget(exportsDir: string, referenceDir: string, folder: string, file: string): { path: string } | { error: string } {
   if (!EXPORT_FOLDER.test(folder)) return { error: `"${folder}" is not an export folder name` };
-  if (!EXPORT_FILE.test(file)) return { error: `"${file}" is not an export file name` };
+  const parts = exportFileParts(file);
+  if (parts === null) return { error: `"${file}" is not an export file name` };
   const dir = path.join(exportsDir, folder);
   const inside = path.relative(resolved(referenceDir), resolved(dir));
   if (inside === '' || (!inside.startsWith('..') && !path.isAbsolute(inside))) {
     return { error: `${dir} is inside the reference data, which is never written to` };
   }
-  return { path: path.join(dir, file) };
+  return { path: path.join(dir, ...parts) };
 }
 
 /** Write a file that is not there yet. A file that exists is never replaced (`wx`). */
@@ -135,9 +160,10 @@ export function referenceData(): Plugin {
         } catch {
           return refuse(400, 'bad request');
         }
-        const [folder, file] = parts;
-        if (parts.length !== 2 || folder === undefined || file === undefined) return refuse(400, 'bad request');
-        const target = exportTarget(exportsRoot(), REFERENCE, folder, file);
+        // `/__export/<folder>/<file>`, or `/__export/<folder>/<compdata or squadfiles>/<file>`.
+        const [folder, ...file] = parts;
+        if (folder === undefined || file.length < 1 || file.length > 2) return refuse(400, 'bad request');
+        const target = exportTarget(exportsRoot(), REFERENCE, folder, file.join('/'));
         if ('error' in target) return refuse(400, target.error);
 
         const chunks: Buffer[] = [];

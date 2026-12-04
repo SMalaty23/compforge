@@ -8,6 +8,7 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { EXPORT_DIRS } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
 import { APP_DIR } from './helpers.ts';
 
@@ -96,6 +97,15 @@ describe('the Tauri shell', () => {
     expect(shipped).toMatch(/is inside the reference data, which is never written to/);
     expect(shipped).toMatch(/fn write_export_file[\s\S]+export_target\(&exports_root\(\)\?, &reference_root\(\), folder, file\)\?;\s+write_new\(&path, bytes\)\?;/);
     expect(shipped).toMatch(/fn export_target[\s\S]+is_export_folder\(folder\)[\s\S]+is_export_file\(file\)[\s\S]+starts_with\(resolved\(reference\)\)/);
+  });
+
+  it('takes a file of an export at the top of its folder or in one of the two folders it is sorted into', () => {
+    // The Rust side spells the two folders out for itself. They are the engine's.
+    const folders = Object.values(EXPORT_DIRS).map((dir) => `"${dir}"`).join(', ');
+    expect(shipped).toContain(`const EXPORT_SUBFOLDERS: [&str; 2] = [${folders}];`);
+    expect(shipped.match(/EXPORT_SUBFOLDERS/g)).toHaveLength(2);
+    // One folder deep at most, and what is in it is a plain file name.
+    expect(shipped).toMatch(/fn is_export_file[\s\S]+file\.split_once\('\/'\)[\s\S]+None => is_export_name\(file\),\s+Some\(\(folder, name\)\) => EXPORT_SUBFOLDERS\.contains\(&folder\) && is_export_name\(name\),/);
   });
 
   it('gives the webview no plugins and no way to reach the network', () => {

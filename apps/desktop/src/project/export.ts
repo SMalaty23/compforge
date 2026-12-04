@@ -7,9 +7,15 @@
  * The stock files are never changed, and nothing is written while the validator has
  * errors or a design cannot be built.
  *
+ * An export is sorted (Samer: "sort the exports into compdata and squadfiles"): the compdata
+ * files go into its `compdata` folder and the database tables into its `squadfiles` folder,
+ * because FET takes the two in two different places. The names to add and the project file
+ * stay at the top of the export's folder. The engine names the two folders (`EXPORT_DIRS`),
+ * and `compforge export` writes the same layout.
+ *
  * This file only decides what goes out. Writing is the data source's job.
  */
-import { FILES, formatStringsToAdd, PROJECT_VERSION, serializeTable, type Project } from '@compforge/engine';
+import { exportCompdataFile, exportTableFile, FILES, formatStringsToAdd, PROJECT_VERSION, serializeTable, type Project } from '@compforge/engine';
 import { encodeText, type Workspace } from '../workspace/load.ts';
 import type { ProjectState } from './design.ts';
 import type { Working } from './working.ts';
@@ -18,6 +24,7 @@ export const STRINGS_TO_ADD = 'strings_to_add.txt';
 export const PROJECT_FILE = 'project.json';
 
 export interface ExportFile {
+  /** Where the file goes inside the export's folder, written with `/`: `compdata/compobj.txt`, `squadfiles/teams.txt`, `project.json`. */
   name: string;
   bytes: Uint8Array;
 }
@@ -28,7 +35,7 @@ export interface ExportPlan {
   files: ExportFile[];
   /** Names that still have to be added in FET (the game shows nothing for them until then). */
   strings: number;
-  /** Database tables to import in FET: the ones the project wrote rows into. */
+  /** Database tables to import in FET: the ones the project wrote rows into, by file name (`teams.txt`). They are in the export's `squadfiles` folder. */
   tables: string[];
   warnings: number;
 }
@@ -58,9 +65,21 @@ export function exportBlocker(working: Working): string | null {
   return null;
 }
 
-/** The file a database table is written to: its own name, as FET exported it. */
+/** The name of the file a database table is written to: the table's own, as FET exported it. Its place in an export is `exportTableFile`. */
 export function tableFile(name: string): string {
   return `${name}.txt`;
+}
+
+/**
+ * An export's own folder, from the full path a writer gave back for one of its files: that
+ * path without the file's place in the export (`compdata/compobj.txt`). The writer's path
+ * has the system's own separators, so the two are compared with `/` for both.
+ */
+export function exportDirOf(written: string, name: string): string {
+  const slashed = written.replaceAll('\\', '/');
+  if (slashed.endsWith(`/${name}`)) return written.slice(0, written.length - name.length - 1);
+  // Not the path that was asked for: the folder the file is in is the best there is.
+  return written.slice(0, Math.max(slashed.lastIndexOf('/'), 0));
 }
 
 /** How many files an export writes: the compdata files, the database tables the project changed, the names to add when there are any, and the project. */
@@ -75,11 +94,11 @@ export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEnc
   const files: ExportFile[] = [];
   for (const f of FILES) {
     const text = working.files[f];
-    if (text !== undefined) files.push({ name: `${f}.txt`, bytes: encodeText(text, base.encodings[f] ?? 'utf8') });
+    if (text !== undefined) files.push({ name: exportCompdataFile(f), bytes: encodeText(text, base.encodings[f] ?? 'utf8') });
   }
   // The tables the project wrote rows into, whole and in FET's own form: every row it did not touch is as FET exported it.
   for (const table of working.tables) {
-    files.push({ name: tableFile(table.name), bytes: encodeText(serializeTable(table), base.dbEncodings?.[table.name.toLowerCase()] ?? 'utf8') });
+    files.push({ name: exportTableFile(table.name), bytes: encodeText(serializeTable(table), base.dbEncodings?.[table.name.toLowerCase()] ?? 'utf8') });
   }
   if (working.strings.length > 0) files.push({ name: STRINGS_TO_ADD, bytes: encodeText(formatStringsToAdd(working.strings), 'utf8') });
 

@@ -160,8 +160,8 @@ describe('a project with a nation', () => {
     expect(project.operations).toEqual([{ op: 'addNation', parent: 'CAF', spec: EGYPT.spec }]);
     expect(project.builder.nations).toEqual([EGYPT]);
     const egypt = resolvePath(working.model, 'CAF/EGYP')!;
-    expect(text('compobj.txt')).toContain(`${egypt},2,EGYP,NationName_111,`);
-    expect(text('weather.txt').split('\r\n').filter((line) => line.startsWith(`${egypt},`))).toHaveLength(12);
+    expect(text('compdata/compobj.txt')).toContain(`${egypt},2,EGYP,NationName_111,`);
+    expect(text('compdata/weather.txt').split('\r\n').filter((line) => line.startsWith(`${egypt},`))).toHaveLength(12);
     expect(check.plan.files.map((f) => f.name)).not.toContain('strings_to_add.txt');
   });
 });
