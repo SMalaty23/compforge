@@ -767,6 +767,100 @@ def read_season(text: str) -> SeasonPage | None:
     )
 
 
+# -- a club's squad ------------------------------------------------------------
+
+#: The headings a club's own first-team list stands under, in lower case. A list under any other
+#: heading (out on loan, the youth academy, the reserves) is somebody else.
+_SQUAD_HEADINGS = frozenset(["current squad", "first-team squad", "first team squad", "current first-team squad", "first team", "squad", "players"])
+_SQUAD_COLUMNS = {
+    "no.": "number", "no": "number", "number": "number", "#": "number",
+    "pos.": "position", "pos": "position", "position": "position",
+    "nation": "nation", "nat.": "nation", "nat": "nation", "nationality": "nation",
+    "player": "player", "name": "player",
+}  # fmt: skip
+#: The four positions a squad list knows.
+POSITIONS = ("GK", "DF", "MF", "FW")
+
+
+@dataclass(frozen=True)
+class SquadPlayer:
+    #: The name as the list writes it: "Mohamed El Shenawy".
+    name: str
+    #: The article about the player, when the list links one that exists.
+    article: str | None
+    #: The number on the shirt, when the list gives one.
+    number: int | None
+    #: "GK", "DF", "MF" or "FW", when the list uses one of them.
+    position: str | None
+    #: The country as the list writes it, which is its three-letter code: "EGY".
+    nation: str | None
+
+
+def _squad_part(text: str) -> str:
+    """The part of a page that holds its squad lists, with the headings they stand under. A club's page can
+    be over a megabyte; its squad lists are not."""
+    first = text.find("football-squad")
+    if first < 0:
+        return ""
+    table = text.rfind("<table", 0, first)
+    if table < 0:
+        return ""
+    # From the section the first list is in, so that the heading of a list is the one right above it.
+    section = text.rfind("<h2", 0, table)
+    start = section if section >= 0 else table
+    last = text.rfind("football-squad")
+    end = text.find("</table>", last)
+    return text[start:] if end < 0 else text[start : end + len("</table>")]
+
+
+def read_squad(text: str) -> tuple[SquadPlayer, ...]:
+    """A club's first-team squad as its page lists it, in the page's order. Empty when the page has no such list."""
+    part = _squad_part(text)
+    if part == "":
+        return ()
+    out: list[SquadPlayer] = []
+    seen: set[tuple[str, int | None]] = set()
+    for table in tables(parse_html(part)):
+        if not table.headings or _label(table.headings[-1]) not in _SQUAD_HEADINGS:
+            continue
+        columns: dict[str, int] = {}
+        for index, head in enumerate(table.head):
+            key = _SQUAD_COLUMNS.get(_label(head))
+            if key is not None and key not in columns:
+                columns[key] = index
+        if "player" not in columns or not ({"number", "position"} & set(columns)):
+            continue
+        for cells in table.rows:
+            if len(cells) <= max(columns.values()):
+                continue
+            cell = cells[columns["player"]]
+            named = cell.find("span", "fn") or cell
+            # What comes after the name in brackets is about the player (captain, on loan from a club), not his name.
+            name = re.sub(r"\s*\(.*$", "", named.line()).strip()
+            if name == "":
+                continue
+            linked = [found for found in links(named) if not found.missing and found.text.strip() != ""]
+            article = linked[0].title if linked and name.startswith(linked[0].text.strip()) else None
+            number = _whole(cells[columns["number"]].line()) if "number" in columns else None
+            if number is not None and not 0 < number < 100:
+                number = None
+            position = cells[columns["position"]].line().strip().upper() if "position" in columns else ""
+            nation = cells[columns["nation"]].line().strip() if "nation" in columns else ""
+            if (name, number) in seen:
+                continue
+            seen.add((name, number))
+            out.append(
+                SquadPlayer(
+                    name=name,
+                    article=article,
+                    number=number,
+                    position=position if position in POSITIONS else None,
+                    nation=nation if 0 < len(nation) <= 40 else None,
+                )
+            )
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class ClubPage:
     facts: PageFacts
@@ -778,6 +872,8 @@ class ClubPage:
     stadium: str | None
     capacity: int | None
     colors: tuple[str, ...]
+    #: Its first-team squad as the page lists it. Empty when the page has no such list.
+    squad: tuple[SquadPlayer, ...] = ()
 
 
 def _infobox_part(text: str) -> str:
@@ -800,10 +896,12 @@ def read_club(text: str) -> ClubPage | None:
     facts = page_facts(text)
     if facts is None:
         return None
+    squad = read_squad(text)
     box = infobox(parse_html(_infobox_part(text)))
     if box is None:
-        return ClubPage(facts, None, None, None, None, None, None, ())
+        return ClubPage(facts, None, None, None, None, None, None, (), squad)
     return ClubPage(
+        squad=squad,
         facts=facts,
         name=box.title or None,
         official_name=box.first_line("full name"),

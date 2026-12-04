@@ -22,6 +22,8 @@ from typing import Any
 from . import BUNDLE_FORMAT
 
 KINDS = ("league", "cup", "supercup", "playoff", "other")
+#: The positions a squad list knows.
+POSITIONS = ("GK", "DF", "MF", "FW")
 
 _SOURCE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _COUNTRY = re.compile(r"^[A-Z]{2}(-[A-Z]{3})?$")
@@ -48,6 +50,15 @@ class Country:
 
 
 @dataclass(frozen=True)
+class SquadPlayer:
+    name: str
+    number: int | None
+    position: str | None
+    nation: str | None
+    source_id: str | None
+
+
+@dataclass(frozen=True)
 class Club:
     id: str
     source_id: str
@@ -61,6 +72,8 @@ class Club:
     founded: int | None
     colors: tuple[str, ...]
     url: str | None
+    #: Its first-team squad in the source's order, or None when the bundle does not say.
+    squad: tuple[SquadPlayer, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +130,8 @@ class Summary:
     clubs: int = 0
     competitions: int = 0
     seasons: int = 0
+    #: Players in the squads the bundle lists.
+    players: int = 0
     #: Things that were loaded but look odd, for whoever made the bundle.
     warnings: list[str] = field(default_factory=list)
 
@@ -127,6 +142,7 @@ class Summary:
         return (
             f"{plural(self.countries, 'country', 'countries')}, {plural(self.competitions, 'competition', 'competitions')} "
             f"with {plural(self.seasons, 'season', 'seasons')}, {plural(self.clubs, 'club', 'clubs')}"
+            + (f" with {plural(self.players, 'player', 'players')}" if self.players else "")
         )
 
 
@@ -237,6 +253,34 @@ def _colors(obj: dict[str, Any], where: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _squad(obj: dict[str, Any], where: str) -> tuple[SquadPlayer, ...] | None:
+    """A club's squad. None when the club has no "squad" key: nothing is said, so nothing is changed."""
+    if obj.get("squad") is None:
+        return None
+    out: list[SquadPlayer] = []
+    for i, raw in enumerate(_list(obj.get("squad"), f"{where}.squad")):
+        at = f"{where}.squad[{i}]"
+        player = _obj(raw, at)
+        position = _text(player, "position", at)
+        if position is not None and position not in POSITIONS:
+            raise _fail(at, f'"position" must be one of {", ".join(POSITIONS)}, got {json.dumps(position)}')
+        source_id = player.get("id")
+        if isinstance(source_id, int) and not isinstance(source_id, bool):
+            source_id = str(source_id)
+        if source_id is not None and (not isinstance(source_id, str) or source_id.strip() == ""):
+            raise _fail(at, f'"id" must be the player\'s id at the source, got {json.dumps(source_id)}')
+        out.append(
+            SquadPlayer(
+                name=_need(player, "name", at),
+                number=_int(player, "number", at, low=1, high=99),
+                position=position,
+                nation=_text(player, "nation", at),
+                source_id=None if source_id is None else source_id.strip(),
+            )
+        )
+    return tuple(out)
+
+
 def _format(value: Any, where: str) -> dict[str, Any] | None:
     if value is None:
         return None
@@ -343,6 +387,7 @@ def parse_bundle(data: Any) -> Bundle:
                 founded=_int(obj, "founded", at, low=1800, high=2100),
                 colors=_colors(obj, at),
                 url=_text(obj, "url", at),
+                squad=_squad(obj, at),
             )
         )
 
@@ -506,6 +551,14 @@ def load_bundle(conn: sqlite3.Connection, bundle: Bundle) -> Summary:
                 ),
             )
             summary.clubs += 1
+            if club.squad is not None:
+                # A squad is replaced whole, so loading it again never leaves a player of the old list behind.
+                conn.execute("DELETE FROM squad_players WHERE club_id = ?", (club.id,))
+                conn.executemany(
+                    "INSERT INTO squad_players (club_id, listed, name, number, position, nation, source_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [(club.id, n, p.name, p.number, p.position, p.nation, p.source_id) for n, p in enumerate(club.squad, start=1)],
+                )
+                summary.players += len(club.squad)
         for comp in bundle.competitions:
             conn.execute(
                 "INSERT INTO competitions (competition_id, country_id, name, short_name, kind, tier, women, source, source_id, source_url) "

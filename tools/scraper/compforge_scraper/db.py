@@ -23,6 +23,7 @@ TABLES = (
     "club_competition",
     "formats",
     "standings",
+    "squad_players",
     "fc_team_map",
 )
 

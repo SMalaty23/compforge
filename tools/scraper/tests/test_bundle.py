@@ -41,7 +41,7 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(summary.warnings, [])
         self.assertEqual(
             db.counts(self.conn),
-            {"countries": 1, "competitions": 2, "seasons": 2, "clubs": 4, "club_competition": 11, "formats": 2, "standings": 4, "fc_team_map": 0},
+            {"countries": 1, "competitions": 2, "seasons": 2, "clubs": 4, "club_competition": 11, "formats": 2, "standings": 4, "squad_players": 0, "fc_team_map": 0},
         )
         club = self.conn.execute("SELECT * FROM clubs WHERE club_id = 'manual:harbour'").fetchone()
         self.assertEqual(
@@ -87,6 +87,47 @@ class BundleTest(unittest.TestCase):
         clubs = self.conn.execute("SELECT COUNT(*) FROM club_competition WHERE competition_id = 'manual:ZZ1' AND season_id = 2025").fetchone()[0]
         formats = self.conn.execute("SELECT COUNT(*) FROM formats WHERE competition_id = 'manual:ZZ1'").fetchone()[0]
         self.assertEqual((places, clubs, formats), (3, 3, 0))
+
+    def squads(self) -> list[tuple]:
+        rows = self.conn.execute("SELECT club_id, listed, name, number, position, nation, source_id FROM squad_players ORDER BY club_id, listed")
+        return [tuple(r) for r in rows]
+
+    def test_a_squad_is_kept_in_the_order_it_is_listed(self) -> None:
+        data = sample.bundle()
+        data["clubs"][0]["squad"] = [
+            {"name": "Adam Keeper", "number": 1, "position": "GK", "nation": "TLD", "id": "title:Adam Keeper"},
+            {"name": "  Ben	Stopper ", "number": 4, "position": "DF", "nation": "TLD"},
+            # A list can say next to nothing about a player, and a source can number its players.
+            {"name": "Eli Younger", "id": 77},
+        ]
+        summary = load_bundle(self.conn, parse_bundle(data))
+        self.assertEqual(summary.line(), "1 country, 2 competitions with 3 seasons, 4 clubs with 3 players")
+        self.assertEqual(
+            self.squads(),
+            [
+                ("manual:harbour", 1, "Adam Keeper", 1, "GK", "TLD", "title:Adam Keeper"),
+                ("manual:harbour", 2, "Ben Stopper", 4, "DF", "TLD", None),
+                ("manual:harbour", 3, "Eli Younger", None, None, None, "77"),
+            ],
+        )
+
+    def test_a_squad_is_replaced_whole_and_left_alone_when_nothing_is_said(self) -> None:
+        data = sample.bundle()
+        data["clubs"][0]["squad"] = [{"name": "Adam Keeper", "number": 1}, {"name": "Ben Stopper", "number": 4}, {"name": "Carl Middle", "number": 8}]
+        data["clubs"][1]["squad"] = [{"name": "Mill Hand", "number": 9}]
+        self.load(data)
+        # A bundle that says nothing about squads changes none of them.
+        self.load(sample.bundle())
+        self.assertEqual(len(self.squads()), 4)
+        # A new list takes the place of the old one: nobody of the old list is left behind.
+        data["clubs"][0]["squad"] = [{"name": "Carl Middle", "number": 8}, {"name": "New Signing", "number": 20}]
+        del data["clubs"][1]["squad"]
+        self.load(data)
+        self.assertEqual([row[1:4] for row in self.squads()], [(1, "Carl Middle", 8), (2, "New Signing", 20), (1, "Mill Hand", 9)])
+        # An empty list says the club has no squad.
+        data["clubs"][0]["squad"] = []
+        self.load(data)
+        self.assertEqual([row[2] for row in self.squads()], ["Mill Hand"])
 
     def test_a_mistake_anywhere_loads_nothing(self) -> None:
         data = sample.bundle()
@@ -142,6 +183,12 @@ class BundleTest(unittest.TestCase):
         self.refused(lambda d: d["competitions"][0]["seasons"][1].update(clubs=[]), 'a season needs its "clubs" or a "table"')
         self.refused(lambda d: d["competitions"][0]["seasons"][0].update(clubs=["mill", "harbour", "river"]), "in a table but not among the season's clubs: manual:north")
         self.refused(lambda d: d["competitions"][0]["seasons"].append({"season": 2026, "clubs": ["mill"]}), "season 2026 is listed twice")
+        self.refused(lambda d: d["clubs"][0].update(squad={"name": "Adam Keeper"}), "clubs[0].squad: must be a list")
+        self.refused(lambda d: d["clubs"][0].update(squad=[{"number": 1}]), 'clubs[0].squad[0]: "name" is missing')
+        self.refused(lambda d: d["clubs"][0].update(squad=[{"name": "A"}, {"name": "B", "position": "ST"}]), 'clubs[0].squad[1]: "position" must be one of GK, DF, MF, FW')
+        self.refused(lambda d: d["clubs"][0].update(squad=[{"name": "A", "number": 0}]), 'clubs[0].squad[0]: "number" must be 1 to 99')
+        self.refused(lambda d: d["clubs"][0].update(squad=[{"name": "A", "number": "7"}]), 'clubs[0].squad[0]: "number" must be a whole number')
+        self.refused(lambda d: d["clubs"][0].update(squad=[{"name": "A", "id": ["x"]}]), "clubs[0].squad[0]: \"id\" must be the player's id at the source")
 
     def test_what_only_looks_odd_is_loaded_and_said(self) -> None:
         data = sample.bundle()

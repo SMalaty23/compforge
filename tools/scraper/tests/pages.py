@@ -2,7 +2,7 @@
 
 No page of any website is in here: the country, the league and the clubs do not exist. Only the
 shape is real: where a page keeps its title and its Wikidata item, how an infobox, a league
-table and a club's kit are written.
+table, a club's kit and its squad list are written.
 """
 
 from __future__ import annotations
@@ -232,8 +232,43 @@ def season_before() -> str:
     return page(BEFORE, "Q9000002", box + heading(2, "Teams") + heading(3, "Stadiums and locations") + clubs + heading(2, "League table") + table)
 
 
-def club_page(title: str, item: str | None, caption: str, rows: list[tuple[str, str]], kit_cell: str | None = None, redirected_from: str | None = None) -> str:
-    return page(title, item, club_infobox(caption, rows, kit_cell) + f"<p>{caption} is a football club.</p>", redirected_from)
+def club_page(
+    title: str, item: str | None, caption: str, rows: list[tuple[str, str]], kit_cell: str | None = None, redirected_from: str | None = None, more: str = ""
+) -> str:
+    return page(title, item, club_infobox(caption, rows, kit_cell) + f"<p>{caption} is a football club.</p>" + more, redirected_from)
+
+
+#: (the number as the list writes it, the position, the country's code, the player's cell)
+SquadRow = tuple[str, str, str, str]
+
+_POSITION_WORDS = {"GK": "Goalkeeper", "DF": "Defender", "MF": "Midfielder", "FW": "Forward"}
+
+
+def player(name: str, article: str | None = None, note: str | None = None, missing: bool = False) -> str:
+    """A player's cell: his name (linked when the wiki has an article about him) and what the list adds in brackets."""
+    named = f'<span class="fn">{link(article, name, missing) if article is not None else name}</span>'
+    return named if note is None else f"{named} <i>({note})</i>"
+
+
+def squad_table(rows: list[SquadRow]) -> str:
+    """One half of a squad list as the wiki's squad templates write it."""
+    head = (
+        '<tr><th scope="col"><abbr title="Number">No.</abbr></th><th scope="col"><abbr title="Position">Pos.</abbr> </th>'
+        '<th scope="col">Nation</th><th scope="col">Player</th></tr>'
+    )
+    out = []
+    for number, position, nation, cell in rows:
+        where = f'<a rel="mw:WikiLink" href="https://en.wikipedia.org/wiki/{_POSITION_WORDS.get(position, position)}_(association_football)"><abbr title="{_POSITION_WORDS.get(position, position)}">{position}</abbr></a>'
+        flag = (
+            '<span style="white-space:nowrap"><span class="flagicon"><span class="mw-image-border" typeof="mw:File"><span>'
+            f'<img resource="https://en.wikipedia.org/wiki/File:Flag_of_{nation}.svg" alt="" height="15" width="23"/></span></span>'
+            f'<span typeof="mw:Entity">&nbsp;</span></span>{link(f"{nation} Football Association", nation)}</span>'
+        )
+        out.append(
+            f'<tr class="vcard agent">\n\n<td style="text-align: center">{number}</td>\n<td style="text-align: center">{where}</td>\n'
+            f'<td style="padding-right:15px;">{flag}</td>\n<td style="padding-right:15px;">{cell}</td></tr>'
+        )
+    return f'<table class="wikitable football-squad nogrid" style="display:inline-table;">\n<caption></caption>\n<tbody>{head}{"".join(out)}</tbody></table>'
 
 
 def founded(day: str, iso: str) -> str:
@@ -255,6 +290,33 @@ def harbour_page() -> str:
             ("Capacity", f"21,000{note_mark(1)}"),
         ],
         kits(kit("Home colours", "#FFFFFF", "#0A3D91", "#0a3d91", "#FFF"), kit("Away colours", "#111111", "#F2C200", "#111111", "#F2C200")),
+        more=heading(2, "Players")
+        + heading(3, "Current squad")
+        + f"<p>As of 1 December 2026{note_mark(4)}</p>"
+        # The list comes in two halves, side by side.
+        + squad_table(
+            [
+                ("1", "GK", "TLD", player("Adam Keeper", "Adam Keeper", link("Captain (association football)", "captain"))),
+                ("4", "DF", "TLD", player("Ben Stopper")),
+                ("8", "MF", "NRD", player("Carl Middle", "Carl Middle (footballer)")),
+            ]
+        )
+        + squad_table(
+            [
+                # No number yet, and here on loan: he is in the squad all the same.
+                ("—", "FW", "TLD", player("Dan Forward", "Dan Forward", f"on loan from {PORT}")),
+                # Known by one name, which is not the title of his article.
+                ("10", "FW", "TLD", player("Dino", "Dino Example")),
+                # No article about him, and a position the list does not use elsewhere.
+                ("21", "AM", "TLD", player("Eli Younger", "Eli Younger", missing=True)),
+            ]
+        )
+        + heading(3, "Out on loan")
+        + squad_table([("30", "GK", "TLD", player("Lent Out", "Lent Out", f"at {QUARRY} until 30 June 2027"))])
+        + heading(3, "Youth academy")
+        + squad_table([("41", "DF", "TLD", player("Young Hopeful"))])
+        + heading(2, "Honours")
+        + "<p>Twelve league titles.</p>",
     )
 
 
@@ -266,6 +328,8 @@ def northgate_page(redirected_from: str | None = None) -> str:
         [("Full name", "Northgate United Association Football Club"), ("Short name", "NGU (or Gate)"), ("Founded", "1921, as Northgate Works"), ("Ground", "The Gatehouse")],
         kits(kit("Home colours", "#00843D", "#00843D", "black", "#00843D")),
         redirected_from,
+        # A squad list right under the section's heading.
+        more=heading(2, "Players") + squad_table([("1", "GK", "TLD", player("Gil Gloves")), ("9", "FW", "TLD", player("Hal Striker", "Hal Striker"))]),
     )
 
 

@@ -60,6 +60,15 @@ BUNDLE: dict[str, Any] = {
             "id": "Q9000011", "country": "ZZ", "name": "Harbour City", "officialName": "Harbour City Football Club", "shortName": "HAR",
             # "Bayside (Old Port)" on the season's page: the district in brackets is left off.
             "city": "Bayside", "stadium": "Quay Road", "capacity": 21000, "founded": 1899, "url": HARBOUR_URL, "colors": ["#0a3d91", "#ffffff"],
+            # The list under "Current squad", both halves; the players out on loan and the academy's are not the squad.
+            "squad": [
+                {"name": "Adam Keeper", "number": 1, "position": "GK", "nation": "TLD", "id": "title:Adam Keeper"},
+                {"name": "Ben Stopper", "number": 4, "position": "DF", "nation": "TLD"},
+                {"name": "Carl Middle", "number": 8, "position": "MF", "nation": "NRD", "id": "title:Carl Middle (footballer)"},
+                {"name": "Dan Forward", "position": "FW", "nation": "TLD", "id": "title:Dan Forward"},
+                {"name": "Dino", "number": 10, "position": "FW", "nation": "TLD", "id": "title:Dino Example"},
+                {"name": "Eli Younger", "number": 21, "nation": "TLD"},
+            ],
         },
         {
             # Linked as "Northgate United" and as "Northgate", which redirects: one club. Its page heads its box
@@ -67,6 +76,10 @@ BUNDLE: dict[str, Any] = {
             "id": "Q9000013", "country": "ZZ", "name": "Northgate United", "officialName": "Northgate United Association Football Club",
             "shortName": "NGU", "city": "Northgate", "stadium": "The Gatehouse", "capacity": 9400, "founded": 1921, "url": NORTHGATE_URL,
             "colors": ["#00843d"],
+            "squad": [
+                {"name": "Gil Gloves", "number": 1, "position": "GK", "nation": "TLD"},
+                {"name": "Hal Striker", "number": 9, "position": "FW", "nation": "TLD", "id": "title:Hal Striker"},
+            ],
         },
         {
             "id": "Q9000012", "country": "ZZ", "name": "Port Vale Bay", "officialName": "Port Vale Bay Association Football Club",
@@ -165,10 +178,12 @@ class CrawlTest(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.written(), BUNDLE)
         self.assertIn("Asked the site 10 times; 0 pages came from the cache", out)
-        self.assertIn("wikipedia-ZZ.json: 1 country, 1 competition with 2 seasons, 6 clubs (source: wikipedia)", out)
+        self.assertIn("wikipedia-ZZ.json: 1 country, 1 competition with 2 seasons, 6 clubs with 8 players (source: wikipedia)", out)
         self.assertIn('look at this: "Riverside Athletic" has no Wikidata item: it is known by its title.', out)
         self.assertIn('look at this: "Quarry Town" has no infobox: only what the season pages say about it is known.', out)
-        self.assertEqual(out.count("look at this:"), 2)
+        # Of the four clubs of the season that is on, two have a squad list on their page.
+        self.assertIn("look at this: No squad list was found on the page of: Port Vale Bay, Riverside Athletic.", out)
+        self.assertEqual(out.count("look at this:"), 3)
 
         conn = sqlite3.connect(self.db)
         self.addCleanup(conn.close)

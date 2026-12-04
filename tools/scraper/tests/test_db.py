@@ -45,6 +45,22 @@ class WorldDbTest(unittest.TestCase):
         # Opening it again changes nothing and loses nothing.
         db.connect(path).close()
 
+    def test_a_database_from_an_older_version_gets_what_it_lacks(self) -> None:
+        # A file as version 1 made it: no table for squads.
+        path = self.dir / "world.db"
+        conn = db.connect(path)
+        conn.execute("INSERT INTO countries (country_id, name, source) VALUES ('ZZ', 'Testland', 'manual')")
+        conn.execute("DROP TABLE squad_players")
+        conn.execute("PRAGMA user_version = 1")
+        conn.commit()
+        conn.close()
+        conn = db.connect(path)
+        self.addCleanup(conn.close)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM squad_players").fetchone()[0], 0)
+        # What was in it is still in it.
+        self.assertEqual(conn.execute("SELECT name FROM countries").fetchone()[0], "Testland")
+
     def test_a_database_from_a_newer_version_is_left_alone(self) -> None:
         path = self.dir / "world.db"
         db.connect(path).close()

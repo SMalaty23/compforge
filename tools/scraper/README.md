@@ -39,7 +39,9 @@ pages. It reads:
 
 - **the league:** name, level, the season that is on;
 - **a season:** its list of clubs (with where each plays), its league tables place by place, who won, who went down;
-- **a club:** full name, short name, year founded, ground, and the colours of the home kit as the page draws it.
+- **a club:** full name, short name, year founded, ground, the colours of the home kit as the page draws it, and
+  its first-team squad: every player's name, shirt number, position (GK, DF, MF or FW) and country as the list
+  writes them.
 
 What comes out is a bundle (`data/bundles/wikipedia-EG.json`, the format below), which is then loaded. Pages are kept in
 `data/cache/`, so a crawl that stops goes on where it was, and a second run asks for nothing. `--refresh` asks for
@@ -61,6 +63,11 @@ It reads what a page says and makes nothing up:
   the stripes.
 - `games` (how often each pair meets) is worked out from a final table: the games played, divided by the other clubs.
 - A season with several tables (a regular season, then a championship group) lists them under `format.stages`.
+- A squad is the list that stands under the page's "Current squad" (or "First-team squad", "Players") heading,
+  in the page's order. The lists under "Out on loan", the reserves and the youth teams are not the squad. What a
+  list adds to a name in brackets (captain, on loan from a club) is left out. A number that is not 1 to 99 and a
+  position that is not one of the four are left out too; the player stays. No page of a player is asked for.
+- A club whose page has no such list gets no squad, and the crawl says which clubs those are.
 
 Whatever does not add up is printed as a line that starts with "look at this:". Leagues only: cups are not read yet.
 
@@ -98,7 +105,10 @@ bundle twice changes nothing.
   "clubs": [
     { "id": "harbour", "country": "ZZ", "name": "Harbour City", "officialName": "Harbour City Football Club",
       "shortName": "HAR", "city": "Port Vale Bay", "stadium": "Quay Road", "capacity": 21000, "founded": 1899,
-      "colors": ["#0a3d91", "#ffffff"] }
+      "colors": ["#0a3d91", "#ffffff"],
+      "squad": [
+        { "name": "Adam Keeper", "number": 1, "position": "GK", "nation": "TLD" }
+      ] }
   ],
   "competitions": [
     { "id": "ZZ1", "country": "ZZ", "name": "Testland First Division", "kind": "league", "tier": 1,
@@ -126,5 +136,9 @@ bundle twice changes nothing.
   `champion`, `promotion`, `promotionPlayoff`, `relegation`, `relegationPlayoff`, and for a cup
   `entries` (`[{ "round": 1, "tier": 3, "clubs": 24 }]`). Anything else in it is kept as it came.
 - `colors`: up to three, the main one first, as `#rrggbb`.
+- `squad`: the club's first team in the source's order. A player needs his `name`; `number` (1 to 99),
+  `position` (`GK`, `DF`, `MF` or `FW`), `nation` (as the source writes it: Wikipedia has three-letter codes) and
+  `id` (the player's id at the source) are there when known. A club's squad is replaced whole by a bundle that
+  lists one, emptied by `"squad": []`, and left as it is by a bundle that says nothing about it.
 
 The tables are in `compforge_scraper/schema.sql`, with a comment on each.

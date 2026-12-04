@@ -432,6 +432,89 @@ class LeaguePageTest(unittest.TestCase):
         self.assertEqual((page.country, page.clubs, page.tier, page.current), (None, None, None, None))
 
 
+#: Harbour City's first team as its page lists it: both halves of the list, and nobody from the lists below it.
+HARBOUR_SQUAD = (
+    wiki.SquadPlayer("Adam Keeper", "Adam Keeper", 1, "GK", "TLD"),
+    wiki.SquadPlayer("Ben Stopper", None, 4, "DF", "TLD"),
+    wiki.SquadPlayer("Carl Middle", "Carl Middle (footballer)", 8, "MF", "NRD"),
+    wiki.SquadPlayer("Dan Forward", "Dan Forward", None, "FW", "TLD"),
+    wiki.SquadPlayer("Dino", "Dino Example", 10, "FW", "TLD"),
+    wiki.SquadPlayer("Eli Younger", None, 21, None, "TLD"),
+)
+
+
+def squad_page(body: str) -> str:
+    return pages.page("Some Club", "Q9000099", body)
+
+
+class SquadTest(unittest.TestCase):
+    def test_the_first_team_is_read_in_the_order_of_the_page(self) -> None:
+        squad = wiki.read_squad(pages.harbour_page())
+        self.assertEqual(squad, HARBOUR_SQUAD)
+        # What the list adds in brackets (captain, on loan from a club) is not part of a name.
+        self.assertEqual([p.name for p in squad][:1] + [p.name for p in squad][3:4], ["Adam Keeper", "Dan Forward"])
+        # A player the wiki has no article about is in the squad, with no article.
+        self.assertIsNone(squad[5].article)
+        # The lists under "Out on loan" and "Youth academy" are not the first team.
+        self.assertNotIn("Lent Out", [p.name for p in squad])
+        self.assertNotIn("Young Hopeful", [p.name for p in squad])
+
+    def test_a_list_right_under_the_section(self) -> None:
+        self.assertEqual(
+            wiki.read_squad(pages.northgate_page()),
+            (wiki.SquadPlayer("Gil Gloves", None, 1, "GK", "TLD"), wiki.SquadPlayer("Hal Striker", "Hal Striker", 9, "FW", "TLD")),
+        )
+
+    def test_a_page_with_no_list_has_no_squad(self) -> None:
+        self.assertEqual(wiki.read_squad(squad_page("<p>Quarry Town is a football club.</p>")), ())
+        # A list of players who are somewhere else is no squad either.
+        loaned = pages.heading(2, "Players") + pages.heading(3, "Out on loan") + pages.squad_table([("30", "GK", "TLD", pages.player("Lent Out"))])
+        self.assertEqual(wiki.read_squad(squad_page(loaned)), ())
+        # Nor is the squad of another year, however the table is drawn.
+        former = pages.heading(2, "Former players") + pages.squad_table([("9", "FW", "TLD", pages.player("Old Hand"))])
+        self.assertEqual(wiki.read_squad(squad_page(former)), ())
+
+    def test_what_a_cell_does_not_say_is_left_out(self) -> None:
+        rows = [
+            ("0", "GK", "TLD", pages.player("Nil Number")),
+            ("100", "DF", "TLD", pages.player("Big Number")),
+            ("7", "Winger", "TLD", pages.player("Wide Man")),
+            ("", "mf", "TLD", pages.player("Lower Case")),
+        ]
+        # A list written by hand, with other words in its head and no column for the country.
+        plain = (
+            '<table class="wikitable football-squad"><tbody><tr><th>Number</th><th>Position</th><th>Name</th></tr>'
+            "<tr><td>3</td><td>DF</td><td>Plain Row (vice-captain)</td></tr></tbody></table>"
+        )
+        squad = wiki.read_squad(squad_page(pages.heading(2, "Current squad") + pages.squad_table(rows) + plain))
+        self.assertEqual(
+            squad,
+            (
+                wiki.SquadPlayer("Nil Number", None, None, "GK", "TLD"),
+                wiki.SquadPlayer("Big Number", None, None, "DF", "TLD"),
+                wiki.SquadPlayer("Wide Man", None, 7, None, "TLD"),
+                wiki.SquadPlayer("Lower Case", None, None, "MF", "TLD"),
+                wiki.SquadPlayer("Plain Row", None, 3, "DF", None),
+            ),
+        )
+
+    def test_a_player_the_page_lists_twice_is_in_the_squad_once(self) -> None:
+        rows = [("5", "DF", "TLD", pages.player("Sam Twice")), ("5", "DF", "TLD", pages.player("Sam Twice")), ("15", "DF", "TLD", pages.player("Sam Twice"))]
+        squad = wiki.read_squad(squad_page(pages.heading(2, "Squad") + pages.squad_table(rows)))
+        # Two players can share a name; one player cannot wear a number twice.
+        self.assertEqual([(p.name, p.number) for p in squad], [("Sam Twice", 5), ("Sam Twice", 15)])
+
+    def test_a_table_that_is_not_a_list_of_players_is_passed_over(self) -> None:
+        staff = '<table class="wikitable football-squad"><tbody><tr><th>Position</th><th>Staff</th></tr><tr><td>Manager</td><td>Ann Coach</td></tr></tbody></table>'
+        body = pages.heading(2, "Players") + staff + pages.squad_table([("1", "GK", "TLD", pages.player("Gil Gloves"))])
+        self.assertEqual([p.name for p in wiki.read_squad(squad_page(body))], ["Gil Gloves"])
+
+    def test_the_list_is_found_in_a_long_page(self) -> None:
+        long_page = pages.harbour_page().replace("</body>", "<p>" + "history " * 150_000 + "</p></body>")
+        self.assertGreater(len(long_page), 1_000_000)
+        self.assertEqual(wiki.read_squad(long_page), HARBOUR_SQUAD)
+
+
 class ClubPageTest(unittest.TestCase):
     def test_a_club_page(self) -> None:
         self.assertEqual(
@@ -445,6 +528,7 @@ class ClubPageTest(unittest.TestCase):
                 stadium="Quay Road",
                 capacity=21000,
                 colors=("#0a3d91", "#ffffff"),
+                squad=HARBOUR_SQUAD,
             ),
         )
 

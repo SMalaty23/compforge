@@ -185,6 +185,17 @@ class _Clubs:
         return key
 
 
+def _player(player: wiki.SquadPlayer) -> dict[str, Any]:
+    """A player of a squad list as a bundle has him: what the list says, and nothing where it says nothing."""
+    entry: dict[str, Any] = {"name": player.name}
+    for key, value in (("number", player.number), ("position", player.position), ("nation", player.nation)):
+        if value is not None:
+            entry[key] = value
+    if player.article is not None:
+        entry["id"] = "title:" + player.article
+    return entry
+
+
 def _place(words: str | None) -> str | None:
     """Words without what is added in brackets at their end: "Port Said (Al Dawahy)" is "Port Said"."""
     if words is None:
@@ -365,6 +376,9 @@ def crawl(seed: Seed, fetcher: Fetcher) -> tuple[dict[str, Any], Report]:
         competitions.append(competition)
 
     out_clubs: list[dict[str, Any]] = []
+    #: The clubs of each league's newest season: the ones a missing squad list is worth a word about.
+    newest = {key for competition in competitions for key in (competition["seasons"][-1]["clubs"] if competition["seasons"] else [])}
+    without: list[str] = []
     for key, club in clubs.clubs.items():
         page = club.page
         listed_as = where.get(key)
@@ -381,7 +395,13 @@ def crawl(seed: Seed, fetcher: Fetcher) -> tuple[dict[str, Any], Report]:
         entry.update({k: v for k, v in values.items() if v is not None})
         if page is not None and page.colors:
             entry["colors"] = list(page.colors)
+        if page is not None and page.squad:
+            entry["squad"] = [_player(player) for player in page.squad]
+        elif key in newest:
+            without.append(club.name())
         out_clubs.append(entry)
+    if without:
+        report.notes.append(f"No squad list was found on the page of: {', '.join(without)}.")
 
     fetched.extend(clubs.fetched)
     country: dict[str, Any] = {"id": seed.country_id, "name": seed.country_name}

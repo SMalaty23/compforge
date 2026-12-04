@@ -71,6 +71,22 @@ CREATE TABLE IF NOT EXISTS clubs (
   UNIQUE (source, source_id)
 ) WITHOUT ROWID;
 
+-- A club's first-team squad, in the order the source lists it (1 is the first player). Only what
+-- the list says: a name, and where it gives them a shirt number, a position and a country.
+-- Abilities are not in here: a made club's players get theirs from a club of the game.
+CREATE TABLE IF NOT EXISTS squad_players (
+  club_id   TEXT NOT NULL REFERENCES clubs (club_id),
+  listed    INTEGER NOT NULL CHECK (listed >= 1),
+  name      TEXT NOT NULL,
+  number    INTEGER CHECK (number IS NULL OR number BETWEEN 1 AND 99),
+  position  TEXT CHECK (position IS NULL OR position IN ('GK', 'DF', 'MF', 'FW')),
+  -- The country as the source writes it. Wikipedia's lists give the three-letter code: 'EGY'.
+  nation    TEXT,
+  -- The player's id at the source, when it has one ('title:Mohamed El Shenawy').
+  source_id TEXT,
+  PRIMARY KEY (club_id, listed)
+) WITHOUT ROWID;
+
 -- Who played in a competition in a season, in the order the source lists them.
 CREATE TABLE IF NOT EXISTS club_competition (
   competition_id TEXT NOT NULL REFERENCES competitions (competition_id),
