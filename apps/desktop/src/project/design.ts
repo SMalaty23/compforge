@@ -73,6 +73,12 @@ export interface MadeClub {
   source: string;
   /** What the engine's `addClub` is given. Its league is the design's own, whatever this says. */
   spec: ClubSpec;
+  /**
+   * `teamid` of the rival Samer picked for it: another club CompForge makes for the league,
+   * or a club of the game. Left out, a rule picks (`project/clubs.ts`). `spec.rival` is what
+   * is written into teams.txt either way.
+   */
+  rival?: number;
   /** The four names the game shows for a team. They go into `strings_to_add.txt`. */
   names: ClubNames;
   /** What is not as the source has it: who kept a like-player's name, what stayed the like-club's. */
@@ -391,6 +397,8 @@ function readMadeClubs(raw: unknown): MadeClub[] {
     out.push({
       source: club.source,
       spec: club.spec as unknown as ClubSpec,
+      // A pick that is not a team id is no pick: the rule gives the club its rival.
+      ...(isWhole(club.rival) && club.rival >= 1 && club.rival !== teamId ? { rival: club.rival } : {}),
       names: { full, abbr15, abbr10, abbr3 },
       notes: Array.isArray(club.notes) ? club.notes.filter((n): n is string => typeof n === 'string') : [],
     });

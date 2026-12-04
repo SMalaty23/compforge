@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS, LEVEL, type WorldData } from '@compforge/engine';
-import { budgetOf, findGameClubs, formatFacts, gameClub, gameNation, importView, lastTable, NOTHING_ADDED, projectAdds } from '../src/model/import.ts';
+import { budgetOf, findGameClubs, formatFacts, gameClub, gameNation, groupsInWords, importView, lastTable, NOTHING_ADDED, projectAdds } from '../src/model/import.ts';
 import { builtNationKey } from '../src/model/nation-build.ts';
 import { leagueName, teamName } from '../src/model/names.ts';
 import { leagueLines } from '../src/project/league.ts';
@@ -99,9 +99,31 @@ describe('Import: last season and the format, as the source has them', () => {
     ]);
     expect(lastTable(comp)?.season.season).toBe(2025);
     expect(lastTable(comp)?.rows.map((r) => r.clubId)).toEqual(['test:a']);
+    expect(lastTable(comp)?.groups).toEqual([]);
   });
 
-  it('takes a single named table, and none when a season has several', () => {
+  it('reads a season that was split group after group: the championship group first', () => {
+    const comp = competition('X', 'X', 'AA', [season(2025, ['a', 'b', 'c', 'd', 'e'], {
+      finished: true,
+      tables: [
+        { stage: 'Regular season', rows: [row(1, 'test:a'), row(2, 'test:b'), row(3, 'test:c'), row(4, 'test:d'), row(5, 'test:e')] },
+        { stage: 'Championship play-offs', rows: [row(1, 'test:b'), row(2, 'test:a')] },
+        { stage: 'Relegation play-offs', rows: [row(1, 'test:e'), row(2, 'test:c'), row(3, 'test:d')] },
+      ],
+    })]);
+    const last = lastTable(comp)!;
+    expect(last.rows.map((r) => `${r.position} ${r.clubId}`)).toEqual(['1 test:b', '2 test:a', '3 test:e', '4 test:c', '5 test:d']);
+    expect(last.groups).toEqual(['Championship play-offs', 'Relegation play-offs']);
+    expect(groupsInWords(last.groups)).toBe('Championship play-offs, then Relegation play-offs');
+    expect(groupsInWords([])).toBe('');
+    // The Import screen has each club's place from that order.
+    const world: WorldData = { countries: [country('AA', nation.name, { iso2: nation.iso2 })], clubs: ['a', 'b', 'c', 'd', 'e'].map((id) => club(id, `Club ${id}`, 'AA')), competitions: [comp] };
+    const open = importView(ctx, lookedUp(world), 'AA', null).page!.open!;
+    expect(open.competition.finalTable).toBe('2025/26');
+    expect(open.clubs.map((c) => `${c.name} ${c.lastPlace}`)).toEqual(['Club a 2', 'Club b 1', 'Club c 4', 'Club d 5', 'Club e 3']);
+  });
+
+  it('takes a single named table, and none when several tables give no one order', () => {
     const one = competition('X', 'X', 'AA', [season(2025, ['a'], { finished: true, tables: [{ stage: 'Final table', rows: [row(1, 'test:a')] }] })]);
     expect(lastTable(one)?.rows).toHaveLength(1);
     const split = competition('X', 'X', 'AA', [season(2025, ['a', 'b'], { finished: true, tables: [{ stage: 'Top', rows: [row(1, 'test:a')] }, { stage: 'Bottom', rows: [row(1, 'test:b')] }] })]);

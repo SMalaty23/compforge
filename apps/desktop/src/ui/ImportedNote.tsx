@@ -56,7 +56,7 @@ export function ImportedNote({ imported, made = [] }: { imported: ImportedFrom; 
       </Flagged>
       <p className="bnote">
         {imported.lastSeason === null
-          ? 'The file had no final table to read, so the places kept from last season start empty.'
+          ? 'The file had no final order to read, so the places kept from last season start empty.'
           : `Last season's places were read from ${imported.lastSeason}: a place whose club is not in the game starts empty.`}
       </p>
     </fieldset>

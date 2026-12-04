@@ -6,12 +6,15 @@
  * The panel lists what would be made and like which club, makes them at one click, and
  * lists what was made with what stayed the like-club's. The tables a club has rows in (the
  * squads, about 12 MB) are read the first time a club is made.
+ *
+ * A made club's rival is picked here (Samer asked for real rivals on 4 Dec 2026; the source
+ * names none): among the clubs of its league, with the rule's choice until somebody picks.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { missingClubTables, type WorldData } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
-import { plural } from '../model/format.ts';
-import { makeClubs, planClubs, unmakeClubs, type ClubsPlan, type ClubToMake, type LikeChoice, type MadeRow } from '../project/clubs.ts';
+import { ordinal, plural } from '../model/format.ts';
+import { makeClubs, planClubs, setRival, unmakeClubs, type ClubsPlan, type ClubToMake, type LikeChoice, type MadeRow } from '../project/clubs.ts';
 import { builderHref } from '../router.ts';
 import type { ProjectHandle } from './NationBuild.tsx';
 
@@ -66,28 +69,63 @@ function ToMake({ plan, likes, onLike }: { plan: ClubsPlan; likes: ReadonlyMap<s
   );
 }
 
-function Made({ rows, onRemove }: { rows: readonly MadeRow[]; onRemove: (source: string) => void }): ReactNode {
+/** What a club's rival is while nobody picks one, with who says so: the first choice of its list. */
+function unpickedLabel(row: MadeRow): string {
+  const rival = row.unpicked;
+  if (rival === null) return 'Not picked';
+  if (rival.by === 'named') return `Not picked: ${rival.name}, which has it as its rival`;
+  if (rival.by === 'like') return `Not picked: ${rival.name}, made like the rival of ${row.like.name}`;
+  return `Not picked: ${rival.name}, the rival of ${row.like.name} in the game`;
+}
+
+function Made({ rows, rivals, onRival, onRemove }: {
+  rows: readonly MadeRow[];
+  /** The clubs a rival is picked from: the clubs of the league, by name. */
+  rivals: readonly { id: number; name: string }[];
+  onRival: (source: string, rival: number | null) => void;
+  onRemove: (source: string) => void;
+}): ReactNode {
   return (
     <ul className="mk-made">
-      {rows.map((row) => (
-        <li key={row.source} className={row.error !== null ? 'is-broken' : undefined}>
-          <details>
-            <summary>
-              <span className="mk-made-name"><b>{row.name}</b> <span className="mk-code">{row.abbr3}</span></span>
-              <span className="mk-made-about">
-                team {row.teamId} · like {row.like.name} · {row.listed === 0
-                  ? `${plural(row.players, 'player')}, the like-club's`
-                  : `${plural(row.players, 'player')}: ${row.listed} of its list${row.players > row.listed ? `, ${row.players - row.listed} the like-club's` : ''}`}
-              </span>
-            </summary>
-            <div className="mk-made-more">
-              {row.error !== null && <p className="mk-error" role="alert">It is not written yet: {row.error}.</p>}
-              {row.notes.length > 0 && <ul>{row.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
-              <button type="button" className="imp-btn is-quiet" onClick={() => onRemove(row.source)}>Take it out</button>
-            </div>
-          </details>
-        </li>
-      ))}
+      {rows.map((row) => {
+        const picked = row.rival?.picked ? row.rival : null;
+        // A rival that was picked is on its list, wherever it plays.
+        const choices = picked && !rivals.some((c) => c.id === picked.id) ? [...rivals, { id: picked.id, name: picked.name }] : rivals;
+        return (
+          <li key={row.source} className={row.error !== null ? 'is-broken' : undefined}>
+            <details>
+              <summary>
+                <span className="mk-made-name"><b>{row.name}</b> <span className="mk-code">{row.abbr3}</span></span>
+                <span className="mk-made-about">
+                  team {row.teamId} · like {row.like.name} · {row.rival === null ? 'no rival' : `rival ${row.rival.name}${row.rival.picked ? '' : ' (not picked)'}`} · {row.listed === 0
+                    ? `${plural(row.players, 'player')}, the like-club's`
+                    : `${plural(row.players, 'player')}: ${row.listed} of its list${row.players > row.listed ? `, ${row.players - row.listed} the like-club's` : ''}`}
+                </span>
+              </summary>
+              <div className="mk-made-more">
+                {row.error !== null && <p className="mk-error" role="alert">It is not written yet: {row.error}.</p>}
+                <label className="mk-rival">
+                  <span>Its rival</span>
+                  <select
+                    value={picked?.id ?? ''} aria-label={`The rival of ${row.name}`}
+                    onChange={(e) => onRival(row.source, e.currentTarget.value === '' ? null : Number(e.currentTarget.value))}
+                  >
+                    <option value="">{unpickedLabel(row)}</option>
+                    {choices.filter((c) => c.id !== row.teamId).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </label>
+                <p className="muted">
+                  {row.lastPlace === null
+                    ? "Last season: the source has no place for it, so the like-club's stays."
+                    : `Last season: ${ordinal(row.lastPlace)}${row.lastPlace === 1 ? ', the champions' : ''}.`}
+                </p>
+                {row.notes.length > 0 && <ul>{row.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
+                <button type="button" className="imp-btn is-quiet" onClick={() => onRemove(row.source)}>Take it out</button>
+              </div>
+            </details>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -149,8 +187,10 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
             The clubs are in the order of {plan.order}, laid over the clubs of {plan.likeLeague?.name ?? 'the league'} from the strongest down (the number is the club&apos;s rating).
             A made club keeps the like-club&apos;s stadium, city, kits, crest, ratings and tactics; its players have the like-club&apos;s abilities and looks, with generic faces.
             {' '}{plan.lastSeason === null
-              ? "The source has no one final table of last season, so a made club's place of last season is the like-club's as well."
-              : `Its place of last season is read from ${plan.lastSeason}; a club that is not in that table keeps the like-club's.`}
+              ? "The source has no one final order of last season, so a made club's place of last season is the like-club's as well."
+              : plan.lastGroups === ''
+                ? `Its place of last season is read from ${plan.lastSeason}; a club that is not in that table keeps the like-club's.`
+                : `Its place of last season is read from ${plan.lastSeason}, which ended in groups: ${plan.lastGroups}. A club that was not in it keeps the like-club's.`}
           </p>
           <div className="imp-plan-foot">
             <button type="button" className="imp-btn is-primary" disabled={reading || plan.choices.length === 0} onClick={onMake}>
@@ -178,7 +218,15 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
             <b>{plural(plan.made.length, 'club')} made by CompForge</b>: team {plan.made.length === 1 ? 'id' : 'ids'} {span(plan.made.map((r) => r.teamId))}, {fmt(players)} players.
             {' '}They are in <a href={builderHref(plan.design)}>its league</a>, and an export writes them into the tables for FET.
           </p>
-          <Made rows={plan.made} onRemove={(source) => project.onChange(unmakeClubs(ctx, state, plan.design, new Set([source])))} />
+          <Made
+            rows={plan.made} rivals={plan.rivalChoices}
+            onRival={(source, rival) => project.onChange(setRival(ctx, state, plan.design, source, rival))}
+            onRemove={(source) => project.onChange(unmakeClubs(ctx, state, plan.design, new Set([source])))}
+          />
+          <p className="muted">
+            Open a club to pick its rival among the clubs of its league. The source names no rivals, so until one is picked a club has the club that picked it,
+            else the club that is made like its like-club&apos;s rival, else the like-club&apos;s own rival.
+          </p>
           <div className="imp-plan-foot">
             <button type="button" className="imp-btn is-quiet" onClick={() => project.onChange(unmakeClubs(ctx, state, plan.design))}>Take them all out</button>
             <span className="muted">

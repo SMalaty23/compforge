@@ -311,6 +311,23 @@
   color: var(--coral-soft);
 }
 
+.mk-rival {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.mk-rival select {
+  max-width: 420px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+}
+
 /* ---------------------------------------------------------------- game budget */
 
 .budget {

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS, NO_ZONES, resolvePath, SEASON, type WorldData } from '@compforge/engine';
-import { dbNationName, leagueName } from '../src/model/names.ts';
+import { dbNationName, leagueName, teamName } from '../src/model/names.ts';
 import { builtNationKey } from '../src/model/nation-build.ts';
 import { freeNumber } from '../src/project/defaults.ts';
 import { parseProjectState, updateDesign, type Design, type NationDesign, type ProjectState } from '../src/project/design.ts';
@@ -94,6 +94,34 @@ describe('what an import would make', () => {
 
     const old = plan(NO_PROJECT, 'OLD').draft!;
     expect(old.notes).toContain("Its clubs are those of 2025/26, the newest season in the file. The game's season starts in 2026.");
+  });
+
+  it('reads a season that ended in groups group after group, when a table of the whole season comes before them', () => {
+    // The second league's 2025/26 as a split season: made-up, known, second-team, other; then the top two and the bottom two among themselves.
+    const split: WorldData = {
+      ...world,
+      competitions: world.competitions.map((c) => (c.id !== 'test:T2' ? c : {
+        ...c,
+        seasons: c.seasons.map((s) => (s.season !== 2025 ? s : {
+          ...s,
+          tables: [
+            { stage: 'Regular season', rows: s.tables[0]!.rows },
+            { stage: 'Championship group', rows: [{ ...s.tables[0]!.rows[1]!, position: 1 }, { ...s.tables[0]!.rows[0]!, position: 2 }] },
+            { stage: 'Relegation group', rows: [{ ...s.tables[0]!.rows[3]!, position: 1 }, { ...s.tables[0]!.rows[2]!, position: 2 }] },
+          ],
+        })),
+      })),
+    };
+    const draft = plan(NO_PROJECT, 'T2', split).draft!;
+    // The championship group: the club of the game won it, the made-up club was second. Then the relegation group.
+    expect(draft.lastSeason).toEqual({ season: '2025/26', places: [first.teamId, -1, second.teamId, -1] });
+    expect(draft.notes).toEqual([
+      '2025/26 ended in 2 groups, so its final order is read group after group: Championship group, then Relegation group.',
+      ZONES_NOTE,
+    ]);
+    expect(draft.madeLast).toEqual([]);
+    // Egypt's two groups with no table of the whole season before them are not read: which is the top group is not said.
+    expect(plan(withEgypt, 'E1').draft!.lastSeason.season).toBe(null);
   });
 
   it('keeps asset id 9001 for the Egyptian top league, and gives it to nothing else', () => {
@@ -210,7 +238,7 @@ describe('a league that is already imported', () => {
   it('is known as the design it is, and is not imported twice', () => {
     const again = plan(start.state, 'T2');
     expect(again.blocker).toBe(null);
-    expect(again.existing).toEqual({ id: 'd1', name: 'Second league', was: 2, changed: false });
+    expect(again.existing).toEqual({ id: 'd1', name: 'Second league', was: 2, changed: false, changes: [] });
     // Its own league is not in its way, and its clubs are where it put them.
     expect(again.draft).toMatchObject({ assetId: 9002, clubs: [first.teamId, second.teamId], leaves: [] });
     const same = applyImport(start.state, world, again)!;
@@ -231,7 +259,14 @@ describe('a league that is already imported', () => {
     // The second team turns out to be a club of the game; the made-up club stays out.
     const news = decided('second-team', third.teamId);
     const p = plan(edited, 'T2', news);
-    expect(p.existing).toEqual({ id: 'd1', name: 'My second league', was: 2, changed: true });
+    // The panel says what bringing it up to date would change.
+    expect(p.existing).toEqual({
+      id: 'd1', name: 'My second league', was: 2, changed: true,
+      changes: [
+        'When it was imported 2 of its clubs were in the game; now 3 of 4 are.',
+        `Last season (2025/26): its first 4 places are an empty place, ${teamName(stock, first.teamId)}, ${teamName(stock, third.teamId)}, ${teamName(stock, second.teamId)}.`,
+      ],
+    });
     const { state, id } = applyImport(edited, news, p)!;
     expect(id).toBe('d1');
     expect(state.designs).toHaveLength(1);
@@ -251,6 +286,35 @@ describe('a league that is already imported', () => {
     expect(back.league).toEqual({ level: tier, clubs: [first.teamId] });
     expect(back.imported).toMatchObject({ teams: [first.teamId], flagged: [{ why: 'review' }, { why: 'missing' }, { id: 'test:other', why: 'missing' }] });
     expect(back.kind === 'league' && back.options.lastSeason).toEqual([-1, first.teamId, -1, -1]);
+    expect(plan(start.state, 'T2', gone).existing!.changes).toEqual([
+      'When it was imported 2 of its clubs were in the game; now 1 of 4 is.',
+      `Last season (2025/26): its first 4 places are an empty place, ${teamName(stock, first.teamId)}, an empty place, an empty place.`,
+    ]);
+  });
+
+  it('says what else is not as the world database has it', () => {
+    const p = (data: WorldData): string[] => plan(start.state, 'T2', data).existing!.changes;
+    const t2 = (change: (c: WorldData['competitions'][number]) => WorldData['competitions'][number]): WorldData =>
+      ({ ...world, competitions: world.competitions.map((c) => (c.id === 'test:T2' ? change(c) : c)) });
+    // Another club of the game in a club's place: the same number of them, not the same clubs.
+    expect(p(decided('other', third.teamId))).toEqual([
+      'Its clubs of the game are not the same clubs as when it was imported.',
+      `Last season (2025/26): its first 4 places are an empty place, ${teamName(stock, first.teamId)}, an empty place, ${teamName(stock, third.teamId)}.`,
+    ]);
+    // Only what is said about a club that is left out: the second team is not in the game after all.
+    expect(p(decided('second-team', null))).toEqual(['What is said about the clubs that are left out has changed: 2 clubs are flagged now.']);
+    // A newer season in the file, and a season with another number of clubs.
+    const newer = t2((c) => ({ ...c, seasons: [{ ...c.seasons[0]!, season: 2027, label: '2027/28' }, ...c.seasons.slice(1)] }));
+    expect(p(newer)).toEqual(['Its clubs were those of 2026/27; the newest season in the file is 2027/28.']);
+    const fewer = t2((c) => ({ ...c, seasons: c.seasons.map((s) => (s.season === 2026 ? { ...s, clubs: s.clubs.filter((id) => id !== 'test:made-up') } : s)) }));
+    expect(p(fewer)).toEqual([
+      'What is said about the clubs that are left out has changed: 1 club is flagged now.',
+      'The file lists 3 clubs for it now, and listed 4 when it was imported.',
+      `Last season (2025/26): its first 3 places are an empty place, ${teamName(stock, first.teamId)}, an empty place.`,
+    ]);
+    // The file has no final order any more.
+    const noTable = t2((c) => ({ ...c, seasons: c.seasons.map((s) => (s.season === 2025 ? { ...s, tables: [] } : s)) }));
+    expect(p(noTable)).toEqual(['The file has no final order of last season to read today, so the places kept from last season start empty.']);
   });
 
   it('two clubs of the file that are the same club of the game: the second is flagged', () => {

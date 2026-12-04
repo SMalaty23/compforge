@@ -211,3 +211,27 @@ export function clubsWorld(): WorldData {
   clubsSample = world;
   return clubsSample;
 }
+
+/**
+ * The same world with a 2025/26 that was split, as Egypt's was: a regular season of five
+ * (n1, n3, n2, n5, n4), then a championship group of the top two, which n3 won, and a
+ * relegation group of the other three (n4, n2, n5). So it ended n3, n1, n4, n2, n5.
+ */
+export function splitWorld(): WorldData {
+  const world = clubsWorld();
+  return {
+    ...world,
+    competitions: world.competitions.map((c) => ({
+      ...c,
+      seasons: c.seasons.map((s) => (s.season !== 2025 ? s : {
+        ...s,
+        clubs: ['n1', 'n3', 'n2', 'n5', 'n4'].map((id) => `test:${id}`),
+        tables: [
+          { stage: 'Championship play-offs', rows: [row(1, 'n3'), row(2, 'n1')] },
+          { stage: 'Regular season', rows: [row(1, 'n1'), row(2, 'n3'), row(3, 'n2'), row(4, 'n5'), row(5, 'n4')] },
+          { stage: 'Relegation play-offs', rows: [row(1, 'n4'), row(2, 'n2'), row(3, 'n5')] },
+        ],
+      })),
+    })),
+  };
+}

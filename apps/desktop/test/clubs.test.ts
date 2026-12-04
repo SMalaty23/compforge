@@ -14,7 +14,7 @@ import { loadCompdataDir } from '@compforge/engine/node';
 import type { Ctx } from '../src/model/context.ts';
 import { leagueName, teamCode, teamName } from '../src/model/names.ts';
 import { exportDryRun } from '../src/model/simulate.ts';
-import { makeClubs, planClubs, strengthOrder, unmakeClubs, type MakeResult } from '../src/project/clubs.ts';
+import { hasLastPlace, makeClubs, planClubs, setRival, strengthOrder, unmakeClubs, withLastPlace, type MakeResult } from '../src/project/clubs.ts';
 import { madeClubsOf, parseProjectState, updateDesign, type Design, type MadeClub, type NationDesign, type ProjectState } from '../src/project/design.ts';
 import { exportBlocker, exportFileCount, planExport, PROJECT_FILE, STRINGS_TO_ADD } from '../src/project/export.ts';
 import { applyImport, planImport } from '../src/project/import.ts';
@@ -22,7 +22,7 @@ import { buildWorking, type Working } from '../src/project/working.ts';
 import { decodeBytes, type Workspace } from '../src/workspace/load.ts';
 import { clubWorkspace, stockWorkspace } from './helpers.ts';
 import { projectOf, workingCtx } from './project-helpers.ts';
-import { clubsWorld, season } from './world-helpers.ts';
+import { clubsWorld, season, splitWorld } from './world-helpers.ts';
 
 /** The tables the app starts with, and the same with the squads read. */
 const small = stockWorkspace();
@@ -161,7 +161,7 @@ describe('what can be made for an imported league', () => {
     };
     const plan = planClubs(ctx, state, noTable, working, 'd1')!;
     expect(plan.order).toBe('the order the source lists them in for 2026/27');
-    // A season that ended in two tables has no one order of places: nothing is read from it.
+    // A season that ended in two tables, with no table of all its clubs before them, has no one order of places: nothing is read from it.
     const split: WorldData = {
       ...world,
       competitions: world.competitions.map((c) => ({
@@ -290,12 +290,255 @@ describe('making clubs', () => {
     const { ctx } = at(state);
     const plan = planImport(ctx, state, world, NILE)!;
     // Nothing to bring up to date: the design already has what the import would read today.
-    expect(plan.existing).toEqual({ id: 'd1', name: 'Nile league', was: 0, changed: false });
+    expect(plan.existing).toEqual({ id: 'd1', name: 'Nile league', was: 0, changed: false, changes: [] });
     expect(plan.draft).toMatchObject({ clubs: [], made: 4, flagged: [], lastSeason: { season: '2025/26', places: [20001, 20003, 20000, -1] } });
     // Somebody says afterwards that one of them is a club of the game: it stays the club that was made, until it is taken out by hand.
     const later = planImport(ctx, state, said('n1', { status: 'confirmed', teamId: 605, score: null, why: null }), NILE)!;
     expect(later.draft).toMatchObject({ clubs: [], made: 4, flagged: [] });
     expect(later.existing!.changed).toBe(false);
+  });
+});
+
+describe('last season of a season that was split', () => {
+  const start = importedLeague();
+  const split = splitWorld();
+  const GROUPS = '2025/26 ended in 2 groups, so its final order is read group after group: Championship play-offs, then Relegation play-offs.';
+  /** What a made club says about last season: its place, and whether it was the champion. */
+  const last = (state: ProjectState): [string, number | undefined, boolean | undefined][] => clubsOf(state).map((c) => [c.source, c.spec.lastPosition, c.spec.champion]);
+  /** The same clubs without what they say about last season. */
+  const rest = (state: ProjectState): unknown[] => clubsOf(state).map((c) => { const { lastPosition: _place, champion: _champion, ...spec } = c.spec; return { ...c, spec }; });
+  /** The import's plan for the league as the Import screen makes it, and the project after "Bring it up to date". */
+  const upToDate = (state: ProjectState, data: WorldData): ProjectState => applyImport(state, data, planImport(at(state).ctx, state, data, NILE)!)!.state;
+
+  it('is read group after group: the championship group first, then the relegation group', () => {
+    const state = importedLeague(split);
+    const { working, ctx } = at(state);
+    const plan = planClubs(ctx, state, split, working, 'd1')!;
+    expect(plan).toMatchObject({ lastSeason: '2025/26', lastGroups: 'Championship play-offs, then Relegation play-offs' });
+    expect(planClubs(at(start).ctx, start, world, at(start).working, 'd1')!.lastGroups).toBe('');
+    const draft = planImport(ctx, state, split, NILE)!.draft!;
+    expect(draft.lastSeason).toEqual({ season: '2025/26', places: [-1, -1, -1, -1] });
+    expect(draft.notes).toContain(GROUPS);
+
+    // n3 won the championship group, n1 was second in it; n4 and n2 were first and second of the relegation group.
+    const done = made(state, { data: split });
+    expect(last(done)).toEqual([['test:n2', 4, undefined], ['test:n1', 2, undefined], ['test:n4', 3, undefined], ['test:n3', 1, true]]);
+    expect(lastSeason(done)).toEqual([20003, 20001, 20002, 20000]);
+    // The tables have it: last season's place and the champion.
+    const links = at(done).working.db.tables.get('leagueteamlinks')!;
+    const cells = ['teamid', 'previousyeartableposition', 'champion'].map((c) => columnIndex(links, c));
+    expect(links.rows.filter((r) => /^2000[0-3]$/.test(r[cells[0]!]!)).map((r) => cells.map((c) => r[c]).join(' '))).toEqual(['20000 4 0', '20001 2 0', '20002 3 0', '20003 1 1']);
+    // The import has nothing to bring up to date.
+    expect(planImport(at(done).ctx, done, split, NILE)!.existing).toMatchObject({ changed: false, changes: [] });
+  });
+
+  it('clubs that are made already get their places when the league is brought up to date', () => {
+    // Made while the source had another order of last season: n1, n3, n2, then a club that went down.
+    const before = made(start);
+    expect(last(before)).toEqual([['test:n2', 3, undefined], ['test:n1', 1, true], ['test:n4', undefined, undefined], ['test:n3', 2, undefined]]);
+    const { ctx } = at(before);
+    const plan = planImport(ctx, before, split, NILE)!;
+    expect(plan.existing).toEqual({
+      id: 'd1', name: 'Nile league', was: 0, changed: true,
+      changes: [
+        'Last season (2025/26): its first 4 places are Canal Bank of Sinai, Nile City, Delta Port, Delta Stars.',
+        '4 clubs that CompForge makes have another place of last season in the file than in your project.',
+        GROUPS,
+      ],
+    });
+    expect(plan.draft!.madeLast).toEqual([{ club: 'test:n2', place: 4 }, { club: 'test:n1', place: 2 }, { club: 'test:n4', place: 3 }, { club: 'test:n3', place: 1 }]);
+
+    const after = upToDate(before, split);
+    expect(last(after)).toEqual([['test:n2', 4, undefined], ['test:n1', 2, undefined], ['test:n4', 3, undefined], ['test:n3', 1, true]]);
+    expect(lastSeason(after)).toEqual([20003, 20001, 20002, 20000]);
+    // Nothing else of a made club changed: its ids, its players, its names, its rival.
+    expect(rest(after)).toEqual(rest(before));
+    // It is as if the clubs were made today, and there is nothing left to bring up to date.
+    expect(clubsOf(after)).toEqual(clubsOf(made(importedLeague(split), { data: split })));
+    expect(planImport(at(after).ctx, after, split, NILE)!.existing).toMatchObject({ changed: false, changes: [] });
+    expect(at(after).working.counts.errors).toBe(0);
+  });
+
+  it('a season that gave no order when the clubs were made', () => {
+    // Two groups and no table of the whole season: nothing was read, and the clubs kept the like-clubs' places.
+    const twoTables: WorldData = {
+      ...split,
+      competitions: split.competitions.map((c) => ({ ...c, seasons: c.seasons.map((s) => (s.season === 2025 ? { ...s, tables: s.tables.filter((t) => t.stage !== 'Regular season') } : s)) })),
+    };
+    const state = importedLeague(twoTables);
+    const before = made(state, { data: twoTables });
+    expect(last(before).map(([, place, champion]) => [place, champion])).toEqual(Array.from({ length: 4 }, () => [undefined, undefined]));
+    expect(lastSeason(before)).toEqual([-1, -1, -1, -1]);
+    expect(planImport(at(before).ctx, before, twoTables, NILE)!.existing).toMatchObject({ changed: false });
+
+    // The same season with its regular season: now there is an order, and the clubs get it.
+    expect(planImport(at(before).ctx, before, split, NILE)!.existing!.changes).toEqual([
+      'Last season (2025/26): its first 4 places are Canal Bank of Sinai, Nile City, Delta Port, Delta Stars.',
+      '4 clubs that CompForge makes have another place of last season in the file than in your project.',
+      GROUPS,
+    ]);
+    const after = upToDate(before, split);
+    expect(last(after)).toEqual([['test:n2', 4, undefined], ['test:n1', 2, undefined], ['test:n4', 3, undefined], ['test:n3', 1, true]]);
+    expect(design(after).imported!.lastSeason).toBe('2025/26');
+
+    // And back: a file with no order to read takes the places away again, and the like-clubs' stay.
+    const gone = planImport(at(after).ctx, after, twoTables, NILE)!;
+    expect(gone.existing!.changes).toEqual([
+      'The file has no final order of last season to read today, so the places kept from last season start empty.',
+      '4 clubs that CompForge makes have another place of last season in the file than in your project.',
+    ]);
+    const back = upToDate(after, twoTables);
+    expect(clubsOf(back)).toEqual(clubsOf(before));
+    expect(lastSeason(back)).toEqual([-1, -1, -1, -1]);
+  });
+
+  it('a made club the world database does not have any more is left as it is', () => {
+    const before = made(start);
+    const without: WorldData = { ...split, clubs: split.clubs.filter((c) => c.id !== 'test:n3') };
+    const plan = planImport(at(before).ctx, before, without, NILE)!;
+    expect(plan.draft!.madeLast.map((m) => m.club)).toEqual(['test:n2', 'test:n1', 'test:n4']);
+    const after = applyImport(before, without, plan)!.state;
+    expect(last(after)).toEqual([['test:n2', 4, undefined], ['test:n1', 2, undefined], ['test:n4', 3, undefined], ['test:n3', 2, undefined]]);
+  });
+
+  it('a place of last season is put on a made club the way it is made with one', () => {
+    const [club] = clubsOf(made(start));
+    expect(hasLastPlace(club!, 3)).toBe(true);
+    expect(hasLastPlace(club!, null)).toBe(false);
+    const first = withLastPlace(club!, 1);
+    expect([first.spec.lastPosition, first.spec.champion]).toEqual([1, true]);
+    expect(hasLastPlace(first, 1)).toBe(true);
+    // A place that is not the first is no champion's, and no place at all leaves both out.
+    expect(withLastPlace(first, 2).spec).toEqual({ ...club!.spec, lastPosition: 2 });
+    const none = withLastPlace(first, null).spec;
+    expect('lastPosition' in none || 'champion' in none).toBe(false);
+    expect(hasLastPlace(withLastPlace(first, null), null)).toBe(true);
+    // The keys come in the order a club is made with.
+    expect(Object.keys(first.spec)).toEqual(['teamId', 'like', 'name', 'leagueId', 'tablePosition', 'lastPosition', 'champion', ...Object.keys(club!.spec).filter((k) => !['teamId', 'like', 'name', 'leagueId', 'tablePosition', 'lastPosition', 'champion'].includes(k))]);
+    expect(withLastPlace(club!, 3)).toEqual(club);
+  });
+});
+
+describe('the rival of a made club', () => {
+  const start = importedLeague();
+  const state = made(start);
+  const { ctx, working } = at(state);
+  const rivalOf = rivals();
+  /** source -> [the rival that was picked, the rival that is written]. */
+  const rivalsIn = (s: ProjectState): Record<string, [number | undefined, number | undefined]> =>
+    Object.fromEntries(clubsOf(s).map((c) => [c.source.slice(5), [c.rival, c.spec.rival]]));
+  const rows = (s: ProjectState) => planClubs(at(s).ctx, s, world, at(s).working, 'd1')!.made;
+  const byRule = rivalsIn(state);
+
+  it('is picked among the clubs of its league', () => {
+    const plan = planClubs(ctx, state, world, working, 'd1')!;
+    expect(plan.rivalChoices).toEqual([
+      { id: 20003, name: 'Canal Bank of Sinai' }, { id: 20002, name: 'Delta Port' }, { id: 20000, name: 'Delta Stars' }, { id: 20001, name: 'Nile City' },
+    ]);
+    // Nobody has picked: each has what the rule gives it, and says who says so.
+    expect(Object.values(byRule).every(([pick]) => pick === undefined)).toBe(true);
+    for (const row of plan.made) {
+      const club = clubsOf(state).find((c) => c.source === row.source)!;
+      const likes = rivalOf.get(club.spec.like)!;
+      if (club.spec.rival !== undefined) {
+        // The made club that is made like the like-club's rival.
+        expect(row.rival).toEqual({ id: club.spec.rival, name: clubsOf(state).find((c) => c.spec.teamId === club.spec.rival)!.names.full, picked: false });
+        expect(row.unpicked).toEqual({ id: club.spec.rival, name: row.rival!.name, by: 'like' });
+      } else {
+        // Nothing of its own league: the like-club's own rival stays, a club of the like league.
+        expect(row.rival).toEqual({ id: likes, name: teamName(ctx, likes), picked: false });
+        expect(row.unpicked).toEqual({ id: likes, name: teamName(ctx, likes), by: 'like-club' });
+      }
+    }
+    expect(plan.made.map((r) => r.lastPlace)).toEqual([3, 1, null, 2]);
+  });
+
+  it('a pick is written, and the club that was picked has the club that picked it', () => {
+    // Nile City (20001) against Delta Port (20002).
+    const picked = setRival(ctx, state, 'd1', 'test:n1', 20002);
+    expect(rivalsIn(picked).n1).toEqual([20002, 20002]);
+    // Delta Port has no pick of its own: a rivalry goes both ways until somebody says otherwise.
+    expect(rivalsIn(picked).n4).toEqual([undefined, 20001]);
+    expect(rivalsIn(picked).n2).toEqual(byRule.n2);
+    expect(rivalsIn(picked).n3).toEqual(byRule.n3);
+    const [, nile, port] = rows(picked);
+    expect(nile!.rival).toEqual({ id: 20002, name: 'Delta Port', picked: true });
+    expect(nile!.unpicked).toEqual(rows(state)[1]!.unpicked);
+    expect(port!.rival).toEqual({ id: 20001, name: 'Nile City', picked: false });
+    expect(port!.unpicked).toEqual({ id: 20001, name: 'Nile City', by: 'named' });
+    // Nothing else of a club changed.
+    const same = (c: MadeClub): unknown => { const { rival: _pick, ...rest } = c; const { rival: _rival, ...spec } = c.spec; return { ...rest, spec }; };
+    expect(clubsOf(picked).map(same)).toEqual(clubsOf(state).map(same));
+
+    // The tables have it.
+    const teams = at(picked).working.db.tables.get('teams')!;
+    const [id, rival] = [columnIndex(teams, 'teamid'), columnIndex(teams, 'rivalteam')];
+    const written = new Map(teams.rows.map((r) => [toInt(r[id]), toInt(r[rival])]));
+    expect([written.get(20001), written.get(20002)]).toEqual([20002, 20001]);
+    for (const club of clubsOf(picked)) expect(written.get(club.spec.teamId)).toBe(club.spec.rival ?? rivalOf.get(club.spec.like));
+    expect(at(picked).working.counts.errors).toBe(0);
+
+    // Delta Port picks for itself: its own pick wins, and Nile City keeps the one that was picked for it.
+    const both = setRival(at(picked).ctx, picked, 'd1', 'test:n4', 20003);
+    expect(rivalsIn(both).n4).toEqual([20003, 20003]);
+    expect(rivalsIn(both).n1).toEqual([20002, 20002]);
+    expect(rivalsIn(both).n3).toEqual([undefined, 20002]);
+
+    // Two clubs pick the same one: it has the first of them.
+    const two = setRival(at(picked).ctx, picked, 'd1', 'test:n2', 20002);
+    expect(rivalsIn(two).n4).toEqual([undefined, 20000]);
+
+    // The pick is taken back: everything is as the rule has it again.
+    const back = setRival(at(picked).ctx, picked, 'd1', 'test:n1', null);
+    expect(back).toEqual(state);
+  });
+
+  it('a club of the game can be picked; the club itself and a club that is not there cannot', () => {
+    const game = setRival(ctx, state, 'd1', 'test:n1', 605);
+    expect(rivalsIn(game).n1).toEqual([605, 605]);
+    expect(rows(game)[1]!.rival).toEqual({ id: 605, name: teamName(ctx, 605), picked: true });
+    expect(setRival(ctx, state, 'd1', 'test:n1', 20001)).toEqual(state);
+    expect(setRival(ctx, state, 'd1', 'test:n1', 999_999)).toEqual(state);
+    // A club that is not made, or a design that is not there: nothing changes.
+    expect(design(setRival(ctx, state, 'd1', 'test:nobody', 20002))).toBe(design(state));
+    expect(setRival(ctx, state, 'd9', 'test:n1', 20002)).toEqual(state);
+  });
+
+  it('a pick stays when clubs are made, taken out or brought up to date, until the club it names is taken out', () => {
+    // One club is made and picks a club of the game; the others are made afterwards.
+    const one = made(start, { only: ['n1'] });
+    const picked = setRival(at(one).ctx, one, 'd1', 'test:n1', 605);
+    const all = made(picked);
+    expect(rivalsIn(all).n1).toEqual([605, 605]);
+
+    const pair = setRival(ctx, state, 'd1', 'test:n1', 20002);
+    // Another club is taken out: the pick stays.
+    const less = unmakeClubs(at(pair).ctx, pair, 'd1', new Set(['test:n3']));
+    expect(rivalsIn(less).n1).toEqual([20002, 20002]);
+    expect(rivalsIn(less).n4).toEqual([undefined, 20001]);
+    // The league is brought up to date: the pick stays.
+    const split = splitWorld();
+    const fresh = applyImport(pair, split, planImport(at(pair).ctx, pair, split, NILE)!)!.state;
+    expect(rivalsIn(fresh).n1).toEqual([20002, 20002]);
+    expect(rivalsIn(fresh).n4).toEqual([undefined, 20001]);
+    // The club it names is taken out: it is no pick any more, and the rule gives Nile City its rival.
+    const gone = unmakeClubs(at(pair).ctx, pair, 'd1', new Set(['test:n4']));
+    expect(rivalsIn(gone).n1![0]).toBeUndefined();
+    expect(rivalsIn(gone).n1![1]).not.toBe(20002);
+    expect(clubsOf(gone).some((c) => c.rival === 20002 || c.spec.rival === 20002)).toBe(false);
+    expect(gone).toEqual(unmakeClubs(ctx, state, 'd1', new Set(['test:n4'])));
+  });
+
+  it('is kept in a saved project', () => {
+    const picked = setRival(ctx, state, 'd1', 'test:n1', 20002);
+    expect(parseProjectState(JSON.parse(JSON.stringify(picked)))).toEqual(picked);
+    // What is not a team id is no pick, and neither is the club itself.
+    const read = (rival: unknown): number | undefined => {
+      const raw = JSON.parse(JSON.stringify(picked)) as { designs: { clubs: { rival?: unknown }[] }[] };
+      raw.designs[0]!.clubs[1]!.rival = rival;
+      return parseProjectState(raw).designs[0]!.clubs![1]!.rival;
+    };
+    expect([read(20003), read('20003'), read(2.5), read(0), read(20001), read(null)]).toEqual([20003, undefined, undefined, undefined, undefined, undefined]);
   });
 });
 

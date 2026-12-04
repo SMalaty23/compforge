@@ -9,7 +9,7 @@
  * is which.
  */
 import {
-  countMatches, DEFAULT_LIMITS, lastFinishedSeason, latestSeason, LEVEL, nodePath, setting, toInt,
+  countMatches, DEFAULT_LIMITS, finalOrder, lastFinishedSeason, latestSeason, LEVEL, nodePath, setting, toInt,
   type Limits, type MatchCounts, type MatchStatus, type WorldClub, type WorldCompetition, type WorldCountry, type WorldData, type WorldFormat,
   type WorldKind, type WorldSeason, type WorldTableRow,
 } from '@compforge/engine';
@@ -236,16 +236,30 @@ function kindLabel(comp: Pick<WorldCompetition, 'kind' | 'tier' | 'women'>): str
   return `${KIND_WORDS[comp.kind] ?? comp.kind}${comp.tier !== null ? `, tier ${comp.tier}` : ''}${comp.women ? ' · women' : ''}`;
 }
 
+/** The order of places "last season" is read from. */
+export interface LastTable {
+  season: WorldSeason;
+  /** Every club with its final place as `position`. */
+  rows: WorldTableRow[];
+  /** The groups the order was read from one after the other, the top group first. Empty when one table has it. */
+  groups: string[];
+}
+
 /**
- * The final table "last season" is read from: the plain table of the newest finished
- * season. A season that only has several named tables (a split league, two zones) has no
- * one order of places, so it gives none.
+ * The final order "last season" is read from: that of the newest finished season (the
+ * engine's `finalOrder`). A season with one table gives that table. A season that was split
+ * gives the championship group's places and then the relegation group's (Samer, 4 Dec 2026).
+ * A season whose tables give no one order (two zones side by side) gives none.
  */
-export function lastTable(comp: Pick<WorldCompetition, 'seasons'>): { season: WorldSeason; rows: WorldTableRow[] } | null {
+export function lastTable(comp: Pick<WorldCompetition, 'seasons'>): LastTable | null {
   const season = lastFinishedSeason(comp);
-  if (!season) return null;
-  const table = season.tables.find((t) => t.stage === '') ?? (season.tables.length === 1 ? season.tables[0] : undefined);
-  return table && table.rows.length > 0 ? { season, rows: table.rows } : null;
+  const order = season ? finalOrder(season) : null;
+  return season && order ? { season, rows: order.rows, groups: order.groups } : null;
+}
+
+/** "Championship play-offs, then Relegation play-offs": the groups a final order was read from, under the source's own names. */
+export function groupsInWords(groups: readonly string[]): string {
+  return groups.join(', then ');
 }
 
 const times = (n: number): string => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);

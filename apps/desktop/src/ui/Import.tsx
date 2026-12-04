@@ -240,7 +240,7 @@ export function draftLines(draft: ImportDraft): string[] {
   const known = places.filter((team) => team !== -1).length;
   const first = `its first ${places.length === 1 ? 'place' : `${places.length} places`}`;
   lines.push(season === null
-    ? `Last season: the file has no final table to read, so ${first} start${places.length === 1 ? 's' : ''} empty.`
+    ? `Last season: the file has no final order to read, so ${first} start${places.length === 1 ? 's' : ''} empty.`
     : known === places.length
       ? `Last season (${season}): ${first} ${places.length === 1 ? 'is' : 'are'} written.`
       : known === 0
@@ -260,13 +260,16 @@ function ImportPanel({ plan, onImport }: { plan: ImportPlan; onImport: (() => vo
         {blocker === null && draft !== null && !existing.changed && <p className="muted">Its clubs are as the world database has them today.</p>}
         {blocker === null && draft !== null && existing.changed && (
           <>
-            <p>
-              The world database says something else about its clubs than when it was imported: then {existing.was} of them {existing.was === 1 ? 'was' : 'were'} in the game,
-              now {draft.clubs.length} of {draft.teams} {draft.clubs.length === 1 ? 'is' : 'are'}{draft.made > 0 ? `, and ${draft.made} ${draft.made === 1 ? 'is' : 'are'} made` : ''}.
-            </p>
+            <p>It is not as the world database has it today:</p>
+            <ul className="imp-plan-lines">
+              {existing.changes.map((line) => <li key={line}>{line}</li>)}
+            </ul>
             <div className="imp-plan-foot">
               <button type="button" className="imp-btn is-primary" disabled={onImport === null} onClick={onImport ?? undefined}>Bring it up to date</button>
-              <span className="muted">What you changed in the Builder stays: a club you put in by hand, the format, the name.</span>
+              <span className="muted">
+                What you changed in the Builder stays: a club you put in by hand, the format, the name.
+                {draft.made > 0 ? ' A club that CompForge makes keeps its ids, its players, its names and its rival.' : ''}
+              </span>
             </div>
           </>
         )}

@@ -4,11 +4,11 @@
  */
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { WorldData } from '@compforge/engine';
+import { columnIndex, type WorldData } from '@compforge/engine';
 import { Screens, type ProjectProps } from '../src/App.tsx';
 import { dbNationName, leagueName, teamName } from '../src/model/names.ts';
 import { builtNationKey } from '../src/model/nation-build.ts';
-import { makeClubs } from '../src/project/clubs.ts';
+import { makeClubs, setRival } from '../src/project/clubs.ts';
 import type { NationDesign, ProjectState } from '../src/project/design.ts';
 import { applyImport, planImport } from '../src/project/import.ts';
 import { buildWorking } from '../src/project/working.ts';
@@ -20,7 +20,7 @@ import type { Workspace } from '../src/workspace/load.ts';
 import { clubWorkspace, stockCtx, stockWorkspace } from './helpers.ts';
 import { workingCtx } from './project-helpers.ts';
 import { visibleText } from './render.ts';
-import { clubsWorld, importWorld, sampleWorld } from './world-helpers.ts';
+import { clubsWorld, importWorld, sampleWorld, splitWorld } from './world-helpers.ts';
 
 const ws = stockWorkspace();
 const ctx = stockCtx();
@@ -193,7 +193,7 @@ describe('Import screen: a league into the Builder', () => {
     expect(words).toContain('3 places in its table, and each pair of clubs meets twice.');
     expect(words).toContain('None of its 3 clubs is in the game.');
     expect(words).toContain('3 clubs are left out and flagged: 3 not in the game.');
-    expect(words).toContain('Last season: the file has no final table to read, so its first 3 places start empty.');
+    expect(words).toContain('Last season: the file has no final order to read, so its first 3 places start empty.');
     expect(words).toContain('The source does not say how often the clubs meet, so twice is used.');
     expect(html).toMatch(/<button type="button" class="imp-btn is-primary">Import it<\/button>/);
   });
@@ -221,9 +221,13 @@ describe('Import screen: a league into the Builder', () => {
     const html = page(second, state, news);
     const words = visibleText(html);
     expect(words).toContain('It is in your project as Second league .');
-    expect(words).toContain('The world database says something else about its clubs than when it was imported: then 2 of them were in the game, now 3 of 4 are.');
+    // What bringing it up to date would change, line by line.
+    expect(words).toContain('It is not as the world database has it today: When it was imported 2 of its clubs were in the game; now 3 of 4 are. '
+      + `Last season (2025/26): its first 4 places are an empty place, ${teamName(ctx, sample.first.teamId)}, ${teamName(ctx, sample.third.teamId)}, ${teamName(ctx, sample.second.teamId)}. Bring it up to date`);
     expect(html).toMatch(/<button type="button" class="imp-btn is-primary">Bring it up to date<\/button>/);
     expect(words).toContain('What you changed in the Builder stays: a club you put in by hand, the format, the name.');
+    // No club of it is made, so nothing is said about made clubs.
+    expect(words).not.toContain('A club that CompForge makes keeps');
   });
 
   it('words the counts of a plan', () => {
@@ -238,7 +242,7 @@ describe('Import screen: a league into the Builder', () => {
     expect(lines({ lastSeason: { season: '2025/26', places: [5, 6] } })[3]).toBe('Last season (2025/26): its first 2 places are written.');
     expect(lines({ lastSeason: { season: '2025/26', places: [-1, 6, -1] } })[3]).toBe('Last season (2025/26): 1 of its first 3 places is a club of the game; the others start empty.');
     expect(lines({ lastSeason: { season: '2025/26', places: [-1] } })[3]).toBe('Last season (2025/26): none of its first place is a club of the game, so it starts empty.');
-    expect(lines({ lastSeason: { season: null, places: [-1] } })[3]).toBe('Last season: the file has no final table to read, so its first place starts empty.');
+    expect(lines({ lastSeason: { season: null, places: [-1] } })[3]).toBe('Last season: the file has no final order to read, so its first place starts empty.');
   });
 });
 
@@ -268,7 +272,7 @@ describe('Builder: a design that was imported', () => {
     const words = visibleText(builder(importedInto(withEgypt, 'E1'), 'd1'));
     expect(words).toContain('Imported from test with its clubs of 2026/27: none of its 3 clubs were in the game.');
     expect(words).toContain('Not in the game (3): Example Nile, Example Delta, Example Canal.');
-    expect(words).toContain('The file had no final table to read, so the places kept from last season start empty.');
+    expect(words).toContain('The file had no final order to read, so the places kept from last season start empty.');
     expect(words).toContain('League 9001 in the database');
     expect(words).not.toContain('To review');
   });
@@ -299,6 +303,15 @@ describe('Import screen: making the clubs the game does not have', () => {
   })();
   const saudi = leagueName(ctx, 350);
   const likeOf = (state: ProjectState, source: string): string => teamName(ctx, state.designs[0]!.clubs!.find((c) => c.source === source)!.spec.like);
+  /** The rival a made club has in teams.txt, by name: its own, or the like-club's when it has none. */
+  const rivalOf = (state: ProjectState, source: string): string => {
+    const clubs = state.designs[0]!.clubs!;
+    const club = clubs.find((c) => c.source === source)!;
+    if (club.spec.rival !== undefined) return clubs.find((c) => c.spec.teamId === club.spec.rival)?.names.full ?? teamName(ctx, club.spec.rival);
+    const teams = squads.db.tables.get('teams')!;
+    const [id, rival] = [columnIndex(teams, 'teamid'), columnIndex(teams, 'rivalteam')];
+    return teamName(ctx, Number(teams.rows.find((r) => r[id] === String(club.spec.like))![rival]));
+  };
   const idle: SquadsUi = { step: 'idle', message: null, onLoad: () => {} };
 
   it('offers to make them, each like a club of the league its own league is made like', () => {
@@ -358,8 +371,12 @@ describe('Import screen: making the clubs the game does not have', () => {
     const players = made.designs[0]!.clubs!.reduce((n, c) => n + c.spec.squad.length, 0);
     expect(words).toContain(`4 clubs made by CompForge : team ids 20000 to 20003, ${players} players. They are in its league , and an export writes them into the tables for FET.`);
     expect(html).toContain(`<a href="${builderHref('d1')}">its league</a>`);
-    expect(words).toContain(`Delta Stars DEL team 20000 · like ${likeOf(made, 'test:n2')} · 23 players: 16 of its list, 7 the like-club's`);
-    expect(words).toContain(`Canal Bank of Sinai CAN team 20003 · like ${likeOf(made, 'test:n3')} · 20 players, the like-club's`);
+    expect(words).toContain(`Delta Stars DEL team 20000 · like ${likeOf(made, 'test:n2')} · rival ${rivalOf(made, 'test:n2')} (not picked) · 23 players: 16 of its list, 7 the like-club's`);
+    expect(words).toContain(`Canal Bank of Sinai CAN team 20003 · like ${likeOf(made, 'test:n3')} · rival ${rivalOf(made, 'test:n3')} (not picked) · 20 players, the like-club's`);
+    // Where each finished last season, as the source has it.
+    expect(words).toContain('Last season: 1st, the champions.');
+    expect(words).toContain('Last season: 3rd.');
+    expect(words).toContain("Last season: the source has no place for it, so the like-club's stays.");
     expect(words).toContain("No squad list: all 20 players are the like-club's, under their own names.");
     expect(words).toContain("The source gives no colours and no founding year for it: they are the like-club's.");
     expect(html.match(/<button type="button" class="imp-btn is-quiet">Take it out<\/button>/g)).toHaveLength(4);
@@ -374,6 +391,57 @@ describe('Import screen: making the clubs the game does not have', () => {
     // The footer and the export count them with the rest of the project.
     expect(words).toContain('Stock FC 27 data and 1 country, 1 competition and 4 clubs of yours (not written anywhere until you export)');
     expect(words).toContain('It is in your project as Nile league . Its clubs are as the world database has them today.');
+  });
+
+  it('lets a rival be picked for each made club, among the clubs of its league', () => {
+    const before = page(address, made, nile, squads);
+    // Every club has a list: what the rule gives it first, then the other clubs of the league by name.
+    expect(before.match(/<select aria-label="The rival of [^"]+">/g)).toHaveLength(4);
+    const list = (html: string, club: string): string[] =>
+      [...html.match(new RegExp(`<select aria-label="The rival of ${club}">(.*?)</select>`))![1]!.matchAll(/<option value="(\d*)"( selected="")?>([^<]*)<\/option>/g)].map((m) => `${m[1]}${m[2] ? '*' : ''} ${m[3]}`);
+    expect(list(before, 'Nile City')).toEqual([
+      `* Not picked: ${rivalOf(made, 'test:n1')}, made like the rival of ${likeOf(made, 'test:n1')}`,
+      '20003 Canal Bank of Sinai', '20002 Delta Port', '20000 Delta Stars',
+    ]);
+    expect(list(before, 'Delta Stars')[0]).toBe(`* Not picked: ${rivalOf(made, 'test:n2')}, the rival of ${likeOf(made, 'test:n2')} in the game`);
+    expect(visibleText(before)).toContain('Open a club to pick its rival among the clubs of its league. The source names no rivals, so until one is picked a club has the club that picked it, '
+      + "else the club that is made like its like-club's rival, else the like-club's own rival.");
+
+    // Nile City against Delta Port: picked for the one, and the other has it as long as nobody picks for it.
+    const working = buildWorking(squads, made);
+    const picked = setRival(workingCtx(working), made, 'd1', 'test:n1', 20002);
+    const html = page(address, picked, nile, squads);
+    const words = visibleText(html);
+    expect(words).toContain(`Nile City NCY team 20001 · like ${likeOf(picked, 'test:n1')} · rival Delta Port · 26 players`);
+    expect(words).toContain(`Delta Port DET team 20002 · like ${likeOf(picked, 'test:n4')} · rival Nile City (not picked) · 23 players`);
+    expect(list(html, 'Nile City').filter((o) => o.includes('*'))).toEqual(['20002* Delta Port']);
+    expect(list(html, 'Delta Port')[0]).toBe('* Not picked: Nile City, which has it as its rival');
+    // A club of the game that was picked from outside the league is on the list too.
+    const outside = setRival(workingCtx(working), made, 'd1', 'test:n1', 605);
+    expect(list(page(address, outside, nile, squads), 'Nile City').filter((o) => o.includes('*'))).toEqual([`605* ${teamName(ctx, 605)}`]);
+  });
+
+  it('offers to bring made clubs up to date when last season is read differently', () => {
+    const split = splitWorld();
+    const words = visibleText(page(address, made, split, squads));
+    expect(words).toContain('It is in your project as Nile league . It is not as the world database has it today: '
+      + 'Last season (2025/26): its first 4 places are Canal Bank of Sinai, Nile City, Delta Port, Delta Stars. '
+      + '4 clubs that CompForge makes have another place of last season in the file than in your project. '
+      + '2025/26 ended in 2 groups, so its final order is read group after group: Championship play-offs, then Relegation play-offs. '
+      + 'Bring it up to date What you changed in the Builder stays: a club you put in by hand, the format, the name. '
+      + 'A club that CompForge makes keeps its ids, its players, its names and its rival.');
+    // The list of the league's clubs has the places of that order already.
+    expect(words).toContain('4 clubs 0 in the game · 4 not in the game · 4 of them made · places of 2025/26');
+    // Brought up to date, there is nothing left to say, and the made clubs have their places.
+    const working = buildWorking(squads, made);
+    const fresh = applyImport(made, split, planImport(workingCtx(working), made, split, 'test:N1')!)!.state;
+    const after = visibleText(page(address, fresh, split, squads));
+    expect(after).toContain('It is in your project as Nile league . Its clubs are as the world database has them today.');
+    expect(after).toContain('Last season: 4th.');
+    expect(after).not.toContain('Bring it up to date');
+    // A league whose clubs are still to be made says how last season is read.
+    expect(visibleText(page(address, imported(squads), split, squads))).toContain(
+      "Its place of last season is read from 2025/26, which ended in groups: Championship play-offs, then Relegation play-offs. A club that was not in it keeps the like-club's.");
   });
 
   it('says so while a made club is not written, because the squads are not read yet', () => {

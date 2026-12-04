@@ -12,8 +12,11 @@
  *     its row is made like, strongest first (`overallrating`), top on top and bottom on
  *     bottom;
  *   - its place in the table as the season starts: its place in that same table;
- *   - last season's place: only when the source has one final order of places;
- *   - its rival: the made club that is made like its like-club's rival, when there is one;
+ *   - last season's place: its place in the final order of the newest finished season, when
+ *     that season has one (a split season has: the championship group first, Samer, 4 Dec
+ *     2026). It follows the source when the league is brought up to date on the Import screen;
+ *   - its rival: the club Samer picks for it. Until he does: the made club that picked it,
+ *     else the made club that is made like its like-club's rival, when there is one;
  *   - its ids: the lowest free team ids from 20000 and player ids from 88151.
  *
  * A made club is kept whole with its design (`MadeClub`), so the project builds without the
@@ -24,7 +27,7 @@ import {
   type WorldClub, type WorldCompetition, type WorldData, type WorldSeason,
 } from '@compforge/engine';
 import { cached, type Ctx } from '../model/context.ts';
-import { lastTable } from '../model/import.ts';
+import { groupsInWords, lastTable } from '../model/import.ts';
 import { leagueName, teamName, text } from '../model/names.ts';
 import { madeClubsOf, updateDesign, type Design, type MadeClub, type ProjectState } from './design.ts';
 import { leagueIdOf } from './league.ts';
@@ -54,6 +57,21 @@ export interface ClubToMake {
   founded: boolean;
 }
 
+/** Who says what a made club's rival is while nobody picks one. */
+export type RivalBy =
+  /** Another made club of the league has this club as the rival that was picked for it. */
+  | 'named'
+  /** It is the made club that is made like the like-club's rival. */
+  | 'like'
+  /** Nothing of its own league: the like-club's rival stays, a club of the league it was made like. */
+  | 'like-club';
+
+export interface RivalRow {
+  id: number;
+  name: string;
+  by: RivalBy;
+}
+
 /** A club the design makes, as the screens show it. */
 export interface MadeRow {
   /** Its id in the world database. */
@@ -66,6 +84,12 @@ export interface MadeRow {
   /** Its players: how many come from the squad list, and how many are the like-club's under their own names. */
   players: number;
   listed: number;
+  /** Where it finished last season, when the source said so; null when the like-club's place stays. */
+  lastPlace: number | null;
+  /** Its rival as it is written into teams.txt: its own, or the like-club's when it has none. `picked`: it was picked by hand. */
+  rival: { id: number; name: string; picked: boolean } | null;
+  /** What its rival is while nobody picks one, and who says so. */
+  unpicked: RivalRow | null;
   notes: string[];
   /** Why it is not written into the tables, or null. */
   error: string | null;
@@ -79,10 +103,14 @@ export interface ClubsPlan {
   likeLeague: { id: number; name: string } | null;
   /** Where the order of the clubs comes from: "the table of 2026/27 after 8 games", or the source's list. */
   order: string;
-  /** The season last season's places are read from ("2025/26"), or null when the source has no one final table: a made club then keeps the like-club's place. */
+  /** The season last season's places are read from ("2025/26"), or null when the source has no one final order: a made club then keeps the like-club's place. */
   lastSeason: string | null;
+  /** The groups that season ended in, in the order they are read ("Championship play-offs, then Relegation play-offs"); '' when one table has the order. */
+  lastGroups: string;
   toMake: ClubToMake[];
   made: MadeRow[];
+  /** The clubs a made club's rival can be picked from: the clubs of its league, by name. */
+  rivalChoices: { id: number; name: string }[];
   /** Clubs somebody still has to look at: they can be made once it is said that they are not in the game. */
   toReview: number;
   /** The clubs of the like league, strongest first: what a club can be made like. */
@@ -178,24 +206,44 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
   });
 
   const built = new Map(working.clubs.filter((c) => c.design === design.id).map((c) => [c.source, c]));
+  // A made club is named as it was made, whether or not the tables have it yet.
+  const madeName = new Map(mine.map((c) => [c.spec.teamId, c.names.full]));
+  const nameOf = (team: number): string => madeName.get(team) ?? teamName(ctx, team);
+  const rule = rivalRule(ctx, mine);
+  const likeRival = rivals(ctx);
   const made: MadeRow[] = mine.map((club) => {
     const squad = Array.isArray(club.spec.squad) ? club.spec.squad : [];
+    // The like-club's own rival: what teams.txt keeps when the club has none of its own.
+    const kept = likeRival.get(club.spec.like);
+    const likes = kept !== undefined && ctx.teams.has(kept) ? kept : undefined;
+    const without = rule.get(club.source)?.rule;
+    const written = club.spec.rival ?? likes;
     return {
       source: club.source, teamId: club.spec.teamId, name: club.names.full, abbr3: club.names.abbr3,
       like: { id: club.spec.like, name: teamName(ctx, club.spec.like), overall: ctx.teams.get(club.spec.like)?.overall ?? null },
       players: squad.length, listed: squad.filter((p) => p.name !== undefined).length,
+      lastPlace: club.spec.lastPosition ?? null,
+      rival: written === undefined ? null : { id: written, name: nameOf(written), picked: club.rival !== undefined && club.rival === club.spec.rival },
+      unpicked: without ? { id: without.team, name: nameOf(without.team), by: without.by } : likes === undefined ? null : { id: likes, name: nameOf(likes), by: 'like-club' },
       notes: club.notes, error: built.get(club.source)?.error ?? null,
     };
   });
 
+  // A rival is picked among the clubs of the league: the ones CompForge makes, and the clubs of the game that play in it.
+  const inLeague = new Map<number, string>(mine.map((c) => [c.spec.teamId, c.names.full]));
+  for (const link of ctx.links.get(leagueId) ?? []) if (!inLeague.has(link.teamId)) inLeague.set(link.teamId, teamName(ctx, link.teamId));
+  const rivalChoices = [...inLeague].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id - b.id);
+
+  const last = lastTable(comp);
   return {
     design: design.id, leagueId,
     likeLeague: likeLeagueId === null ? null : { id: likeLeagueId, name: leagueName(ctx, likeLeagueId) },
     order: order.from === 'table'
       ? `the table of ${season.label}${season.finished || order.played === null ? '' : ` after ${order.played} ${order.played === 1 ? 'game' : 'games'}`}`
       : `the order the source lists them in for ${season.label}`,
-    lastSeason: lastTable(comp)?.season.label ?? null,
-    toMake, made, toReview, choices,
+    lastSeason: last?.season.label ?? null,
+    lastGroups: last ? groupsInWords(last.groups) : '',
+    toMake, made, rivalChoices, toReview, choices,
   };
 }
 
@@ -212,20 +260,107 @@ function rivals(ctx: Ctx): Map<number, number> {
   });
 }
 
+const NO_TEAMS: ReadonlySet<number> = new Set();
+
+/** What decides a made club's rival: the club Samer picked for it, and what it is without a pick. */
+interface RivalRule {
+  /** The pick, when it names a club that is there. */
+  pick: number | undefined;
+  /** Without a pick: the made club that picked it, else the made club made like its like-club's rival. */
+  rule: { team: number; by: 'named' | 'like' } | undefined;
+}
+
 /**
- * Every made club of a league with its rival set: the made club that is made like its
- * like-club's rival (the first one, when two are). A club with no such partner keeps the
- * like-club's rival, which is a club of the league it was made like.
+ * The rival of every made club of a league, by its id in the world database. All of it is
+ * Claude's (Samer asked for real rivals on 4 Dec 2026; the source names none, so he picks):
+ *
+ *  1. the club that was picked for it (`MadeClub.rival`), when that club is there: another
+ *     club CompForge makes for the league, or a club of the game;
+ *  2. else the first made club of the league that has this club as its picked rival: a
+ *     rivalry goes both ways until somebody says otherwise;
+ *  3. else the made club that is made like its like-club's rival (the first one, when two are);
+ *  4. else nothing of its own: the like-club's rival stays, a club of the league it was made like.
+ *
+ * `gone` are clubs that are being taken out: a pick that names one of them is no pick.
  */
-function withRivals(ctx: Ctx, clubs: readonly MadeClub[]): MadeClub[] {
+function rivalRule(ctx: Ctx, clubs: readonly MadeClub[], gone: ReadonlySet<number> = NO_TEAMS): Map<string, RivalRule> {
   const rivalOf = rivals(ctx);
+  const here = new Set(clubs.map((c) => c.spec.teamId));
+  const picks = new Map<string, number>();
+  const namedBy = new Map<number, number>();
   const madeLike = new Map<number, number>();
-  for (const club of clubs) if (!madeLike.has(club.spec.like)) madeLike.set(club.spec.like, club.spec.teamId);
-  return clubs.map((club) => {
+  for (const club of clubs) {
+    if (!madeLike.has(club.spec.like)) madeLike.set(club.spec.like, club.spec.teamId);
+    const pick = club.rival;
+    if (pick === undefined || pick === club.spec.teamId || gone.has(pick) || !(here.has(pick) || ctx.teams.has(pick))) continue;
+    picks.set(club.source, pick);
+    if (here.has(pick) && !namedBy.has(pick)) namedBy.set(pick, club.spec.teamId);
+  }
+  const out = new Map<string, RivalRule>();
+  for (const club of clubs) {
+    const named = namedBy.get(club.spec.teamId);
     const partner = madeLike.get(rivalOf.get(club.spec.like) ?? NaN);
-    const { rival: _was, ...spec } = club.spec;
-    return { ...club, spec: partner !== undefined && partner !== club.spec.teamId ? { ...spec, rival: partner } : spec };
+    out.set(club.source, {
+      pick: picks.get(club.source),
+      rule: named !== undefined
+        ? { team: named, by: 'named' }
+        : partner !== undefined && partner !== club.spec.teamId ? { team: partner, by: 'like' } : undefined,
+    });
+  }
+  return out;
+}
+
+/**
+ * Every made club of a league with its rival written into its spec (`rivalRule`). A club
+ * with no rival of its own league has none in its spec, so the like-club's stays. A pick
+ * that names a club that is not there any more is dropped.
+ */
+function withRivals(ctx: Ctx, clubs: readonly MadeClub[], gone: ReadonlySet<number> = NO_TEAMS): MadeClub[] {
+  const rule = rivalRule(ctx, clubs, gone);
+  return clubs.map((club) => {
+    const { pick, rule: without } = rule.get(club.source)!;
+    const rival = pick ?? without?.team;
+    const { source, spec: was, rival: _picked, ...rest } = club;
+    const { rival: _was, ...spec } = was;
+    return { source, spec: rival !== undefined ? { ...spec, rival } : spec, ...(pick !== undefined ? { rival: pick } : {}), ...rest };
   });
+}
+
+/**
+ * Pick the rival of a made club, or take the pick back (`null`): its rival is then what the
+ * rule gives it. The rival is a team id: a club CompForge makes for the same league, or a
+ * club of the game. A pick that names the club itself or a club that is not there is no pick.
+ */
+export function setRival(ctx: Ctx, state: ProjectState, designId: string, source: string, rival: number | null): ProjectState {
+  return updateDesign(state, designId, (d) => {
+    const clubs = d.clubs ?? [];
+    if (!clubs.some((c) => c.source === source)) return d;
+    const next = clubs.map((club) => {
+      if (club.source !== source) return club;
+      const { rival: _was, ...rest } = club;
+      return rival === null ? rest : { ...rest, rival };
+    });
+    return { ...d, clubs: withRivals(ctx, next) } as Design;
+  });
+}
+
+/**
+ * A made club with another place of last season: `null` when the source has none for it, so
+ * the like-club's place stays. Only place 1 makes it last season's champion. It is the shape
+ * `makeClubs` gives a club, so a club that is brought up to date is as if it were made today.
+ * Its ids, its players and its names are not touched.
+ */
+export function withLastPlace(club: MadeClub, place: number | null): MadeClub {
+  const { teamId, like, name, leagueId, tablePosition, lastPosition: _was, champion: _champion, ...rest } = club.spec;
+  return {
+    ...club,
+    spec: { teamId, like, name, leagueId, tablePosition, ...(place !== null ? { lastPosition: place } : {}), ...(place === 1 ? { champion: true } : {}), ...rest },
+  };
+}
+
+/** True when a made club has that place of last season (`null`: none of its own). */
+export function hasLastPlace(club: MadeClub, place: number | null): boolean {
+  return (club.spec.lastPosition ?? null) === place && (club.spec.champion === true) === (place === 1);
 }
 
 /**
@@ -336,14 +471,14 @@ export function makeClubs(
 
 /**
  * Take made clubs out of a design again: the ones `sources` names, or all of them. They are
- * flagged as not in the game again, which is what they are, and a place of last season that
- * one of them had is empty again.
+ * flagged as not in the game again, which is what they are, a place of last season that one
+ * of them had is empty again, and nobody has one of them as a rival.
  */
 export function unmakeClubs(ctx: Ctx, state: ProjectState, designId: string, sources?: ReadonlySet<string>): ProjectState {
   return updateDesign(state, designId, (d) => {
     const out = (d.clubs ?? []).filter((c) => sources === undefined || sources.has(c.source));
     if (out.length === 0) return d;
-    const kept = withRivals(ctx, (d.clubs ?? []).filter((c) => !out.includes(c)));
+    const kept = withRivals(ctx, (d.clubs ?? []).filter((c) => !out.includes(c)), new Set(out.map((c) => c.spec.teamId)));
     const { clubs: _clubs, ...rest } = d;
     const flagged = d.imported
       ? [...d.imported.flagged, ...out.filter((c) => !d.imported!.flagged.some((f) => f.id === c.source)).map((c) => ({ id: c.source, name: c.names.full, why: 'missing' as const }))]
