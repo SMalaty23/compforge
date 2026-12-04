@@ -3,22 +3,77 @@
 Part of CompForge (CLAUDE.md section 9). Python 3.11 or newer, standard library only: nothing to install.
 
 ```
-python tools/scraper/world.py load my-country.json    put a bundle into data/world.db
+python tools/scraper/world.py crawl EG                read Egypt's leagues from Wikipedia into data/world.db
+python tools/scraper/world.py crawl EG --offline      the same from the pages already on disk, with no network
+python tools/scraper/world.py load my-country.json    put a bundle written by hand into data/world.db
 python tools/scraper/world.py show                    say what is in data/world.db
 npm run test:scraper                                  its tests (no network)
 ```
 
-`data/` is not in git. `world.db` can be deleted and built again by loading the bundles again.
-What was decided about a club on the game side (`fc_team_map`, section 9) is the one thing a rebuild does not bring back.
+`data/` is not in git. `world.db` can be deleted and built again: `crawl --offline` makes it from the pages in
+`data/cache/`, `load` from bundles. What was decided about a club on the game side (`fc_team_map`, section 9) is the
+one thing a rebuild does not bring back.
+
+## A crawl
+
+`crawl` takes seeds: files, or the codes of countries that have one in `tools/scraper/seeds/` (`EG`). A seed names a
+country and the Wikipedia articles of its leagues:
+
+```json
+{
+  "format": "compforge-seed/1",
+  "source": "wikipedia",
+  "country": { "id": "EG", "name": "Egypt", "confederation": "CAF" },
+  "leagues": [
+    { "article": "Egyptian Premier League" }
+  ]
+}
+```
+
+A league can also carry `"tier"` (for a page that does not say its level), `"women": true`, and `"season"` (the title
+of a season's article, for a league whose page links no current season).
+
+From each league's page the crawl goes to the season that is on, to the one before it when the current one is not
+over, and to the page of every club those seasons name. It asks for nothing else. For Egypt's top league that is 30
+pages. It reads:
+
+- **the league:** name, level, the season that is on;
+- **a season:** its list of clubs (with where each plays), its league tables place by place, who won, who went down;
+- **a club:** full name, short name, year founded, ground, and the colours of the home kit as the page draws it.
+
+What comes out is a bundle (`data/bundles/wikipedia-EG.json`, the format below), which is then loaded. Pages are kept in
+`data/cache/`, so a crawl that stops goes on where it was, and a second run asks for nothing. `--refresh` asks for
+every page again; `--no-load` writes the bundle and leaves the database alone; `--cache` and `--bundles` say where
+those two folders are (default: next to the database).
+
+It reads what a page says and makes nothing up:
+
+- A club is known by its Wikidata item (`wikipedia:Q223566` in the database). An article with no item is known by its
+  title (`title:...`), a club with no article by its name (`name:...`). Such an id changes the day the wiki gets an
+  article or an item for the club.
+- Two links that lead to one article are one club. Two articles are two clubs, also when one club was made out of
+  the other: nothing is merged.
+- A season is over when its page names the champions and its dates do not say it is still on. A page names the
+  champions the day the title is won, so the champions alone are not enough.
+- A table whose places cannot be read one by one (a place missing, a club twice) is left out.
+- `city` is what the season's page gives as the club's location. That can be a district of a city.
+- `colors` are the block colours of the home kit's drawing, the shirt first. A striped shirt gives the colour under
+  the stripes.
+- `games` (how often each pair meets) is worked out from a final table: the games played, divided by the other clubs.
+- A season with several tables (a regular season, then a championship group) lists them under `format.stages`.
+
+Whatever does not add up is printed as a line that starts with "look at this:". Leagues only: cups are not read yet.
 
 ## Who may touch the network
 
 One module: `compforge_scraper/fetch.py`. Everything else works on what it kept on disk. The source is Wikipedia
-and Wikidata, which Samer approved on 3 Dec 2026 (CLAUDE.md section 9). The fetcher
+and Wikidata, which Samer approved on 3 Dec 2026 (CLAUDE.md section 9). Of that, a crawl reads only article pages of
+the English Wikipedia (`https://en.wikipedia.org/wiki/<Article>`): its robots.txt closes the APIs to programs and
+leaves the articles open. The fetcher
 
 - asks only the hosts a crawl names, only over https, and never an address with a query in it;
 - reads the host's robots.txt first and obeys it (a copy is good for a day);
-- makes one request at a time, 3 seconds apart, and lets one crawl run at a time;
+- makes one request at a time, 3 seconds after the answer to the one before, and lets one crawl run at a time;
 - says who it is with a plain name and no contact in it: `football-data-reader/0.1 (personal use; one request at a time)`;
 - waits when the site says "later" (429 or 5xx: as long as `Retry-After` says, three tries at most), and stops the
   crawl when the site refuses (403 and the like). It reports that and works around nothing;
@@ -28,7 +83,7 @@ The tests never touch the network: the fetcher takes its transport and its clock
 
 ## A bundle
 
-Everything enters `world.db` as a bundle: one JSON file about a part of the real world. A crawler writes bundles
+Everything enters `world.db` as a bundle: one JSON file about a part of the real world. A crawl writes bundles
 from the pages it read; a bundle can also be written by hand. Loading is all or nothing, and loading the same
 bundle twice changes nothing.
 

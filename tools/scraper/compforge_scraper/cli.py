@@ -2,21 +2,32 @@
 
     world.py load <bundle.json>...   put bundle files into data/world.db
     world.py show                    say what is in data/world.db
+    world.py crawl <seed>...         read a country's leagues from Wikipedia: pages into data/cache,
+                                     a bundle into data/bundles, the bundle into data/world.db
+    world.py crawl <seed> --offline  the same from the pages already in the cache, with no network
 
-Nothing here reaches the network.
+Only `crawl` reaches the network, and only through fetch.py.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
 import sys
 from pathlib import Path
+from typing import Any
 
 from . import db
-from .bundle import BundleError, load_bundle, read_bundle
+from . import wikipedia as wiki
+from .bundle import Bundle, BundleError, load_bundle, parse_bundle, read_bundle
+from .crawl import SOURCE, CrawlError, Report, crawl, read_seed
+from .fetch import FetchError, Fetcher
 
 REPO = Path(__file__).resolve().parents[3]
+#: Seeds that come with the tools: `crawl EG` reads seeds/EG.json.
+SEEDS = Path(__file__).resolve().parents[1] / "seeds"
 
 
 def default_db() -> Path:
@@ -40,13 +51,93 @@ def _parser() -> argparse.ArgumentParser:
     load = commands.add_parser("load", help="put bundle files into the database")
     load.add_argument("bundles", nargs="+", type=Path, help="bundle files (JSON, see tools/scraper/README.md)")
     commands.add_parser("show", help="say what is in the database")
+    crawling = commands.add_parser("crawl", help="read a country's leagues from Wikipedia into the database")
+    crawling.add_argument("seeds", nargs="+", help="seed files, or the codes of countries that have one in tools/scraper/seeds (EG)")
+    crawling.add_argument("--offline", action="store_true", help="ask the network for nothing: build from the pages kept in the cache")
+    crawling.add_argument("--refresh", action="store_true", help="ask for every page again instead of taking it from the cache")
+    crawling.add_argument("--cache", type=Path, default=None, help="where pages are kept (default: cache/ next to the database)")
+    crawling.add_argument("--bundles", type=Path, default=None, help="where bundles are written (default: bundles/ next to the database)")
+    crawling.add_argument("--no-load", action="store_true", help="write the bundle and leave the database alone")
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def _load(conn: Any, file: Path, bundle: Bundle) -> None:
+    summary = load_bundle(conn, bundle)
+    print(f"{file.name}: {summary.line()} (source: {bundle.source})")
+    for warning in summary.warnings:
+        print(f"  look at this: {warning}")
+
+
+def _crawl(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int:
+    """Seeds to bundles to the database. Nothing is loaded unless every seed could be read to the end."""
+    seeds = []
+    for given in args.seeds:
+        file = Path(given)
+        if not file.exists() and re.fullmatch(r"[A-Za-z]{2}(-[A-Za-z]{3})?", given):
+            file = SEEDS / f"{given.upper()}.json"
+        if not file.is_file():
+            print(f"Nothing was read. There is no seed file {file}.", file=sys.stderr)
+            return 2
+        try:
+            seeds.append(read_seed(file))
+        except (CrawlError, OSError) as e:
+            print(f"Nothing was read. {e}", file=sys.stderr)
+            return 2
+
+    cache = args.cache if args.cache is not None else path.parent / "cache"
+    bundles = args.bundles if args.bundles is not None else path.parent / "bundles"
+    made: list[tuple[Path, dict[str, Any], Bundle, Report]] = []
+    try:
+        with Fetcher(cache, hosts=[wiki.HOST], offline=args.offline, refresh=args.refresh, say=print, **network) as fetcher:
+            for seed in seeds:
+                print(f"{seed.country_name}: reading {', '.join(league.article for league in seed.leagues)}")
+                data, report = crawl(seed, fetcher)
+                # The same check a bundle written by hand gets: a mistake of the crawl does not reach the database.
+                made.append((bundles / f"{SOURCE}-{seed.country_id}.json", data, parse_bundle(data), report))
+            asked, kept = fetcher.asked, fetcher.from_cache
+    except FetchError as e:
+        print(f"The crawl stopped, and nothing was loaded. {e}", file=sys.stderr)
+        print(f"What it had read is kept in {cache}: run it again to go on from there.", file=sys.stderr)
+        return 3
+    except (CrawlError, BundleError) as e:
+        print(f"Nothing was loaded. {e}", file=sys.stderr)
+        return 2
+
+    print(f"Asked the site {db.plural(asked, 'time')}; {db.plural(kept, 'page')} came from the cache ({cache}).")
+    for file, data, _bundle, report in made:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+        print(f"Wrote {file}")
+        for note in report.notes:
+            print(f"  look at this: {note}")
+    if args.no_load:
+        return 0
+    try:
+        conn = db.connect(path)
+    except db.WorldDbError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    try:
+        for file, _data, bundle, _report in made:
+            try:
+                _load(conn, file, bundle)
+            except BundleError as e:
+                print(f"{file} was not loaded. {e}", file=sys.stderr)
+                return 2
+    finally:
+        conn.close()
+    print(f"Database: {path}")
+    return 0
+
+
+def main(argv: list[str] | None = None, *, network: dict[str, Any] | None = None) -> int:
+    """`network` is for the tests: a made-up site and clock for the fetcher instead of the real ones."""
     _utf8_output()
     args = _parser().parse_args(argv)
     path: Path = args.db if args.db is not None else default_db()
+
+    if args.command == "crawl":
+        return _crawl(args, path, network or {})
 
     if args.command == "show" and not path.exists():
         print(f"{path} is not there yet. Load a bundle first: world.py load <bundle.json>")
@@ -67,13 +158,10 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             for file, bundle in bundles:
                 try:
-                    summary = load_bundle(conn, bundle)
+                    _load(conn, file, bundle)
                 except BundleError as e:
                     print(f"{file} was not loaded. {e}", file=sys.stderr)
                     return 2
-                print(f"{file.name}: {summary.line()} (source: {bundle.source})")
-                for warning in summary.warnings:
-                    print(f"  look at this: {warning}")
             print(f"Database: {path}")
             return 0
         for line in db.overview(conn):

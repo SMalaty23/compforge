@@ -1,0 +1,8 @@
+{
+  "format": "compforge-seed/1",
+  "source": "wikipedia",
+  "country": { "id": "EG", "name": "Egypt", "confederation": "CAF" },
+  "leagues": [
+    { "article": "Egyptian Premier League" }
+  ]
+}
