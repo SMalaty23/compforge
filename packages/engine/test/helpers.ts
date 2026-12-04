@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DATA_FILES, isInOrder, parse, refColumns, toInt, type CompdataFiles, type Db, type Model } from '../src/index.ts';
+import { DATA_FILES, isClubTable, isInOrder, parse, refColumns, toInt, type CompdataFiles, type Db, type Model } from '../src/index.ts';
 import { isValidatorTable, loadCompdataDir, loadDbDir, type LoadedCompdata } from '../src/node.ts';
 
 /** Canonical form: ids are 0..N-1 in file order and every file is in stock row order. */
@@ -30,6 +30,14 @@ let stockDb: Db | undefined;
 export function loadStockDb(): Db {
   stockDb ??= loadDbDir(DB_DIR, isValidatorTable).db;
   return stockDb;
+}
+
+let clubDb: Db | undefined;
+
+/** The same with the tables a club has rows in (players, squads, kits, tactics) and the nations: about 12 MB more, read once. */
+export function loadClubDb(): Db {
+  clubDb ??= loadDbDir(DB_DIR, (name) => isValidatorTable(name) || isClubTable(name) || name.toLowerCase() === 'nations').db;
+  return clubDb;
 }
 
 let stock: LoadedCompdata | undefined;
