@@ -5,9 +5,10 @@
  * writes a file of an export into a new folder (src-tauri/src/lib.rs). The UI makes no
  * network calls (CLAUDE.md section 2). The `fetch` calls below exist only in development
  * builds, where `npm run dev` in a plain browser tab asks the local Vite server for the
- * same things (dev/reference-data.ts). They are compiled out of the real app.
+ * same things (dev/reference-data.ts, dev/world-data.ts). They are compiled out of the real app.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import type { Decision, WorldLoad } from './world.ts';
 
 export type DataKind = 'compdata' | 'db';
 
@@ -29,7 +30,14 @@ export interface DataSource {
    * writes anywhere else. Returns the full path of the file that was written.
    */
   write(folder: string, name: string, bytes: Uint8Array): Promise<string>;
+  /** What `data/world.db` holds, with every club looked up in the game (CLAUDE.md section 9). Reading writes nothing. */
+  world(): Promise<WorldLoad>;
+  /** Write Samer's word on one real club into the world database, and hand back the world afterwards. */
+  decideClub(clubId: string, decision: Decision): Promise<WorldLoad>;
 }
+
+/** The desktop window has no command that reads the world database yet (it would be a fifth Rust command). */
+const NO_WORLD_IN_THE_WINDOW = 'The desktop window cannot read the world database yet. Start CompForge with CompForge.cmd (or "npm run ui") to use this screen.';
 
 const tauriSource: DataSource = {
   label: 'desktop app',
@@ -37,7 +45,17 @@ const tauriSource: DataSource = {
   read: async (kind, name) => new Uint8Array(await invoke<ArrayBuffer>('read_data_file', { kind, name })),
   // The bytes travel as the raw body of the call; the two names go in headers.
   write: (folder, name, bytes) => invoke<string>('write_export_file', bytes, { headers: { 'x-export-folder': folder, 'x-export-file': name } }),
+  world: async () => ({ state: 'none', file: null, message: NO_WORLD_IN_THE_WINDOW }),
+  decideClub: async () => {
+    throw new Error(NO_WORLD_IN_THE_WINDOW);
+  },
 };
+
+/** The dev server's answer about the world database, or its own words on why there is none. */
+async function worldReply(res: Response): Promise<WorldLoad> {
+  if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
+  return (await res.json()) as WorldLoad;
+}
 
 const devServerSource: DataSource = {
   label: 'dev server',
@@ -57,6 +75,9 @@ const devServerSource: DataSource = {
     if (!res.ok) throw new Error(text || `dev server: ${res.status} ${res.statusText}`);
     return text;
   },
+  world: async () => worldReply(await fetch('/__world')),
+  decideClub: async (club, decision) =>
+    worldReply(await fetch('/__world/decide', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ club, decision }) })),
 };
 
 /**

@@ -2,12 +2,13 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { referenceData } from './dev/reference-data.ts';
+import { worldData } from './dev/world-data.ts';
 
 // Tauri expects a fixed port and fails if it is taken (tauri.conf.json: build.devUrl).
 const PORT = 1420;
 
 export default defineConfig({
-  plugins: [react(), referenceData()],
+  plugins: [react(), referenceData(), worldData()],
   clearScreen: false,
   server: {
     port: PORT,

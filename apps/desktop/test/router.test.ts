@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bracketHref, builderHref, competitionHref, INTERNATIONAL, parseHash, screenHref, worldHref } from '../src/router.ts';
+import { bracketHref, builderHref, competitionHref, importHref, INTERNATIONAL, parseHash, screenHref, worldHref } from '../src/router.ts';
 
 describe('router', () => {
   it('reads every kind of address', () => {
@@ -34,6 +34,10 @@ describe('router', () => {
     expect(parseHash('#/simulate')).toEqual({ screen: 'simulate', season: 0, week: null, seed: 1, scope: null });
     expect(parseHash('#/simulate?season=2&week=14&seed=7&scope=UEFA/SCOT')).toEqual({ screen: 'simulate', season: 1, week: 13, seed: 7, scope: 'UEFA/SCOT' });
     expect(parseHash('#/simulate?season=2&week=14&seed=7&standins=pots,winners&scope=UEFA/SCOT')).toEqual({ screen: 'simulate', season: 1, week: 13, seed: 7, scope: 'UEFA/SCOT' });
+    // The world database: a country of it, and one of that country's competitions, by their ids there.
+    expect(parseHash('#/import')).toEqual({ screen: 'import', country: null, competition: null });
+    expect(parseHash('#/import/EG')).toEqual({ screen: 'import', country: 'EG', competition: null });
+    expect(parseHash('#/import/GB-SCT/demo%3ASC2')).toEqual({ screen: 'import', country: 'GB-SCT', competition: 'demo:SC2' });
     expect(parseHash('#/something-else')).toEqual({ screen: 'world', key: null });
   });
 
@@ -65,5 +69,12 @@ describe('router', () => {
     expect(builderHref(null)).toBe('#/builder');
     expect(parseHash(builderHref('d12'))).toEqual({ screen: 'builder', design: 'd12' });
     expect(screenHref('simulate')).toBe('#/simulate');
+    expect(importHref()).toBe('#/import');
+    expect(importHref('EG')).toBe('#/import/EG');
+    expect(importHref(null, 'x:1')).toBe('#/import');
+    // An id is one part of the address, whatever is in it: a colon, a slash, a question mark, a space.
+    for (const [country, competition] of [['EG', null], ['GB-SCT', 'demo:SC2'], ['EG', 'a/b?c d#e&f=%'], ['X Y', 'wikidata:Q1']] as const) {
+      expect(parseHash(importHref(country, competition))).toEqual({ screen: 'import', country, competition });
+    }
   });
 });

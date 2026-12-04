@@ -14,12 +14,14 @@
  *   #/simulate                   the dry run: `?season=2` for the second season, `&week=14` for a
  *                                week of it, `&seed=7` for another run, `&scope=UEFA/ENGL` for the
  *                                country the panels show
+ *   #/import/EG/<competition>    what data/world.db holds: a country of it (by its code there),
+ *                                and one of that country's competitions (by its id there)
  *
  * Paths, not ids: ids change whenever the tree is renumbered (CLAUDE.md section 4.1).
  */
 export { INTERNATIONAL } from './model/world.ts';
 
-export type Screen = 'world' | 'competition' | 'bracket' | 'simulate' | 'builder';
+export type Screen = 'world' | 'competition' | 'bracket' | 'simulate' | 'builder' | 'import';
 
 export type CompetitionViewName = 'fan' | 'structure' | 'data';
 
@@ -34,6 +36,8 @@ export type Route =
   | { screen: 'bracket'; path: string | null; round: string | null; run?: BracketRunRoute }
   /** `design` is the id of the design that is open (`d3`). */
   | { screen: 'builder'; design: string | null }
+  /** `country` and `competition` are ids of the world database (`EG`, `<source>:<id>`), not of the game. */
+  | { screen: 'import'; country: string | null; competition: string | null }
   | SimulateRoute;
 
 /** A dry run shown on the Bracket screen, by its seed. */
@@ -84,6 +88,8 @@ export function parseHash(hash: string): Route {
     }
     case 'builder':
       return { screen, design: rest[0] !== undefined && /^d\d+$/.test(rest[0]) ? rest[0] : null };
+    case 'import':
+      return { screen, country: rest[0] ?? null, competition: rest[0] !== undefined && rest[1] !== undefined ? rest[1] : null };
     case 'simulate': {
       const week = wholeNumber(params.get('week'), 1, 0);
       const scope = params.get('scope');
@@ -127,6 +133,12 @@ export function builderHref(design: string | null = null): string {
 
 export function screenHref(screen: 'simulate'): string {
   return `#/${screen}`;
+}
+
+/** A country of the world database, and one of its competitions. Each id is one part of the address, whatever is in it. */
+export function importHref(country: string | null = null, competition: string | null = null): string {
+  if (country === null || country === '') return '#/import';
+  return `#/import/${encodeURIComponent(country)}${competition === null || competition === '' ? '' : `/${encodeURIComponent(competition)}`}`;
 }
 
 /** The address of a dry run. Only what differs from the defaults is written, always in the same order. */

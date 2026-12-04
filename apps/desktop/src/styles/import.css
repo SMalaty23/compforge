@@ -1,0 +1,426 @@
+/* Import screen: the world database set against the game. The sidebar and the page frame are the World screen's. */
+
+/* ---------------------------------------------------------------- sidebar */
+
+.imp-file {
+  margin-top: 14px;
+  padding: 10px 10px 4px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.imp-file-name {
+  font-family: var(--font-mono);
+  color: var(--ink-soft);
+}
+
+/* ---------------------------------------------------------------- a country */
+
+.imp-note {
+  max-width: 78ch;
+  padding: 9px 13px;
+  border-radius: var(--radius-sm);
+  border-left: 3px solid var(--line);
+  background: var(--panel-deep);
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.imp-note.is-ok {
+  border-left-color: var(--pitch);
+}
+
+.imp-note.is-warn {
+  border-left-color: var(--coral);
+}
+
+.imp-note a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
+.imp-note code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.imp-comps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.imp-comp {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 11px 13px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.imp-comp:hover {
+  border-color: var(--pitch);
+}
+
+.imp-comp.is-open {
+  border-color: var(--pitch);
+  background: var(--pitch-deep);
+}
+
+.imp-comp-name {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1.1;
+}
+
+.imp-comp-kind,
+.imp-comp-meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* In the game, to review, not in the game: the three parts of one thin bar. */
+.imp-bar {
+  display: flex;
+  height: 5px;
+  margin-top: 8px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--dot);
+}
+
+.imp-bar .is-in { background: var(--pitch); }
+.imp-bar .is-review { background: var(--amber); }
+.imp-bar .is-out { background: var(--coral); }
+
+/* ---------------------------------------------------------------- the open competition */
+
+.imp-open {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 6px;
+}
+
+.imp-open-head,
+.imp-clubs-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+
+.imp-open-head .section-title {
+  font-size: 30px;
+  margin: 0;
+}
+
+/* ---------------------------------------------------------------- game budget */
+
+.budget {
+  max-width: 880px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.budget-title {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0.2px;
+}
+
+.meter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.meter-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.meter-head b {
+  font-family: var(--font-title);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.meter-bar {
+  display: block;
+  height: 10px;
+  border-radius: 99px;
+  background: var(--dot);
+  overflow: hidden;
+}
+
+.meter-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--pitch);
+}
+
+.meter.is-over .meter-bar > span,
+.budget-counter.is-over .meter-bar > span {
+  background: var(--zone-releg);
+}
+
+.meter.is-over .meter-head b {
+  color: #ff8b8e;
+}
+
+.meter-note {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.budget-counters {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 18px;
+}
+
+.budget-counter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.budget-counter dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.budget-counter dd {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+}
+
+.budget-counter dd b {
+  font-family: var(--font-title);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.budget-yours {
+  font-size: 13px;
+  color: var(--coral-soft);
+}
+
+.budget-limit {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- clubs */
+
+.imp-clubs {
+  max-width: 880px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.imp-club + .imp-club {
+  border-top: 1px solid var(--line-soft);
+}
+
+.imp-club summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.imp-club summary::-webkit-details-marker {
+  display: none;
+}
+
+.imp-club summary:hover,
+.imp-club details[open] > summary {
+  background: var(--panel);
+}
+
+.imp-club .kit {
+  margin-right: 0;
+}
+
+.imp-place {
+  flex: 0 0 24px;
+  text-align: right;
+  font-family: var(--font-title);
+  font-size: 18px;
+  color: var(--muted);
+}
+
+.imp-club-name {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.imp-club-name b {
+  font-weight: 600;
+}
+
+.imp-club-facts {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.imp-status {
+  flex: 0 1 46%;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  text-align: right;
+}
+
+.imp-team {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.imp-pill {
+  padding: 2px 9px;
+  border-radius: 99px;
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+}
+
+.imp-pill.is-in {
+  box-shadow: inset 0 0 0 1px var(--pitch);
+  color: var(--pitch-soft);
+}
+
+.imp-pill.is-review {
+  box-shadow: inset 0 0 0 1px var(--amber);
+  color: var(--amber);
+}
+
+.imp-pill.is-out {
+  box-shadow: inset 0 0 0 1px var(--coral);
+  color: var(--coral-soft);
+}
+
+.imp-decide {
+  padding: 10px 14px 14px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--panel-deep);
+  font-size: 13px;
+}
+
+.imp-why {
+  color: var(--ink-soft);
+}
+
+.imp-candidates {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.imp-candidates li,
+.imp-find,
+.imp-decide-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+}
+
+.imp-candidate-about {
+  color: var(--muted);
+}
+
+.imp-find input {
+  flex: 0 1 300px;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.imp-btn {
+  padding: 4px 11px;
+  border: 1px solid var(--pitch);
+  border-radius: 99px;
+  background: transparent;
+  color: var(--pitch-soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.imp-btn:hover:not(:disabled) {
+  background: var(--pitch-deep);
+  color: #fff;
+}
+
+.imp-btn.is-quiet {
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+.imp-btn.is-quiet:hover:not(:disabled) {
+  border-color: var(--coral);
+  background: transparent;
+}
+
+.imp-btn:disabled {
+  border-color: var(--line);
+  color: var(--muted);
+  cursor: default;
+}
+
+@media (max-width: 860px) {
+  .imp-status {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    text-align: left;
+    padding-left: 52px;
+  }
+
+  .imp-decide {
+    padding-left: 14px;
+  }
+}

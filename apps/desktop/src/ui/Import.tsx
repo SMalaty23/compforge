@@ -1,0 +1,432 @@
+/**
+ * Import screen (CLAUDE.md sections 7 and 9): what `data/world.db` holds, country by
+ * country, set against the game. A competition of it is open with its clubs: for each the
+ * club of the game it is, the ones it might be, or that it is not in the game. The game
+ * budget says how much the game holds and what is known about how much it can hold.
+ *
+ * The screen makes no call of its own: the world arrives as data and a decision goes back
+ * through `WorldUi`, which the app wires to its data source.
+ */
+import { useMemo, useState, type ReactNode } from 'react';
+import type { MatchCounts } from '@compforge/engine';
+import type { Ctx } from '../model/context.ts';
+import { fold, plural } from '../model/format.ts';
+import {
+  findGameClubs, importView, NOTHING_ADDED, projectAdds,
+  type Budget, type BudgetCounter, type GameClub, type ImportClub, type ImportCompetition, type ImportCountry, type ImportOpen, type ImportPage, type ImportVM,
+} from '../model/import.ts';
+import { importHref, worldHref } from '../router.ts';
+import type { Decision, WorldLoad } from '../workspace/world.ts';
+import { Dotted } from './bits.tsx';
+import type { ProjectHandle } from './NationBuild.tsx';
+
+/** Where reading the world database stands. */
+export type WorldState =
+  | { step: 'idle' }
+  | { step: 'loading' }
+  | { step: 'done'; load: WorldLoad }
+  | { step: 'failed'; message: string };
+
+/** The world database as the screen gets it, and the two things it can ask for. */
+export interface WorldUi {
+  state: WorldState;
+  /** The club whose decision is being written, or null. */
+  busy: string | null;
+  /** Why the last decision could not be written, or null. */
+  error: string | null;
+  onReload: () => void;
+  onDecide: (clubId: string, decision: Decision) => void;
+}
+
+/** A screen with no world to show. */
+export const NO_WORLD: WorldUi = { state: { step: 'idle' }, busy: null, error: null, onReload: () => {}, onDecide: () => {} };
+
+const fmt = (n: number): string => n.toLocaleString('en-GB');
+
+// ---------------------------------------------------------------------------
+// sidebar
+// ---------------------------------------------------------------------------
+
+function countryTag(country: ImportCountry): string {
+  if (country.nation.state === 'database') return 'build it';
+  if (country.nation.state === 'missing') return 'not in the game';
+  return plural(country.competitions, 'comp');
+}
+
+/** The file's own name, without the folders in front of it. */
+const baseName = (file: string): string => file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
+
+function Sidebar({ vm, selected, file, onReload }: { vm: ImportVM; selected: string | null; file: string; onReload: () => void }): ReactNode {
+  const [query, setQuery] = useState('');
+  const needle = fold(query.trim());
+  const shown = vm.countries.filter((c) => needle === '' || fold(c.name).includes(needle) || fold(c.id).includes(needle));
+  const { counts } = vm.totals;
+  return (
+    <aside className="sidebar" aria-label="Countries of the world database">
+      <label className="side-label" htmlFor="import-search">Find a country</label>
+      <input
+        id="import-search" className="side-search" type="search" placeholder="Egypt, EG..." value={query}
+        onChange={(e) => setQuery(e.target.value)} autoComplete="off" spellCheck={false}
+      />
+      {shown.map((c) => (
+        <a
+          key={c.id} href={importHref(c.id)}
+          className={`side-nation${c.id === selected ? ' is-selected' : ''}${c.nation.state === 'built' ? '' : ' is-empty'}`}
+          aria-current={c.id === selected ? 'page' : undefined}
+        >
+          <span className="side-nation-name">{c.name}</span>
+          <span className="side-nation-tag">{countryTag(c)}</span>
+        </a>
+      ))}
+      {needle !== '' && shown.length === 0 && <p className="side-none">No country matches "{query.trim()}".</p>}
+      <div className="imp-file">
+        <span className="imp-file-name" title={file}>{baseName(file)}</span>
+        <span><Dotted parts={[plural(vm.totals.countries, 'country', 'countries'), plural(vm.totals.leagues, 'league'), plural(vm.totals.clubs, 'club')]} /></span>
+        <span>
+          <Dotted parts={[`${fmt(counts.matched)} in the game`, counts.review > 0 && `${fmt(counts.review)} to review`, `${fmt(counts.missing)} not in the game`]} />
+        </span>
+        <button type="button" className="more" onClick={onReload}>Read it again</button>
+      </div>
+    </aside>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// a country
+// ---------------------------------------------------------------------------
+
+function NationNote({ country }: { country: ImportCountry }): ReactNode {
+  const { nation } = country;
+  if (nation.state === 'built') {
+    return (
+      <p className="imp-note is-ok">
+        In the game as <a href={worldHref(nation.path)}>{nation.name}</a>. A league of it goes under <code>{nation.path}</code>.
+      </p>
+    );
+  }
+  if (nation.state === 'database') {
+    return (
+      <p className="imp-note is-warn">
+        {nation.name} is in the game&apos;s database (nation id {nation.nationId}) but not in compdata yet, and a league needs a country to go under.{' '}
+        <a href={worldHref(`db:${nation.nationId}`)}>Build it on the World screen</a> first.
+      </p>
+    );
+  }
+  return <p className="imp-note is-warn">The game&apos;s database has no nation for {country.name}, so nothing of it can go into the game.</p>;
+}
+
+/** In the game, to review, not in the game: one thin bar. */
+function MatchBar({ counts }: { counts: MatchCounts }): ReactNode {
+  if (counts.clubs === 0) return null;
+  const share = (n: number): string => `${(n / counts.clubs) * 100}%`;
+  const waiting = counts.review + counts.unmatched;
+  const words = [`${counts.matched} in the game`, waiting > 0 && `${waiting} to review`, `${counts.missing} not in the game`].filter((w): w is string => typeof w === 'string').join(', ');
+  return (
+    <span className="imp-bar" role="img" aria-label={words} title={words}>
+      {counts.matched > 0 && <span className="is-in" style={{ width: share(counts.matched) }} />}
+      {waiting > 0 && <span className="is-review" style={{ width: share(waiting) }} />}
+      {counts.missing > 0 && <span className="is-out" style={{ width: share(counts.missing) }} />}
+    </span>
+  );
+}
+
+function CompetitionCard({ country, comp, open }: { country: string; comp: ImportCompetition; open: boolean }): ReactNode {
+  return (
+    <a href={importHref(country, comp.id)} className={`imp-comp${open ? ' is-open' : ''}`} aria-current={open ? 'true' : undefined}>
+      <span className="imp-comp-name">{comp.name}</span>
+      <span className="imp-comp-kind">{comp.kindLabel}</span>
+      <span className="imp-comp-meta">
+        <Dotted parts={[comp.season, plural(comp.clubs, 'club'), comp.over && 'too many for a league']} />
+      </span>
+      <MatchBar counts={comp.counts} />
+    </a>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// the game budget
+// ---------------------------------------------------------------------------
+
+function Counter({ counter }: { counter: BudgetCounter }): ReactNode {
+  const total = counter.stock + counter.yours;
+  const over = counter.limit !== null && total > counter.limit;
+  return (
+    <div className={`budget-counter${over ? ' is-over' : ''}`}>
+      <dt>{counter.label}</dt>
+      <dd>
+        <b>{fmt(total)}</b>
+        {counter.yours > 0 && <span className="budget-yours">{fmt(counter.yours)} of them yours</span>}
+        <span className="budget-limit">{counter.limit === null ? 'limit not known' : `of ${fmt(counter.limit)}`}</span>
+      </dd>
+      {counter.limit !== null && (
+        <span className="meter-bar" role="meter" aria-label={counter.label} aria-valuemin={0} aria-valuemax={counter.limit} aria-valuenow={total}>
+          <span style={{ width: `${Math.min(100, (total / counter.limit) * 100)}%` }} />
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function BudgetPanel({ budget }: { budget: Budget }): ReactNode {
+  const { league } = budget;
+  return (
+    <section className="budget" aria-label="Game budget">
+      <h3 className="budget-title">Game budget</h3>
+      {league && (
+        <div className={`meter${league.over ? ' is-over' : ''}`}>
+          <div className="meter-head">
+            <span>Clubs in this league</span>
+            <b>{fmt(league.clubs)} of {fmt(league.limit)}</b>
+          </div>
+          <span className="meter-bar" role="meter" aria-label="Clubs in this league" aria-valuemin={0} aria-valuemax={league.limit} aria-valuenow={league.clubs}>
+            <span style={{ width: `${Math.min(100, (league.clubs / league.limit) * 100)}%` }} />
+          </span>
+          <p className="meter-note">
+            {league.over
+              ? `A league of the game holds ${fmt(league.limit)} clubs at most: this one has ${fmt(league.clubs - league.limit)} too many.`
+              : `A league of the game holds ${fmt(league.limit)} clubs at most. It is the one hard limit that is known.`}
+          </p>
+        </div>
+      )}
+      <dl className="budget-counters">
+        {budget.counters.map((c) => <Counter key={c.key} counter={c} />)}
+      </dl>
+      <p className="meter-note">
+        What the game holds now, with your project in it. Where a limit is not known nothing is held back:
+        when a test in the game finds one, it goes into limits.json and shows here.
+      </p>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// the clubs of a competition
+// ---------------------------------------------------------------------------
+
+const STATUS_WORDS: Readonly<Record<ImportClub['status'], string>> = {
+  auto: 'In the game',
+  confirmed: 'In the game, you said so',
+  review: 'To review',
+  none: 'Not in the game',
+  rejected: 'Not in the game, you said so',
+  unmatched: 'Not looked up yet',
+};
+
+const STATUS_TONE: Readonly<Record<ImportClub['status'], 'in' | 'review' | 'out'>> = {
+  auto: 'in', confirmed: 'in', review: 'review', none: 'out', rejected: 'out', unmatched: 'review',
+};
+
+function Colours({ colors }: { colors: readonly string[] }): ReactNode {
+  const primary = colors[0];
+  if (primary === undefined) return <span className="kit kit-empty" aria-hidden="true" />;
+  return <span className="kit" aria-hidden="true" style={{ background: `linear-gradient(135deg, ${primary} 0 58%, ${colors[1] ?? primary} 58% 100%)` }} />;
+}
+
+const leagueOf = (club: GameClub): string => (club.league === '' ? `team ${club.id}` : `${club.league}, team ${club.id}`);
+
+/** What a club row unfolds to: why the matcher says so, the clubs it could be, and Samer's own word. */
+function Decide({ ctx, club, world }: { ctx: Ctx; club: ImportClub; world: WorldUi }): ReactNode {
+  const [query, setQuery] = useState('');
+  const busy = world.busy !== null;
+  const found = findGameClubs(ctx, query).filter((c) => !club.candidates.some((x) => x.id === c.id));
+  const decidedByHand = club.status === 'confirmed' || club.status === 'rejected';
+  const taken = club.status === 'auto' || club.status === 'confirmed' ? club.team?.id : undefined;
+  // The matcher's reason is usually the first candidate's own line; it is only said apart when it says more.
+  const why = club.why !== null && club.why !== club.candidates[0]?.why ? club.why : null;
+  return (
+    <div className="imp-decide">
+      {why !== null && <p className="imp-why">{why}</p>}
+      {club.candidates.length === 0 && club.status !== 'confirmed' && <p className="imp-why">No club of the game looks like it.</p>}
+      {club.candidates.length > 0 && (
+        <ul className="imp-candidates">
+          {club.candidates.map((c) => (
+            <li key={c.id}>
+              <button type="button" className="imp-btn" disabled={busy || c.id === taken} onClick={() => world.onDecide(club.id, c.id)}>
+                It is {c.name}
+              </button>
+              <span className="imp-candidate-about">{leagueOf(c)} · {c.percent}% · {c.why}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="imp-find">
+        <input
+          type="text" value={query} spellCheck={false} placeholder="Find another club of the game by name"
+          aria-label={`Find a club of the game for ${club.name}`} onChange={(e) => setQuery(e.currentTarget.value)}
+        />
+        {found.map((c) => (
+          <button key={c.id} type="button" className="imp-btn" disabled={busy} onClick={() => world.onDecide(club.id, c.id)} title={leagueOf(c)}>
+            It is {c.name}
+          </button>
+        ))}
+        {query.trim().length >= 2 && found.length === 0 && <span className="muted">No other club of the game has that in its name.</span>}
+      </div>
+      <div className="imp-decide-foot">
+        {club.status !== 'rejected' && (
+          <button type="button" className="imp-btn is-quiet" disabled={busy} onClick={() => world.onDecide(club.id, null)}>Not in the game</button>
+        )}
+        {decidedByHand && (
+          <button type="button" className="imp-btn is-quiet" disabled={busy} onClick={() => world.onDecide(club.id, 'auto')}>Take my word back</button>
+        )}
+        {world.busy === club.id && <span className="muted" role="status">Writing...</span>}
+      </div>
+    </div>
+  );
+}
+
+function ClubRow({ ctx, club, world, hasPlaces }: { ctx: Ctx; club: ImportClub; world: WorldUi; hasPlaces: boolean }): ReactNode {
+  const tone = STATUS_TONE[club.status];
+  return (
+    <li className={`imp-club is-${tone}`}>
+      {/* A club somebody has to look at is unfolded from the start. */}
+      <details open={club.status === 'review' || undefined}>
+        <summary>
+          {hasPlaces && <span className="imp-place" title="Where it finished last season">{club.lastPlace ?? ''}</span>}
+          <Colours colors={club.colors} />
+          <span className="imp-club-name">
+            <b>{club.name}</b>
+            <span className="imp-club-facts"><Dotted parts={[club.city, club.founded !== null && String(club.founded)]} /></span>
+          </span>
+          <span className="imp-status">
+            <span className={`imp-pill is-${tone}`}>{STATUS_WORDS[club.status]}</span>
+            {club.team !== null && (
+              <span className="imp-team">{club.status === 'review' ? 'might be ' : ''}{club.team.name}{club.team.league === '' ? '' : ` · ${club.team.league}`}</span>
+            )}
+          </span>
+        </summary>
+        <Decide ctx={ctx} club={club} world={world} />
+      </details>
+    </li>
+  );
+}
+
+function OpenCompetition({ ctx, open, world }: { ctx: Ctx; open: ImportOpen; world: WorldUi }): ReactNode {
+  const { competition, clubs } = open;
+  const { counts } = competition;
+  const hasPlaces = clubs.some((c) => c.lastPlace !== null);
+  return (
+    <section className="imp-open" aria-label={competition.name}>
+      <div className="imp-open-head">
+        <h2 className="section-title">{competition.name}</h2>
+        <span className="chip">{competition.kindLabel}</span>
+        {competition.season !== null && <span className="muted">{competition.season}</span>}
+      </div>
+      {open.format.length > 0 && <p className="muted">The source says: {open.format.join(' · ')}.</p>}
+      <BudgetPanel budget={open.budget} />
+      <div className="imp-clubs-head">
+        <h3 className="budget-title">{plural(clubs.length, 'club')}</h3>
+        <span className="muted">
+          <Dotted parts={[
+            `${fmt(counts.matched)} in the game`,
+            counts.review + counts.unmatched > 0 && `${fmt(counts.review + counts.unmatched)} to review`,
+            `${fmt(counts.missing)} not in the game`,
+            competition.finalTable !== null && `places of ${competition.finalTable}`,
+          ]} />
+        </span>
+      </div>
+      {world.error !== null && <p className="imp-note is-warn" role="alert">That could not be written: {world.error}</p>}
+      {clubs.length === 0 ? (
+        <p className="muted">The file lists no clubs for it.</p>
+      ) : (
+        <ul className="imp-clubs">
+          {clubs.map((club) => <ClubRow key={club.id} ctx={ctx} club={club} world={world} hasPlaces={hasPlaces} />)}
+        </ul>
+      )}
+      <p className="hint">
+        A club is only taken as in the game when its name and its country, city or founding year agree, or when you say so. Click a club to see why, or to say which club it is.
+      </p>
+    </section>
+  );
+}
+
+function CountryPage({ ctx, page, world }: { ctx: Ctx; page: ImportPage; world: WorldUi }): ReactNode {
+  const { country } = page;
+  return (
+    <main className="world-main">
+      <header className="page-head">
+        <h1>{country.name}</h1>
+        <p className="page-sub">
+          <Dotted parts={[plural(country.competitions, 'competition'), plural(country.clubs, 'club'), page.sources.length > 0 && `from ${page.sources.join(', ')}`]} />
+        </p>
+      </header>
+      <NationNote country={country} />
+      {page.competitions.length === 0 ? (
+        <p className="muted">The file has no competition for {country.name}.</p>
+      ) : (
+        <div className="imp-comps">
+          {page.competitions.map((comp) => <CompetitionCard key={comp.id} country={country.id} comp={comp} open={comp.id === page.open?.competition.id} />)}
+        </div>
+      )}
+      {page.open && <OpenCompetition key={page.open.competition.id} ctx={ctx} open={page.open} world={world} />}
+    </main>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// the screen
+// ---------------------------------------------------------------------------
+
+function Notice({ title, children, onReload, again }: { title: string; children: ReactNode; onReload?: () => void; again?: string }): ReactNode {
+  return (
+    <div className="world">
+      <main className="world-main">
+        <header className="page-head">
+          <h1>Import</h1>
+          <p className="page-sub">Real leagues and clubs, from the world database</p>
+        </header>
+        <div className="empty-state">
+          <p className="empty-title">{title}</p>
+          {children}
+          {onReload && <button type="button" className="more" onClick={onReload}>{again ?? 'Read it again'}</button>}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export function ImportScreen({ ctx, world, country, competition, project }: {
+  ctx: Ctx; world: WorldUi; country: string | null; competition: string | null; project?: ProjectHandle;
+}): ReactNode {
+  const { state } = world;
+  const data = state.step === 'done' && state.load.state === 'ready' ? state.load.world : null;
+  const working = project?.working;
+  const adds = useMemo(() => (working ? projectAdds(working) : NOTHING_ADDED), [working]);
+  const vm = useMemo(() => (data ? importView(ctx, data, country, competition, adds) : null), [ctx, data, country, competition, adds]);
+
+  if (state.step === 'idle' || state.step === 'loading') {
+    return <Notice title="Reading the world database..."><p role="status">It is looked up against the game&apos;s clubs as it is read.</p></Notice>;
+  }
+  if (state.step === 'failed') {
+    return <Notice title="The world database could not be read." onReload={world.onReload} again="Try again"><p>{state.message}</p></Notice>;
+  }
+  if (state.load.state === 'none' || vm === null) {
+    return (
+      <Notice title="No world database yet." onReload={world.onReload} again="Look again">
+        <p>{state.load.state === 'none' ? state.load.message : ''}</p>
+        <p>The scraper fills it (tools/scraper). Nothing is fetched from this screen: it only reads what is already on this PC.</p>
+      </Notice>
+    );
+  }
+  if (vm.countries.length === 0) {
+    return (
+      <Notice title="The world database is empty." onReload={world.onReload}>
+        <p>{state.load.file} is there, but nothing has been loaded into it yet.</p>
+      </Notice>
+    );
+  }
+  return (
+    <div className="world">
+      <Sidebar vm={vm} selected={vm.page?.country.id ?? null} file={state.load.file} onReload={world.onReload} />
+      {vm.page ? (
+        <CountryPage ctx={ctx} page={vm.page} world={world} />
+      ) : (
+        <main className="world-main">
+          <div className="empty-state">
+            <p className="empty-title">Nothing at "{country}".</p>
+            <p>The world database has no country with that code. Choose one on the left.</p>
+          </div>
+        </main>
+      )}
+    </div>
+  );
+}

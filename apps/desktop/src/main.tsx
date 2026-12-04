@@ -15,6 +15,7 @@ import './styles/bracket.css';
 import './styles/board.css';
 import './styles/builder.css';
 import './styles/simulate.css';
+import './styles/import.css';
 import { App, PROJECT_KEY } from './App.tsx';
 import { Crash } from './ui/Crash.tsx';
 

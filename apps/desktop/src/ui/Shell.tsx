@@ -13,7 +13,7 @@ import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
 import type { ExportDryRun } from '../model/simulate.ts';
 import type { FileName } from '@compforge/engine';
-import { bracketHref, builderHref, competitionHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
+import { bracketHref, builderHref, competitionHref, importHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
 
 export interface NavTargets {
   world: string | null;
@@ -308,6 +308,7 @@ const NAV: readonly { screen: Screen; label: string }[] = [
   { screen: 'bracket', label: 'Bracket' },
   { screen: 'simulate', label: 'Simulate season' },
   { screen: 'builder', label: 'Builder' },
+  { screen: 'import', label: 'Import' },
 ];
 
 export function Shell({ ws, screen, nav, exportUi, children }: { ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; children: ReactNode }): ReactNode {
@@ -316,6 +317,7 @@ export function Shell({ ws, screen, nav, exportUi, children }: { ws: Workspace; 
     if (s === 'competition') return competitionHref(nav.competition);
     if (s === 'bracket') return bracketHref(nav.bracket);
     if (s === 'builder') return builderHref(nav.builder);
+    if (s === 'import') return importHref();
     return screenHref(s);
   };
   return (

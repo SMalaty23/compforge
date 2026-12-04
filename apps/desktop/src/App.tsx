@@ -1,6 +1,7 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, startRoute } from './workspace/source.ts';
+import type { Decision } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
@@ -13,6 +14,7 @@ import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
 import { BuilderScreen } from './ui/Builder.tsx';
 import { CompetitionScreen } from './ui/Competition.tsx';
+import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Import.tsx';
 import { Shell, type ExportPhase, type ExportUi } from './ui/Shell.tsx';
 import { SimulateScreen } from './ui/Simulate.tsx';
 import { WorldScreen } from './ui/World.tsx';
@@ -75,9 +77,12 @@ export interface ProjectProps {
 /**
  * One screen for a workspace and a route. No effects and no globals, so the tests can
  * render any screen straight to a string. `ws` and `ctx` are the working data: the stock
- * files plus whatever the project adds. Without `project` there is nothing added.
+ * files plus whatever the project adds. Without `project` there is nothing added, and
+ * without `world` the Import screen has no world database to show.
  */
-export function Screens({ ws, ctx, route, memory, project }: { ws: Workspace; ctx: Ctx; route: Route; memory: Memory; project?: ProjectProps }): ReactNode {
+export function Screens({ ws, ctx, route, memory, project, world: worldDb }: {
+  ws: Workspace; ctx: Ctx; route: Route; memory: Memory; project?: ProjectProps; world?: WorldUi;
+}): ReactNode {
   const world = route.screen === 'world' && route.key !== null ? route.key : (memory.world ?? defaultNationKey(ctx));
   // Competition and Bracket follow the same "current competition": opening one in either moves both.
   const opened = (route.screen === 'competition' || route.screen === 'bracket') && route.path !== null ? route.path : null;
@@ -115,6 +120,14 @@ export function Screens({ ws, ctx, route, memory, project }: { ws: Workspace; ct
     case 'builder':
       page = <BuilderScreen ctx={ctx} state={state} working={working} openId={route.design} home={builderHome(world)} onChange={project?.onChange ?? (() => {})} />;
       break;
+    case 'import':
+      page = (
+        <ImportScreen
+          ctx={ctx} world={worldDb ?? NO_WORLD} country={route.country} competition={route.competition}
+          {...(project ? { project: { state, working, onChange: project.onChange } } : {})}
+        />
+      );
+      break;
     default:
       page = <SimulateScreen ctx={ctx} route={route} world={world} />;
   }
@@ -129,6 +142,9 @@ export function App(): ReactNode {
   const [memory, setMemory] = useState<Memory>(readMemory);
   const [project, setProject] = useState<ProjectState>(readProject);
   const [phase, setPhase] = useState<ExportPhase>(NOT_EXPORTING);
+  const [worldDb, setWorldDb] = useState<WorldState>({ step: 'idle' });
+  const [deciding, setDeciding] = useState<string | null>(null);
+  const [decideError, setDecideError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -176,8 +192,48 @@ export function App(): ReactNode {
     });
   }, [route]);
 
-  // A new place starts at the top. Picking a round or an object on the board is not a new place.
-  const place = route.screen === 'world' ? `world:${route.key}` : route.screen === 'competition' || route.screen === 'bracket' ? `${route.screen}:${route.path}` : route.screen;
+  const readWorld = useCallback((): void => {
+    setWorldDb({ step: 'loading' });
+    setDecideError(null);
+    void (async () => {
+      try {
+        setWorldDb({ step: 'done', load: await currentSource().world() });
+      } catch (e) {
+        setWorldDb({ step: 'failed', message: e instanceof Error ? e.message : String(e) });
+      }
+    })();
+  }, []);
+
+  // The world database is read when the Import screen is first opened, not when the app starts.
+  const worldAsked = useRef(false);
+  useEffect(() => {
+    if (route.screen !== 'import' || worldAsked.current) return;
+    worldAsked.current = true;
+    readWorld();
+  }, [route.screen, readWorld]);
+
+  const onDecide = useCallback((clubId: string, decision: Decision): void => {
+    setDeciding(clubId);
+    setDecideError(null);
+    void (async () => {
+      try {
+        setWorldDb({ step: 'done', load: await currentSource().decideClub(clubId, decision) });
+      } catch (e) {
+        setDecideError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setDeciding(null);
+      }
+    })();
+  }, []);
+  const worldUi = useMemo<WorldUi>(
+    () => ({ state: worldDb, busy: deciding, error: decideError, onReload: readWorld, onDecide }),
+    [worldDb, deciding, decideError, readWorld, onDecide],
+  );
+
+  // A new place starts at the top. Picking a round, an object on the board or a league of a country is not a new place.
+  const place = route.screen === 'world' ? `world:${route.key}`
+    : route.screen === 'competition' || route.screen === 'bracket' ? `${route.screen}:${route.path}`
+      : route.screen === 'import' ? `import:${route.country}` : route.screen;
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [place]);
@@ -247,5 +303,5 @@ export function App(): ReactNode {
       </div>
     );
   }
-  return <Screens ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport }} />;
+  return <Screens ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport }} world={worldUi} />;
 }
