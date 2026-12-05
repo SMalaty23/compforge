@@ -163,8 +163,8 @@ describe('the app with a project', () => {
   });
 
   it('counts the project in the validator status', () => {
-    // Three designs were built: each is one warning (its name is not in FET yet).
-    expect(visibleText(app('#/world', project.state, project.working))).toMatch(/3 warnings · 3 notes · [\d,]+ objects/);
+    // Three designs were built: each is one warning (its name is not in FET yet). The notes are stock's own seven.
+    expect(visibleText(app('#/world', project.state, project.working))).toMatch(/3 warnings · 7 notes · [\d,]+ objects/);
   });
 
   it('keeps Export to FET shut while a design cannot be built, and open when everything is clean', () => {

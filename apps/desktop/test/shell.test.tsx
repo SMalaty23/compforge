@@ -24,7 +24,8 @@ describe('shell', () => {
   });
 
   it('shows the validator result for the stock data', () => {
-    expect(text('#/world')).toContain('0 errors · 3 notes · 1,925 objects');
+    // Three team ids no table has, and four notes about the third-placed clubs of the EURO and the World Cup (KNOCKOUT.md).
+    expect(text('#/world')).toContain('0 errors · 7 notes · 1,925 objects');
   });
 
   it('offers Export to FET on the stock data: it has no errors, so nothing is in the way', () => {
@@ -171,11 +172,12 @@ describe('shell', () => {
   });
 
   it('sends a click on an issue to the competition it is about', () => {
-    const issue = ws.issues[0]!;
-    expect(issue.code).toBe('team.missing-special');
+    const issue = ws.issues.find((i) => i.code === 'team.missing-special')!;
     expect(issueHref(ws.model, issue)).toBe('#/competition/UEFA/C224?view=data');
     expect(issueHref(ws.model, { ...issue, id: null })).toBeNull();
     expect(issueHref(ws.model, { ...issue, id: 507 })).toBe('#/world/UEFA/ENGL');
+    // A note about a knockout round is on its stage: the click goes to its competition.
+    expect(ws.issues.filter((i) => i.code === 'ko.rematch').map((i) => issueHref(ws.model, i))).toEqual(['#/competition/C1991?view=data', '#/competition/UEFA/C980?view=data']);
   });
 
   it('opens on the richest nation and on one of its leagues when nothing was chosen', () => {

@@ -161,7 +161,8 @@ describe('the working model', () => {
     ]);
     // Three new objects in England move every id after them.
     expect(working.renumbered).toEqual({ objects: 1068, lines: 15606 });
-    expect(working.counts).toEqual({ errors: 0, warnings: 1, infos: 3 });
+    // The notes are stock's own: three team ids no table has, and four about the third-placed clubs of the EURO and the World Cup.
+    expect(working.counts).toEqual({ errors: 0, warnings: 1, infos: 7 });
     expect(working.strings).toEqual([['TrophyName_Abbr15_9002', 'New league']]);
     expect(working.nameOverrides.get('TrophyName_Abbr15_9002')).toBe('New league');
     expect(working.operations).toHaveLength(1);
