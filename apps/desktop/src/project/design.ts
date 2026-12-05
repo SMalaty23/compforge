@@ -105,6 +105,12 @@ interface DesignBase {
   imported?: ImportedFrom;
   /** The clubs CompForge makes for its league, in the order they were made. */
   clubs?: MadeClub[];
+  /**
+   * Last season's final places of each competition the design makes, champion first (initteams.txt;
+   * ENTRY.md §5.4). It is what another competition reads when a season starts: a super cup takes the
+   * winner. A league keeps its own list in its options (`lastSeason`), where an import writes it.
+   */
+  lastSeason?: number[][];
 }
 
 /**
@@ -315,6 +321,44 @@ export function extraNamesOf(design: Design): [key: string, name: string][] {
  * its first is built. Throws with a plain message when the choices cannot work.
  */
 export function specOf(model: Model, design: Design, part = 0): CompetitionSpec {
+  const spec = plainSpecOf(model, design, part);
+  // A league's own choices hold its last season. Every other format that keeps a table takes the design's list.
+  const last = design.kind === 'league' ? [] : (design.lastSeason?.[part] ?? []);
+  return last.length > 0 && keepsTable(spec) ? { ...spec, lastSeason: last } : spec;
+}
+
+/** The specs that can be given last season's final places: every format but a play-off, a super cup and a pre-season tournament. */
+function keepsTable(spec: CompetitionSpec): spec is Extract<CompetitionSpec, { lastSeason?: readonly number[] }> {
+  return spec.kind === 'league' || spec.kind === 'splitLeague' || spec.kind === 'cup' || spec.kind === 'groupsKnockout' || spec.kind === 'custom';
+}
+
+/** The design kinds whose competitions can be given last season's final places by hand. */
+const TAKES_LAST_SEASON: readonly DesignKind[] = ['league', 'aperturaClausura', 'splitLeague', 'cup', 'groupsKnockout', 'leaguePhase', 'cupPair', 'blocks'];
+
+/** Whether last season's places of this design are set by hand. An imported league's are read from its source (CLAUDE.md §7). */
+export function takesLastSeason(design: Design): boolean {
+  return TAKES_LAST_SEASON.includes(design.kind) && !(design.kind === 'league' && design.imported !== undefined);
+}
+
+/** Last season's final places of one of a design's competitions, champion first. `-1` is a place nobody is known for. */
+export function lastSeasonOf(design: Design, part = 0): readonly number[] {
+  if (design.kind === 'league') return part === 0 ? (design.options.lastSeason ?? []) : [];
+  return design.lastSeason?.[part] ?? [];
+}
+
+/** The design with last season's places of one of its competitions set. An empty list takes them away. */
+export function withLastSeason(design: Design, part: number, teams: readonly number[]): Design {
+  if (design.kind === 'league') {
+    if (part !== 0) return design;
+    const { lastSeason: _old, ...rest } = design.options;
+    return { ...design, options: teams.length > 0 ? { ...rest, lastSeason: [...teams] } : rest };
+  }
+  const lists = partsOf(design).map((_, i) => (i === part ? [...teams] : [...(design.lastSeason?.[i] ?? [])]));
+  const { lastSeason: _old, ...rest } = design;
+  return (lists.some((list) => list.length > 0) ? { ...rest, lastSeason: lists } : rest) as Design;
+}
+
+function plainSpecOf(model: Model, design: Design, part: number): CompetitionSpec {
   switch (design.kind) {
     case 'league': return leagueFromOptions(design.options);
     case 'aperturaClausura': {
@@ -416,6 +460,12 @@ function readLeagueChoices(raw: unknown): LeagueChoices | null {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/** Last season's places of a saved design: a list of team ids for each of its competitions, or nothing. */
+function readLastSeason(raw: unknown): number[][] | null {
+  if (!Array.isArray(raw) || !raw.every((list) => Array.isArray(list) && list.every((team) => typeof team === 'number' && Number.isInteger(team)))) return null;
+  return (raw as number[][]).some((list) => list.length > 0) ? (raw as number[][]).map((list) => [...list]) : null;
+}
+
 const FLAG_WHYS: readonly unknown[] = ['missing', 'review', 'taken'];
 
 /** Where a saved design was imported from, or null when it does not say so in the right shape. */
@@ -490,11 +540,14 @@ export function parseProjectState(json: unknown): ProjectState {
     if (raw.kind === 'groupsKnockout' && raw.options.fill !== undefined && !Array.isArray(raw.options.fill)) continue;
     if (raw.kind === 'cupPair' && (!Array.isArray(raw.options.upperFill) || !Array.isArray(raw.options.lowerFill))) continue;
     seen.add(raw.id);
-    const { league: _league, imported: _imported, clubs: _clubs, ...rest } = raw;
+    const { league: _league, imported: _imported, clubs: _clubs, lastSeason: _last, ...rest } = raw;
     const league = readLeagueChoices(raw.league);
     const imported = readImported(raw.imported);
     const clubs = readMadeClubs(raw.clubs);
-    designs.push({ ...rest, ...(league ? { league } : {}), ...(imported ? { imported } : {}), ...(clubs.length > 0 ? { clubs } : {}) } as unknown as Design);
+    const lastSeason = readLastSeason(raw.lastSeason);
+    designs.push({
+      ...rest, ...(league ? { league } : {}), ...(imported ? { imported } : {}), ...(clubs.length > 0 ? { clubs } : {}), ...(lastSeason ? { lastSeason } : {}),
+    } as unknown as Design);
   }
   const nations: NationDesign[] = [];
   for (const raw of Array.isArray(json.nations) ? (json.nations as unknown[]) : []) {

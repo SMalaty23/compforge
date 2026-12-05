@@ -4,11 +4,11 @@
  */
 import {
   compOf, CUP_PAIR, GROUP_COUNTS, groupsShape, LEAGUE_PHASE_POT_SORTS, LEAGUE_PHASE_SIZES, leaguePhasePotSort, LEVEL, nodePath, resolvePath, stockOriginal,
-  subtreeIds,
+  subtreeIds, tablePlaces,
   type CompNode, type FileName, type GroupsKnockoutOptions, type GroupsThrough, type Issue, type LeaguePhaseOptions, type LeagueRowSpec,
 } from '@compforge/engine';
 import { leaguesAt, leagueTablesAt } from '../project/defaults.ts';
-import { partsOf, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
+import { lastSeasonOf, partsOf, takesLastSeason, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import { leaguePlacesOf, leagueTableName } from '../project/league.ts';
 import type { BuiltDesign, Working } from '../project/working.ts';
 import { linesAbout } from './compdata.ts';
@@ -254,6 +254,35 @@ export interface OpenDesign {
   through: ThroughVM | null;
   /** The competitions it made that have a group stage: those can be played many times over to see what comes of it (KNOCKOUT.md). */
   checkable: { label: string; path: string }[];
+  /** Last season's places of the competitions it made, where they are set by hand (ENTRY.md §5.4). */
+  lastSeason: LastSeasonPart[];
+}
+
+/**
+ * Last season's final places of one competition a design makes (initteams.txt): what another
+ * competition reads when a season starts, as a super cup reads the winner.
+ */
+export interface LastSeasonPart {
+  /** Which of the design's competitions, counted from 0. */
+  part: number;
+  /** "Upper cup", "Apertura"; empty for a design that makes one competition. */
+  label: string;
+  path: string;
+  /** How many places of its table the competition keeps: one for each place its UpdateTable tasks write. */
+  places: number;
+  /** Who is in them, champion first. Fewer than `places` when not every place has a club. */
+  teams: readonly number[];
+}
+
+function lastSeasonParts(ctx: Ctx, design: Design, parts: readonly { label: string; path: string }[]): LastSeasonPart[] {
+  if (!takesLastSeason(design)) return [];
+  const out: LastSeasonPart[] = [];
+  parts.forEach(({ label, path }, part) => {
+    const id = resolvePath(ctx.model, path);
+    const places = id === undefined ? 0 : tablePlaces(ctx.model, id);
+    if (places > 0) out.push({ part, label, path, places, teams: lastSeasonOf(design, part) });
+  });
+  return out;
 }
 
 export interface BuilderVM {
@@ -267,8 +296,8 @@ export interface BuilderVM {
   written: ReadonlySet<number>;
   /** League tables under the open design's parent: where a play-off takes its clubs from. */
   tables: (Choice & { slots: number })[];
-  /** Competitions under the open design's parent: what a super cup can read. */
-  comps: Choice[];
+  /** Competitions under the open design's parent: what a super cup can read, with how many places of its table each keeps. */
+  comps: (Choice & { places: number })[];
   /** The whole project: lines added per file, and how much renumbering an export does. */
   project: { added: { file: FileName; lines: number }[]; renumbered: { objects: number; lines: number }; strings: number };
 }
@@ -349,6 +378,7 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
       issues: working.issues.filter((issue) => issue.id !== null && (inside.has(issue.id) || compIds.has(compOf(ctx.model, issue.id)?.id ?? -1))),
       through: design.kind === 'groupsKnockout' ? throughView(ctx, design.options) : null,
       checkable: parts.filter((part) => hasGroupStage(ctx, part.path)),
+      lastSeason: lastSeasonParts(ctx, design, parts),
     };
   }
 
@@ -363,7 +393,7 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
     .filter((n): n is CompNode => n !== undefined && n.level === LEVEL.COMP)
     // A super cup cannot read itself.
     .filter((n) => !(row && partsOf(row.design).some((p) => n.short === `C${p.number}`)))
-    .map((n) => ({ value: nodePath(ctx.model, n.id), label: compName(ctx, n) }));
+    .map((n) => ({ value: nodePath(ctx.model, n.id), label: compName(ctx, n), places: tablePlaces(ctx.model, n.id) }));
 
   return {
     rows,

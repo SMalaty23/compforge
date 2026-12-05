@@ -22,13 +22,15 @@ export function teamAbout(team: TeamInfo | null): string {
 
 type Reviewed = PastedLine & { pick: number | null };
 
-export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in the order they take their places' }: {
+export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in the order they take their places', max }: {
   ctx: Ctx;
   teams: readonly number[];
   onChange: (teams: number[]) => void;
   /** Leagues whose clubs can be taken as a list. */
   leagues: readonly Choice<number>[];
   label?: string;
+  /** The most teams the list holds. What is added beyond it is left out, the first ones first. */
+  max?: number;
 }): ReactNode {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<TeamFilter>('all');
@@ -36,8 +38,9 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
   const [pasted, setPasted] = useState('');
   const [review, setReview] = useState<Reviewed[] | null>(null);
 
+  const room = max === undefined ? Infinity : Math.max(0, max - teams.length);
   const add = (ids: readonly number[]): void => {
-    const fresh = ids.filter((id, i) => !teams.includes(id) && ids.indexOf(id) === i);
+    const fresh = ids.filter((id, i) => !teams.includes(id) && ids.indexOf(id) === i).slice(0, room);
     if (fresh.length > 0) onChange([...teams, ...fresh]);
   };
   const move = (index: number, by: -1 | 1): void => {
@@ -68,100 +71,106 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
           ))}
         </ol>
       )}
-      <div className="tpick-find">
-        <input
-          type="text" value={query} spellCheck={false} placeholder="Find a team: name, id, nation or league" aria-label="Find a team"
-          onChange={(e) => setQuery(e.currentTarget.value)}
-        />
-        <select value={filter} aria-label="Which teams" onChange={(e) => setFilter(e.currentTarget.value as TeamFilter)}>
-          {TEAM_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
-        </select>
-      </div>
-      {shown.length > 0 && (
-        <ul className="tpick-found">
-          {shown.map((team) => (
-            <li key={team.id}>
-              <input
-                type="checkbox" checked={ticked.includes(team.id)} aria-label={`Tick ${team.name}`}
-                onChange={(e) => setTicked(e.currentTarget.checked ? [...ticked, team.id] : ticked.filter((id) => id !== team.id))}
-              />
-              <button type="button" className="tpick-add" title={`Team ${team.id}: add it`} onClick={() => add([team.id])}>
-                <KitBadge club={club(ctx, team.id)} />
-                <span className="tpick-name">+ {team.name}<small>{teamAbout(team)}</small></span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {more > 0 && <span className="bfield-hint">And {more} more: type more of the name.</span>}
-      {query.trim().length >= 2 && found.length === 0 && <span className="bfield-hint">No team of the database is found by that.</span>}
-      {tickedShown.length > 0 && (
-        <button
-          type="button" className="badd"
-          onClick={() => {
-            add(tickedShown);
-            setTicked([]);
-          }}
-        >
-          + add the {plural(tickedShown.length, 'ticked team')}
-        </button>
-      )}
-      <details className="tpick-more">
-        <summary>Paste a list</summary>
-        <textarea
-          value={pasted} rows={4} spellCheck={false} aria-label="Names or team ids, one per line" placeholder="Names or team ids, one per line"
-          onChange={(e) => {
-            setPasted(e.currentTarget.value);
-            setReview(null);
-          }}
-        />
-        <button type="button" className="badd" disabled={pasted.trim() === ''} onClick={() => setReview(matchPasted(ctx, pasted, filter).map((line) => ({ ...line, pick: null })))}>
-          Read the list
-        </button>
-        {review !== null && (
-          <div className="tpick-review">
-            {review.filter((line) => line.team === null).map((line) => (
-              <div key={line.text} className="tpick-line">
-                <span>&quot;{line.text}&quot; is not the name of one team.{line.candidates.length === 0 ? ' Nothing is like it.' : ' Is it:'}</span>
-                <div className="bfound">
-                  {line.candidates.map((team) => (
-                    <button
-                      key={team.id} type="button" className={`bchip${line.pick === team.id ? ' is-picked' : ''}`} aria-pressed={line.pick === team.id} title={teamAbout(team)}
-                      onClick={() => setReview(review.map((other) => (other === line ? { ...line, pick: line.pick === team.id ? null : team.id } : other)))}
-                    >
-                      {/* Two teams of one name (a club's men and women) are told apart by where they play. */}
-                      {line.candidates.some((other) => other !== team && other.name === team.name) && team.leagueName !== '' ? `${team.name} · ${team.leagueName}` : team.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
+      {room === 0 && <span className="bfield-hint">Every place has a team. Take one out to put another in.</span>}
+      {/* The ways to add a team are left out when the list is full. */}
+      {room > 0 && (
+        <>
+          <div className="tpick-find">
+            <input
+              type="text" value={query} spellCheck={false} placeholder="Find a team: name, id, nation or league" aria-label="Find a team"
+              onChange={(e) => setQuery(e.currentTarget.value)}
+            />
+            <select value={filter} aria-label="Which teams" onChange={(e) => setFilter(e.currentTarget.value as TeamFilter)}>
+              {TEAM_FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+            </select>
+          </div>
+          {shown.length > 0 && (
+            <ul className="tpick-found">
+              {shown.map((team) => (
+                <li key={team.id}>
+                  <input
+                    type="checkbox" checked={ticked.includes(team.id)} aria-label={`Tick ${team.name}`}
+                    onChange={(e) => setTicked(e.currentTarget.checked ? [...ticked, team.id] : ticked.filter((id) => id !== team.id))}
+                  />
+                  <button type="button" className="tpick-add" title={`Team ${team.id}: add it`} onClick={() => add([team.id])}>
+                    <KitBadge club={club(ctx, team.id)} />
+                    <span className="tpick-name">+ {team.name}<small>{teamAbout(team)}</small></span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {more > 0 && <span className="bfield-hint">And {more} more: type more of the name.</span>}
+          {query.trim().length >= 2 && found.length === 0 && <span className="bfield-hint">No team of the database is found by that.</span>}
+          {tickedShown.length > 0 && (
             <button
-              type="button" className="badd" disabled={settled.length === 0}
+              type="button" className="badd"
               onClick={() => {
-                add(settled.map((line) => line.team?.id ?? line.pick!));
-                // What was not settled stays in the box, to be typed again.
-                setPasted(review.filter((line) => line.team === null && line.pick === null).map((line) => line.text).join('\n'));
-                setReview(null);
+                add(tickedShown);
+                setTicked([]);
               }}
             >
-              + add {plural(settled.length, 'team')} of {plural(review.length, 'line')}
+              + add the {plural(tickedShown.length, 'ticked team')}
             </button>
-          </div>
-        )}
-      </details>
-      <label className="tpick-seed">
-        <span className="bfield-label">Seed from a league: its clubs as a list to change</span>
-        <select
-          value="" aria-label="Seed from a league"
-          onChange={(e) => {
-            if (e.currentTarget.value !== '') add(leagueTeams(ctx, Number(e.currentTarget.value)));
-          }}
-        >
-          <option value="">Pick a league</option>
-          {leagues.map((league) => <option key={league.value} value={league.value}>{league.label}</option>)}
-        </select>
-      </label>
+          )}
+          <details className="tpick-more">
+            <summary>Paste a list</summary>
+            <textarea
+              value={pasted} rows={4} spellCheck={false} aria-label="Names or team ids, one per line" placeholder="Names or team ids, one per line"
+              onChange={(e) => {
+                setPasted(e.currentTarget.value);
+                setReview(null);
+              }}
+            />
+            <button type="button" className="badd" disabled={pasted.trim() === ''} onClick={() => setReview(matchPasted(ctx, pasted, filter).map((line) => ({ ...line, pick: null })))}>
+              Read the list
+            </button>
+            {review !== null && (
+              <div className="tpick-review">
+                {review.filter((line) => line.team === null).map((line) => (
+                  <div key={line.text} className="tpick-line">
+                    <span>&quot;{line.text}&quot; is not the name of one team.{line.candidates.length === 0 ? ' Nothing is like it.' : ' Is it:'}</span>
+                    <div className="bfound">
+                      {line.candidates.map((team) => (
+                        <button
+                          key={team.id} type="button" className={`bchip${line.pick === team.id ? ' is-picked' : ''}`} aria-pressed={line.pick === team.id} title={teamAbout(team)}
+                          onClick={() => setReview(review.map((other) => (other === line ? { ...line, pick: line.pick === team.id ? null : team.id } : other)))}
+                        >
+                          {/* Two teams of one name (a club's men and women) are told apart by where they play. */}
+                          {line.candidates.some((other) => other !== team && other.name === team.name) && team.leagueName !== '' ? `${team.name} · ${team.leagueName}` : team.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button" className="badd" disabled={settled.length === 0}
+                  onClick={() => {
+                    add(settled.map((line) => line.team?.id ?? line.pick!));
+                    // What was not settled stays in the box, to be typed again.
+                    setPasted(review.filter((line) => line.team === null && line.pick === null).map((line) => line.text).join('\n'));
+                    setReview(null);
+                  }}
+                >
+                  + add {plural(settled.length, 'team')} of {plural(review.length, 'line')}
+                </button>
+              </div>
+            )}
+          </details>
+          <label className="tpick-seed">
+            <span className="bfield-label">Seed from a league: its clubs as a list to change</span>
+            <select
+              value="" aria-label="Seed from a league"
+              onChange={(e) => {
+                if (e.currentTarget.value !== '') add(leagueTeams(ctx, Number(e.currentTarget.value)));
+              }}
+            >
+              <option value="">Pick a league</option>
+              {leagues.map((league) => <option key={league.value} value={league.value}>{league.label}</option>)}
+            </select>
+          </label>
+        </>
+      )}
     </div>
   );
 }

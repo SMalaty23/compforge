@@ -12,7 +12,7 @@ import { DEFAULT_SORT, FORMAT_RUNS, HALF_SEASON_SORT, isStageBlock, LEAGUE_PHASE
 import { blocksFlow, type BlocksFlow } from '../model/blocks-flow.ts';
 import {
   builderView, cupPairView, FORMATS, leaguePhaseView, nearestGroupCount, phaseSizeKey, THROUGH,
-  type BuilderVM, type Choice, type OpenDesign, type Original,
+  type BuilderVM, type Choice, type LastSeasonPart, type OpenDesign, type Original,
 } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
 import { boardEntries, nationChoices, tableChoices, type BoardEntries } from '../model/entries.ts';
@@ -21,7 +21,7 @@ import { formatCheckView, type FormatCheckVM } from '../model/format-check.ts';
 import { plural } from '../model/format.ts';
 import { addBlock, connect, makeBlock, moveBlock, removeBlock, removeWire, type PaletteKind } from '../project/blocks.ts';
 import { newDesign } from '../project/defaults.ts';
-import { partsOf, removeDesign, updateDesign, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
+import { partsOf, removeDesign, updateDesign, withLastSeason, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import type { Working } from '../project/working.ts';
 import { bracketHref, builderHref, competitionHref } from '../router.ts';
 import { Guard } from './Crash.tsx';
@@ -31,6 +31,7 @@ import { EntryList } from './EntryList.tsx';
 import { FlowBoard, type Picked } from './FlowBoard.tsx';
 import { ImportedNote } from './ImportedNote.tsx';
 import { LeagueRowForm } from './LeagueRow.tsx';
+import { TeamPicker } from './TeamPicker.tsx';
 
 function ZoneFields({ zones, onChange }: { zones: ZoneCounts; onChange: (zones: ZoneCounts) => void }): ReactNode {
   const set = (key: Exclude<keyof ZoneCounts, 'champion'>) => (n: number): void => onChange({ ...zones, [key]: Math.max(0, n) });
@@ -401,29 +402,89 @@ function CupPairForm({ ctx, vm, open, design, edit }: { ctx: Ctx; vm: BuilderVM;
 
 const PLACES: readonly Choice<number>[] = [{ value: 1, label: 'Its winner' }, { value: 2, label: 'Its top two' }];
 
+/** What a super cup's source can give: nothing to say when it keeps the places that are asked of it. */
+export function keptHint(kept: number | undefined, asked: number): string {
+  if (kept === undefined || kept >= asked) return '';
+  return kept === 0
+    ? 'It keeps no place of its table, so nobody can come from it.'
+    : `It keeps only ${plural(kept, 'place')} of its table: ${plural(asked, 'club')} cannot come from it.`;
+}
+
 function SuperCupForm({ vm, design, edit }: { vm: BuilderVM; design: Of<'superCup'>; edit: Edit<Of<'superCup'>> }): ReactNode {
   const o = design.options;
   const setSource = (i: number, change: Partial<{ comp: string; places: number }>): void =>
     edit({ from: o.from.map((s, k) => (k === i ? { ...s, ...change } : s)) });
+  // What each competition keeps of its table is said with its name: only those places can be read.
+  const choices = vm.comps.map((c) => ({ value: c.value, label: `${c.label} · keeps ${c.places === 0 ? 'no place' : plural(c.places, 'place')}` }));
   return (
     <>
       <fieldset className="bgroup">
         <legend>Who plays</legend>
-        {o.from.map((source, i) => (
-          <div className="bentry" key={i}>
-            <SelectField label="From" value={source.comp} choices={vm.comps} onChange={(comp) => setSource(i, { comp })} />
-            <SelectField label="Takes" value={source.places} choices={PLACES} onChange={(places) => setSource(i, { places })} />
-            <button type="button" className="bremove" aria-label="Take this source out" title="Take this source out" disabled={o.from.length === 1} onClick={() => edit({ from: o.from.filter((_, k) => k !== i) })}>×</button>
-          </div>
-        ))}
+        {o.from.map((source, i) => {
+          const hint = keptHint(vm.comps.find((c) => c.value === source.comp)?.places, source.places);
+          return (
+            <div key={i}>
+              <div className="bentry">
+                <SelectField label="From" value={source.comp} choices={choices} onChange={(comp) => setSource(i, { comp })} />
+                <SelectField label="Takes" value={source.places} choices={PLACES} onChange={(places) => setSource(i, { places })} />
+                <button type="button" className="bremove" aria-label="Take this source out" title="Take this source out" disabled={o.from.length === 1} onClick={() => edit({ from: o.from.filter((_, k) => k !== i) })}>×</button>
+              </div>
+              {hint !== '' && <p className="entry-say is-open">{hint}</p>}
+            </div>
+          );
+        })}
         {o.from.length < 2 && vm.comps.length > 0 && (
           <button type="button" className="badd" onClick={() => edit({ from: [...o.from, { comp: vm.comps[0]!.value, places: 1 }] })}>+ another competition</button>
         )}
       </fieldset>
       <p className="bnote">
-        The two clubs are read from last season&apos;s final places of those competitions, so each of them must keep its places (a league&apos;s
-        &quot;final places kept&quot;, a cup&apos;s finalists) and has nobody to give in its very first season.
+        The two clubs are read from last season&apos;s final places of those competitions (initteams.txt), so each of them must keep its
+        places: a league&apos;s &quot;final places kept&quot;, a cup&apos;s finalists. A competition of the game has last season&apos;s clubs in
+        them. One made here says who they were under &quot;Last season&quot; in its own settings; with nobody there, nobody comes from it in
+        the first season.
       </p>
+    </>
+  );
+}
+
+const ORDINALS = ['1st', '2nd', '3rd'];
+const ordinal = (n: number): string => ORDINALS[n - 1] ?? `${n}th`;
+
+/** What the list of last season's places is called, by how many places the competition keeps. */
+export function lastSeasonLabel(places: number): string {
+  if (places === 1) return 'Who won it last season';
+  if (places === 2) return "Last season's winner, then the runner-up";
+  return `Who finished 1st to ${ordinal(places)} last season, the winner first`;
+}
+
+/**
+ * Last season's final places of the competitions a design makes (ENTRY.md §5.4, Samer's paper):
+ * what another competition reads when a season starts. Set by hand with the team picker, champion
+ * first, for as many places as the competition keeps.
+ */
+export function LastSeasonForm({ ctx, vm, parts, onChange }: {
+  ctx: Ctx; vm: Pick<BuilderVM, 'leagues'>; parts: readonly LastSeasonPart[]; onChange: (part: number, teams: number[]) => void;
+}): ReactNode {
+  if (parts.length === 0) return null;
+  return (
+    <>
+      {parts.map((p) => (
+        <fieldset className="bgroup" key={p.part}>
+          <legend>{p.label === '' ? 'Last season' : `Last season: ${p.label}`}</legend>
+          <TeamPicker
+            ctx={ctx} teams={p.teams} leagues={vm.leagues} max={p.places}
+            label={lastSeasonLabel(p.places)}
+            onChange={(teams) => onChange(p.part, teams)}
+          />
+          <p className="bfield-hint">
+            {p.teams.length === 0
+              ? `${plural(p.places, 'place')} of its table ${p.places === 1 ? 'is' : 'are'} kept from one season to the next, and nobody is in ${p.places === 1 ? 'it' : 'them'} yet.`
+              : `${p.teams.length} of the ${plural(p.places, 'place')} it keeps ${p.teams.length === 1 ? 'has' : 'have'} a team.`}
+            {' '}Another competition reads them when a season starts, as a super cup takes the winner. A place with nobody gives nobody in the
+            first season. From the second season on they are the places the season before ended in.
+          </p>
+        </fieldset>
+      ))}
     </>
   );
 }
@@ -525,6 +586,7 @@ function Inspector({ ctx, vm, open, state, onChange, board }: {
       {design.kind === 'blocks' && board && (
         <BlocksForm ctx={board.ctx} vm={vm} options={design.options} flow={board.flow} setOptions={board.setOptions} onPick={board.onPick} entries={board.entries} self={board.self} />
       )}
+      <LastSeasonForm ctx={ctx} vm={vm} parts={open.lastSeason} onChange={(part, teams) => change((d) => withLastSeason(d, part, teams))} />
       {design.imported && <ImportedNote imported={design.imported} made={design.clubs ?? []} />}
       {open.league && (
         <LeagueRowForm ctx={ctx} row={open.league} choices={design.league ?? {}} onChange={(league) => change((d) => ({ ...d, league }) as Design)} />

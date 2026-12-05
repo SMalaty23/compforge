@@ -313,7 +313,9 @@ describe('a group cup in the Builder (KNOCKOUT.md)', () => {
   it('says in words what happens after the groups, and which competition it is a copy of', () => {
     expect(page).toContain('The top two of each group and the best 4 third-placed clubs go through to a round of 16.');
     expect(page).toContain('A third-placed club can meet the winner of its own group again in that round, as it can in stock');
-    expect(page).toContain('does not hold the export. Copied from European Champ. Remove this competition');
+    // Under the format's own settings: who finished where last season (ENTRY.md §5.4), then the button to take it out.
+    expect(page).toContain("does not hold the export. Copied from European Champ. Last season Last season's winner, then the runner-up None yet.");
+    expect(page).toContain('From the second season on they are the places the season before ended in. Remove this competition');
     expect(html).toContain('<a href="#/bracket/UEFA/C980">European Champ.</a>');
     // Built: it has a board and nothing for the validator to refuse.
     expect(page).toContain('Writes on export:');
@@ -325,7 +327,7 @@ describe('a group cup in the Builder (KNOCKOUT.md)', () => {
     const first = built([['groupsKnockout', 'UEFA/SWED']]);
     const made = builder(first.state, first.working, 'd1');
     expect(made).toContain('<option value="crossed" selected="">Top two, crossed over</option>');
-    expect(visibleText(made)).toContain('(with four groups A1 v D2, B1 v C2). Copied from Sveriges Cup Remove this competition');
+    expect(visibleText(made)).toContain('(with four groups A1 v D2, B1 v C2). Copied from Sveriges Cup Last season');
     expect(made).toContain('<option value="4" selected="">4 groups</option>');
   });
 
