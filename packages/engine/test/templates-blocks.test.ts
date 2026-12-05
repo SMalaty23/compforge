@@ -365,6 +365,9 @@ describe('a board of blocks', () => {
 describe('boards made at random', () => {
   const db = loadStockDb();
 
+  /** The leagues a random cup takes its clubs from, with the clubs each has in stock. */
+  const LEAGUES = [{ id: 13, clubs: 20 }, { id: 14, clubs: 24 }, { id: 50, clubs: 12 }, { id: 60, clubs: 24 }];
+
   /** A cup: clubs into a pot (drawn or not), maybe groups, then knockout rounds down to a final, maybe with a third-place game. */
   function randomCup(rand: () => number, assetId: number): BlocksOptions {
     const blocks: Block[] = [];
@@ -378,11 +381,18 @@ describe('boards made at random', () => {
     const groups = withGroups ? clubs / 2 : 0;
     const entrants = withGroups ? groups * groupSize : clubs;
     const named = rand() < 0.3 ? randInt(rand, 1, Math.min(3, entrants - 1)) : 0;
-    blocks.push({ id: 'league', type: 'entryLeague', league: pick(rand, [13, 14, 50, 60]), clubs: entrants - named });
+    // A pot may not have a place nobody comes into (ENTRY.md §7), so the clubs come from a league that has that many,
+    // and from two when no league has. The named clubs are of the Premier League, so that league is not asked as well.
+    const need = entrants - named;
+    const fits = LEAGUES.filter((l) => l.clubs >= need && !(named > 0 && l.id === 13));
+    const second = fits.length === 0 ? need - 24 : 0;
+    blocks.push({ id: 'league', type: 'entryLeague', league: fits.length === 0 ? 14 : pick(rand, fits).id, clubs: need - second });
+    if (second > 0) blocks.push({ id: 'league2', type: 'entryLeague', league: 60, clubs: second });
     if (named > 0) blocks.push({ id: 'named', type: 'entryClubs', teams: [1, 2, 5].slice(0, named) });
     const drawn = rand() < 0.5;
     blocks.push({ id: 'pot', type: 'pot', clubs: entrants, drawn });
     link('league', 'pot');
+    if (second > 0) link('league2', 'pot');
     if (named > 0) link('named', 'pot');
     let previous = 'pot';
     let give = entrants;
@@ -468,7 +478,9 @@ describe('boards made at random', () => {
       const entry = options.blocks.find((b) => b.type === 'entryLeague') as { league: number; clubs: number };
       const names = { [`TrophyName_Abbr15_${options.assetId}`]: 'Random' };
       const result = prepareExport(model, { db: options.compType === 'LEAGUE' ? withLeague(entry.clubs) : db, nameOverrides: names });
-      expect(result.issues.filter((x) => x.sev !== 'info').map((x) => `${x.sev} ${x.code}`), what).toEqual(['warn name.missing']);
+      // Clubs that are named play in the Premier League, which clubs go down from: the rows would still name them (ENTRY.md §7).
+      const fixed = options.blocks.some((b) => b.type === 'entryClubs');
+      expect(result.issues.filter((x) => x.sev !== 'info').map((x) => `${x.sev} ${x.code}`), what).toEqual([...(fixed ? ['warn entry.fixed-mover'] : []), 'warn name.missing']);
       // With one club fewer in the league, that is the one thing wrong; with the league not written at all, it is not there to fill from.
       if (options.compType === 'LEAGUE') {
         const errors = (from: Db): string[] => prepareExport(model, { db: from, nameOverrides: names }).issues.filter((x) => x.sev === 'error').map((x) => x.code);

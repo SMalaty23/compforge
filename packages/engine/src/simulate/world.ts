@@ -2,10 +2,15 @@
  * What the simulator reads from the files before the first season: who is in which league,
  * how strong each club is, and how every competition ended last season.
  */
-import { columnIndex, type Db } from '../db.ts';
+import { columnIndex, type Db, type Table } from '../db.ts';
 import { indexes, type Model } from '../model.ts';
 import { toInt } from '../util.ts';
 import type { NationBook, SeasonStart } from './types.ts';
+
+/** The loaded tables by lower-case name: a database, or the part of one the validator is given. */
+export interface Tables {
+  tables: ReadonlyMap<string, Table>;
+}
 
 /**
  * `overallrating` of every club in teams.txt. That this column is the club's strength is
@@ -35,7 +40,7 @@ export function readRatings(db: Db): Map<number, number> {
  * by (CONFIRMED, Samer, 2 Dec 2026; CLAUDE.md §4.5). Where a league has not kicked off the
  * column is roughly alphabetical, so that is who gets the first places of a pot.
  */
-export function readLeagues(db: Pick<Db, 'tables'>): Map<number, number[]> {
+export function readLeagues(db: Tables): Map<number, number[]> {
   const out = new Map<number, number[]>();
   const links = db.tables.get('leagueteamlinks');
   if (!links) return out;
@@ -81,7 +86,7 @@ export function readTables(model: Model): Map<number, (number | null)[]> {
  * Which country a league and a club count for: `countryid` of leagues.txt, and the rows of
  * teamnationlinks.txt (`leagueid, teamid, nationid`). Undefined without leagues.txt.
  */
-export function readNations(db: Pick<Db, 'tables'>): NationBook | undefined {
+export function readNations(db: Tables): NationBook | undefined {
   const leagues = db.tables.get('leagues');
   if (!leagues) return undefined;
   const idAt = columnIndex(leagues, 'leagueid');
@@ -112,7 +117,7 @@ export function readNations(db: Pick<Db, 'tables'>): NationBook | undefined {
 }
 
 /** What the first season starts from, as the files have it. */
-export function stockStart(model: Model, db: Pick<Db, 'tables'>): SeasonStart {
+export function stockStart(model: Model, db: Tables): SeasonStart {
   const nations = readNations(db);
   return { leagues: readLeagues(db), tables: readTables(model), ...(nations ? { nations } : {}) };
 }

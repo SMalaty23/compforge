@@ -13,7 +13,7 @@
  *
  * An action that is not one of the ten is kept as it is (`unknown`), never dropped.
  */
-import type { Model, Row } from './model.ts';
+import { indexes, type Model, type Row } from './model.ts';
 import { TASK_COL } from './schema.ts';
 import { toInt } from './util.ts';
 
@@ -161,4 +161,21 @@ export function entryTable(rule: EntryRule): number | null {
 /** The league of the database a rule takes clubs from, or falls back on. */
 export function entryLeague(rule: EntryRule): number | null {
   return rule.kind === 'league' || rule.kind === 'leagueCapped' || rule.kind === 'tableBackupLeague' ? rule.league : null;
+}
+
+/**
+ * How many clubs another competition can take from a competition's final table (ENTRY.md §3):
+ * the run of places, from the first, that an `UpdateTable` task writes at the end of a season
+ * and that initteams.txt has a row for. 0 for a competition whose table nobody writes: the
+ * validator refuses a fill that reads more (`entry.table-short`).
+ */
+export function tablePlaces(model: Model, comp: number): number {
+  const written = new Set<number>();
+  for (const row of model.rows.tasks) {
+    if (row[TASK_COL.action] === 'UpdateTable' && row[TASK_COL.when] === 'end' && toInt(row[TASK_COL.target]) === comp) written.add(toInt(row[TASK_COL.p3]));
+  }
+  const kept = new Set((indexes(model).initteams.get(comp) ?? []).map((row) => toInt(row[1])));
+  let places = 0;
+  while (written.has(places + 1) && kept.has(places)) places++;
+  return places;
 }

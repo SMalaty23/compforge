@@ -3,7 +3,10 @@
  * `addCompetition` adds one competition from a spec; see each file for the stock
  * competition it is copied from.
  */
-import type { Model } from '../model.ts';
+import { indexes, type Model } from '../model.ts';
+import { TASK_COL } from '../schema.ts';
+import { toInt } from '../util.ts';
+import { addRows } from '../edit.ts';
 import { fail, type CreatedCompetition } from './common.ts';
 import {
   buildCup, buildGroupsKnockout, buildSuperCup, checkCup, checkGroupsKnockout, checkSuperCup,
@@ -74,6 +77,12 @@ export function checkCompetitionSpec(model: Model, parentId: number, spec: Compe
  * file order before anything is written.
  */
 export function addCompetition(model: Model, parentId: number, spec: CompetitionSpec, index?: number): CreatedCompetition {
+  const created = build(model, parentId, spec, index);
+  keepPlaces(model, created.comp);
+  return created;
+}
+
+function build(model: Model, parentId: number, spec: CompetitionSpec, index?: number): CreatedCompetition {
   switch (spec.kind) {
     case 'league': return buildLeague(model, parentId, spec, index);
     case 'splitLeague': return buildSplitLeague(model, parentId, spec, index);
@@ -86,4 +95,30 @@ export function addCompetition(model: Model, parentId: number, spec: Competition
     case 'custom': return buildCustom(model, parentId, spec, index);
     default: return fail(`unknown kind ${JSON.stringify((spec as { kind?: unknown }).kind)}`);
   }
+}
+
+/**
+ * Every place a competition's `UpdateTable` tasks write gets a row in initteams.txt, `-1`
+ * where nobody is known: the table as it is before the first season.
+ *
+ * Stock has it so: no competition has an `UpdateTable` task for a place without a row (the
+ * EURO qualifiers keep 24 places and have 24 empty rows; CLAUDE.md §4.7). And ENTRY.md §3
+ * (Samer's paper) asks for it: a competition that something fills from must have the rows.
+ * Rows that are there are not touched, so a stock competition that is built again from its
+ * own rows comes out as it was.
+ */
+export function keepPlaces(model: Model, comp: number): void {
+  const rows = indexes(model).initteams.get(comp) ?? [];
+  const have = new Set(rows.map((row) => toInt(row[1])));
+  const missing: number[] = [];
+  for (const row of model.rows.tasks) {
+    if (row[TASK_COL.action] !== 'UpdateTable' || row[TASK_COL.when] !== 'end' || toInt(row[TASK_COL.target]) !== comp) continue;
+    const place = toInt(row[TASK_COL.p3]);
+    if (place >= 1 && !have.has(place - 1)) {
+      have.add(place - 1);
+      missing.push(place - 1);
+    }
+  }
+  missing.sort((a, b) => a - b);
+  if (missing.length > 0) addRows(model, 'initteams', missing.map((index) => [comp, index, -1]));
 }

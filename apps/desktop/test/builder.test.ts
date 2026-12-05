@@ -66,9 +66,10 @@ describe('the Builder with a project', () => {
     expect(open!.crumbs).toBe('New · European FA › England · League');
     expect(open!.flow!.blocks.map((b) => b.label)).toEqual(['League table', 'Entry · from league', 'Exit · promotion', 'Exit · play-off', 'Exit · relegation', 'Stay']);
     // The league's own lines, and the four lines of advancement the play-off wrote from its table.
+    // Its four kept places each have their initteams row, with nobody in it yet (ENTRY.md §3).
     expect(open!.writes).toEqual([
       { file: 'compobj', lines: 3 }, { file: 'settings', lines: 34 }, { file: 'standings', lines: 24 }, { file: 'advancement', lines: 4 },
-      { file: 'schedule', lines: 46 }, { file: 'tasks', lines: 7 }, { file: 'objectives', lines: 3 }, { file: 'compids', lines: 1 },
+      { file: 'schedule', lines: 46 }, { file: 'tasks', lines: 7 }, { file: 'initteams', lines: 4 }, { file: 'objectives', lines: 3 }, { file: 'compids', lines: 1 },
     ]);
     expect(open!.issues.map((i) => [i.sev, i.code])).toEqual([['warn', 'name.missing']]);
     expect(open!.issues[0]!.msg).toContain('TrophyName_Abbr15_9002');

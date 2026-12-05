@@ -77,6 +77,14 @@ export function isValidatorTable(name: string): boolean {
 }
 
 /**
+ * Two small tables the rules about team entry read on top of those (ENTRY.md §2.10, §7): the
+ * nations, and the clubs that are listed by nation (teamnationlinks: 174 rows in stock).
+ */
+export function isEntryTable(name: string): boolean {
+  return /^(nations|teamnationlinks)$/i.test(name);
+}
+
+/**
  * Read FET database exports (`*.txt`, tab-separated with a header row) from a folder.
  * Pass `only` to load just some tables: the full set is about 24 MB, players.txt alone 9 MB.
  */

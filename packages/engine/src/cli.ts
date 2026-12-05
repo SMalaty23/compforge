@@ -20,7 +20,7 @@ import {
   type WorldClub, type WorldData,
 } from './index.ts';
 import {
-  decideClub, encodeText, isValidatorTable, isWorldTable, loadCompdataDir, loadDbDir, matchWorldFile, readWorld, WorldDbError, writeCompdataDir,
+  decideClub, encodeText, isEntryTable, isValidatorTable, isWorldTable, loadCompdataDir, loadDbDir, matchWorldFile, readWorld, WorldDbError, writeCompdataDir,
   writeTablesDir, type TextEncoding,
 } from './node.ts';
 import {
@@ -161,7 +161,7 @@ function chooseDb(args: Args, compdataDir: string, fromProject: string | undefin
 }
 
 function describeDb(dir: string, how: string, io: CliIo, withClubs: boolean): DbChoice {
-  const { db, encodings } = loadDbDir(dir, withClubs ? (name) => isWorldTable(name) || isClubTable(name) : isValidatorTable);
+  const { db, encodings } = loadDbDir(dir, (name) => isEntryTable(name) || (withClubs ? isWorldTable(name) || isClubTable(name) : isValidatorTable(name)));
   const parts = [
     db.strings ? `${fmt(db.strings.size)} strings` : 'no LanguageStrings',
     db.leagueIds ? plural(db.leagueIds.size, 'league') : 'no leagues.txt',

@@ -11,8 +11,9 @@
 import type { Db } from '../db.ts';
 import { nodeLabel, type Model } from '../model.ts';
 import { playSeason } from './season.ts';
-import type { SimFinding, SimOptions, SimSeason, Simulation } from './types.ts';
-import { readRatings, stockStart } from './world.ts';
+import { seatSeasonStart, type Seating } from './seating.ts';
+import type { SeasonStart, SimFinding, SimOptions, SimSeason, Simulation } from './types.ts';
+import { readRatings, stockStart, type Tables } from './world.ts';
 
 export * from './types.ts';
 export { createRng, type Rng } from './random.ts';
@@ -30,7 +31,7 @@ export {
   type EntryOutcome, type EntryReading, type PassedWhy, type SeatOrigin, type Seating, type StartBlock, type StartFinding, type StartGroup,
   type StartSeat,
 } from './seating.ts';
-export { readLeagues, readNations, readRatings, readTables, stockStart } from './world.ts';
+export { readLeagues, readNations, readRatings, readTables, stockStart, type Tables } from './world.ts';
 
 /**
  * How the simulator reads the files, where that is its own reading and not a confirmed fact.
@@ -51,6 +52,16 @@ export const SIM_NOTES: readonly string[] = [
   'A club counts for the country of its league. A club of a list of teamnationlinks.txt (Rest of World, the CONMEBOL lists) counts for the nation its row there gives it.',
   'A pot whose advance_standingskeep names a knockout stage hands its clubs on as they were seated.',
 ];
+
+/**
+ * The resolver of ENTRY.md §5.1: who lands in which place when a season starts, and for every
+ * fill row what it did (`rows`: seated, passed over, left over, and by which reading). `start`
+ * is what the season starts from: the files' own tables by default, a simulated season's end
+ * for the season after it. The Builder's preview, the validator and the dry run all read this.
+ */
+export function resolveEntries(model: Model, db: Tables, start: SeasonStart = stockStart(model, db)): Seating {
+  return seatSeasonStart(model, start);
+}
 
 /** Play `seasons` seasons from the files, each from what the one before left. The model and the database are only read. */
 export function simulate(model: Model, db: Db, options: SimOptions = {}): Simulation {

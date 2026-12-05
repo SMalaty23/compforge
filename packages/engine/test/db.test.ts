@@ -175,9 +175,15 @@ describe('validate: stock against the real database', () => {
     const scots = columnValues(links, 'teamid').filter((_, i) => links.rows[i]![columnIndex(links, 'leagueid')] === '50').map(toInt);
     const moved = addLeague(db, { leagueId: 9050, like: 50, countryId: 42, level: 2, name: 'Scotland Second (2)', clubs: scots.slice(0, 2) });
     const issues = validate(stockModel(), { db: moved }).filter((i) => i.sev !== 'info');
-    expect(issues.map((i) => i.code)).toEqual(['league.clubs']);
-    expect(issues[0]!.msg).toContain('C50/S1/G1 has 12 places, and league 50 has 10 clubs');
+    const table = issues.filter((i) => i.code === 'league.clubs');
+    expect(table.length).toBe(1);
+    expect(table[0]!.msg).toContain('C50/S1/G1 has 12 places, and league 50 has 10 clubs');
     // The Scottish cups take the league's clubs too, and are not held to its size (the Belgian cup takes 16 of 18 in stock).
-    expect(issues[0]!.msg).not.toContain('C219');
+    expect(table[0]!.msg).not.toContain('C219');
+    // What a cup may not have is a place nobody comes into (ENTRY.md §7): the Scottish Cup's pot of 12 now gets 10 clubs.
+    const rest = issues.filter((i) => i.code !== 'league.clubs');
+    expect(rest.map((i) => `${i.sev} ${i.code}: ${i.msg}`)).toEqual([
+      'error entry.empty: C219/S1/G1 has 12 places and its fill tasks bring 10 clubs: 2 places have nobody when the season starts',
+    ]);
   });
 });

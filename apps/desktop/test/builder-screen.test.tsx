@@ -59,7 +59,7 @@ describe('Builder screen', () => {
     for (const block of ['Entry · from league', 'EFL Championship', 'League table', 'Exit · promotion', 'Promoted to Premier League', 'Exit · play-off', 'Exit · relegation', 'Relegated to EFL League One', 'Stay in the league']) {
       expect(page).toContain(block);
     }
-    expect(page).toContain('Writes on export: +3 compobj +34 settings +24 standings +4 advancement +46 schedule +7 tasks +3 objectives +1 compids');
+    expect(page).toContain('Writes on export: +3 compobj +34 settings +24 standings +4 advancement +46 schedule +7 tasks +4 initteams +3 objectives +1 compids');
     expect(page).toMatch(/ids assigned, and [\d,]+ later ids renumbered for you \([\d,]+ lines across the files\)/);
     expect(page).toContain('Warning C9002: TrophyName_Abbr15_9002 is not in the language database.');
     // The inspector holds what was chosen.
@@ -202,7 +202,7 @@ describe('a competition put together from blocks', () => {
     expect([...html.matchAll(/class="fwire-hit" data-link="([^"]+)"/g)].map((m) => m[1])).toEqual(['b1&gt;b2', 'b2&gt;b3']);
     expect(html).toContain('class="flow-scroll is-editable"');
     expect(page).toContain('Every place is filled: it can be built.');
-    expect(page).toContain('Writes on export: +3 compobj +13 settings +12 standings +22 schedule +7 tasks +1 objectives +1 compids');
+    expect(page).toContain('Writes on export: +3 compobj +13 settings +12 standings +22 schedule +7 tasks +4 initteams +1 objectives +1 compids');
     expect(page).toContain('Drag a block from the left onto the board, or click it.');
     expect(html).toMatch(/<option value="LEAGUE" selected="">A league/);
     expect(html).toMatch(/<option value="50" selected="">Scottish Prem/);

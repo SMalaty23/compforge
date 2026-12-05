@@ -11,7 +11,7 @@ import {
   addCompetition, cloneModel, cupDays, cupFromOptions, diff, drawCupRounds, fixtureSpan, groupsKnockoutFromOptions, leagueCalendar,
   keptPlaces, leagueDays, leagueFromOptions, leagueObjectives, leagueRounds, LEVEL, nodePath, NO_ZONES, onOrAfter, onOrBefore, parse,
   playoffFromOptions, planDrawCup, preseasonFromOptions, prepareExport, relegationPlayoffFromOptions, removeNode, renumber, resolvePath,
-  SEASON, serialize, slotCount, splitLeagueFromOptions, superCupFromOptions, validate, WEEKDAY, zonesFromCounts,
+  SEASON, serialize, slotCount, splitLeagueFromOptions, superCupFromOptions, tablePlaces, validate, WEEKDAY, zonesFromCounts,
   type CompetitionSpec, type CupEntry, type Model,
 } from '../src/index.ts';
 import { beyondStock, isCanonical, loadStockDb, pick, randInt, rng, stockFiles, stockModel, unresolved } from './helpers.ts';
@@ -117,11 +117,20 @@ describe('last season from options', () => {
     expect(spec.kind === 'league' && spec.lastSeason).toEqual([-1, -1]);
   });
 
-  it('writes no row when no table is given: a league made by hand is as it was', () => {
+  it('keeps an empty place for every kept one when no table is given, as stock does for the EURO qualifiers', () => {
+    // Until 5 Dec 2026 a league made by hand wrote no row. Another competition can only read a table that
+    // has its rows (ENTRY.md §3 and §7), so every place UpdateTable writes gets one, with nobody in it.
     const spec = leagueFromOptions(options);
     expect('lastSeason' in spec).toBe(false);
     const m = cloneModel(stock);
-    expect(initteams(m, addCompetition(m, england(m), spec).comp)).toEqual([]);
+    const { comp } = addCompetition(m, england(m), spec);
+    expect(initteams(m, comp)).toEqual([`${comp},0,-1`, `${comp},1,-1`, `${comp},2,-1`, `${comp},3,-1`]);
+    expect(tablePlaces(m, comp)).toBe(4);
+    // A league that keeps no place has no row, and nothing can be taken from its table.
+    const none = cloneModel(stock);
+    const bare = addCompetition(none, england(none), leagueFromOptions({ ...options, recordPlaces: 0 })).comp;
+    expect(initteams(none, bare)).toEqual([]);
+    expect(tablePlaces(none, bare)).toBe(0);
   });
 
   it('is the shape stock has: every place UpdateTable writes has an initteams row, empty or not', () => {
@@ -236,7 +245,7 @@ describe('one of every template, built from options', () => {
 });
 
 describe('random competitions from options always export cleanly', () => {
-  const stockComps = [...stock.nodes.values()].filter((n) => n.level === LEVEL.COMP).map((n) => nodePath(stock, n.id));
+  const tableComps = [...stock.nodes.values()].filter((n) => n.level === LEVEL.COMP && tablePlaces(stock, n.id) >= 2).map((n) => nodePath(stock, n.id));
   const nations = [...stock.nodes.values()].filter((n) => n.level === LEVEL.NATION).map((n) => nodePath(stock, n.id));
   const confeds = [...stock.nodes.values()].filter((n) => n.level === LEVEL.CONFED).map((n) => nodePath(stock, n.id));
 
@@ -298,7 +307,8 @@ describe('random competitions from options always export cleanly', () => {
           const groupSize = randInt(rand, 3, 5);
           put(nation, groupsKnockoutFromOptions({ assetId, enter: [{ league: 13, clubs: groups * groupSize }], groups, groupSize, games: randInt(rand, 1, 2), season }));
         } else if (kind === 'superCup') {
-          const [a, b] = [pick(rand, stockComps), pick(rand, stockComps)];
+          // Its clubs come from tables that are written and kept for two places (ENTRY.md §7): 61 of stock's competitions.
+          const [a, b] = [pick(rand, tableComps), pick(rand, tableComps)];
           put(nation, superCupFromOptions(m, { assetId, from: a === b ? [{ comp: a, places: 2 }] : [{ comp: a, places: 1 }, { comp: b, places: 1 }], day: randInt(rand, 20, 600) }));
         } else if (kind === 'preseason') {
           put(pick(rand, confeds), preseasonFromOptions({ code: 90100 + i, refLeagues: [13, 53], inviteDay: randInt(rand, 5, 300), women: rand() < 0.3 }));

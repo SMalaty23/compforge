@@ -13,7 +13,7 @@ import type { DataSource } from './source.ts';
  * tables a club has rows in (players, squads, kits, tactics: about 12 MB) are read when the
  * project makes a club (`loadClubTables`).
  */
-const UI_TABLES = /^(languagestrings\d*|leagues|teams|nations|leagueteamlinks)$/i;
+const UI_TABLES = /^(languagestrings\d*|leagues|teams|nations|leagueteamlinks|teamnationlinks)$/i;
 
 /** How a file's bytes were read, so an export can write the same bytes back. */
 export type TextEncoding = 'utf8' | 'latin1';

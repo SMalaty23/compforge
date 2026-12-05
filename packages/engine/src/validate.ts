@@ -20,6 +20,7 @@ import {
 } from './schema.ts';
 import { fmt, plural, toInt } from './util.ts';
 import { validateDb, type DbLookup } from './validate-db.ts';
+import { validateEntry } from './validate-entry.ts';
 import { validateKnockout } from './validate-knockout.ts';
 import { validateTables } from './validate-tables.ts';
 
@@ -41,6 +42,9 @@ export type IssueCode =
   // from a group stage into a knockout (validate-knockout.ts, KNOCKOUT.md)
   | 'ko.teams' | 'ko.collector-keep' | 'ko.no-stock-format' | 'ko.wc-key' | 'ko.same-group' | 'ko.draw-unprotected'
   | 'ko.pot-sizes' | 'ko.rematch' | 'ko.out'
+  // team entry: the season-start fill tasks (validate-entry.ts, ENTRY.md)
+  | 'entry.target' | 'entry.slot' | 'entry.slot-twice' | 'entry.team-twice' | 'entry.table-short'
+  | 'entry.nation' | 'entry.pool-short' | 'entry.fixed-mover' | 'entry.empty' | 'entry.dead'
   // limits
   | 'limit.league-size' | 'limit.compobj-rows' | 'limit.stages' | 'limit.groups' | 'asset.reused'
   // things nobody has classified yet
@@ -100,6 +104,7 @@ export function validate(model: Model, opts: ValidateOptions = {}): Issue[] {
   checkStandings(model, add);
   checkCompetitions(model, add);
   validateKnockout(model, add);
+  validateEntry(model, opts.db, add);
   checkLimits(model, add, opts.limits ?? DEFAULT_LIMITS);
   checkCatalog(model, add);
   if (opts.db) {

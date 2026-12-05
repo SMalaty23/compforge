@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  indexes, nodeLabel, plainNames, renderText, resolvePath, seatSeasonStart, slotCount, stockStart, TASK_COL,
+  indexes, nodeLabel, plainNames, renderText, resolveEntries, resolvePath, seatSeasonStart, slotCount, stockStart, TASK_COL,
   type Seating, type StartGroup,
 } from '../src/index.ts';
 import { loadStockDb, stockModel } from './helpers.ts';
@@ -419,6 +419,16 @@ describe('stock, row by row', () => {
     }
     // Nothing in stock is a row the validator would report.
     expect(seating.rows.filter((r) => r.state === 'bad')).toEqual([]);
+  });
+
+  it('is what resolveEntries gives: the one resolver the validator, the dry run and the screens read (ENTRY.md §5.1)', () => {
+    const resolved = resolveEntries(model, loadStockDb());
+    expect(resolved.rows).toEqual(seating.rows);
+    expect([...resolved.stopped]).toEqual([...seating.stopped]);
+    expect([...resolved.groups.keys()]).toEqual([...seating.groups.keys()]);
+    // Given a start of its own it resolves that season: with nobody in any league, no league row seats anybody.
+    const empty = resolveEntries(model, loadStockDb(), { leagues: new Map(), tables: new Map() });
+    expect(empty.rows.filter((r) => r.rule.kind === 'league' && r.seated.length > 0)).toEqual([]);
   });
 
   it('seats the Asian Champions League: four leagues up to their caps, then two of the three the Indian league keeps', () => {

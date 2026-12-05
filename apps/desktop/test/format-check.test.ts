@@ -58,11 +58,20 @@ describe('a design played many times over', () => {
     expect(vm.rematch).toBeNull();
   });
 
-  it('says so when the dry run cannot play the competition', () => {
+  it('plays the EURO itself in 2028, with the clubs its qualifiers of 2026 left in their table', () => {
     const vm = formatCheckView(stockCtx(), 'UEFA/C980', RUNS)!;
+    expect(vm).toMatchObject({ runs: RUNS, leftOut: false, found: false, rematch: null });
+    expect(vm.lines[0]).toBe('Played 30 times as the season 2028/29, each time with other draws and results (seeds 1 to 30).');
+    expect(vm.lines[1]).toMatch(/met again straight after the groups in \d+ of the 30 runs/);
+    expect(vm.lines[2]).toBe('No place stayed empty, and it was played to the end every time.');
+  });
+
+  it('says so when the dry run cannot play the competition', () => {
+    // The Champions League: which country holds which coefficient rank is in none of the files.
+    const vm = formatCheckView(stockCtx(), 'UEFA/C223', RUNS)!;
     expect(vm).toMatchObject({ runs: 1, leftOut: true, found: false, rematch: null });
     expect(vm.lines.length).toBe(1);
-    expect(vm.lines[0]).toMatch(/^The dry run cannot play it, so nothing was counted\. Several groups of European Champ\. each take clubs from the final table of /);
+    expect(vm.lines[0]).toMatch(/^The dry run cannot play it, so nothing was counted\. .*coefficient/);
     // Names are put in: no template is left.
     expect(vm.lines[0]).not.toMatch(/\{(team|obj|league|day):/);
   });

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DATA_FILES, isClubTable, isInOrder, parse, refColumns, toInt, validate, type CompdataFiles, type Db, type Issue, type Model } from '../src/index.ts';
-import { isValidatorTable, loadCompdataDir, loadDbDir, type LoadedCompdata } from '../src/node.ts';
+import { isEntryTable, isValidatorTable, loadCompdataDir, loadDbDir, type LoadedCompdata } from '../src/node.ts';
 
 /** Canonical form: ids are 0..N-1 in file order and every file is in stock row order. */
 export function isCanonical(m: Model): boolean {
@@ -30,6 +30,14 @@ let stockDb: Db | undefined;
 export function loadStockDb(): Db {
   stockDb ??= loadDbDir(DB_DIR, isValidatorTable).db;
   return stockDb;
+}
+
+let entryDb: Db | undefined;
+
+/** The same with the two tables the rules about team entry read on top (nations, teamnationlinks), read once. */
+export function loadEntryDb(): Db {
+  entryDb ??= loadDbDir(DB_DIR, (name) => isValidatorTable(name) || isEntryTable(name)).db;
+  return entryDb;
 }
 
 let clubDb: Db | undefined;

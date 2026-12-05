@@ -234,10 +234,19 @@ function firstRound(model: Model, comp: number, groupStage: number, round: numbe
 
 describe('from the options the Builder gives', () => {
   const db = loadStockDb();
+  /**
+   * Clubs for `places` places, from leagues that have that many: a pot may not have a place nobody comes into
+   * (ENTRY.md §7). The Premier League has 20 clubs; the Championship, League One and League Two have 24 each.
+   */
+  const enter = (places: number): { league: number; clubs: number }[] => {
+    if (places <= 20) return [{ league: 13, clubs: places }];
+    return [14, 60, 61].slice(0, Math.ceil(places / 24)).map((league, i) => ({ league, clubs: Math.min(24, places - 24 * i) }));
+  };
+
   const build = (through: GroupsThrough, groups: number, groupSize = 4, twoLegged: number[] = []): { model: Model; comp: number; stages: number[] } => {
     const model = cloneModel(stock);
     const spec = groupsKnockoutFromOptions({
-      assetId: 9300, enter: [{ league: 13, clubs: groups * groupSize }], groups, groupSize, games: 1, season: SEASON.JUL, through, twoLegged,
+      assetId: 9300, enter: enter(groups * groupSize), groups, groupSize, games: 1, season: SEASON.JUL, through, twoLegged,
     });
     return { model, ...addCompetition(model, resolvePath(model, 'UEFA/ENGL')!, spec) };
   };

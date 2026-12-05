@@ -171,12 +171,15 @@ describe('validate: references', () => {
   }
 
   it('does not treat league ids, team ids or positions as compobj ids', () => {
-    // 9999 is nobody's compobj id; as an asset, a team or a slot it is none of the validator's structural business
+    // 9999 is nobody's compobj id; as an asset or a team it is none of the validator's structural business
     const issues = check((f) => {
-      f.tasks += '3,start,FillWithTeam,5,9999,9999,0\r\n3,start,FillFromLeague,5,9999,0,0\r\n';
+      f.tasks += '3,start,FillWithTeam,5,4,9999,0\r\n3,start,FillFromLeague,5,9999,0,0\r\n';
       f.settings += '7,info_league_promo,9999\r\n7,info_special_team_id,9999\r\n';
     });
     expect(issues).toEqual([]);
+    // As a place it is not a compobj id either. It is a place the group does not have, which is a rule of its own (ENTRY.md §7).
+    const place = check((f) => { f.tasks += '3,start,FillWithTeam,5,9999,9999,0\r\n'; });
+    expect(place.map((i) => `${i.code}: ${i.msg}`)).toEqual(['entry.slot: FillWithTeam puts team 9999 into place 9,999 of C13/S1/G1, which has 4 places']);
   });
 });
 
