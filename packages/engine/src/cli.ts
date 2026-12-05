@@ -12,9 +12,10 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  changedTables, countIssues, countMatches, dbNames, DEFAULT_LIMITS, diffFiles, EXPORT_DIRS, exportCompdataFile, exportTableFile, fcIndex, FILES, fmt, isClubTable, LEVEL,
-  parse, parseLimits, plural, prepareExport,
-  renderText,
+  changedTables, checkFormat, countIssues, countMatches, dbNames, DEFAULT_LIMITS, describeFormatCheck, diffFiles, EXPORT_DIRS, exportCompdataFile, exportTableFile,
+  fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, isClubTable, LEVEL,
+  nodePath, parse, parseLimits, plural, prepareExport,
+  renderText, resolvePath, setting,
   simulate, totalLinesChanged, validate, type Db, type FcIndex, type Issue, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
   type WorldClub, type WorldData,
 } from './index.ts';
@@ -77,16 +78,23 @@ Options
   --overwrite         export: replace the files of an export already in <out-dir>.
   --seed <n>          simulate: the seed of the random numbers. Default 1.
   --seasons <n>       simulate: how many seasons in a row, 1 to 20. Default 2.
+  --format <path>     simulate: play one competition many times over instead, each time
+                      with other draws and results, and count how often two clubs of
+                      one group meet again straight after the groups and how often a
+                      place stays empty. <path> is the competition's place in the tree,
+                      as in the app's address: UEFA/ENGL/C203, C1991.
+  --runs <n>          simulate --format: how many times, 1 to 5,000. Default ${FORMAT_RUNS}.
   --world <file>      world: the world database. Default: data/world.db in the current
                       folder. Its --db default is reference/db in the current folder.
 
 Exit codes
-  0 fine   1 errors (nothing exported; or simulate found a problem)   2 could not run
+  0 fine   1 errors (nothing exported; or simulate found a problem; or a run of
+  --format found something to fix)   2 could not run
   3 export held: warnings, or what the dry run found, need --accept-warnings`;
 
 class UsageError extends Error {}
 
-const VALUE_FLAGS = new Set(['--db', '--limits', '--seed', '--seasons', '--world']);
+const VALUE_FLAGS = new Set(['--db', '--limits', '--seed', '--seasons', '--world', '--format', '--runs']);
 const BOOL_FLAGS = new Set(['--no-db', '--clubs', '--all', '--json', '--accept-warnings', '--overwrite', '--help', '-h', '--version']);
 
 interface Args {
@@ -451,6 +459,10 @@ function cmdSimulate(args: Args, io: CliIo): number {
   if (!isDir(srcDir)) throw new UsageError(`compdata folder not found: ${srcDir}`);
   const seed = wholeNumber(args, '--seed', 1, 0, 2_147_483_647);
   const seasons = wholeNumber(args, '--seasons', 2, 1, 20);
+  const format = args.values.get('--format');
+  const runs = wholeNumber(args, '--runs', FORMAT_RUNS, 1, 5000);
+  if (format === undefined && args.values.has('--runs')) throw new UsageError('--runs goes with --format <competition>');
+  if (format !== undefined && args.values.has('--seasons')) throw new UsageError('--seasons does not go with --format: a format is played one season at a time');
 
   const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io, makesClubs(project));
   // Who is in which league and how strong a club is are in the database, not in compdata.
@@ -471,8 +483,53 @@ function cmdSimulate(args: Args, io: CliIo): number {
   }
   // The season is played on exactly what an export would write: the renumbered copy.
   const prepared = prepareExport(model, { db, limits, nameOverrides: project.nameOverrides });
-  const sim = simulate(prepared.model, db, { seed, seasons });
   const names = dbNames(prepared.model, db);
+
+  if (format !== undefined) {
+    // One competition, many times over (KNOCKOUT.md). Its path is read in what an export would write.
+    const compId = resolvePath(prepared.model, format);
+    const comp = compId === undefined ? undefined : prepared.model.nodes.get(compId);
+    if (!comp || (comp.level !== LEVEL.COMP && comp.level !== LEVEL.SPECIAL)) {
+      throw new UsageError(`--format: there is no competition at "${format}". Give its place in the tree, as in the app's address: UEFA/ENGL/C203, C1991`);
+    }
+    const check = checkFormat(prepared.model, db, comp.id, { runs, seed });
+    const lines = describeFormatCheck(check).map((line) => renderText(line, names));
+    const found = formatCheckFound(check);
+    const formatExit = found ? EXIT.ERRORS : EXIT.OK;
+    // The competition by the name the project or the game gives it, with its place in the tree.
+    const nameKey = `TrophyName_Abbr15_${setting(prepared.model, comp.id, 'asset_id') ?? ''}`;
+    const called = (project.nameOverrides[nameKey] ?? db.strings?.get(nameKey) ?? '').trim();
+    const where = nodePath(prepared.model, comp.id);
+    const title = called === '' ? where : `${called} (${where})`;
+    if (args.flags.has('--json')) {
+      io.out(JSON.stringify({
+        command: 'simulate', format: where, name: called === '' ? null : called, compdata: srcDir, db: dbChoice.dir ?? null,
+        operations: applied.map((a) => a.text),
+        validator: { errors: prepared.errors, warnings: prepared.warnings, infos: prepared.infos },
+        ...check,
+        leftOut: check.leftOut === null ? null : renderText(check.leftOut, names),
+        examples: check.examples.map((line) => renderText(line, names)),
+        text: lines,
+        exit: formatExit,
+      }, null, 2));
+      return formatExit;
+    }
+    io.out(`CompForge simulate: ${show(io, path.resolve(io.cwd, projectArg))}`);
+    io.out(`  Source: ${show(io, srcDir)} (read only, never changed): ${describeModel(model)}`);
+    io.out(`  Database: ${dbChoice.note}`);
+    if (applied.length > 0) {
+      io.out(`  Changes: ${plural(applied.length, 'operation')}`);
+      for (const a of applied) io.out(`    - ${a.text}`);
+    }
+    io.out(`  Validator: ${summaryLine(prepared.issues)}${prepared.errors > 0 ? '. Fix the errors first: the runs below are of the data as it stands.' : ''}`);
+    io.out(`  Format: ${title}, on its own and with the competitions its clubs come out of.`);
+    io.out("  Approximate. This is not FC's engine: it checks how a format hangs together, not who wins.");
+    io.out('');
+    for (const line of lines) io.out(`    ${line}`);
+    return formatExit;
+  }
+
+  const sim = simulate(prepared.model, db, { seed, seasons });
   const findings = sim.seasons.flatMap((s) => s.findings);
   const count = (sev: SimFinding['sev']): number => findings.filter((f) => f.sev === sev).length;
   const exit = count('error') > 0 ? EXIT.ERRORS : EXIT.OK;

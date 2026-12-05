@@ -9,7 +9,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EXIT, runCli } from '../src/cli.ts';
 import { REPO, STOCK_DIR } from './helpers.ts';
-import { World } from './simulate-helpers.ts';
+import { drawnAfterGroups, World } from './simulate-helpers.ts';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'compforge-sim-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -132,6 +132,92 @@ describe('compforge simulate', () => {
     // The stand-in switch is gone: both rules are known now.
     expect(run('simulate', 'reference/stock', '--stand-ins').code).toBe(EXIT.USAGE);
     expect(run('dance').err).toContain('unknown command "dance" (known: validate, export, simulate, world)');
+  });
+});
+
+describe('compforge simulate --format: one competition, many times over (KNOCKOUT.md)', () => {
+  it('plays the EFL Trophy 200 times and finds no two clubs of one group in a tie', () => {
+    const before = readdirSync(STOCK_DIR).sort();
+    const r = run('simulate', 'reference/stock', '--format', 'UEFA/ENGL/C203');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('Format: EFL Trophy (UEFA/ENGL/C203), on its own and with the competitions its clubs come out of.');
+    expect(r.out).toContain("Approximate. This is not FC's engine");
+    expect(r.out).toContain('Played 200 times as the season 2026/27, each time with other draws and results (seeds 1 to 200).');
+    expect(r.out).toContain('Two clubs of one group never met again straight after the groups.');
+    expect(r.out).toContain('No place stayed empty, and it was played to the end every time.');
+    // No season is listed: this is not the dry run of everything.
+    expect(r.out).not.toContain('Season 2026/27:');
+    expect(readdirSync(STOCK_DIR).sort()).toEqual(before);
+  });
+
+  it('counts the rematches of the World Cup, in the year it is played, and says what it does not apply', () => {
+    const r = run('simulate', 'reference/stock', '--format', 'C1991', '--runs', '30', '--seed', '11');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain("Format: Men's Int. Cup (C1991)");
+    expect(r.out).toContain('Played 30 times as the season 2030/31, each time with other draws and results (seeds 11 to 40).');
+    expect(r.out).toMatch(/Two clubs of one group met again straight after the groups in \d+ of the 30 runs \(\d+%\): \d+ ties? in all\. The first is the run with seed \d+\./);
+    expect(r.out).toContain('It carries advance_2026_wc_third_place_setup, which the dry run does not apply: in the game, who meets whom there may differ, and these counts with it.');
+  });
+
+  it('says so when the dry run cannot play the competition', () => {
+    const r = run('simulate', 'reference/stock', '--format', 'UEFA/C980');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain('The dry run cannot play it, so nothing was counted. Several groups of C980 each take clubs from the final table of C981.');
+    expect(r.out).not.toContain('Played ');
+  });
+
+  it('--json gives the counts and the sentences', () => {
+    const made = drawnAfterGroups(false);
+    const r = run('simulate', writeWorld(made.world), '--format', 'UEFA/ENGL/C301', '--runs', '40', '--json');
+    const json = JSON.parse(r.out) as {
+      command: string; format: string; name: string | null; runs: number; seed: number; year: number; played: number; leftOut: string | null;
+      rematchRuns: number; rematches: number; emptyRuns: number; firstRematch: number | null; text: string[]; exit: number;
+    };
+    expect(json).toMatchObject({ command: 'simulate', format: 'UEFA/ENGL/C301', name: null, runs: 40, seed: 1, year: 2026, played: 40, leftOut: null, emptyRuns: 0, exit: 0 });
+    expect(json.rematchRuns).toBeGreaterThan(10);
+    expect(json.rematches).toBeGreaterThanOrEqual(json.rematchRuns);
+    expect(json.text[1]).toContain(`in ${json.rematchRuns} of the 40 runs`);
+    expect(r.code).toBe(EXIT.OK);
+    // With the two rows that keep the clubs of a group apart there is none.
+    const kept = JSON.parse(run('simulate', writeWorld(drawnAfterGroups(true).world), '--format', 'UEFA/ENGL/C301', '--runs', '40', '--json').out) as typeof json;
+    expect(kept).toMatchObject({ played: 40, rematchRuns: 0, rematches: 0, firstRematch: null });
+  });
+
+  it('exits 1 when a run leaves a place empty, and says what the dry run said', () => {
+    // A final that only one club is sent into.
+    const world = new World();
+    const league = world.league(13, 4);
+    world.clubs(13, 101, 4);
+    const cup = world.comp(301, 'CUP');
+    const final = world.tie(world.stage(cup, 'S1', 'KO1LEG'), 'G1', [80]);
+    world.advance(league.group, 1, final, 1);
+    const r = run('simulate', writeWorld(world), '--format', 'UEFA/ENGL/C301', '--runs', '4');
+    expect(r.code).toBe(EXIT.ERRORS);
+    expect(r.out).toContain('A place stayed empty, or it could not be played to the end, in all 4 runs. The first is the run with seed 1.');
+    expect(r.out).toMatch(/The first such run said: .*C301\/S1\/G1/);
+  });
+
+  it('needs a competition, and whole numbers', () => {
+    for (const [bad, said] of [
+      [['--format', 'UEFA/ENGL/C9999'], '--format: there is no competition at "UEFA/ENGL/C9999"'],
+      [['--format', 'UEFA/ENGL'], '--format: there is no competition at "UEFA/ENGL"'],
+      [['--format', 'UEFA/ENGL/C203/S2'], '--format: there is no competition at "UEFA/ENGL/C203/S2"'],
+      [['--format', 'C1991', '--runs', '0'], '--runs must be a whole number from 1 to 5,000'],
+      [['--format', 'C1991', '--runs', '5001'], '--runs must be a whole number from 1 to 5,000'],
+      [['--runs', '10'], '--runs goes with --format <competition>'],
+      [['--format', 'C1991', '--seasons', '3'], '--seasons does not go with --format'],
+      [['--format'], '--format needs a value'],
+    ] as const) {
+      const r = run('simulate', 'reference/stock', ...bad);
+      expect(r.code, bad.join(' ')).toBe(EXIT.USAGE);
+      expect(r.err, bad.join(' ')).toContain(said);
+    }
+  });
+
+  it('is in the help', () => {
+    const help = run('--help').out;
+    expect(help).toContain('--format <path>');
+    expect(help).toContain('--runs <n>          simulate --format: how many times, 1 to 5,000. Default 200.');
   });
 });
 

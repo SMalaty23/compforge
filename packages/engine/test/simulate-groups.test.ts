@@ -7,50 +7,15 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, cloneModel, groupsKnockoutFromOptions, keptApart, plainNames, prepareExport, renderText, resolvePath, SEASON, simFindings, simulate, slotCount,
+  addCompetition, checkFormat, cloneModel, FORMAT_RUNS, groupsKnockoutFromOptions, keptApart, plainNames, prepareExport, renderText, resolvePath, SEASON,
+  simFindings, simulate, slotCount,
   type SimFinding, type SimSeason,
 } from '../src/index.ts';
 import { loadStockDb, stockModel } from './helpers.ts';
-import { World } from './simulate-helpers.ts';
+import { drawnAfterGroups, groupStage, World } from './simulate-helpers.ts';
 
 const first = (world: World, seed: number): SimSeason => simulate(world.model(), world.db(), { seed, seasons: 1 }).seasons[0]!;
 const of = (season: SimSeason, code: SimFinding['code']): SimFinding[] => season.findings.filter((f) => f.code === code);
-
-/** A group stage of `groups` tables of three, each pair meeting once. Clubs are 101, 102, 103 in the first group, 104... in the next. */
-function groupStage(world: World, comp: number, groups: number): { stage: number; tables: number[]; groupOf: (team: number) => number } {
-  const stage = world.node(4, 'S1', comp);
-  world.set(stage, 'match_stagetype', 'LEAGUE').set(stage, 'match_matchsituation', 'GROUP');
-  for (let round = 1; round <= 3; round++) world.day(stage, 7 * round, round);
-  const tables: number[] = [];
-  for (let g = 0; g < groups; g++) {
-    const table = world.group(stage, `G${g + 1}`, 3);
-    world.set(table, 'num_games', 1);
-    for (let place = 1; place <= 3; place++) world.task(comp, 'start', 'FillWithTeam', table, place, 101 + g * 3 + (place - 1));
-    tables.push(table);
-  }
-  world.clubs(13, 101, groups * 3);
-  return { stage, tables, groupOf: (team) => Math.floor((team - 101) / 3) };
-}
-
-/**
- * The AFC Champions League's way, small: the winners into one pot and the runners-up into
- * another, then a drawn round, each tie a winner (slot 1) against a runner-up (slot 2).
- */
-function drawnAfterGroups(protect: boolean, groups = 4): { world: World; comp: number; ties: number[]; groupOf: (team: number) => number } {
-  const world = new World();
-  const comp = world.comp(301, 'CUP');
-  const { stage, tables, groupOf } = groupStage(world, comp, groups);
-  const pots = world.stage(comp, 'S2', 'SETUP');
-  const winners = world.group(pots, 'G1', groups);
-  const runnersUp = world.group(pots, 'G2', groups);
-  tables.forEach((table, g) => world.advance(table, 1, winners, g + 1).advance(table, 2, runnersUp, g + 1));
-  const round = world.stage(comp, 'S3', 'KO1LEG');
-  if (protect) world.set(round, 'advance_maxteamsgroup', 1).set(round, 'advance_maxteamsstageref', stage);
-  const ties = Array.from({ length: groups }, (_, k) => world.tie(round, `G${k + 1}`, [40]));
-  ties.forEach((tie) => world.advance(winners, 0, tie, 1));
-  ties.forEach((tie) => world.advance(runnersUp, 0, tie, 2));
-  return { world, comp, ties, groupOf };
-}
 
 describe('a drawn round after a group stage', () => {
   const SEEDS = Array.from({ length: 60 }, (_, k) => k + 1);
@@ -217,6 +182,115 @@ describe('two clubs of one group in the first knockout round', () => {
   });
 });
 
+describe('one format, played many times (KNOCKOUT.md: "run 200 seeded seasons of the format")', () => {
+  it('plays it 200 times unless told otherwise', () => {
+    expect(FORMAT_RUNS).toBe(200);
+    const made = drawnAfterGroups(true);
+    const check = checkFormat(made.world.model(), made.world.db(), made.comp);
+    expect(check).toEqual({
+      runs: 200, seed: 1, year: 2026, played: 200, leftOut: null, rematchRuns: 0, rematches: 0, emptyRuns: 0, drawRuns: 0, otherRuns: 0,
+      firstRematch: null, firstEmpty: null, examples: [], notApplied: [],
+    });
+  });
+
+  it('counts the runs with a rematch, and they are the dry run\'s own seasons seed by seed', () => {
+    const made = drawnAfterGroups(false);
+    const model = made.world.model();
+    const db = made.world.db();
+    const check = checkFormat(model, db, made.comp, { runs: 40 });
+    const perSeed = Array.from({ length: 40 }, (_, k) => simulate(model, db, { seed: k + 1, seasons: 1 }).seasons[0]!.findings.filter((f) => f.code === 'rematch').length);
+    expect(check.runs).toBe(40);
+    expect(check.played).toBe(40);
+    expect(check.rematchRuns).toBe(perSeed.filter((n) => n > 0).length);
+    expect(check.rematches).toBe(perSeed.reduce((sum, n) => sum + n, 0));
+    expect(check.rematchRuns).toBeGreaterThan(10);
+    expect(check.firstRematch).toBe(perSeed.findIndex((n) => n > 0) + 1);
+    expect([check.emptyRuns, check.drawRuns, check.otherRuns, check.firstEmpty]).toEqual([0, 0, 0, null]);
+    // A rematch is a note: it is no example of something to fix.
+    expect(check.examples).toEqual([]);
+  });
+
+  it('is the same count again for the same seeds, and starts where it is told to', () => {
+    const made = drawnAfterGroups(false);
+    const model = made.world.model();
+    const db = made.world.db();
+    expect(checkFormat(model, db, made.comp, { runs: 25, seed: 7 })).toEqual(checkFormat(model, db, made.comp, { runs: 25, seed: 7 }));
+    const later = checkFormat(model, db, made.comp, { runs: 25, seed: 7 });
+    expect(later.seed).toBe(7);
+    expect(later.firstRematch === null || later.firstRematch >= 7).toBe(true);
+    expect(checkFormat(model, db, made.comp, { runs: 0 }).runs).toBe(1);
+    expect(checkFormat(model, db, made.comp, { runs: 2.9 }).runs).toBe(2);
+  });
+
+  it('counts a draw that cannot keep the clubs of one group apart, with what the dry run said', () => {
+    const world = new World();
+    const comp = world.comp(301, 'CUP');
+    const { stage, tables } = groupStage(world, comp, 2);
+    const pot = world.group(world.stage(comp, 'S2', 'SETUP'), 'G1', 4);
+    world.advance(tables[0]!, 1, pot, 1).advance(tables[0]!, 2, pot, 2).advance(tables[0]!, 3, pot, 3).advance(tables[1]!, 1, pot, 4);
+    const round = world.stage(comp, 'S3', 'KO1LEG');
+    world.set(round, 'advance_maxteamsgroup', 1).set(round, 'advance_maxteamsstageref', stage);
+    const ties = [world.tie(round, 'G1', [40]), world.tie(round, 'G2', [40])];
+    world.advance(pot, 0, ties[0]!, 1).advance(pot, 0, ties[0]!, 2).advance(pot, 0, ties[1]!, 1).advance(pot, 0, ties[1]!, 2);
+    const check = checkFormat(world.model(), world.db(), comp, { runs: 10 });
+    expect(check).toMatchObject({ runs: 10, played: 10, drawRuns: 10, rematchRuns: 10, rematches: 10, emptyRuns: 0, otherRuns: 0, firstRematch: 1 });
+    expect(check.examples.length).toBe(1);
+    expect(renderText(check.examples[0]!, plainNames(world.model()))).toContain('has to keep the clubs of one group apart');
+  });
+
+  it('counts a place that stays empty', () => {
+    // Two groups of three and semi-finals, but nobody is sent into the second place of the second tie.
+    const world = new World();
+    const comp = world.comp(301, 'CUP');
+    const { tables } = groupStage(world, comp, 2);
+    const semis = world.stage(comp, 'S2', 'KO1LEG');
+    const ties = [world.tie(semis, 'G1', [40]), world.tie(semis, 'G2', [40])];
+    world.advance(tables[0]!, 1, ties[0]!, 1).advance(tables[1]!, 2, ties[0]!, 2).advance(tables[1]!, 1, ties[1]!, 1);
+    const check = checkFormat(world.model(), world.db(), comp, { runs: 5 });
+    expect(check).toMatchObject({ runs: 5, played: 0, leftOut: null, emptyRuns: 5, firstEmpty: 1, rematchRuns: 0, drawRuns: 0 });
+    expect(check.examples.length).toBeGreaterThan(0);
+    expect(check.examples.map((msg) => renderText(msg, plainNames(world.model()))).join(' ')).toMatch(/C301\/S2\/G2/);
+  });
+
+  it('plays the competitions its clubs come out of, and nothing else', () => {
+    // A final between the top two of a league, in a competition of its own; and a second league nobody asked about.
+    const world = new World();
+    const league = world.league(13, 4);
+    world.clubs(13, 101, 4);
+    world.league(14, 4);
+    world.clubs(14, 201, 4);
+    const playoff = world.comp(301, 'PLAYOFF');
+    const final = world.tie(world.stage(playoff, 'S1', 'KO1LEG'), 'G1', [80]);
+    world.advance(league.group, 1, final, 1).advance(league.group, 2, final, 2);
+    expect(checkFormat(world.model(), world.db(), playoff, { runs: 3 })).toMatchObject({ runs: 3, played: 3, leftOut: null, emptyRuns: 0, rematchRuns: 0 });
+  });
+
+  it('plays a competition that is not due in the first year in the first year it is', () => {
+    const made = drawnAfterGroups(true);
+    made.world.set(made.comp, 'schedule_year_start', 2028).set(made.comp, 'schedule_year_offset', 4);
+    expect(checkFormat(made.world.model(), made.world.db(), made.comp, { runs: 3 })).toMatchObject({ runs: 3, year: 2028, played: 3, leftOut: null });
+  });
+
+  it('says why when a rule of the game is not known, after one run', () => {
+    // A table with no num_games: how its fixture list is made is not known (CLAUDE.md §12 item 16).
+    const world = new World();
+    const comp = world.comp(301, 'LEAGUE');
+    const table = world.group(world.stage(comp, 'S1', 'LEAGUE'), 'G1', 4);
+    world.clubs(301, 101, 4);
+    world.task(comp, 'start', 'FillFromLeague', table, 301);
+    const check = checkFormat(world.model(), world.db(), comp, { runs: 50 });
+    expect(check).toMatchObject({ runs: 1, played: 0, rematchRuns: 0, emptyRuns: 0 });
+    expect(renderText(check.leftOut!, plainNames(world.model()))).toMatch(/num_games/);
+  });
+
+  it('knows a competition from anything else', () => {
+    const made = drawnAfterGroups(true);
+    const model = made.world.model();
+    expect(checkFormat(model, made.world.db(), made.ties[0]!)).toMatchObject({ runs: 0, played: 0, leftOut: 'There is no such competition.' });
+    expect(checkFormat(model, made.world.db(), 99999)).toMatchObject({ runs: 0, leftOut: 'There is no such competition.' });
+  });
+});
+
 describe('stock: after a group stage', () => {
   const model = stockModel();
   const db = loadStockDb();
@@ -282,5 +356,32 @@ describe('stock: after a group stage', () => {
     }
     expect(withRematch).toBeGreaterThan(0);
     expect(withRematch).toBeLessThan(12);
+
+    // The same, counted: and the first run with a rematch is the dry run with that seed.
+    const check = checkFormat(designed.model, db, comp, { runs: 12 });
+    expect(check).toMatchObject({ runs: 12, year: 2026, played: 12, leftOut: null, rematchRuns: withRematch, emptyRuns: 0, drawRuns: 0, otherRuns: 0, notApplied: [] });
+    const shown = simulate(designed.model, db, { seed: check.firstRematch!, seasons: 1 }).seasons[0]!;
+    expect(shown.findings.some((f) => f.comp === comp && f.code === 'rematch')).toBe(true);
+  });
+
+  it('plays the World Cup in 2030, and says that its own key for the third-placed clubs is not applied', () => {
+    const worldCup = at('C1991');
+    const check = checkFormat(model, db, worldCup, { runs: 20 });
+    expect(check).toMatchObject({ runs: 20, year: 2030, played: 20, leftOut: null, emptyRuns: 0, drawRuns: 0, otherRuns: 0 });
+    expect(check.notApplied).toEqual(['advance_2026_wc_third_place_setup']);
+    // Read without that key, a third-placed club can meet the winner of its own group.
+    expect(check.rematchRuns).toBeGreaterThan(0);
+  });
+
+  it('leaves out what the dry run leaves out: the EURO, whose pots nobody has read', () => {
+    const check = checkFormat(model, db, at('UEFA/C980'), { runs: 20 });
+    expect(check).toMatchObject({ runs: 1, year: 2028, played: 0, rematchRuns: 0 });
+    expect(check.leftOut).not.toBeNull();
+  });
+
+  it('finds nothing in the EFL Trophy: its draw keeps the clubs of a group apart', () => {
+    expect(checkFormat(model, db, at('UEFA/ENGL/C203'), { runs: 20 })).toMatchObject({
+      runs: 20, year: 2026, played: 20, leftOut: null, rematchRuns: 0, emptyRuns: 0, drawRuns: 0, otherRuns: 0,
+    });
   });
 });

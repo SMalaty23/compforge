@@ -165,3 +165,39 @@ export class World {
     return buildDb([parseTable('teams', tables.teams), parseTable('leagueteamlinks', tables.leagueteamlinks)]);
   }
 }
+
+/** A group stage of `groups` tables of three, each pair meeting once. Clubs are 101, 102, 103 in the first group, 104... in the next. */
+export function groupStage(world: World, comp: number, groups: number): { stage: number; tables: number[]; groupOf: (team: number) => number } {
+  const stage = world.node(4, 'S1', comp);
+  world.set(stage, 'match_stagetype', 'LEAGUE').set(stage, 'match_matchsituation', 'GROUP');
+  for (let round = 1; round <= 3; round++) world.day(stage, 7 * round, round);
+  const tables: number[] = [];
+  for (let g = 0; g < groups; g++) {
+    const table = world.group(stage, `G${g + 1}`, 3);
+    world.set(table, 'num_games', 1);
+    for (let place = 1; place <= 3; place++) world.task(comp, 'start', 'FillWithTeam', table, place, 101 + g * 3 + (place - 1));
+    tables.push(table);
+  }
+  world.clubs(13, 101, groups * 3);
+  return { stage, tables, groupOf: (team) => Math.floor((team - 101) / 3) };
+}
+
+/**
+ * The AFC Champions League's way, small: the winners into one pot and the runners-up into
+ * another, then a drawn round, each tie a winner (slot 1) against a runner-up (slot 2).
+ */
+export function drawnAfterGroups(protect: boolean, groups = 4): { world: World; comp: number; ties: number[]; groupOf: (team: number) => number } {
+  const world = new World();
+  const comp = world.comp(301, 'CUP');
+  const { stage, tables, groupOf } = groupStage(world, comp, groups);
+  const pots = world.stage(comp, 'S2', 'SETUP');
+  const winners = world.group(pots, 'G1', groups);
+  const runnersUp = world.group(pots, 'G2', groups);
+  tables.forEach((table, g) => world.advance(table, 1, winners, g + 1).advance(table, 2, runnersUp, g + 1));
+  const round = world.stage(comp, 'S3', 'KO1LEG');
+  if (protect) world.set(round, 'advance_maxteamsgroup', 1).set(round, 'advance_maxteamsstageref', stage);
+  const ties = Array.from({ length: groups }, (_, k) => world.tie(round, `G${k + 1}`, [40]));
+  ties.forEach((tie) => world.advance(winners, 0, tie, 1));
+  ties.forEach((tie) => world.advance(runnersUp, 0, tie, 2));
+  return { world, comp, ties, groupOf };
+}
