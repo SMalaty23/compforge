@@ -17,6 +17,8 @@ export interface League {
   /** leagues.txt `leaguename`, e.g. "England Premier League (1)". Only a fallback: names come from the language strings. */
   name: string;
   women: boolean;
+  /** `isinternationalleague`: the league of the national teams (stock has two, one of them the women's). */
+  international: boolean;
 }
 
 export interface Team {
@@ -96,7 +98,7 @@ function rgb(row: readonly string[], r: number, g: number, b: number): string | 
 
 function readLeagues(db: Db): Map<number, League> {
   const out = new Map<number, League>();
-  const t = columns(db.tables.get('leagues'), ['leagueid', 'level', 'countryid', 'leaguename', 'iswomencompetition']);
+  const t = columns(db.tables.get('leagues'), ['leagueid', 'level', 'countryid', 'leaguename', 'iswomencompetition', 'isinternationalleague']);
   if (!t) return out;
   for (const row of t.rows) {
     const id = int(row, t.at.leagueid);
@@ -107,6 +109,7 @@ function readLeagues(db: Db): Map<number, League> {
       countryId: int(row, t.at.countryid),
       name: t.at.leaguename === -1 ? '' : (row[t.at.leaguename] ?? ''),
       women: t.at.iswomencompetition !== -1 && row[t.at.iswomencompetition] === '1',
+      international: t.at.isinternationalleague !== -1 && row[t.at.isinternationalleague] === '1',
     });
   }
   return out;

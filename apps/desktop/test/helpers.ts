@@ -15,7 +15,7 @@ export const STOCK_DIR = path.join(REPO, 'reference', 'stock');
 export const DB_DIR = path.join(REPO, 'reference', 'db');
 
 /** The same tables the app loads (src/workspace/load.ts). */
-const UI_TABLES = /^(languagestrings\d*|leagues|teams|nations|leagueteamlinks)$/i;
+const UI_TABLES = /^(languagestrings\d*|leagues|teams|nations|leagueteamlinks|teamnationlinks)$/i;
 
 let workspace: Workspace | undefined;
 let ctx: Ctx | undefined;

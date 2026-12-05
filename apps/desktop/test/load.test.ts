@@ -59,7 +59,8 @@ describe('the stock workspace', () => {
   });
 
   it('loads only the database tables the screens read', () => {
-    expect([...ws.db.tables.keys()].sort()).toEqual(['languagestrings1', 'languagestrings2', 'leagues', 'leagueteamlinks', 'nations', 'teams']);
+    // teamnationlinks: the special teams a competition takes by nation, and the nation of a national team (ENTRY.md).
+    expect([...ws.db.tables.keys()].sort()).toEqual(['languagestrings1', 'languagestrings2', 'leagues', 'leagueteamlinks', 'nations', 'teamnationlinks', 'teams']);
     expect(ws.db.strings?.get('TrophyName_Abbr15_13')).toBe('Premier League');
   });
 

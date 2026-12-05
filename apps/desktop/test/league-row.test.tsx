@@ -96,7 +96,7 @@ describe('a new league in the project', () => {
   it('is what every screen then reads: the league, its level and its clubs', () => {
     const { working } = egypt({ clubs: restOfWorld.slice(0, 18) });
     const ctx = workingCtx(working);
-    expect(ctx.leagues.get(9001)).toEqual({ id: 9001, level: 1, countryId: 111, name: 'Egyptian Premier League (1)', women: false });
+    expect(ctx.leagues.get(9001)).toEqual({ id: 9001, level: 1, countryId: 111, name: 'Egyptian Premier League (1)', women: false, international: false });
     expect(ctx.links.get(9001)!.map((l) => l.teamId).sort((a, b) => a - b)).toEqual([...restOfWorld.slice(0, 18)].sort((a, b) => a - b));
     expect(ctx.links.get(76)!.length).toBe(6);
     // The loaded database is not touched: the clubs are where FET exported them.
