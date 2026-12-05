@@ -710,7 +710,7 @@ describe('rules that are not known are not made up', () => {
    * last season's tables, the champion first. With `backup` the cup is asked second and names
    * the league as its backup, the way stock writes its super cups.
    */
-  function superCup(league: readonly number[], cupTable: readonly number[], backup = false): { world: World; comp: number; tie: number } {
+  function superCup(league: readonly number[], cupTable: readonly number[], backup = false): { world: World; comp: number; tie: number; league: number; cup: number; final: number } {
     const world = new World();
     const top = world.league(13, 4);
     world.clubs(13, 101, 4).lastSeason(top.comp, league);
@@ -723,7 +723,7 @@ describe('rules that are not known are not made up', () => {
     const tie = world.tie(world.stage(comp, 'S1', 'KO1LEG'), 'G1', [1]);
     if (backup) world.task(comp, 'start', 'FillFromCompTable', tie, top.comp, 1).task(comp, 'start', 'FillFromCompTableBackupLeague', tie, cup, 13, 1);
     else world.task(comp, 'start', 'FillFromCompTable', tie, cup, 1).task(comp, 'start', 'FillFromCompTable', tie, top.comp, 1);
-    return { world, comp, tie };
+    return { world, comp, tie, league: top.comp, cup, final };
   }
 
   it('seats the first clubs of last season\'s tables (FillFromCompTable)', () => {
@@ -732,6 +732,25 @@ describe('rules that are not known are not made up', () => {
     expect(season.groups.get(tie)!.seats).toEqual([102, 103]);
     expect(season.comps.get(comp)?.status).toBe('played');
     expect(season.findings).toEqual([]);
+  });
+
+  it('the second season reads the tables the first one wrote (ENTRY.md section 8)', () => {
+    const doubles = new Set<boolean>();
+    for (let seed = 1; seed <= 12; seed++) {
+      // As above, with the two finalists of the cup written into its table when a season ends.
+      const { world, comp, tie, league, cup, final } = superCup([103, 104], [102, 101]);
+      world.task(cup, 'end', 'UpdateTable', cup, final, 1, 1).task(cup, 'end', 'UpdateTable', cup, final, 2, 2);
+      const [one, two] = run(world, { seed, seasons: 2 }).seasons;
+      const [winner, loser] = one!.groups.get(final)!.order;
+      const champion = one!.end.tables.get(league)![0]!;
+      expect(one!.end.tables.get(cup)).toEqual([winner, loser]);
+      // The winner of the first season's cup against its champion, and the runner-up of the cup when one club won both.
+      expect(two!.groups.get(tie)!.seats, `seed ${seed}`).toEqual([winner, champion === winner ? loser : champion]);
+      expect(codes(two!.findings.filter((f) => f.comp === comp)), `seed ${seed}`).toEqual(champion === winner ? ['fallback'] : []);
+      doubles.add(champion === winner);
+    }
+    // Both happen in these twelve runs: a season with a double winner, and one without.
+    expect(doubles).toEqual(new Set([true, false]));
   });
 
   it.each([[false, 'the cup is asked first'], [true, 'the league is asked first']])('a double winner: the cup\'s runner-up takes the place (CONFIRMED, Samer; %s: %s)', (backup) => {
