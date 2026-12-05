@@ -26,6 +26,12 @@
  *  - which round a knockout stage is (final, semi-final...) follows from where its
  *    winners go; a one-tie round fed by the losers of the semi-finals is the third-place
  *    game (World Cup).
+ *
+ * Out of a group stage a board makes a fixed bracket and nothing else (KNOCKOUT.md, Samer:
+ * stock templates only, and "track who played who"). A round that would put two clubs of
+ * one group together is refused; so is a draw out of a pot that holds the clubs of several
+ * groups, and such a pot read by place. The draw and the best third-placed clubs are ways
+ * of the format "Groups, then knockout" (groups.ts), each a copy of a stock competition.
  */
 import { fail, isInt, type SettingRow, type Zones } from './common.ts';
 import type { CustomGroupSpec, CustomSpec, CustomStageSpec, FillSpec, SlotSource } from './custom.ts';
@@ -304,6 +310,43 @@ function resolve(o: BlocksOptions): Resolved {
   for (const b of o.blocks) {
     if (isEntryBlock(b) && blocks[b.id]!.taken === 0) blocks[b.id]!.problems.push('it is not wired to a table or a pot yet');
     if (b.type === 'exit' && blocks[b.id]!.filled === 0) blocks[b.id]!.problems.push('nothing is wired into it yet');
+  }
+
+  // --- who played whom (KNOCKOUT.md): out of a group stage, only the ways stock has ---
+  /** The groups a club that comes in can have played in, through any pots. Empty when it comes from anywhere else. */
+  const cameFrom = (item: Incoming, depth: number): { groups: Map<string, string>; drawn: boolean } => {
+    const source = item.source;
+    const none = { groups: new Map<string, string>(), drawn: false };
+    if (source.type === 'groups') {
+      if (!isInt(source.groups) || source.groups < 2) return none;
+      const group = item.output % source.groups;
+      return { groups: new Map([[`${source.id}:${group}`, `place ${Math.floor(item.output / source.groups) + 1} of group ${String.fromCharCode(65 + group)}`]]), drawn: false };
+    }
+    if (source.type !== 'pot' || depth > 8) return none;
+    const held = incoming.get(source.id) ?? [];
+    if (!source.drawn) return held[item.output] ? cameFrom(held[item.output]!, depth + 1) : none;
+    const all = { groups: new Map<string, string>(), drawn: true };
+    for (const seat of held) for (const [group, place] of cameFrom(seat, depth + 1).groups) all.groups.set(group, place);
+    return all;
+  };
+  for (const b of stages) {
+    const held = incoming.get(b.id)!;
+    if (b.type === 'pot' && !b.drawn) {
+      // A pot that is not drawn hands its clubs on by place. Stock has that with clubs of several groups only where the pot ranks them.
+      const groups = new Set(held.flatMap((seat) => [...cameFrom(seat, 0).groups.keys()]));
+      if (groups.size >= 2) blocks[b.id]!.problems.push('a pot that is not drawn cannot hold the clubs of several groups: wire the groups straight into the round');
+    }
+    if (b.type !== 'knockout' || !isInt(b.ties) || !KNOCKOUT_PAIRINGS.includes(b.pairing) || held.length !== 2 * b.ties) continue;
+    for (let t = 0; t < b.ties; t++) {
+      const [one, two] = pairOf(b.pairing, b.ties, t);
+      const [first, second] = [cameFrom(held[one]!, 0), cameFrom(held[two]!, 0)];
+      const shared = [...first.groups.keys()].find((group) => second.groups.has(group));
+      if (shared === undefined) continue;
+      blocks[b.id]!.problems.push(first.drawn || second.drawn
+        ? 'its draw can put two clubs of one group together. Stock draws after a group stage in one way: the winners out of one pot against the runners-up out of another (the AFC Champions League). That is the format "Groups, then knockout" with a draw'
+        : `tie ${t + 1} is between two clubs of one group (${first.groups.get(shared)} and ${second.groups.get(shared)!.replace(/ of group \w+$/, '')}): two clubs of a group do not meet again in the first knockout round. Pair the round another way`);
+      break;
+    }
   }
 
   // --- which round a knockout block is ---

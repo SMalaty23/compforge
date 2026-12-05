@@ -282,6 +282,73 @@ describe('a board of blocks', () => {
     expect(() => blocksFromOptions(league((o) => { delete o.leagueId; }))).toThrow(/must say which league of the database/);
   });
 
+  it('out of a group stage makes a fixed bracket only, and never a tie between two clubs of one group (KNOCKOUT.md)', () => {
+    /** Four groups of four, the top two of each into the quarter-finals. `between` puts something between the groups and the round. */
+    const cup = (pairing: KnockoutPairing, between: { blocks?: Block[]; wires: BlockWire[] } = { wires: [{ id: 'k1', from: 'groups', to: 'qf', first: 1, count: 8 }] }): BlocksOptions => ({
+      assetId: 9300, compType: 'CUP', season: SEASON.JUL, yearReal: 2026,
+      blocks: [
+        { id: 'league', type: 'entryLeague', league: 56, clubs: 16 },
+        { id: 'pot', type: 'pot', clubs: 16, drawn: true },
+        { id: 'groups', type: 'groups', groups: 4, size: 4, games: 1 },
+        ...(between.blocks ?? []),
+        { id: 'qf', type: 'knockout', ties: 4, legs: 1, pairing },
+        { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'halves' },
+        { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' },
+      ],
+      wires: [
+        { id: 'e1', from: 'league', to: 'pot' }, { id: 'e2', from: 'pot', to: 'groups' }, ...between.wires,
+        { id: 'r1', from: 'qf', to: 'sf', first: 1, count: 4 }, { id: 'r2', from: 'sf', to: 'f', first: 1, count: 2 },
+      ],
+    });
+    const says = (o: BlocksOptions, id: string): string[] => inspectBlocks(o).blocks[id]!.problems;
+
+    // Winners first, then runners-up: first against last and as they come keep the clubs of a group apart.
+    expect(inspectBlocks(cup('seeded')).ok).toBe(true);
+    expect(inspectBlocks(cup('inOrder')).ok).toBe(true);
+    // The first half against the second is every winner against its own runner-up.
+    expect(says(cup('halves'), 'qf')).toEqual([
+      'tie 1 is between two clubs of one group (place 1 of group A and place 2): two clubs of a group do not meet again in the first knockout round. Pair the round another way',
+    ]);
+    expect(() => blocksFromOptions(cup('halves'))).toThrow(/block 4 \(knockout\): tie 1 is between two clubs of one group/);
+    // The rule is about the first round after the groups: the semi-finals above are paired that way, and nobody minds.
+    expect(says(cup('seeded'), 'sf')).toEqual([]);
+
+    // A draw out of the clubs of the groups: stock has one such draw, and it is not this one.
+    const drawn = cup('inOrder', {
+      blocks: [{ id: 'hat', type: 'pot', clubs: 8, drawn: true }],
+      wires: [{ id: 'k1', from: 'groups', to: 'hat', first: 1, count: 8 }, { id: 'k2', from: 'hat', to: 'qf' }],
+    });
+    expect(says(drawn, 'qf')).toEqual([
+      'its draw can put two clubs of one group together. Stock draws after a group stage in one way: the winners out of one pot against the runners-up out of another (the AFC Champions League). That is the format "Groups, then knockout" with a draw',
+    ]);
+    expect(says(drawn, 'hat')).toEqual([]);
+    // The winners straight in and the runners-up out of a hat: a winner can still draw its own runner-up.
+    const half = cup('halves', {
+      blocks: [{ id: 'hat', type: 'pot', clubs: 4, drawn: true }],
+      wires: [{ id: 'k1', from: 'groups', to: 'qf', first: 1, count: 4 }, { id: 'k2', from: 'groups', to: 'hat', first: 5, count: 4 }, { id: 'k3', from: 'hat', to: 'qf' }],
+    });
+    expect(says(half, 'qf')[0]).toMatch(/^its draw can put two clubs of one group together/);
+
+    // A pot that is not drawn hands its clubs on by place. With the clubs of several groups stock only has that where the pot ranks them.
+    const seated = cup('seeded', {
+      blocks: [{ id: 'hat', type: 'pot', clubs: 8, drawn: false }],
+      wires: [{ id: 'k1', from: 'groups', to: 'hat', first: 1, count: 8 }, { id: 'k2', from: 'hat', to: 'qf' }],
+    });
+    expect(says(seated, 'hat')).toEqual(['a pot that is not drawn cannot hold the clubs of several groups: wire the groups straight into the round']);
+    expect(inspectBlocks(seated).ok).toBe(false);
+
+    // One group is a table of its own: its top two may meet again, as in a league's play-off.
+    const oneGroup: BlocksOptions = {
+      assetId: 9300, compType: 'CUP', season: SEASON.JUL, yearReal: 2026,
+      blocks: [
+        { id: 'league', type: 'entryLeague', league: 56, clubs: 4 }, { id: 'pot', type: 'pot', clubs: 4, drawn: true },
+        { id: 'groups', type: 'groups', groups: 1, size: 4, games: 2 }, { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' },
+      ],
+      wires: [{ id: 'e1', from: 'league', to: 'pot' }, { id: 'e2', from: 'pot', to: 'groups' }, { id: 'k1', from: 'groups', to: 'f', first: 1, count: 2 }],
+    };
+    expect(inspectBlocks(oneGroup).ok).toBe(true);
+  });
+
   it('lets a place be the champion\'s and a promotion place at once, as stock does', () => {
     const o = league((x) => {
       x.blocks.push({ id: 'top', type: 'exit', exit: 'champion' }, { id: 'up', type: 'exit', exit: 'promotion', league: 13 });
@@ -328,7 +395,9 @@ describe('boards made at random', () => {
     for (let r = 0; r < rounds; r++) {
       const ties = clubs / 2;
       const id = `ko${r}`;
-      blocks.push({ id, type: 'knockout', ties, legs: rand() < 0.3 ? 2 : 1, pairing: pick(rand, ['seeded', 'halves', 'inOrder'] as const) });
+      const pairing = pick(rand, ['seeded', 'halves', 'inOrder'] as const);
+      // Straight after the groups the first half against the second is every winner against its own runner-up, which a board refuses.
+      blocks.push({ id, type: 'knockout', ties, legs: rand() < 0.3 ? 2 : 1, pairing: withGroups && r === 0 && pairing === 'halves' ? 'seeded' : pairing });
       link(previous, id, 1, give);
       if (ties === 1 && r > 0 && rand() < 0.4) {
         blocks.splice(blocks.length - 1, 0, { id: 'third', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' });
