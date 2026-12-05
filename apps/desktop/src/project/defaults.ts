@@ -4,8 +4,8 @@
  * be told what should differ.
  */
 import {
-  indexes, LEVEL, NO_ZONES, nodePath, resolvePath, SEASON, setting, slotCount, toInt,
-  type CompNode, type SeasonWindow,
+  CUP_PAIR, indexes, LEAGUE_PHASE_SIZES, LEVEL, NO_ZONES, nodePath, resolvePath, SEASON, setting, slotCount, toInt,
+  type CompNode, type FillSpec, type SeasonWindow,
 } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { isCompetition, stageKind, stagesOf, teamGroups } from '../model/structure.ts';
@@ -33,6 +33,8 @@ const DEFAULT_NAMES: Readonly<Record<DesignKind, string>> = {
   relegationPlayoff: 'New relegation play-off',
   cup: 'New cup',
   groupsKnockout: 'New group cup',
+  leaguePhase: 'New league-phase cup',
+  cupPair: 'New upper cup',
   superCup: 'New super cup',
   preseason: 'Pre-season tournament',
   blocks: 'New competition',
@@ -90,6 +92,45 @@ export function leaguesAt(ctx: Ctx, path: string): { id: number; level: number; 
     .filter((l) => l.countryId === nationId && !l.women)
     .sort((a, b) => a.level - b.level || a.id - b.id)
     .map((l) => ({ id: l.id, level: l.level, clubs: ctx.links.get(l.id)?.length ?? 0 }));
+}
+
+/**
+ * The leagues a cup at `path` would take its clubs from: a country's own men's leagues by tier,
+ * or, under a confederation (or the root), the top men's league of each of its countries in
+ * the order of the tree. Leagues with no club in the database are left out.
+ */
+export function entryLeaguesAt(ctx: Ctx, path: string): { id: number; clubs: number }[] {
+  if (nationOf(ctx, path) !== null) return leaguesAt(ctx, path).filter((l) => l.clubs > 0).map(({ id, clubs }) => ({ id, clubs }));
+  const top = path === '' ? ctx.model.rootId : resolvePath(ctx.model, path);
+  const out: { id: number; clubs: number }[] = [];
+  const walk = (id: number, depth: number): void => {
+    const node = ctx.model.nodes.get(id);
+    if (!node || depth > 3) return;
+    if (node.level === LEVEL.NATION) {
+      const first = leaguesAt(ctx, nodePath(ctx.model, node.id)).find((l) => l.clubs > 0);
+      if (first && !out.some((l) => l.id === first.id)) out.push({ id: first.id, clubs: first.clubs });
+      return;
+    }
+    if (node.level < LEVEL.NATION) for (const child of node.children) walk(child, depth + 1);
+  };
+  if (top !== undefined) walk(top, 0);
+  return out;
+}
+
+/**
+ * Whole leagues, in order, until a pot of `places` is full. Only what is confirmed about
+ * fills is used: a pot that is smaller than its leagues takes the top of the table (CLAUDE.md
+ * section 4.5). `used` is how many of the leagues it took.
+ */
+export function wholeLeagues(leagues: readonly { id: number; clubs: number }[], places: number): { fill: FillSpec[]; used: number } {
+  const fill: FillSpec[] = [];
+  let clubs = 0;
+  for (const league of leagues) {
+    if (clubs >= places) break;
+    fill.push({ league: league.id });
+    clubs += league.clubs;
+  }
+  return { fill, used: fill.length };
 }
 
 /** Tables of league stages under `path`, with how many places each has: where a play-off can take clubs from. */
@@ -190,11 +231,30 @@ export function newDesign(ctx: Ctx, state: ProjectState, kind: DesignKind, paren
     case 'cup':
       return { id, kind, parent, name, options: { assetId, pairing: 'seeded', enter: [[{ league: top?.id ?? 0, clubs }]], season } };
     case 'groupsKnockout': {
+      // Where no league is at home (a confederation, the root) a cup is entered by rows of its own: the top leagues of the
+      // countries below, whole, until four groups of four are full. The rows are changed in the inspector (ENTRY.md §5.2).
+      if (!top) {
+        return { id, kind, parent, name, options: { assetId, enter: [], fill: wholeLeagues(entryLeaguesAt(ctx, parent), 16).fill, groups: 4, groupSize: 4, games: 1, season } };
+      }
       const groups = [4, 8, 2].find((g) => clubs % g === 0 && clubs / g >= 3) ?? 4;
       return {
         id, kind, parent, name,
         options: { assetId, enter: [{ league: top?.id ?? 0, clubs }], groups, groupSize: Math.max(3, Math.floor(clubs / groups)), games: 1, season },
       };
+    }
+    case 'leaguePhase': {
+      // The Champions League's size; the other two are picked in the inspector.
+      const size = LEAGUE_PHASE_SIZES[0]!;
+      return { id, kind, parent, name, options: { assetId, clubs: size.clubs, games: size.games, fill: wholeLeagues(entryLeaguesAt(ctx, parent), size.clubs).fill, season } };
+    }
+    case 'cupPair': {
+      const [upperId, lowerId] = freeNumbers(ctx, state, FIRST_ASSET_ID, 2) as [number, number];
+      const places = CUP_PAIR.groups * CUP_PAIR.groupSize;
+      const all = entryLeaguesAt(ctx, parent);
+      const upper = wholeLeagues(all, places);
+      // The lower cup starts from the leagues the upper one did not take: a club plays in one of the two.
+      const lower = wholeLeagues(all.slice(upper.used), places);
+      return { id, kind, parent, name, options: { assetId: upperId, lowerId, lowerName: 'New lower cup', upperFill: upper.fill, lowerFill: lower.fill, season } };
     }
     case 'superCup': {
       const idx = indexes(ctx.model);

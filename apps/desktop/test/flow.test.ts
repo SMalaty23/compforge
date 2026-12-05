@@ -16,6 +16,18 @@ const labels = (vm: FlowVM): string[] => vm.blocks.map((b) => `${b.label}: ${b.t
 const wires = (vm: FlowVM): string[] => vm.wires.map((w) => `${w.from} > ${w.to} x${w.count}${w.drawn ? ' drawn' : ''}${w.tone ? ` ${w.tone}` : ''}`);
 
 describe('the board of a stock competition', () => {
+  it('names a league that comes in with a cap for its country apart from a whole league (ENTRY.md §2.7)', () => {
+    const entries = labels(flow('AFC/C3005')).filter((l) => l.startsWith('Entry'));
+    expect(entries).toEqual([
+      'Entry · top N of league, cap per nation: CSL (the next 4, at most 4 of its country)',
+      'Entry · top N of league, cap per nation: ROSHN Saudi League (the next 4, at most 4 of its country)',
+      'Entry · top N of league, cap per nation: K League 1 (the next 4, at most 4 of its country)',
+      'Entry · top N of league, cap per nation: A-League (the next 2, at most 2 of its country)',
+      'Entry · from a table: 1st of MG ISL last season (FillFromCompTable)',
+      'Entry · from a table: first 2 of MG ISL last season (FillFromCompTable)',
+    ]);
+  });
+
   it('shows a league as an entry, a table and where its places lead', () => {
     const vm = flow('UEFA/ENGL/C13');
     expect(labels(vm)).toEqual([

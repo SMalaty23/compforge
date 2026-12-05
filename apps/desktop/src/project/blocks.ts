@@ -5,12 +5,18 @@
  * `blocksFromOptions`).
  */
 import {
-  blockOutputs, blockSlots, isEntryBlock, isStageBlock,
-  type Block, type BlockId, type BlocksOptions, type BlockWire, type ExitKind, type StageBlock,
+  blockOutputs, blockSlots, isEntryBlock, isStageBlock, OWN_TABLE,
+  type Block, type BlockId, type BlocksOptions, type BlockWire, type ExitKind, type FillSpec, type StageBlock,
 } from '@compforge/engine';
 
+/**
+ * The ways in that are an entry block of their own kind (ENTRY.md §5.2): every fill task but a
+ * whole league and named clubs, which have had their blocks from the start.
+ */
+export type EntryRuleKind = 'entryTable' | 'entryCupWinner' | 'entryOwnLeague' | 'entryCapped' | 'entryNation';
+
 /** What the palette offers. A two-leg tie is a knockout round with two legs; the three exits are one kind of block. */
-export type PaletteKind = 'entryLeague' | 'entryClubs' | 'table' | 'groups' | 'knockout' | 'twoLeg' | 'pot' | 'champion' | 'promotion' | 'relegation';
+export type PaletteKind = 'entryLeague' | 'entryClubs' | EntryRuleKind | 'table' | 'groups' | 'knockout' | 'twoLeg' | 'pot' | 'champion' | 'promotion' | 'relegation';
 
 export interface PaletteItem {
   kind: PaletteKind;
@@ -24,7 +30,12 @@ export interface PaletteItem {
 
 export const BLOCK_PALETTE: readonly PaletteItem[] = [
   { kind: 'entryLeague', label: 'Entry · from league', swatch: 'entry', about: 'Every club of a league in the database. Goes into a league table or a pot.' },
-  { kind: 'entryClubs', label: 'Entry · fixed clubs', swatch: 'entry', about: 'Clubs you name. Go into a league table or a pot.' },
+  { kind: 'entryClubs', label: 'Entry · pick teams', swatch: 'entry', about: 'Teams you name, one by one or as a pasted list. Go into a league table or a pot.' },
+  { kind: 'entryTable', label: 'Entry · from another competition (top N)', swatch: 'entry', about: "The first clubs of a competition's final table of last season; its own table gives the holder. Goes into a pot.", only: 'CUP' },
+  { kind: 'entryCupWinner', label: 'Entry · cup winner, fallback league', swatch: 'entry', about: "A cup's winner; when that club is in already, the cup's next club, then the best of a league that is not in. Goes into a pot.", only: 'CUP' },
+  { kind: 'entryOwnLeague', label: 'Entry · continental winner, fallback own league', swatch: 'entry', about: "A competition's winner; when that club is in already, the next club of its own league. Goes into a pot.", only: 'CUP' },
+  { kind: 'entryCapped', label: 'Entry · top N of league, cap per nation', swatch: 'entry', about: 'The next clubs of a league that are not in, while its country has fewer than the cap. Goes into a pot.', only: 'CUP' },
+  { kind: 'entryNation', label: 'Entry · clubs of a nation (no league)', swatch: 'entry', about: 'Clubs of a nation that has no league in the game, out of the special teams. Goes into a pot.', only: 'CUP' },
   { kind: 'table', label: 'League table', swatch: 'table', about: 'Everyone plays everyone.', only: 'LEAGUE' },
   { kind: 'groups', label: 'Groups', swatch: 'groups', about: 'Several small tables, filled from a pot.', only: 'CUP' },
   { kind: 'knockout', label: 'Knockout round', swatch: 'knockout', about: 'Ties of two, one game each.' },
@@ -84,13 +95,20 @@ export function roomIn(o: BlocksOptions, id: BlockId): number {
  * A new block of a palette kind, sized from what is on the board: a knockout round takes
  * what the last stage still has to give, a pot what the entries bring.
  */
-export function makeBlock(o: BlocksOptions, kind: PaletteKind, defaults: { league: number; clubs: number }): Block {
+export function makeBlock(o: BlocksOptions, kind: PaletteKind, defaults: { league: number; clubs: number; comp?: string; nation?: number }): Block {
   const id = nextBlockId(o);
   const stages = stagesOf(o);
   const last = stages[stages.length - 1];
+  const rule = (fill: FillSpec): Block => ({ id, type: 'entryRule', fill });
   switch (kind) {
     case 'entryLeague': return { id, type: 'entryLeague', league: defaults.league, clubs: Math.max(1, defaults.clubs) };
     case 'entryClubs': return { id, type: 'entryClubs', teams: [] };
+    // The holder first: a competition that has none yet reads its own table.
+    case 'entryTable': return rule({ comp: o.blocks.some((b) => b.type === 'entryRule' && 'comp' in b.fill && b.fill.comp === OWN_TABLE) ? (defaults.comp ?? '') : OWN_TABLE, places: 1 });
+    case 'entryCupWinner': return rule({ comp: defaults.comp ?? '', places: 1, backupLeague: defaults.league });
+    case 'entryOwnLeague': return rule({ comp: defaults.comp ?? '', places: 1, backupOwnLeague: true });
+    case 'entryCapped': return rule({ league: defaults.league, top: 2, cap: 2 });
+    case 'entryNation': return rule({ nation: defaults.nation ?? 0, clubs: 1 });
     case 'table': return { id, type: 'table', clubs: Math.max(2, defaults.clubs), games: 2 };
     case 'groups': {
       // Four groups when the pot before it divides by four, else two.
@@ -216,6 +234,7 @@ export function connect(o: BlocksOptions, fromId: BlockId, toId: BlockId): Conne
 
   if (isEntryBlock(from)) {
     if (to.type !== 'table' && to.type !== 'pot') return no('the clubs of an entry go into a league table or a pot');
+    if (from.type === 'entryRule' && to.type !== 'pot') return no('the clubs of this entry go into a pot: a league table is filled from its league or with named clubs');
     // An entry fills one block: wiring it again moves it.
     return { options: { ...o, wires: [...o.wires.filter((w) => w.from !== from.id), { id, from: from.id, to: to.id }] }, wire: id, why: null };
   }

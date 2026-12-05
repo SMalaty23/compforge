@@ -3,8 +3,9 @@
  * that is open with its board and what it writes, and the lists its inspector chooses from.
  */
 import {
-  compOf, GROUP_COUNTS, groupsShape, LEVEL, nodePath, resolvePath, stockOriginal, subtreeIds,
-  type CompNode, type FileName, type GroupsKnockoutOptions, type GroupsThrough, type Issue, type LeagueRowSpec,
+  compOf, CUP_PAIR, GROUP_COUNTS, groupsShape, LEAGUE_PHASE_POT_SORTS, LEAGUE_PHASE_SIZES, leaguePhasePotSort, LEVEL, nodePath, resolvePath, stockOriginal,
+  subtreeIds,
+  type CompNode, type FileName, type GroupsKnockoutOptions, type GroupsThrough, type Issue, type LeaguePhaseOptions, type LeagueRowSpec,
 } from '@compforge/engine';
 import { leaguesAt, leagueTablesAt } from '../project/defaults.ts';
 import { partsOf, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
@@ -40,6 +41,8 @@ export const FORMATS: readonly FormatInfo[] = [
   { kind: 'relegationPlayoff', label: 'Relegation play-off', about: 'One tie between two leagues. As in Germany.' },
   { kind: 'cup', label: 'Cup', about: 'Seeded with byes (Scottish Cup) or a draw before every round (FA Cup).' },
   { kind: 'groupsKnockout', label: 'Groups, then knockout', about: 'Groups, then a knockout in one of the ways stock has. As the Swedish cup, the AFC Champions League, the EURO or the World Cup.' },
+  { kind: 'leaguePhase', label: 'League phase, then knockout', about: 'One table of 36 or 18: the top places wait, the next ones play off, the rest are out. As the Champions League.' },
+  { kind: 'cupPair', label: 'Two cups that hang together', about: 'Groups and a knockout in each; the third-placed clubs of the upper cup drop into the lower one. As the Libertadores and the Sudamericana.' },
   { kind: 'superCup', label: 'Super cup', about: 'One game between the winners of last season. As the Community Shield.' },
   { kind: 'preseason', label: 'Pre-season tournament', about: '8 clubs, 3 games each. As the stock tournaments.' },
   { kind: 'blocks', label: 'From blocks', about: 'Put it together yourself: drag blocks onto the board and wire them. Rows as stock writes them.' },
@@ -81,7 +84,85 @@ export const THROUGH: readonly Choice<GroupsThrough>[] = [
 /** What a stock original is called when the game's own name for it cannot be read. */
 const ORIGINAL_NAMES: Readonly<Record<string, string>> = {
   'UEFA/SWED/C220': 'the Swedish cup', C2136: "the Women's Intl. Cup", 'AFC/C3005': 'the AFC Champions League', 'UEFA/C980': 'the EURO', C1991: 'the World Cup',
+  'UEFA/C223': 'the Champions League', 'UEFA/C226': 'the Conference League', 'UEFA/C227': "the Women's Champions League",
+  'CNBL/C1003': 'the Copa Libertadores', 'CNBL/C1014': 'the Copa Sudamericana',
 };
+
+/** A stock competition a format is copied from: its name in the game, and where it is when it is still in the tree. */
+export interface Original {
+  name: string;
+  path: string | null;
+}
+
+function originalAt(ctx: Ctx, path: string): Original {
+  const node = ctx.model.nodes.get(resolvePath(ctx.model, path) ?? -1);
+  return node ? { name: compName(ctx, node), path } : { name: ORIGINAL_NAMES[path] ?? path, path: null };
+}
+
+export interface LeaguePhaseVM {
+  /** The sizes stock has, as `<clubs>x<games>`. */
+  sizes: Choice[];
+  size: string;
+  /** How the pot is ranked when the design does not say: as the stock competition of the size ranks its own. */
+  potSort: string;
+  potSorts: Choice[];
+  /** What happens in it, sentence by sentence. */
+  lines: string[];
+  original: Original;
+}
+
+export const phaseSizeKey = (clubs: number, games: number): string => `${clubs}x${games}`;
+
+/**
+ * A "League phase, then knockout" design in words (KNOCKOUT.md, Samer's paper: stock
+ * templates only). The sizes are the three stock has; the words are the Builder's.
+ */
+export function leaguePhaseView(ctx: Ctx, options: Pick<LeaguePhaseOptions, 'clubs' | 'games'>): LeaguePhaseVM {
+  const sizes = LEAGUE_PHASE_SIZES.map((s) => ({ value: phaseSizeKey(s.clubs, s.games), label: `${s.clubs} clubs, ${s.games} games each: as ${originalAt(ctx, s.original).name}` }));
+  const shape = LEAGUE_PHASE_SIZES.find((s) => s.clubs === options.clubs && s.games === options.games);
+  const potSorts = LEAGUE_PHASE_POT_SORTS.map((rule) => ({ value: rule, label: sortLabel(rule) }));
+  if (!shape) {
+    return {
+      sizes, size: phaseSizeKey(options.clubs, options.games), potSort: LEAGUE_PHASE_POT_SORTS[0]!, potSorts,
+      lines: ['Stock has a league phase in three sizes and no other: pick one of them.'], original: originalAt(ctx, LEAGUE_PHASE_SIZES[0]!.original),
+    };
+  }
+  const { clubs, games, direct, playoff } = shape;
+  const waitsIn = shape.into === 'ROUND16' ? 'the round of 16' : 'the quarter-finals';
+  return {
+    sizes, size: phaseSizeKey(clubs, games), potSort: leaguePhasePotSort(clubs, games), potSorts,
+    lines: [
+      `One table of ${clubs}. Each club plays ${games} games against opponents the game picks itself; how it picks them is known for the sizes stock has and no other, so there is no other size.`,
+      `Places 1 to ${direct} wait in ${waitsIn}. Places ${direct + 1} to ${direct + playoff} play a knockout play-off over two legs for the other ${playoff / 2} places. Places ${direct + playoff + 1} to ${clubs} are out.`,
+      `Then ${shape.into === 'ROUND16' ? 'a round of 16, quarter-finals' : 'quarter-finals'}, semi-finals over two legs and a final.`,
+    ],
+    original: originalAt(ctx, shape.original),
+  };
+}
+
+export interface CupPairVM {
+  /** Places of each cup's pot. */
+  places: number;
+  lines: string[];
+  upper: Original;
+  lower: Original;
+}
+
+/** A "Two cups that hang together" design in words: one size, as stock has it once. */
+export function cupPairView(ctx: Ctx): CupPairVM {
+  const { groups, groupSize } = CUP_PAIR;
+  return {
+    places: groups * groupSize,
+    lines: [
+      `Each cup: ${groups} groups of ${groupSize}, each pair twice.`,
+      'The upper cup: winners and runners-up into two pots, and a round of 16 drawn between them with two clubs of one group kept apart. Then quarter-finals, semi-finals and a final.',
+      `The ${groups} third-placed clubs of the upper cup drop into the lower cup, where they play the runners-up of its groups in a play-off; the winners are drawn against its group winners.`,
+      'Stock has this once and in this size only, so nothing can be resized.',
+    ],
+    upper: originalAt(ctx, CUP_PAIR.upper),
+    lower: originalAt(ctx, CUP_PAIR.lower),
+  };
+}
 
 /** The number of groups a way has that is nearest to `groups` (the smaller of two that are as near). */
 export function nearestGroupCount(through: GroupsThrough, groups: number): number {
@@ -120,9 +201,7 @@ export function throughView(ctx: Ctx, options: Pick<GroupsKnockoutOptions, 'grou
   } else {
     lines.push('Stock has the best third-placed clubs with 6 groups (the best four go on) and with 12 (the best eight), and with no other number.');
   }
-  const path = stockOriginal(value, groups);
-  const node = ctx.model.nodes.get(resolvePath(ctx.model, path) ?? -1);
-  return { value, counts, lines, original: node ? { name: compName(ctx, node), path } : { name: ORIGINAL_NAMES[path] ?? path, path: null } };
+  return { value, counts, lines, original: originalAt(ctx, stockOriginal(value, groups)) };
 }
 
 export interface DesignRow {

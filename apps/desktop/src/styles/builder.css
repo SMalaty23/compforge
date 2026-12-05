@@ -13,6 +13,7 @@
 
 .builder input[type='text'],
 .builder input[type='number'],
+.builder textarea,
 .builder select {
   width: 100%;
   min-width: 0;
@@ -104,6 +105,8 @@
 .fblock.is-table { --swatch: var(--pitch); }
 
 .fswatch.is-groupsKnockout,
+.fswatch.is-leaguePhase,
+.fswatch.is-cupPair,
 .fswatch.is-groups,
 .fblock.is-groups { --swatch: var(--zone-ucl); }
 
@@ -127,9 +130,10 @@
 .fswatch.is-exit { --swatch: var(--coral); }
 .fblock.is-exit { --swatch: var(--tone, var(--coral)); }
 
-/* A split league is two tables, an Apertura/Clausura two tournaments, a two-leg tie two games: the square is cut in two. */
+/* A split league is two tables, an Apertura/Clausura two tournaments, a pair of cups two cups, a two-leg tie two games: the square is cut in two. */
 .fswatch.is-splitLeague,
 .fswatch.is-aperturaClausura,
+.fswatch.is-cupPair,
 .fswatch.is-two-leg,
 .fblock.is-two-leg .fswatch {
   background: linear-gradient(90deg, var(--swatch) 0 4px, transparent 4px 6px, var(--swatch) 6px);
@@ -1080,6 +1084,23 @@
   height: 31px;
 }
 
+/* Under a wire from an entry: the clubs it brings as the files stand. */
+.bwire:has(.bwire-brings) {
+  flex-wrap: wrap;
+}
+
+.bwire-brings {
+  flex: 0 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 4px;
+}
+
+.bwire-brings:empty {
+  display: none;
+}
+
 .bfound {
   display: flex;
   flex-wrap: wrap;
@@ -1088,4 +1109,216 @@
 
 .bfound .bchip:hover {
   border-color: var(--pitch);
+}
+
+/* ---------------------------------------------------------------- who enters */
+
+/* One way in: what it is, the clubs it brings as the files stand, and its settings when it is open. */
+.entry {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.entry.is-fallback .bwire-text {
+  border-style: dashed;
+}
+
+.entry-clubs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  margin: 0;
+  padding: 0 2px;
+  list-style: none;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.entry-clubs li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.entry-clubs .kit,
+.tpick .kit {
+  flex: none;
+  width: 11px;
+  height: 11px;
+}
+
+.entry-say {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.entry-say.is-fallback {
+  color: var(--ink-soft);
+}
+
+.entry-say.is-open {
+  color: var(--amber);
+}
+
+.entry-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 0 4px 10px;
+  border-left: 2px solid var(--line);
+}
+
+/* How full the pot is, as the files stand. */
+.entry-meter {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--panel-deep);
+  overflow: hidden;
+}
+
+.entry-meter i {
+  display: block;
+  height: 100%;
+  background: var(--amber);
+}
+
+.entry-meter.is-full i {
+  background: var(--pitch);
+}
+
+.entry-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.entry-add select.bchip-add {
+  max-width: 100%;
+}
+
+/* ---------------------------------------------------------------- the team picker */
+
+.tpick-list,
+.tpick-found {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tpick-list li,
+.tpick-found li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.tpick-n {
+  flex: none;
+  width: 18px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.tpick-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tpick-name small {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.tpick-list .bstep,
+.tpick-list .bremove {
+  width: 22px;
+  height: 24px;
+}
+
+.tpick-find {
+  display: flex;
+  gap: 6px;
+}
+
+.tpick-find input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.builder .tpick-find select {
+  flex: 0 0 104px;
+  width: auto;
+}
+
+.tpick-found input[type='checkbox'] {
+  flex: none;
+}
+
+.tpick-add {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tpick-add:hover {
+  border-color: var(--pitch);
+}
+
+.tpick-more summary,
+.tpick-seed .bfield-label {
+  font-size: 12px;
+  color: var(--pitch-soft);
+  cursor: pointer;
+}
+
+.tpick-more[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tpick-more textarea {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+}
+
+.tpick-review,
+.tpick-line,
+.tpick-seed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.bchip.is-picked {
+  border-color: var(--pitch);
+  color: #fff;
 }

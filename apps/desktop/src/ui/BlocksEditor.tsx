@@ -15,13 +15,16 @@ import {
 import { EXIT_WORDS, ROUND_CHOICES, takeWords, type BlocksFlow, type FlowLink } from '../model/blocks-flow.ts';
 import type { BuilderVM, Choice } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
+import { entryKindInfo, fillKind, type BoardEntries } from '../model/entries.ts';
 import { fold, plural } from '../model/format.ts';
 import { teamName } from '../model/names.ts';
 import {
   blockOf, BLOCK_PALETTE, connect, moveBlock, moveWire, removeBlock, removeWire, setBlock, setLeague, setWire, stagesOf, type PaletteKind,
 } from '../project/blocks.ts';
+import { EntryOutcomeView, FillForm } from './EntryList.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField } from './fields.tsx';
 import { boardColumnAt, type Picked } from './FlowBoard.tsx';
+import { TeamPicker } from './TeamPicker.tsx';
 
 // ---------------------------------------------------------------------------
 // the palette
@@ -102,6 +105,10 @@ interface EditProps {
   flow: BlocksFlow;
   setOptions: (next: BlocksOptions) => void;
   onPick: (picked: Picked) => void;
+  /** Who every entry brings as the files stand, once the board is built. */
+  entries?: BoardEntries;
+  /** Path of the competition the board was built into, when it is. */
+  self?: string | null;
 }
 
 /** A block as the board names it: "League", "Semi-finals", "Draw". */
@@ -168,13 +175,26 @@ export function ClubPicker({ ctx, teams, onChange, label = 'Clubs, in the order 
 }
 
 /** The wires that fill a block, in the order they fill it. */
-function ComesIn({ options, flow, block, setOptions, onPick }: EditProps & { block: Block }): ReactNode {
+function ComesIn({ options, flow, block, setOptions, onPick, entries }: EditProps & { block: Block }): ReactNode {
   const into = options.wires.filter((w) => w.to === block.id);
   if (block.type !== 'exit' && !isStageBlock(block)) return null;
   const status = flow.report.blocks[block.id];
+  const seated = entries?.pots.get(block.id);
+  const fromEntries = into.filter((w) => {
+    const source = blockOf(options, w.from);
+    return source !== undefined && isEntryBlock(source);
+  }).length;
   return (
     <fieldset className="bgroup">
       <legend>{block.type === 'exit' ? 'What it is about' : `Comes in${status ? `: ${status.filled} of ${status.slots} places` : ''}`}</legend>
+      {seated && (
+        <>
+          <div className={`entry-meter${seated.filled >= seated.places ? ' is-full' : ''}`} role="img" aria-label={`${seated.filled} of ${seated.places} places have a club as the files stand`}>
+            <i style={{ width: `${seated.places === 0 ? 0 : Math.min(100, (100 * seated.filled) / seated.places)}%` }} />
+          </div>
+          <p className="entry-say">As the files stand, {seated.filled} of {seated.places} places have a club when the season starts.</p>
+        </>
+      )}
       {into.length === 0 && <p className="bnote">Nothing yet. Drag from the dot on another block onto this one.</p>}
       {into.map((w, i) => {
         // A wire that cannot work brings nothing in: it says why instead of being counted.
@@ -194,10 +214,14 @@ function ComesIn({ options, flow, block, setOptions, onPick }: EditProps & { blo
             </>
           )}
           <button type="button" className="bremove" aria-label="Take this wire out" title="Take this wire out" onClick={() => setOptions(removeWire(options, w.id))}>×</button>
+          {entries?.rows.get(w.from) && <div className="bwire-brings"><EntryOutcomeView row={entries.rows.get(w.from)!} /></div>}
         </div>
         );
       })}
       {block.type === 'knockout' && into.length > 1 && <p className="bnote">The order matters: the clubs are paired as they are counted here, from the top.</p>}
+      {block.type !== 'knockout' && fromEntries > 1 && (
+        <p className="bnote">The order matters: each entry takes the next free places, and a club that is in already does not come again.</p>
+      )}
     </fieldset>
   );
 }
@@ -264,7 +288,22 @@ function BlockForm(props: EditProps & { block: Block }): ReactNode {
         </>
       );
     case 'entryClubs':
-      return <ClubPicker ctx={ctx} teams={block.teams} onChange={(teams) => set({ teams })} />;
+      return <TeamPicker ctx={ctx} teams={block.teams} leagues={vm.leagues} onChange={(teams) => set({ teams })} />;
+    case 'entryRule':
+      return (
+        <>
+          <p className="bnote">{entryKindInfo(fillKind(block.fill)).about} It writes {entryKindInfo(fillKind(block.fill)).action}.</p>
+          <FillForm ctx={ctx} fill={block.fill} leagues={vm.leagues} self={props.self ?? null} onChange={(fill) => set({ fill })} />
+          <CheckField
+            label="A fallback: it takes no place of its own, and only counts when the entries before it come up short"
+            checked={block.spare === true}
+            onChange={(spare) => setOptions(setBlock(options, block.id, (b) => {
+              const { spare: _old, ...rest } = b as Extract<Block, { type: 'entryRule' }>;
+              return spare ? { ...rest, spare: true } : rest;
+            }))}
+          />
+        </>
+      );
     case 'exit': {
       const moves = block.exit === 'promotion' || block.exit === 'promotionPlayoff' || block.exit === 'relegation' || block.exit === 'relegationPlayoff';
       const up = block.exit === 'promotion' || block.exit === 'promotionPlayoff';
@@ -288,8 +327,17 @@ function BlockForm(props: EditProps & { block: Block }): ReactNode {
 }
 
 const BLOCK_TITLES: Readonly<Record<Block['type'], string>> = {
-  table: 'League table', groups: 'Groups', knockout: 'Knockout round', pot: 'Draw / pots', entryLeague: 'Entry from a league', entryClubs: 'Entry of fixed clubs', exit: 'Exit',
+  table: 'League table', groups: 'Groups', knockout: 'Knockout round', pot: 'Draw / pots', entryLeague: 'Entry from a league', entryClubs: 'Entry of picked teams',
+  entryRule: 'Entry', exit: 'Exit',
 };
+
+/** The heading of a picked block: a rule entry is named by its way in. */
+function blockHeading(block: Block): string {
+  if (block.type === 'knockout' && block.legs === 2) return 'Two-leg tie';
+  if (block.type !== 'entryRule') return BLOCK_TITLES[block.type];
+  const label = entryKindInfo(fillKind(block.fill)).label;
+  return `Entry: ${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+}
 
 function Problems({ list }: { list: readonly string[] }): ReactNode {
   if (list.length === 0) return null;
@@ -297,15 +345,23 @@ function Problems({ list }: { list: readonly string[] }): ReactNode {
 }
 
 function PickedBlock(props: EditProps & { block: Block }): ReactNode {
-  const { options, flow, block, setOptions, onPick } = props;
+  const { options, flow, block, setOptions, onPick, entries } = props;
   const stages = stagesOf(options);
   const column = isStageBlock(block) ? stages.indexOf(block) : -1;
+  const brings = isEntryBlock(block) ? entries?.rows.get(block.id) : undefined;
   return (
     <aside className="binspector" aria-label="Inspector">
       <button type="button" className="bback" onClick={() => onPick(null)}>‹ The competition</button>
-      <h2>{block.type === 'knockout' && block.legs === 2 ? 'Two-leg tie' : BLOCK_TITLES[block.type]}</h2>
+      <h2>{blockHeading(block)}</h2>
       <Problems list={flow.report.blocks[block.id]?.problems ?? []} />
       <BlockForm {...props} />
+      {isEntryBlock(block) && (
+        <fieldset className="bgroup">
+          <legend>Who it brings, as the files stand</legend>
+          {brings ? <EntryOutcomeView row={brings} /> : <p className="bnote">Shown once the board is built and this entry is wired to a pot or a table.</p>}
+          {brings && brings.clubs.length === 0 && brings.state === 'applied' && !brings.fallback && <p className="entry-say">Nobody: every club it names is in already, or it has none to give.</p>}
+        </fieldset>
+      )}
       <ComesIn {...props} />
       {column !== -1 && stages.length > 1 && (
         <div className="bgrid">

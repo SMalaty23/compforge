@@ -7,11 +7,11 @@
  * about React or the disk.
  */
 import {
-  blocksFromOptions, cupFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, playoffFromOptions, preseasonFromOptions,
-  relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
-  type BlocksOptions, type ClubNames, type ClubSpec, type CompetitionSpec, type CupOptions, type GroupsKnockoutOptions, type Half, type HalfSeasonFinals,
-  type LeagueOptions, type Model, type NationSpec, type PlayoffOptions, type PreseasonOptions, type RelegationPlayoffOptions, type SplitLeagueOptions,
-  type SuperCupOptions,
+  blocksFromOptions, cupFromOptions, cupPairFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, leaguePhaseFromOptions,
+  OWN_TABLE, playoffFromOptions, preseasonFromOptions, relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
+  type BlocksOptions, type ClubNames, type ClubSpec, type CompetitionSpec, type CupOptions, type FillSpec, type GroupsKnockoutOptions, type Half,
+  type HalfSeasonFinals, type LeagueOptions, type LeaguePhaseOptions, type Model, type NationSpec, type PlayoffOptions, type PreseasonOptions,
+  type RelegationPlayoffOptions, type SeasonWindow, type SplitLeagueOptions, type SuperCupOptions,
 } from '@compforge/engine';
 
 /**
@@ -129,6 +129,24 @@ export interface AperturaClausuraOptions {
   yearReal: number;
 }
 
+/**
+ * Two cups that hang together: one design, two competitions (KNOCKOUT.md, the Libertadores
+ * and the Sudamericana). The third-placed clubs of the upper cup's groups drop into the lower
+ * one, so the upper one is built first. The design's own name is the upper cup's.
+ */
+export interface CupPairChoices {
+  /** Asset id of the upper cup. */
+  assetId: number;
+  /** Asset id of the lower cup. */
+  lowerId: number;
+  /** The lower cup's display name. */
+  lowerName: string;
+  /** What fills each cup's pot of 32, in order (ENTRY.md). */
+  upperFill: readonly FillSpec[];
+  lowerFill: readonly FillSpec[];
+  season: SeasonWindow;
+}
+
 export type Design =
   | (DesignBase & { kind: 'league'; options: LeagueOptions })
   | (DesignBase & { kind: 'aperturaClausura'; options: AperturaClausuraOptions })
@@ -137,6 +155,9 @@ export type Design =
   | (DesignBase & { kind: 'relegationPlayoff'; options: RelegationPlayoffOptions })
   | (DesignBase & { kind: 'cup'; options: CupOptions })
   | (DesignBase & { kind: 'groupsKnockout'; options: GroupsKnockoutOptions })
+  /** A league phase and its knockout, in one of the sizes stock has (KNOCKOUT.md). */
+  | (DesignBase & { kind: 'leaguePhase'; options: LeaguePhaseOptions })
+  | (DesignBase & { kind: 'cupPair'; options: CupPairChoices })
   | (DesignBase & { kind: 'superCup'; options: SuperCupOptions })
   | (DesignBase & { kind: 'preseason'; options: PreseasonOptions })
   /** Put together by hand from blocks and wires (CLAUDE.md section 7.5). */
@@ -145,7 +166,7 @@ export type Design =
 export type DesignKind = Design['kind'];
 
 export const DESIGN_KINDS: readonly DesignKind[] = [
-  'league', 'aperturaClausura', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'superCup', 'preseason', 'blocks',
+  'league', 'aperturaClausura', 'splitLeague', 'playoff', 'relegationPlayoff', 'cup', 'groupsKnockout', 'leaguePhase', 'cupPair', 'superCup', 'preseason', 'blocks',
 ];
 
 /**
@@ -189,10 +210,26 @@ function moved(value: string, moves: readonly (readonly [from: string, to: strin
   return value;
 }
 
-/** Every path a design holds (where it sits, and what a play-off or a super cup points at), put through `follow`. */
+/** A way in that reads another competition's final table follows that competition. Its own table is no path. */
+function fillWithPath(fill: FillSpec, follow: (path: string) => string): FillSpec {
+  return 'comp' in fill && fill.comp !== OWN_TABLE && fill.comp !== '' ? { ...fill, comp: follow(fill.comp) } : fill;
+}
+
+/** Every path a design holds (where it sits, and what a play-off, a super cup or a way in points at), put through `follow`. */
 function withPaths(design: Design, follow: (path: string) => string): Design {
   const d = { ...design, parent: follow(design.parent) } as Design;
+  const fills = (list: readonly FillSpec[]): FillSpec[] => list.map((fill) => fillWithPath(fill, follow));
   switch (d.kind) {
+    case 'leaguePhase':
+      return { ...d, options: { ...d.options, fill: fills(d.options.fill) } };
+    case 'groupsKnockout':
+      return d.options.fill ? { ...d, options: { ...d.options, fill: fills(d.options.fill) } } : d;
+    case 'cupPair':
+      return { ...d, options: { ...d.options, upperFill: fills(d.options.upperFill), lowerFill: fills(d.options.lowerFill) } };
+    case 'blocks':
+      // Only a board that has such an entry is touched: the board is drawn from the design itself.
+      if (!d.options.blocks.some((b) => b.type === 'entryRule' && 'comp' in b.fill)) return d;
+      return { ...d, options: { ...d.options, blocks: d.options.blocks.map((b) => (b.type === 'entryRule' ? { ...b, fill: fillWithPath(b.fill, follow) } : b)) } };
     case 'playoff':
       return { ...d, options: { ...d.options, table: follow(d.options.table) } };
     case 'relegationPlayoff':
@@ -252,6 +289,13 @@ export function partsOf(design: Design): DesignPart[] {
     const ids = [design.options.assetId, design.options.clausuraId];
     return HALVES.map(([, label], i) => ({ label, number: ids[i]!, nameKey: `TrophyName_Abbr15_${ids[i]}`, name: name === '' ? '' : `${name} ${label}` }));
   }
+  if (design.kind === 'cupPair') {
+    const { assetId, lowerId, lowerName } = design.options;
+    return [
+      { label: 'Upper cup', number: assetId, nameKey: `TrophyName_Abbr15_${assetId}`, name },
+      { label: 'Lower cup', number: lowerId, nameKey: `TrophyName_Abbr15_${lowerId}`, name: typeof lowerName === 'string' ? lowerName.trim() : '' },
+    ];
+  }
   return [{ label: '', number: design.options.assetId, nameKey: `TrophyName_Abbr15_${design.options.assetId}`, name }];
 }
 
@@ -295,6 +339,13 @@ export function specOf(model: Model, design: Design, part = 0): CompetitionSpec 
     case 'relegationPlayoff': return relegationPlayoffFromOptions(model, design.options);
     case 'cup': return cupFromOptions(design.options);
     case 'groupsKnockout': return groupsKnockoutFromOptions(design.options);
+    case 'leaguePhase': return leaguePhaseFromOptions(design.options);
+    case 'cupPair': {
+      const o = design.options;
+      // The lower cup names the upper one by its path, so the upper one is built first (part 0).
+      const pair = cupPairFromOptions({ parent: design.parent, upper: { assetId: o.assetId, fill: o.upperFill }, lower: { assetId: o.lowerId, fill: o.lowerFill }, season: o.season });
+      return part === 0 ? pair.upper : pair.lower;
+    }
     case 'superCup': return superCupFromOptions(model, design.options);
     case 'preseason': return preseasonFromOptions(design.options);
     case 'blocks': return blocksFromOptions(design.options);
@@ -434,6 +485,10 @@ export function parseProjectState(json: unknown): ProjectState {
     if (!(DESIGN_KINDS as readonly unknown[]).includes(raw.kind)) continue;
     // A board of blocks is drawn straight from the design, so its two lists have to be lists.
     if (raw.kind === 'blocks' && (!Array.isArray(raw.options.blocks) || !Array.isArray(raw.options.wires))) continue;
+    // So is an entry list: the Builder shows it row by row.
+    if (raw.kind === 'leaguePhase' && !Array.isArray(raw.options.fill)) continue;
+    if (raw.kind === 'groupsKnockout' && raw.options.fill !== undefined && !Array.isArray(raw.options.fill)) continue;
+    if (raw.kind === 'cupPair' && (!Array.isArray(raw.options.upperFill) || !Array.isArray(raw.options.lowerFill))) continue;
     seen.add(raw.id);
     const { league: _league, imported: _imported, clubs: _clubs, ...rest } = raw;
     const league = readLeagueChoices(raw.league);

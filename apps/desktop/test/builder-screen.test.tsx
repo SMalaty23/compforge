@@ -190,7 +190,7 @@ describe('a competition put together from blocks', () => {
   it('shows the blocks to add, a board with dots to pull wires from, and the competition\'s own settings', () => {
     const html = builder(hand.state, hand.working, 'd1');
     const page = visibleText(html);
-    for (const label of ['Blocks', 'Entry · from league', 'Entry · fixed clubs', 'League table', 'Knockout round', 'Two-leg tie', 'Draw / pots', 'Exit · title', 'Exit · promotion', 'Exit · relegation']) {
+    for (const label of ['Blocks', 'Entry · from league', 'Entry · pick teams', 'League table', 'Knockout round', 'Two-leg tie', 'Draw / pots', 'Exit · title', 'Exit · promotion', 'Exit · relegation']) {
       expect(page).toContain(label);
     }
     // A league has tables, a cup has groups: the palette offers the one that fits.

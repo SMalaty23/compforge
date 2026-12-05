@@ -105,7 +105,11 @@ describe('adding blocks', () => {
   it('offers a league table in a league and groups in a cup', () => {
     const offered = (type: 'LEAGUE' | 'CUP'): string[] => BLOCK_PALETTE.filter((i) => i.only === undefined || i.only === type).map((i) => i.kind);
     expect(offered('LEAGUE')).toEqual(['entryLeague', 'entryClubs', 'table', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation']);
-    expect(offered('CUP')).toEqual(['entryLeague', 'entryClubs', 'groups', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation']);
+    // The other ways in go into a pot, and stock has them in cups only (ENTRY.md §5.2).
+    expect(offered('CUP')).toEqual([
+      'entryLeague', 'entryClubs', 'entryTable', 'entryCupWinner', 'entryOwnLeague', 'entryCapped', 'entryNation',
+      'groups', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation',
+    ]);
   });
 });
 
@@ -345,5 +349,71 @@ describe('wires that skip a stage', () => {
     // With nothing skipped the board is only as tall as its blocks.
     const plain = layoutFlow(blocksFlow(ctx, start()).vm);
     expect(plain.height).toBe(plain.stageTop + plain.stageHeight);
+  });
+});
+
+describe('an entry by any fill task (ENTRY.md §5.2)', () => {
+  /** What a new "From blocks" design under a confederation starts as: a pot of eight into four ties. */
+  const cup = (): BlocksOptions => ({
+    assetId: 9002, compType: 'CUP', season: SEASON.JUL, yearReal: 2026,
+    blocks: [{ id: 'b1', type: 'pot', clubs: 8, drawn: false }, { id: 'b2', type: 'knockout', ties: 4, legs: 1, pairing: 'seeded' }],
+    wires: [{ id: 'w1', from: 'b1', to: 'b2', first: 1, count: 8 }],
+  });
+  const WAYS = { league: 350, clubs: 18, comp: 'UEFA/ENGL/C201', nation: 111 };
+
+  it('is on the palette under the paper\'s names, in a cup only', () => {
+    const entries = BLOCK_PALETTE.filter((i) => i.swatch === 'entry');
+    expect(entries.map((i) => [i.label, i.only ?? 'both'])).toEqual([
+      ['Entry · from league', 'both'],
+      ['Entry · pick teams', 'both'],
+      ['Entry · from another competition (top N)', 'CUP'],
+      ['Entry · cup winner, fallback league', 'CUP'],
+      ['Entry · continental winner, fallback own league', 'CUP'],
+      ['Entry · top N of league, cap per nation', 'CUP'],
+      ['Entry · clubs of a nation (no league)', 'CUP'],
+    ]);
+    for (const item of entries.slice(2)) expect(item.about, item.kind).toContain('Goes into a pot.');
+  });
+
+  it('starts as a fill of its kind: the holder first, then another competition\'s table', () => {
+    const o = cup();
+    expect(makeBlock(o, 'entryClubs', WAYS)).toEqual({ id: 'b3', type: 'entryClubs', teams: [] });
+    // A competition that has no holder yet reads its own table.
+    const holder = makeBlock(o, 'entryTable', WAYS);
+    expect(holder).toEqual({ id: 'b3', type: 'entryRule', fill: { comp: '.', places: 1 } });
+    expect(makeBlock(addBlock(o, holder), 'entryTable', WAYS)).toEqual({ id: 'b4', type: 'entryRule', fill: { comp: 'UEFA/ENGL/C201', places: 1 } });
+    expect(makeBlock(o, 'entryCupWinner', WAYS)).toEqual({ id: 'b3', type: 'entryRule', fill: { comp: 'UEFA/ENGL/C201', places: 1, backupLeague: 350 } });
+    expect(makeBlock(o, 'entryOwnLeague', WAYS)).toEqual({ id: 'b3', type: 'entryRule', fill: { comp: 'UEFA/ENGL/C201', places: 1, backupOwnLeague: true } });
+    expect(makeBlock(o, 'entryCapped', WAYS)).toEqual({ id: 'b3', type: 'entryRule', fill: { league: 350, top: 2, cap: 2 } });
+    expect(makeBlock(o, 'entryNation', WAYS)).toEqual({ id: 'b3', type: 'entryRule', fill: { nation: 111, clubs: 1 } });
+    // Where nothing can be read yet, the competition is left to be picked.
+    expect(makeBlock(o, 'entryCupWinner', DEFAULTS)).toMatchObject({ fill: { comp: '', places: 1, backupLeague: 50 } });
+    expect(makeBlock(o, 'entryNation', DEFAULTS)).toMatchObject({ fill: { nation: 0, clubs: 1 } });
+  });
+
+  it('goes into a pot and into nothing else', () => {
+    const o = addBlock(cup(), makeBlock(cup(), 'entryCapped', WAYS));
+    const wired = connect(o, 'b3', 'b1');
+    expect(wired.why).toBeNull();
+    expect(wires(wired.options)).toEqual(['b1>b2 1+8', 'b3>b1']);
+    expect(connect(o, 'b3', 'b2').why).toBe('the clubs of an entry go into a league table or a pot');
+    // A league table is filled from its league or with named clubs: stock has no other row into one.
+    const league = addBlock(start(), { id: 'r', type: 'entryRule', fill: { league: 350, top: 2, cap: 2 } });
+    expect(connect(league, 'r', 'b2')).toMatchObject({ wire: null, why: 'the clubs of this entry go into a pot: a league table is filled from its league or with named clubs' });
+    expect(blocksFlow(ctx, { ...league, wires: [...league.wires, { id: 'w9', from: 'r', to: 'b2' }] }).report.wires.w9!.problems)
+      .toEqual(['the clubs of this entry go into a pot: a league table is filled from its league or with named clubs']);
+  });
+
+  it('takes the places it asks for, and none when it is a fallback', () => {
+    const capped: Block = { id: 'r', type: 'entryRule', fill: { league: 350, top: 4, cap: 4 } };
+    const spare: Block = { ...capped, spare: true };
+    expect(takeWords(capped, 1, 4)).toBe('4 clubs');
+    expect(takeWords({ id: 'h', type: 'entryRule', fill: { comp: '.', places: 1 } }, 1, 1)).toBe('1 club');
+    expect(takeWords(spare, 1, 0)).toBe('A fallback');
+    // The pot counts what the entries bring: a fallback leaves its room as it is.
+    const o = connect(addBlock({ ...cup(), wires: [] }, capped), 'r', 'b1').options;
+    expect(roomIn(o, 'b1')).toBe(4);
+    const withSpare = connect(addBlock(o, { ...spare, id: 's' }), 's', 'b1').options;
+    expect(roomIn(withSpare, 'b1')).toBe(4);
   });
 });

@@ -177,10 +177,14 @@ export function flowView(ctx: Ctx, path: string): FlowVM | null {
     if (target === undefined) continue;
     if (action === 'FillWithTeam') {
       named.set(target, (named.get(target) ?? 0) + 1);
-    } else if (action === 'FillFromLeague' || action === 'FillFromLeagueInOrder' || action === 'FillFromLeagueMaxFromCountry') {
+    } else if (action === 'FillFromLeague' || action === 'FillFromLeagueInOrder') {
       const league = toInt(row[TASK_COL.p1]);
       const clubs = ctx.links.get(league)?.length ?? 0;
       entry(`entry:league:${league}>${target}`, 'Entry · from league', leagueLabel(ctx, league), clubs > 0 ? `${plural(clubs, 'club')} in the database` : 'no clubs in the database yet', target);
+    } else if (action === 'FillFromLeagueMaxFromCountry') {
+      // Not the whole league: its next clubs, while its country has fewer than the cap in the competition (ENTRY.md §2.7).
+      const league = toInt(row[TASK_COL.p1]);
+      entry(`entry:capped:${league}:${row[TASK_COL.p2]}:${row[TASK_COL.p3]}>${target}`, 'Entry · top N of league, cap per nation', leagueLabel(ctx, league), `the next ${row[TASK_COL.p2]}, at most ${row[TASK_COL.p3]} of its country`, target);
     } else {
       const table = action === 'FillFromCompTable' || action === 'FillFromCompTableBackupLeague';
       entry(`entry:${action}:${row[TASK_COL.p1]}:${row[TASK_COL.p2]}:${row[TASK_COL.p3]}>${target}`, table ? 'Entry · from a table' : 'Entry', fillLabel(ctx, row) ?? action, action, target);

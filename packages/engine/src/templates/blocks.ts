@@ -3,8 +3,8 @@
  * spelled-out competition (`custom.ts`).
  *
  * Blocks are what the Builder's palette offers: entries (the clubs of a league, named
- * clubs), stages (a league table, groups, a knockout round, a pot) and exits (the title,
- * promotion, relegation). A wire carries clubs from one block to the next: it is the
+ * clubs, and one for every other fill task of stock: ENTRY.md §5.2), stages (a league
+ * table, groups, a knockout round, a pot) and exits (the title, promotion, relegation). A wire carries clubs from one block to the next: it is the
  * advancement rows between two stages, the fill task of an entry, or the meaning of a
  * table's places.
  *
@@ -34,7 +34,7 @@
  * of the format "Groups, then knockout" (groups.ts), each a copy of a stock competition.
  */
 import { fail, isInt, type SettingRow, type Zones } from './common.ts';
-import type { CustomGroupSpec, CustomSpec, CustomStageSpec, FillSpec, SlotSource } from './custom.ts';
+import { fillCount, type CustomGroupSpec, type CustomSpec, type CustomStageSpec, type FillSpec, type SlotSource } from './custom.ts';
 import { DEFAULT_SORT, leagueDays, leagueObjectives, leagueRounds, ROUND_OBJECTIVES, wholeRound, type SeasonWindow } from './options.ts';
 
 export type BlockId = string;
@@ -66,6 +66,17 @@ export function pairOf(pairing: KnockoutPairing, ties: number, t: number): [numb
 export interface PotBlock { id: BlockId; type: 'pot'; clubs: number; drawn: boolean }
 export interface EntryLeagueBlock { id: BlockId; type: 'entryLeague'; league: number; clubs: number }
 export interface EntryClubsBlock { id: BlockId; type: 'entryClubs'; teams: readonly number[] }
+/**
+ * An entry by one of the other fill tasks (ENTRY.md §5.2, Samer's paper): the first clubs of
+ * another competition's table, with or without a league to fall back on; the next clubs of a
+ * league up to a number per country; clubs of a nation that has no league; a coefficient
+ * rank. It counts for as many clubs as its rule asks for.
+ *
+ * A `spare` one counts for none: its row is written where its wire is in the order, and it
+ * only seats a club when the rows before it come up short. Stock's pots have such rows (the
+ * Champions League asks for 45 clubs for 28 places; CLAUDE.md §4.5).
+ */
+export interface EntryRuleBlock { id: BlockId; type: 'entryRule'; fill: FillSpec; spare?: boolean }
 export type ExitKind = 'champion' | 'promotion' | 'promotionPlayoff' | 'relegationPlayoff' | 'relegation';
 export interface ExitBlock {
   id: BlockId; type: 'exit'; exit: ExitKind;
@@ -74,7 +85,7 @@ export interface ExitBlock {
 }
 
 export type StageBlock = TableBlock | GroupsBlock | KnockoutBlock | PotBlock;
-export type EntryBlock = EntryLeagueBlock | EntryClubsBlock;
+export type EntryBlock = EntryLeagueBlock | EntryClubsBlock | EntryRuleBlock;
 export type Block = StageBlock | EntryBlock | ExitBlock;
 
 export interface BlockWire {
@@ -103,7 +114,9 @@ export interface BlocksOptions {
 }
 
 export const isStageBlock = (b: Block): b is StageBlock => b.type === 'table' || b.type === 'groups' || b.type === 'knockout' || b.type === 'pot';
-export const isEntryBlock = (b: Block): b is EntryBlock => b.type === 'entryLeague' || b.type === 'entryClubs';
+export const isEntryBlock = (b: Block): b is EntryBlock => b.type === 'entryLeague' || b.type === 'entryClubs' || b.type === 'entryRule';
+/** An entry that counts for no place: a fallback row. */
+export const isSpareEntry = (b: Block): boolean => b.type === 'entryRule' && b.spare === true;
 
 const whole = (n: unknown): number => (isInt(n) && n > 0 ? n : 0);
 
@@ -122,6 +135,7 @@ export function blockOutputs(b: Block): number {
   switch (b.type) {
     case 'entryLeague': return whole(b.clubs);
     case 'entryClubs': return b.teams.length;
+    case 'entryRule': return b.spare === true ? 0 : whole(fillCount(b.fill));
     case 'exit': return 0;
     default: return blockSlots(b);
   }
@@ -220,6 +234,22 @@ function resolve(o: BlocksOptions): Resolved {
         if (b.teams.some((t) => !isInt(t) || t <= 0)) say('a named club must be a team id');
         if (new Set(b.teams).size !== b.teams.length) say('a club is named twice');
         break;
+      case 'entryRule': {
+        const fill = b.fill as Partial<Record<'teams' | 'comp' | 'league' | 'cap' | 'backupLeague' | 'nation' | 'coefficientRank' | 'seasonCoefficientRank', unknown>>;
+        const count = fillCount(b.fill);
+        const id = (n: unknown): boolean => isInt(n) && n > 0;
+        if (fill.teams !== undefined) say('named clubs are an entry of fixed clubs');
+        else if (count === null) say('a whole league is an entry from a league');
+        else if (!isInt(count) || count < 1) say('it must ask for at least one club');
+        if (fill.comp !== undefined && (typeof fill.comp !== 'string' || fill.comp === '')) say('pick the competition whose final table it reads');
+        if (fill.league !== undefined && !id(fill.league)) say('pick the league its clubs come from');
+        if (fill.cap !== undefined && !id(fill.cap)) say('the most clubs of one country must be 1 or more');
+        if (fill.backupLeague !== undefined && !id(fill.backupLeague)) say('pick the league that gives the next club');
+        if (fill.nation !== undefined && !id(fill.nation)) say('pick the nation its clubs are of');
+        if (fill.coefficientRank !== undefined && !id(fill.coefficientRank)) say('a coefficient rank is 1 or more');
+        if (fill.seasonCoefficientRank !== undefined && !id(fill.seasonCoefficientRank)) say('a coefficient rank is 1 or more');
+        break;
+      }
       case 'exit':
         if (b.league !== undefined && (!isInt(b.league) || b.league <= 0)) say('the league must be a league id');
         break;
@@ -232,6 +262,8 @@ function resolve(o: BlocksOptions): Resolved {
   const exits: Resolved['exits'] = new Map();
   /** Per source: how many stage wires and how many exit wires take each output. */
   const takenBy = new Map<BlockId, { stage: number[]; exit: ExitKind[][] }>();
+  /** Entries that are wired to a table or a pot: a spare one gives no club, and is wired all the same. */
+  const wired = new Set<BlockId>();
   const seenWire = new Set<string>();
   for (const w of o.wires) {
     const report: WireReport = { first: 1, clubs: 0, drawn: false, problems: [] };
@@ -253,6 +285,18 @@ function resolve(o: BlocksOptions): Resolved {
     if (from.type === 'exit') { report.problems.push('nothing comes out of an exit'); continue; }
     if (isEntryBlock(to)) { report.problems.push('nothing goes into an entry'); continue; }
     if (w.from === w.to) { report.problems.push('a block cannot feed itself'); continue; }
+    // Stock fills a league table from its league or with named clubs, and by nothing else. Every other fill task targets a
+    // pot (317 rows), but for eight FillFromCompTable rows into the tie of a final: the super cups, which are a format of their own.
+    if (from.type === 'entryRule' && to.type === 'table') {
+      report.problems.push('the clubs of this entry go into a pot: a league table is filled from its league or with named clubs');
+      continue;
+    }
+    if (isSpareEntry(from)) {
+      // A fallback row: it is written in its turn and takes no place of its own.
+      if (to.type !== 'pot') report.problems.push('the clubs of an entry go into a league table or a pot (put a pot in between)');
+      else wired.add(from.id);
+      continue;
+    }
     if (!isInt(first) || !isInt(count) || first < 1 || count < 1 || first + count - 1 > outputs) {
       report.problems.push(outputs === 0 ? 'its source has nothing to give yet' : `it asks for ${String(count)} from number ${String(first)} on, and its source gives ${outputs}`);
       continue;
@@ -264,6 +308,7 @@ function resolve(o: BlocksOptions): Resolved {
       }
       for (let k = 0; k < count; k++) fills.get(to.id)!.push({ wire: w, source: from, output: k });
       blocks[from.id]!.taken += count;
+      wired.add(from.id);
       continue;
     }
     const taken = takenBy.get(from.id) ?? { stage: new Array<number>(outputs).fill(0), exit: Array.from({ length: outputs }, () => [] as ExitKind[]) };
@@ -308,7 +353,7 @@ function resolve(o: BlocksOptions): Resolved {
     else if (all.length < report.slots) report.problems.push(all.length === 0 ? `nothing comes in yet: it has ${report.slots} places to fill` : `${all.length} of its ${report.slots} places are filled`);
   }
   for (const b of o.blocks) {
-    if (isEntryBlock(b) && blocks[b.id]!.taken === 0) blocks[b.id]!.problems.push('it is not wired to a table or a pot yet');
+    if (isEntryBlock(b) && !wired.has(b.id)) blocks[b.id]!.problems.push('it is not wired to a table or a pot yet');
     if (b.type === 'exit' && blocks[b.id]!.filled === 0) blocks[b.id]!.problems.push('nothing is wired into it yet');
   }
 
@@ -447,6 +492,8 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
     fail(first);
   }
 
+  const byId = new Map(o.blocks.map((b) => [b.id, b]));
+
   // --- the calendar: every round of every stage, in order ---
   const needs = stages.map((b): { rounds: number; games: number } => {
     switch (b.type) {
@@ -481,13 +528,16 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
     const all = incoming.get(b.id)!;
     const fillItems = all.filter((i) => isEntryBlock(i.source));
     const sources = all.filter((i) => !isEntryBlock(i.source)).map((i) => sourceOf(i.source as StageBlock, stageOf.get(i.source.id)!, i.output));
-    // The fill tasks of the entries, in wire order; a drawn pot is filled in order, as the FA Cup's pots are.
+    // The fill tasks of the entries, in wire order (the order matters: ENTRY.md §1); a drawn pot is filled in order,
+    // as the FA Cup's pots are. A fallback row is written in its turn and takes no place.
     const fill: FillSpec[] = [];
     let slot = 1;
-    for (const wire of new Set(fillItems.map((i) => i.wire))) {
-      const entry = fillItems.find((i) => i.wire === wire)!.source as EntryBlock;
+    for (const wire of o.wires) {
+      const entry = wire.to === b.id ? byId.get(wire.from) : undefined;
+      if (!entry || !isEntryBlock(entry)) continue;
       if (entry.type === 'entryLeague') fill.push(b.type === 'pot' && b.drawn ? { league: entry.league, inOrder: true } : { league: entry.league });
-      else fill.push({ teams: entry.teams, firstSlot: slot });
+      else if (entry.type === 'entryClubs') fill.push({ teams: entry.teams, firstSlot: slot });
+      else fill.push(entry.fill);
       slot += blockOutputs(entry);
     }
     const oneGroup = (extra: Partial<CustomGroupSpec>): CustomGroupSpec => ({

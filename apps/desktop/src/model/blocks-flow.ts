@@ -11,6 +11,7 @@ import {
   type Block, type BlockId, type BlocksOptions, type BlocksReport, type BlockWire, type ExitKind,
 } from '@compforge/engine';
 import type { Ctx } from './context.ts';
+import { entryKindInfo, fillKind, fillTitle } from './entries.ts';
 import type { FlowBlock, FlowVM, FlowWire } from './flow.ts';
 import { ordinalRanges, plural } from './format.ts';
 import { teamName } from './names.ts';
@@ -69,6 +70,8 @@ export function takeWords(source: Block, first: number, count: number): string {
   const numbers = Array.from({ length: Math.max(0, count) }, (_, i) => first + i);
   switch (source.type) {
     case 'entryLeague': case 'entryClubs': return plural(blockOutputs(source), 'club');
+    // A fallback takes no place of its own: it only counts when the entries before it come up short.
+    case 'entryRule': return blockOutputs(source) === 0 ? 'A fallback' : plural(blockOutputs(source), 'club');
     case 'knockout': {
       const winners = numbers.filter((n) => n <= source.ties);
       const losers = numbers.filter((n) => n > source.ties).map((n) => n - source.ties);
@@ -163,9 +166,19 @@ export function blocksFlow(ctx: Ctx, o: BlocksOptions): BlocksFlow {
       const target = o.wires.find((w) => w.from === block.id)?.to;
       const column = (target !== undefined ? stageIndex.get(target) : undefined) ?? Math.max(0, firstFillable);
       const names = block.type === 'entryClubs' ? block.teams.slice(0, 3).map((t) => teamName(ctx, t)) : [];
+      if (block.type === 'entryRule') {
+        const words = fillTitle(ctx, block.fill);
+        const label = entryKindInfo(fillKind(block.fill)).label;
+        blocks.push({
+          key: block.id, kind: 'entry', tone: null, dots: [], column, band: 'entry', focus: null, problem,
+          label: `Entry · ${label.charAt(0).toLowerCase()}${label.slice(1)}`, title: words.title,
+          sub: block.spare === true ? `fallback · ${words.sub}` : words.sub,
+        });
+        continue;
+      }
       blocks.push({
         key: block.id, kind: 'entry', tone: null, dots: [], column, band: 'entry', focus: null, problem,
-        label: block.type === 'entryLeague' ? 'Entry · from league' : 'Entry · fixed clubs',
+        label: block.type === 'entryLeague' ? 'Entry · from league' : 'Entry · pick teams',
         title: block.type === 'entryLeague' ? leagueLabel(ctx, block.league) : plural(block.teams.length, 'named club'),
         sub: block.type === 'entryLeague' ? plural(block.clubs, 'club') : (names.length > 0 ? `${names.join(', ')}${block.teams.length > names.length ? '...' : ''}` : 'none yet'),
       });

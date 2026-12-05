@@ -53,8 +53,9 @@ describe('a new design', () => {
     expect(working.designs.map((d) => [d.id, d.error])).toEqual(state.designs.map((d) => [d.id, null]));
     expect(working.designs.map((d) => d.path)).toEqual(state.designs.map(pathOf));
     expect(working.counts.errors).toBe(0);
-    // One warning each: the name is not in the language database yet. The pre-season tournament has no name, as in stock.
-    expect(working.issues.filter((i) => i.sev === 'warn').map((i) => i.code)).toEqual(Array.from({ length: 8 }, () => 'name.missing'));
+    // One warning for each competition: its name is not in the language database yet. The pre-season tournament has no name,
+    // as in stock, and the two cups that hang together are two competitions.
+    expect(working.issues.filter((i) => i.sev === 'warn').map((i) => i.code)).toEqual(Array.from({ length: 11 }, () => 'name.missing'));
     expect(working.files).not.toBeNull();
   });
 });
