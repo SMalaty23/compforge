@@ -8,11 +8,12 @@
  * edits a design (src/project/design.ts) and shows the model the engine makes of it.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { DEFAULT_SORT, HALF_SEASON_SORT, isStageBlock, type BlocksOptions, type CupEntry, type ZoneCounts } from '@compforge/engine';
+import { DEFAULT_SORT, FORMAT_RUNS, HALF_SEASON_SORT, isStageBlock, type BlocksOptions, type CupEntry, type ZoneCounts } from '@compforge/engine';
 import { blocksFlow, type BlocksFlow } from '../model/blocks-flow.ts';
 import { builderView, FORMATS, nearestGroupCount, THROUGH, type BuilderVM, type Choice, type OpenDesign } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
 import type { FlowBlock } from '../model/flow.ts';
+import { formatCheckView, type FormatCheckVM } from '../model/format-check.ts';
 import { plural } from '../model/format.ts';
 import { addBlock, connect, makeBlock, moveBlock, removeBlock, removeWire, type PaletteKind } from '../project/blocks.ts';
 import { newDesign } from '../project/defaults.ts';
@@ -523,6 +524,53 @@ function Writes({ vm, open }: { vm: BuilderVM; open: OpenDesign }): ReactNode {
   );
 }
 
+/** What playing a competition many times over found (KNOCKOUT.md), sentence by sentence. */
+export function FormatReport({ vm }: { vm: FormatCheckVM }): ReactNode {
+  return (
+    <ul className={`bcheck-lines${vm.found ? ' is-found' : ''}`}>
+      {vm.lines.map((line, i) => <li key={i}>{line}</li>)}
+      {vm.rematch && <li><a href={vm.rematch.href}>See the run with seed {vm.rematch.seed} on the bracket</a></li>}
+    </ul>
+  );
+}
+
+/**
+ * "Play it 200 times": the dry run of this one competition, many times over, for a design
+ * with a group stage. Samer's paper asks for the count; the button is the Builder's.
+ */
+function FormatCheck({ ctx, parts }: { ctx: Ctx; parts: OpenDesign['checkable'] }): ReactNode {
+  // What was counted, and of which model: any change to the project makes it stale.
+  const [done, setDone] = useState<{ model: Ctx['model']; reports: ReadonlyMap<string, FormatCheckVM> } | null>(null);
+  if (parts.length === 0) return null;
+  const reports = done !== null && done.model === ctx.model ? done.reports : new Map<string, FormatCheckVM>();
+  const play = (path: string): void => {
+    const report = formatCheckView(ctx, path);
+    if (report) setDone({ model: ctx.model, reports: new Map([...reports, [path, report]]) });
+  };
+  return (
+    <section className="bcheck" aria-label="This format, played many times over">
+      {parts.map((part) => {
+        const report = reports.get(part.path);
+        return (
+          <div key={part.path} className="bcheck-part">
+            {report ? <FormatReport vm={report} /> : (
+              <>
+                <button type="button" className="bcheck-btn" onClick={() => play(part.path)}>
+                  Play {part.label !== '' ? `the ${part.label}` : 'it'} {FORMAT_RUNS} times
+                </button>
+                <span className="bcheck-hint">
+                  Counts how often two clubs of one group meet again straight after the groups, and whether a place ever stays empty.
+                  It is the dry run: approximate, not FC&apos;s engine.
+                </span>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 const SEVERITY: Readonly<Record<string, string>> = { error: 'Error', warn: 'Warning', info: 'Note' };
 
 const BLOCK_WORDS: Readonly<Record<FlowBlock['kind'], string>> = {
@@ -634,6 +682,7 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
               </div>
             )}
             {open.flow && <Writes vm={vm} open={open} />}
+            {open.flow && <FormatCheck ctx={ctx} parts={open.checkable} />}
             {open.issues.length > 0 && (
               <ul className="bissues" aria-label="What the validator says about this competition">
                 {open.issues.map((issue, i) => (

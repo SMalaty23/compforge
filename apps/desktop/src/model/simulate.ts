@@ -11,7 +11,7 @@
  * reading of the files that is the simulator's own (`SIM_NOTES`).
  */
 import {
-  compOf, LEVEL, nodePath, renderText, resolvePath, roundsOn, setting, SIM_NOTES, simulate, tableOn,
+  compOf, groupStages, LEVEL, nodePath, renderText, resolvePath, roundsOn, setting, SIM_NOTES, simulate, tableOn,
   type CompNode, type SimComp, type SimFinding, type SimMatch, type SimNames, type SimSeason, type SimWhy, type Simulation,
 } from '@compforge/engine';
 import type { Ctx } from './context.ts';
@@ -377,13 +377,17 @@ function checksOf(ctx: Ctx, sim: Simulation): Check[] {
     ticks.push(ok('Every round has its lines in the calendar, and is played after the round that feeds it'));
   }
   if (count(all, 'clash') === 0) ticks.push(ok('No club has two games on one day'));
+  // After a group stage (KNOCKOUT.md): only said when a competition with one was played.
+  const withGroups = sim.seasons.some((s) => [...s.comps.values()].some((c) => c.status === 'played' && groupStages(ctx.model, c.id).length > 0));
+  if (withGroups && count(all, 'rematch', 'draw.same-group') === 0) ticks.push(ok('No two clubs of one group met again straight after the groups'));
   if (sim.seasons.length > 1 && sim.seasons.slice(1).every((s) => !s.findings.some((f) => f.sev === 'error'))) {
     ticks.push(ok(`The season after was played from what ${seasonLabel(sim.seasons[0]!.year)} left: its tables, and its clubs in their new leagues`));
   }
   // Notes: a place that went to another club because its own was in already, a club with two
-  // games on one day (a note, not a warning: Samer), and a rule the simulator does not apply
-  // (the same every season, so it is said once).
-  const notes = all.filter((f) => f.sev === 'info' && (f.code === 'fallback' || f.code === 'clash' || (f.code === 'rule.ignored' && f.season === 0))).map(card);
+  // games on one day (a note, not a warning: Samer), two clubs of one group that meet again
+  // straight after the groups (a note: Samer's paper, KNOCKOUT.md), and a rule the simulator
+  // does not apply (the same every season, so it is said once).
+  const notes = all.filter((f) => f.sev === 'info' && (f.code === 'fallback' || f.code === 'clash' || f.code === 'rematch' || (f.code === 'rule.ignored' && f.season === 0))).map(card);
   return [...problems, ...warnings, ...ticks, ...notes];
 }
 

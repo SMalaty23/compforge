@@ -199,6 +199,32 @@ export function keptApart(model: Model, group: CompNode): number | null {
   return null;
 }
 
+/**
+ * The group stages of a competition, in order: stages of `GROUP` games with two or more
+ * tables. They are what KNOCKOUT.md is about. A league's one table is not one.
+ */
+export function groupStages(model: Model, compId: number): CompNode[] {
+  const out: CompNode[] = [];
+  for (const id of model.nodes.get(compId)?.children ?? []) {
+    const stage = model.nodes.get(id);
+    if (!stage || stage.level !== LEVEL.STAGE || !settingsAll(model, stage.id, 'match_matchsituation').includes('GROUP')) continue;
+    let tables = 0;
+    const walk = (node: CompNode, depth: number): void => {
+      if (slotCount(model, node.id) > 0 && groupKind(model, node) === 'table') tables++;
+      if (depth < 8) for (const child of node.children) {
+        const next = model.nodes.get(child);
+        if (next) walk(next, depth + 1);
+      }
+    };
+    for (const child of stage.children) {
+      const group = model.nodes.get(child);
+      if (group) walk(group, 0);
+    }
+    if (tables >= 2) out.push(stage);
+  }
+  return out;
+}
+
 /** The groups under a competition that hold clubs (have standings rows), in tree order. */
 export function teamGroups(model: Model, compId: number): CompNode[] {
   const out: CompNode[] = [];

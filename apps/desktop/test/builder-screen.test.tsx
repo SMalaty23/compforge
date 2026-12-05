@@ -6,12 +6,13 @@ import { Screens, type ProjectProps } from '../src/App.tsx';
 import { blocksFlow } from '../src/model/blocks-flow.ts';
 import { builderView } from '../src/model/builder.ts';
 import { FLOW } from '../src/model/flow-layout.ts';
+import { formatCheckView } from '../src/model/format-check.ts';
 import { addBlock, connect, moveBlock } from '../src/project/blocks.ts';
 import { DESIGN_KINDS, EMPTY_PROJECT, type ProjectState } from '../src/project/design.ts';
 import { buildWorking, type Working } from '../src/project/working.ts';
 import { parseHash } from '../src/router.ts';
 import { PickedInspector } from '../src/ui/BlocksEditor.tsx';
-import { BuilderScreen } from '../src/ui/Builder.tsx';
+import { BuilderScreen, FormatReport } from '../src/ui/Builder.tsx';
 import type { Picked } from '../src/ui/FlowBoard.tsx';
 import type { Workspace } from '../src/workspace/load.ts';
 import { stockCtx, stockWorkspace } from './helpers.ts';
@@ -326,5 +327,25 @@ describe('a group cup in the Builder (KNOCKOUT.md)', () => {
     expect(made).toContain('<option value="crossed" selected="">Top two, crossed over</option>');
     expect(visibleText(made)).toContain('(with four groups A1 v D2, B1 v C2). Copied from Sveriges Cup Remove this competition');
     expect(made).toContain('<option value="4" selected="">4 groups</option>');
+  });
+
+  it('offers to play it 200 times, for a competition with a group stage only', () => {
+    expect(page).toContain('Play it 200 times');
+    expect(page).toContain('Counts how often two clubs of one group meet again straight after the groups, and whether a place ever stays empty.');
+    expect(page).toContain("It is the dry run: approximate, not FC's engine.");
+    expect(visibleText(builder(project.state, project.working, 'd1'))).not.toContain('Play it 200 times');
+    expect(visibleText(builder(project.state, project.working, 'd3'))).not.toContain('Play it 200 times');
+  });
+
+  it('shows what the runs found, with a run to look at on the bracket', () => {
+    const vm = formatCheckView(cup.ctx, 'UEFA/ENGL/C9002', 30)!;
+    const report = renderToString(<FormatReport vm={vm} />);
+    const said = visibleText(report);
+    expect(said).toContain('Played 30 times as the season 2026/27');
+    expect(said).toMatch(/Two clubs of one group met again straight after the groups in \d+ of the 30 runs/);
+    expect(said).toContain('No place stayed empty, and it was played to the end every time.');
+    expect(report).toMatch(/<a href="#\/bracket\/UEFA\/ENGL\/C9002\?run=\d+">See the run with seed/);
+    // Nothing to fix: the list is not marked.
+    expect(report).not.toContain('is-found');
   });
 });

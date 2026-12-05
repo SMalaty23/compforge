@@ -31,6 +31,8 @@ export interface FormatCheck {
   seed: number;
   /** The year the runs are of: the first one the competition is played in. */
   year: number;
+  /** True when that is the first season of the files: a run is then the first season of the dry run with its seed. */
+  firstSeason: boolean;
   /** Runs in which the competition was played to the end. */
   played: number;
   /** Why it was left out, as a message template (`renderText`), when a rule of the game is not known. Null when it was played. */
@@ -64,7 +66,7 @@ export function checkFormat(model: Model, db: Db, compId: number, options: { run
   const comp = model.nodes.get(compId);
   const base = firstYear(model);
   const out: FormatCheck = {
-    runs, seed, year: base, played: 0, leftOut: null, rematchRuns: 0, rematches: 0, emptyRuns: 0, drawRuns: 0, otherRuns: 0,
+    runs, seed, year: base, firstSeason: true, played: 0, leftOut: null, rematchRuns: 0, rematches: 0, emptyRuns: 0, drawRuns: 0, otherRuns: 0,
     firstRematch: null, firstEmpty: null, examples: [], notApplied: [],
   };
   if (!comp || (comp.level !== LEVEL.COMP && comp.level !== LEVEL.SPECIAL)) return { ...out, runs: 0, leftOut: 'There is no such competition.' };
@@ -92,6 +94,7 @@ export function checkFormat(model: Model, db: Db, compId: number, options: { run
   const start = stockStart(model, db);
   const index = Math.max(0, playedIn(model, comp, base).next - base);
   out.year = base + index;
+  out.firstSeason = index === 0;
   for (let k = 0; k < runs; k++) {
     const season = playSeason(model, ratings, start, index, seed + k, only);
     const mine = season.comps.get(compId);

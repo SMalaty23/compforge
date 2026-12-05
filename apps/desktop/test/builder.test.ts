@@ -247,4 +247,11 @@ describe('groups, then a knockout: the ways stock has (KNOCKOUT.md)', () => {
     expect(second.flow!.blocks.filter((b) => b.band === 'stage').length).toBeGreaterThan(5);
     expect(builderView(made, state, working, 'd3').open!.through).toBeNull();
   });
+
+  it('lists what can be played many times over: a competition with a group stage', () => {
+    const { state, working, ctx: made } = built([['groupsKnockout', 'UEFA/SWED'], ['cup', 'UEFA/SCOT'], ['league', 'UEFA/ENGL', options({ leagueId: 14, teams: 24 })]]);
+    expect(builderView(made, state, working, 'd1').open!.checkable).toEqual([{ label: '', path: 'UEFA/SWED/C9002' }]);
+    expect(builderView(made, state, working, 'd2').open!.checkable).toEqual([]);
+    expect(builderView(made, state, working, 'd3').open!.checkable).toEqual([]);
+  });
 });

@@ -8,8 +8,10 @@
 import { LEVEL, resolvePath, setting, SIM_NOTES } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
 import { exportDryRun, runOf, SEASONS, SIMULATE_SEED, simNames, simulateView, type SimSettings, type SimulateVM } from '../src/model/simulate.ts';
+import { formatCheckView } from '../src/model/format-check.ts';
 import { compType } from '../src/model/structure.ts';
 import { stockCtx } from './helpers.ts';
+import { built, named } from './project-helpers.ts';
 
 const ctx = stockCtx();
 const DEFAULTS: SimSettings = { season: 0, week: null, seed: 1, scope: null };
@@ -243,6 +245,24 @@ describe('Simulate season: what the dry run caught', () => {
     expect(notes.every((c) => /^202[67]\/2[78]: /.test(c.text) && c.path !== null)).toBe(true);
     // The tick for "no club has two games on one day" is only there when it is true.
     expect(checks.some((c) => c.text === 'No club has two games on one day')).toBe(false);
+  });
+
+  it('ticks that no two clubs of one group met again after the groups: stock has group stages, and none did', () => {
+    expect(checks.filter((c) => c.state === 'ok').map((c) => c.text)).toContain('No two clubs of one group met again straight after the groups');
+  });
+
+  it('lists a rematch after the groups as a note, and takes the tick away (KNOCKOUT.md)', () => {
+    // A copy of the EURO: six groups, the best four third-placed clubs go on, and one of them can meet the winner of its own group.
+    const made = built([['groupsKnockout', 'UEFA/ENGL', named('Six Groups Cup', { enter: [{ league: 14, clubs: 24 }], groups: 6, groupSize: 4, through: 'bestThirds' })]]);
+    const seed = formatCheckView(made.ctx, 'UEFA/ENGL/C9002', 40)!.rematch!.seed;
+    const list = simulateView(made.ctx, { ...DEFAULTS, seed }, 'UEFA/ENGL').checks;
+    const notes = list.filter((c) => c.state === 'note' && / meet again straight after the groups, in /.test(c.text));
+    expect(notes.length).toBeGreaterThan(0);
+    expect(notes[0]!.text).toMatch(/^202[67]\/2[78]: .+ and .+ were both in .+ and meet again straight after the groups, in .+\. Stock's EURO can do the same \(KNOCKOUT\.md\)\.$/);
+    expect(notes[0]!.path).toBe('UEFA/ENGL/C9002');
+    expect(list.some((c) => c.text === 'No two clubs of one group met again straight after the groups')).toBe(false);
+    // A note holds nothing up.
+    expect(list.filter((c) => c.state === 'bad' || c.state === 'warn')).toEqual([]);
   });
 });
 

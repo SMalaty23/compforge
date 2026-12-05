@@ -440,6 +440,63 @@
   white-space: nowrap;
 }
 
+/* "Play it 200 times": the dry run of one format, many times over. */
+.bcheck {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 92ch;
+}
+
+.bcheck-part {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: baseline;
+}
+
+.bcheck-btn {
+  flex: none;
+  padding: 7px 12px;
+  border: 1px solid var(--pitch);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--pitch-soft);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bcheck-btn:hover {
+  background: rgb(63 164 111 / 14%);
+  color: #fff;
+}
+
+.bcheck-hint {
+  flex: 1 1 40ch;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.bcheck-lines {
+  list-style: none;
+  margin: 0;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--pitch);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.bcheck-lines.is-found {
+  border-left-color: var(--coral);
+}
+
 .bissues {
   list-style: none;
   margin: 0;

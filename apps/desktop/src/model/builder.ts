@@ -13,6 +13,7 @@ import type { BuiltDesign, Working } from '../project/working.ts';
 import { linesAbout } from './compdata.ts';
 import type { Ctx } from './context.ts';
 import { flowView, type FlowVM } from './flow.ts';
+import { hasGroupStage } from './format-check.ts';
 import { groupTitle } from './members.ts';
 import { humanizeConstant } from './format.ts';
 import { compName, nationName, objectName } from './names.ts';
@@ -172,6 +173,8 @@ export interface OpenDesign {
   issues: Issue[];
   /** "Groups, then knockout": how its clubs get from the groups into the knockout. Null for any other format. */
   through: ThroughVM | null;
+  /** The competitions it made that have a group stage: those can be played many times over to see what comes of it (KNOCKOUT.md). */
+  checkable: { label: string; path: string }[];
 }
 
 export interface BuilderVM {
@@ -266,6 +269,7 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
       writes: comps.length > 0 ? linesAbout(ctx, inside).map((f) => ({ file: f.file, lines: f.lines.length })) : [],
       issues: working.issues.filter((issue) => issue.id !== null && (inside.has(issue.id) || compIds.has(compOf(ctx.model, issue.id)?.id ?? -1))),
       through: design.kind === 'groupsKnockout' ? throughView(ctx, design.options) : null,
+      checkable: parts.filter((part) => hasGroupStage(ctx, part.path)),
     };
   }
 
