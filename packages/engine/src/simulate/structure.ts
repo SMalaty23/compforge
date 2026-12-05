@@ -180,6 +180,25 @@ export function potOrder(model: Model, pot: CompNode): PotOrder {
   return isShuffled(model, pot) ? 'drawn' : 'seated';
 }
 
+/**
+ * The stage whose groups the two clubs of a tie may not share: `advance_maxteamsgroup 1` with
+ * `advance_maxteamsstageref`, on the tie or on anything it sits in up to its stage. Stock has
+ * the two rows on the stage of a drawn round (the AFC Champions League, the Libertadores) and
+ * on the two sections of the EFL Trophy's first knockout round. What they mean is Samer's
+ * paper (KNOCKOUT.md): "stop two teams from the same group meeting". Null when nothing says so.
+ */
+export function keptApart(model: Model, group: CompNode): number | null {
+  let node: CompNode | undefined = group;
+  for (let guard = 0; node && node.level >= LEVEL.STAGE && guard < 16; guard++) {
+    if (setting(model, node.id, 'advance_maxteamsgroup') === '1') {
+      const stage = toInt(setting(model, node.id, 'advance_maxteamsstageref'));
+      return Number.isNaN(stage) ? null : stage;
+    }
+    node = model.nodes.get(node.parent);
+  }
+  return null;
+}
+
 /** The groups under a competition that hold clubs (have standings rows), in tree order. */
 export function teamGroups(model: Model, compId: number): CompNode[] {
   const out: CompNode[] = [];

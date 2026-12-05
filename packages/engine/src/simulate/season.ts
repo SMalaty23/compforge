@@ -22,7 +22,7 @@ import { createRng, type Rng } from './random.ts';
 import { seatSeasonStart } from './seating.ts';
 import { emptyStanding, rankTable, type Result, type Standing } from './standings.ts';
 import {
-  calendarOf, carryOf, competitions, firstYear, inheritedAll, isInvited, isShuffled, playedIn, potSort,
+  calendarOf, carryOf, competitions, firstYear, inheritedAll, isInvited, isShuffled, keptApart, playedIn, potSort,
   slotPlaces, stageOfGroup, tableRulesOf, tieLegs, type CalendarRow, type GroupKind,
 } from './structure.ts';
 import type {
@@ -38,6 +38,8 @@ interface Run {
   seats: (number | null)[];
   /** The day each seat's club was known. Null: from the start of the season. */
   known: (number | null)[];
+  /** The table or tie each seat's club last played in, through any pots. Null: it came by a start task. */
+  from: (number | null)[];
   /** Seats (counted from 0) that advancement.txt sends a club into. */
   advanced: ReadonlySet<number>;
   /** Why the group is not played, as a message template. Null when it is. */
@@ -63,6 +65,18 @@ const NOT_APPLIED: readonly string[] = [
   'advance_standingsrank', 'standings_checkrank', 'advance_teamcompdependency', 'advance_lsp_force_stage_logic',
   'advance_2026_wc_third_place_setup', 'advance_does_not_adv_further',
 ];
+
+/** The settings a competition carries, anywhere in it, that may decide who goes where and that the simulator does not apply. */
+export function notAppliedIn(model: Model, compId: number): string[] {
+  const idx = indexes(model);
+  const carried = new Set<string>();
+  const walk = (id: number, depth: number): void => {
+    for (const row of idx.settings.get(id) ?? []) if (NOT_APPLIED.includes(row[1] ?? '')) carried.add(row[1]!);
+    if (depth < 16) for (const child of model.nodes.get(id)?.children ?? []) walk(child, depth + 1);
+  };
+  walk(compId, 0);
+  return [...carried];
+}
 
 const INVITED = 'The game itself picks who plays here (a pre-season tournament or friendlies). Nothing in compdata fills it.';
 
@@ -104,8 +118,12 @@ function tablePlan(model: Model, group: CompNode): { meetings: number; rounds?: 
   return Number.isNaN(games) || games < 1 ? null : { meetings: games };
 }
 
+/**
+ * Play one season. `only` plays some competitions and leaves every other one out, as if it
+ * were not due: for looking at one format many times over (format.ts).
+ */
 export function playSeason(
-  model: Model, ratings: ReadonlyMap<number, number>, start: SeasonStart, index: number, seed: number,
+  model: Model, ratings: ReadonlyMap<number, number>, start: SeasonStart, index: number, seed: number, only?: ReadonlySet<number>,
 ): SimSeason {
   const idx = indexes(model);
   const year = firstYear(model) + index;
@@ -124,12 +142,14 @@ export function playSeason(
   const comps = new Map<number, SimComp>();
   const due = new Map<number, CompNode>();
   for (const comp of competitions(model)) {
+    const asked = only === undefined || only.has(comp.id);
     const played = playedIn(model, comp, year);
+    const isDue = asked && played.due;
     comps.set(comp.id, {
-      id: comp.id, status: played.due ? 'played' : 'not-due', why: played.due ? null : 'not-due',
-      reason: played.due ? null : `It is next played in ${played.next}.`, champion: null,
+      id: comp.id, status: isDue ? 'played' : 'not-due', why: isDue ? null : 'not-due',
+      reason: isDue ? null : asked ? `It is next played in ${played.next}.` : 'It is not part of this run.', champion: null,
     });
-    if (played.due) due.set(comp.id, comp);
+    if (isDue) due.set(comp.id, comp);
   }
 
   // ---------------------------------------------------------------------------
@@ -142,7 +162,7 @@ export function playSeason(
     const node = model.nodes.get(group.id)!;
     const run: Run = {
       node, comp: due.get(group.comp)!, stage: stageOfGroup(model, node.id), kind: group.kind,
-      seats: group.seats.map((seat) => seat?.team ?? null), known: group.seats.map(() => null),
+      seats: group.seats.map((seat) => seat?.team ?? null), known: group.seats.map(() => null), from: group.seats.map(() => null),
       advanced: group.advanced, blocked: null, why: null, ownReason: false, broken: false, done: false,
       order: [], table: null, start: null, matches: [], firstDay: null, lastDay: null, seatedDay: null,
     };
@@ -409,6 +429,14 @@ export function playSeason(
         `${listed(doubled.map(club))} ${doubled.length === 1 ? 'is' : 'are'} in ${obj(run.node.id)} twice.`);
     }
     run.seatedDay = run.known.reduce<number | null>(later, null);
+    // Two clubs that come straight from one group of a group stage: the first knockout round is
+    // their group game again. Stock's EURO can do that, so it is a note (KNOCKOUT.md).
+    const [one, two] = run.from;
+    const shared = run.kind === 'tie' && one !== null && one === two ? runs.get(one!) : undefined;
+    if (shared && isGroupStage(shared)) {
+      find('info', 'rematch', run.comp.id, run.node.id,
+        `${club(teams[0]!)} and ${club(teams[1]!)} were both in ${obj(shared.node.id)} and meet again straight after the groups, in ${obj(run.node.id)}. Stock's EURO can do the same (KNOCKOUT.md).`);
+    }
     if (run.kind === 'pot') playPot(run, teams);
     else if (run.kind === 'table') playTable(run, teams);
     else playTie(run, teams);
@@ -419,22 +447,86 @@ export function playSeason(
     }
   };
 
+  /** A table of a group stage: a stage of `GROUP` games with two or more tables. A league's one table is not one. */
+  const isGroupStage = (run: Run): boolean => {
+    if (run.kind !== 'table' || !run.stage || !(idx.settings.get(run.stage.id) ?? []).some((row) => row[1] === 'match_matchsituation' && row[2] === 'GROUP')) return false;
+    return runList.filter((r) => r.stage === run.stage && r.kind === 'table').length >= 2;
+  };
+
   /** Send the clubs of a finished group on, as advancement.txt says. */
   const deliver = (run: Run): void => {
     const out = idx.advFrom.get(run.node.id) ?? [];
     if (out.length === 0) return;
-    // Position 0 draws a club at random (CONFIRMED, CLAUDE.md §4.4). A club that leaves by its
-    // place is not in the draw.
-    const byPlace = new Set(out.map((r) => toInt(r[1])).filter((p) => p >= 1));
-    const drawn = rngFor('draw-out', run.node.id).shuffle(run.order.filter((_, i) => !byPlace.has(i + 1)));
-    let next = 0;
-    const when = later(run.lastDay, run.seatedDay);
-    const missing: number[] = [];
-    for (const row of out) {
+    /** Every row with where it goes; null for a row that names nothing. */
+    const rows = out.map((row) => {
       const place = toInt(row[1]);
       const to = runs.get(toInt(row[2]));
       const slot = toInt(row[3]);
-      if (Number.isNaN(place) || !to || !(slot >= 1 && slot <= to.seats.length)) continue;
+      return Number.isNaN(place) || !to || !(slot >= 1 && slot <= to.seats.length) ? null : { place, to, slot };
+    });
+    // Position 0 draws a club at random (CONFIRMED, CLAUDE.md §4.4). A club that leaves by its
+    // place is not in the draw.
+    const byPlace = new Set(out.map((r) => toInt(r[1])).filter((p) => p >= 1));
+    const pool = run.order.filter((_, i) => !byPlace.has(i + 1));
+    const rng = rngFor('draw-out', run.node.id);
+    let drawn = rng.shuffle(pool);
+
+    // A round can rule out two clubs of one group (advance_maxteamsgroup 1 with the stage it
+    // names; KNOCKOUT.md). Then the draw is made again until no tie has two: every draw that
+    // keeps them apart is as likely as any other. How the game itself makes it is not known.
+    const draws = rows.filter((r): r is NonNullable<typeof r> => r !== null && r.place === 0);
+    const apart = new Map<number, number | null>();
+    for (const d of draws) if (!apart.has(d.to.node.id)) apart.set(d.to.node.id, d.to.kind === 'tie' ? keptApart(model, d.to.node) : null);
+    if ([...apart.values()].some((stage) => stage !== null)) {
+      const groupOf = new Map<number, Map<number, number>>();
+      const groupIn = (stage: number, team: number): number | undefined => {
+        let groups = groupOf.get(stage);
+        if (!groups) {
+          groups = new Map();
+          for (const r of runList) if (r.stage?.id === stage && r.kind === 'table') for (const t of r.seats) if (t !== null) groups.set(t, r.node.id);
+          groupOf.set(stage, groups);
+        }
+        return groups.get(team);
+      };
+      /** The ties that would hold two clubs of one group with the clubs drawn in this order. */
+      const together = (order: readonly number[]): number[] => {
+        const seated = new Map<number, (number | null)[]>();
+        draws.forEach((d, k) => {
+          const team = order[k];
+          if (team === undefined) return;
+          const seats = seated.get(d.to.node.id) ?? [...d.to.seats];
+          if (seats[d.slot - 1] === null) seats[d.slot - 1] = team;
+          seated.set(d.to.node.id, seats);
+        });
+        const out: number[] = [];
+        for (const [tie, seats] of seated) {
+          const stage = apart.get(tie) ?? null;
+          if (stage === null) continue;
+          const groups = seats.flatMap((team) => (team === null ? [] : [groupIn(stage, team)])).filter((g): g is number => g !== undefined);
+          if (new Set(groups).size < groups.length) out.push(tie);
+        }
+        return out;
+      };
+      let left = together(drawn);
+      for (let attempt = 0; attempt < 500 && left.length > 0; attempt++) {
+        const again = rng.shuffle(pool);
+        const now = together(again);
+        if (now.length < left.length) [drawn, left] = [again, now];
+      }
+      if (left.length > 0) {
+        find('warn', 'draw.same-group', run.comp.id, left[0]!,
+          `The draw out of ${obj(run.node.id)} has to keep the clubs of one group apart (advance_maxteamsgroup), and no draw does: ${left.length === 1 ? `${obj(left[0]!)} has` : `${left.length} ties have`} two clubs of one group.`);
+      }
+    }
+
+    /** Where a club that leaves this group last played: here, or where it came from when this is a pot. */
+    const lastPlayed = (team: number): number | null => (run.kind === 'pot' ? run.from[run.seats.indexOf(team)] ?? null : run.node.id);
+    let next = 0;
+    const when = later(run.lastDay, run.seatedDay);
+    const missing: number[] = [];
+    for (const row of rows) {
+      if (row === null) continue;
+      const { place, to, slot } = row;
       const team = place === 0 ? drawn[next++] : run.order[place - 1];
       if (team === undefined) {
         missing.push(place);
@@ -443,6 +535,7 @@ export function playSeason(
       if (to.seats[slot - 1] !== null) continue; // filled twice: already reported
       to.seats[slot - 1] = team;
       to.known[slot - 1] = when;
+      to.from[slot - 1] = lastPlayed(team);
     }
     const places = missing.filter((p) => p > 0);
     const drawnOut = missing.length - places.length;
@@ -496,15 +589,10 @@ export function playSeason(
       const team = place === undefined ? undefined : run.order[place - 1];
       if (team !== undefined && run.kind !== 'pot') comp.champion = team;
     }
-    const carried = new Set<string>();
-    const walk = (id: number): void => {
-      for (const row of idx.settings.get(id) ?? []) if (NOT_APPLIED.includes(row[1] ?? '')) carried.add(row[1]!);
-      for (const child of model.nodes.get(id)?.children ?? []) walk(child);
-    };
-    walk(compId);
-    if (carried.size > 0) {
+    const carried = notAppliedIn(model, compId);
+    if (carried.length > 0) {
       find('info', 'rule.ignored', compId, compId,
-        `${obj(compId)} carries ${listed([...carried])}, which the simulator does not apply. Who meets whom there may differ from the game.`);
+        `${obj(compId)} carries ${listed(carried)}, which the simulator does not apply. Who meets whom there may differ from the game.`);
     }
   }
   const played = (run: Run): boolean => comps.get(run.comp.id)?.status === 'played';

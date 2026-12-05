@@ -19,7 +19,7 @@ export { createRng, type Rng } from './random.ts';
 export { roundRobin, roundRobinRounds, type Pairing } from './fixtures.ts';
 export { DEFAULT_RATING, expectedGoals } from './match.ts';
 export { emptyStanding, rankTable, type Result, type Standing, type TableRules } from './standings.ts';
-export { calendarOf, carryOf, groupKind, playedIn, potOrder, tableRulesOf, type CalendarRow, type GroupKind, type PotOrder } from './structure.ts';
+export { calendarOf, carryOf, groupKind, keptApart, playedIn, potOrder, tableRulesOf, type CalendarRow, type GroupKind, type PotOrder } from './structure.ts';
 export { roundsOn, tableOn } from './replay.ts';
 export {
   seatSeasonStart, type SeatOrigin, type Seating, type StartBlock, type StartFinding, type StartGroup, type StartSeat,
@@ -40,7 +40,7 @@ export const SIM_NOTES: readonly string[] = [
   'A setting an object does not carry is taken from what it sits in, up to the root: points for a win, tie-breakers, extra time and penalties.',
   'advance_standingskeep is read as "the whole record comes along", advance_pointskeep as "the points come along".',
   'A level tie goes to extra time when the end rules list it, then to penalties. No away-goals rule is applied.',
-  'Draws are plain random: limits on clubs from one country are not applied.',
+  'Draws are plain random: limits on clubs from one country are not applied. Where a round rules out two clubs of one group (advance_maxteamsgroup 1), the draw is made again until no tie has two. How the game itself makes such a draw is not known.',
 ];
 
 /** Play `seasons` seasons from the files, each from what the one before left. The model and the database are only read. */

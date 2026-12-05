@@ -162,7 +162,11 @@ export type SimCode =
   /** A place that went to another club because the one it names was in already: the cup's runner-up, or a club of the backup league. */
   | 'fallback'
   /** A setting that may decide who goes where and that the simulator does not apply. */
-  | 'rule.ignored';
+  | 'rule.ignored'
+  /** Two clubs of one group meet again in the first knockout round after the groups (KNOCKOUT.md: a note, as in stock's EURO). */
+  | 'rematch'
+  /** A draw that has to keep the clubs of one group apart (`advance_maxteamsgroup 1`) and could not. */
+  | 'draw.same-group';
 
 export interface SimFinding {
   sev: SimSeverity;

@@ -33,7 +33,7 @@
  */
 import { indexes, nodeLabel, setting, settingsAll, slotCount, type CompNode, type Model } from './model.ts';
 import { LEVEL, TASK_COL } from './schema.ts';
-import { carryOf, groupKind, isShuffled, potOrder, stageOfGroup } from './simulate/structure.ts';
+import { carryOf, groupKind, isShuffled, keptApart, potOrder, stageOfGroup } from './simulate/structure.ts';
 import { plural, toInt } from './util.ts';
 import type { AddIssue } from './validate.ts';
 
@@ -271,19 +271,6 @@ export function validateKnockout(model: Model, add: AddIssue): void {
     return all;
   };
 
-  /** The stage whose groups a tie is protected against: `advance_maxteamsgroup 1` with its stage, on the tie or anything it sits in. */
-  const protectedAgainst = (tie: CompNode): number | null => {
-    let node: CompNode | undefined = tie;
-    for (let guard = 0; node && node.level >= LEVEL.STAGE && guard < 16; guard++) {
-      if (setting(model, node.id, 'advance_maxteamsgroup') === '1') {
-        const ref = toInt(setting(model, node.id, 'advance_maxteamsstageref'));
-        return Number.isNaN(ref) ? null : ref;
-      }
-      node = model.nodes.get(node.parent);
-    }
-    return null;
-  };
-
   for (const stageId of roundIds) {
     const sameGroup: string[] = [];
     const unprotected: string[] = [];
@@ -312,7 +299,7 @@ export function validateKnockout(model: Model, add: AddIssue): void {
       if (first.groups.size === 1 && second.groups.size === 1) {
         sameGroup.push(sides);
       } else if (first.how === 'drawn' || second.how === 'drawn') {
-        const guard = protectedAgainst(tie);
+        const guard = keptApart(model, tie);
         if (guard === null || common.some((id) => groupStageOf(id) !== guard)) {
           unprotected.push(sides);
           unprotectedStage ??= groupStageOf(common[0]!);
