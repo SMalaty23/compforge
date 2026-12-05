@@ -24,6 +24,8 @@ export { customShort, customSituation, customSlots, fillCount, OWN_TABLE } from 
 export { COLLECTOR_SORT, GROUP_COUNTS, GROUPS_THROUGH, groupsCup, groupsShape, stockOriginal } from './groups.ts';
 export type { GroupsCupInput, GroupsRound, GroupsShape, GroupsThrough } from './groups.ts';
 export { LEAGUE_PHASE_SIZES, leaguePhase, leaguePhaseShape } from './leaguephase.ts';
+export { CUP_PAIR, CUP_PAIR_ROUNDS, lowerCup, upperCup, upperThirdsPot } from './cuppair.ts';
+export type { LowerCupInput, UpperCupInput } from './cuppair.ts';
 export type { LeaguePhaseInput, LeaguePhaseRound, LeaguePhaseShape } from './leaguephase.ts';
 export type { CupEntry, CupRoundSpec, CupSpec, DrawRoundPlan, GroupsKnockoutSpec, SeededPlan, SuperCupSpec } from './cup.ts';
 export { planDrawCup, planSeededCup } from './cup.ts';

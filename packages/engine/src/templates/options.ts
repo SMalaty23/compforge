@@ -17,6 +17,7 @@ import { indexes, resolvePath, subtreeIds, compOf, type Model } from '../model.t
 import { toInt } from '../util.ts';
 import { fail, isInt, type Objective, type Round, type SettingRow, type Zones } from './common.ts';
 import { planDrawCup, planSeededCup, type CupEntry, type CupRoundSpec, type CupSpec, type GroupsKnockoutSpec, type SuperCupSpec } from './cup.ts';
+import { CUP_PAIR, lowerCup, upperCup, upperThirdsPot } from './cuppair.ts';
 import type { CustomSettingRow, CustomSpec, CustomStageSpec, FillSpec, SlotSource } from './custom.ts';
 import { groupsCup, groupsShape, type GroupsRound, type GroupsThrough } from './groups.ts';
 import { leaguePhase, leaguePhaseShape, type LeaguePhaseRound } from './leaguephase.ts';
@@ -657,6 +658,87 @@ export function leaguePhaseFromOptions(o: LeaguePhaseOptions): CustomSpec {
     playoff: rounds[0]!, knockout: rounds.slice(1),
     settings: { comp: copy.comp },
   });
+}
+
+export interface CupPairOptions {
+  /** Where the two cups are put in the tree: the path of their parent. The lower cup names the upper one by it. */
+  parent: string;
+  /** Each cup: its asset id, and what fills its pot of 32, in order (ENTRY.md). */
+  upper: { assetId: number; fill: readonly FillSpec[] };
+  lower: { assetId: number; fill: readonly FillSpec[] };
+  season: SeasonWindow;
+}
+
+/** The tie-breakers of a group in both stock competitions of the pair. */
+const CUP_PAIR_SORT: readonly string[] = ['POINTS', 'GOALDIFF', 'GOALSFOR', 'GOALSAWAY', 'TEAMRATING'];
+/** The rules both carry on the competition: no extra time over two legs, straight to penalties. */
+const CUP_PAIR_RULES: readonly SettingRow[] = [
+  ['match_matchimportance', 80], ['schedule_year_offset', 1],
+  ['match_endruleko2leg1', 'END'], ['match_endruleko2leg2', 'AGG'], ['match_endruleko2leg2', 'PENS'],
+];
+
+/**
+ * Two cups that hang together, as copies of the Copa Libertadores and the Copa Sudamericana
+ * from their group stages on (KNOCKOUT.md; templates/cuppair.ts). The upper one is built
+ * first: the lower one takes its third-placed clubs.
+ *
+ * As with a league phase, a copy has the rows of its original but for money, dates and what
+ * says which real competition it is. Each cup's clubs come out of one pot of 32, dealt into
+ * the groups as the Swedish cup deals its own. The calendar is the one of a group cup: the
+ * six rounds of the groups a week apart from the first Saturday of the window, the knockout
+ * rounds like a cup's in the rest, the lower cup's final a week before the upper one's (as in
+ * stock). Where the originals name a day for a draw, the copies do too: for the groups the
+ * second Wednesday before they start (stock: 13 days before), for a knockout round the first
+ * Monday after the round before is over (stock: the first or the second).
+ */
+export function cupPairFromOptions(o: CupPairOptions): { upper: CustomSpec; lower: CustomSpec } {
+  if (o.upper.assetId === o.lower.assetId) fail('the two cups need an asset id each');
+  const { groups, groupSize, games } = CUP_PAIR;
+  const first = onOrAfter(o.season.firstDay, WEEKDAY.SAT);
+  const groupDays = Array.from({ length: leagueRounds(groupSize, games) }, (_, r) => first + 7 * r);
+  const lastGroupDay = groupDays[groupDays.length - 1]!;
+  const perRound = groups * (groupSize / 2);
+  // The pot's first places go one to each group in order; every later row of places is dealt out backwards.
+  const seats = Array.from({ length: groups }, (_, g) =>
+    Array.from({ length: groupSize }, (_, place): SlotSource => ({ stage: 0, group: 0, position: place === 0 ? g + 1 : (place + 1) * groups - g })));
+  const entry = (fill: readonly FillSpec[]): CustomStageSpec[] => [{ type: 'setup', groups: [{ slots: groups * groupSize, fill }] }];
+  const groupStage = {
+    sort: CUP_PAIR_SORT, rounds: groupDays.map((day) => wholeRound(day, perRound, SATURDAY_TIME)),
+    settings: [['schedule_stage_draw_date', onOrBefore(first - 8, WEEKDAY.WED)]] as CustomSettingRow[],
+  };
+  const drawDay = (after: number): CustomSettingRow => ['schedule_stage_draw_date', onOrAfter(after + 1, WEEKDAY.MON)];
+  /** The rounds of one cup: its ties, round by round, and what each carries besides its day and objectives. */
+  const knockout = (ties: readonly number[], lastDay: number, rows: (r: number) => { settings: readonly CustomSettingRow[]; objectives: boolean; drawDate: boolean }): GroupsRound[] => {
+    const days = cupDays(ties.length, { firstDay: lastGroupDay + 14, lastDay });
+    return ties.map((count, r): GroupsRound => {
+      const made = cupRound(days[r]!, count, r === ties.length - 1 ? 1 : 2, 0);
+      const own = rows(r);
+      const before = r === 0 ? lastGroupDay : days[r - 1]! + 11;
+      return {
+        rounds: made.schedule.stage!,
+        ...(own.objectives && made.objectives ? { objectives: made.objectives } : {}),
+        settings: [...own.settings, ...(own.drawDate ? [drawDay(before)] : [])],
+      };
+    });
+  };
+  const upperPath = `${o.parent}/C${o.upper.assetId}`;
+  const upper = upperCup({
+    assetId: o.upper.assetId, entry: entry(o.upper.fill), seats, groupStage,
+    // Round of 16, quarter-finals, semi-finals, final. The first carries the fan cards, the first and the last the extra substitute.
+    knockout: knockout([8, 4, 2, 1], o.season.lastDay, (r) => ({
+      settings: [...(r === 0 ? [FAN_CARDS] : []), ...(r === 0 || r === 3 ? [EXTRA_SUB] : [])], objectives: true, drawDate: r < 3,
+    })),
+    settings: { comp: CUP_PAIR_RULES },
+  });
+  const lower = lowerCup({
+    assetId: o.lower.assetId, entry: entry(o.lower.fill), seats, groupStage, thirdsFrom: upperThirdsPot(upperPath, 1), dependsOn: [upperPath],
+    // Play-off, round of 16, quarter-finals, semi-finals, final. Every round has the extra substitute; the play-off has no board objective.
+    knockout: knockout([8, 8, 4, 2, 1], o.season.lastDay - 7, (r) => ({
+      settings: r === 4 ? [FAN_CARDS, ['match_matchimportance', 100], EXTRA_SUB] : [EXTRA_SUB], objectives: r > 0, drawDate: r < 4,
+    })),
+    settings: { comp: CUP_PAIR_RULES },
+  });
+  return { upper, lower };
 }
 
 export interface SuperCupOptions {
