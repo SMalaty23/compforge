@@ -20,7 +20,10 @@ export { checkFormat, describeFormatCheck, FORMAT_RUNS, formatCheckFound, type F
 export { roundRobin, roundRobinRounds, type Pairing } from './fixtures.ts';
 export { DEFAULT_RATING, expectedGoals } from './match.ts';
 export { emptyStanding, rankTable, type Result, type Standing, type TableRules } from './standings.ts';
-export { calendarOf, carryOf, groupKind, groupStages, keptApart, playedIn, potOrder, tableRulesOf, type CalendarRow, type GroupKind, type PotOrder } from './structure.ts';
+export {
+  calendarOf, carryOf, groupKind, groupStages, keptApart, playedIn, potOrder, tableRulesOf, unreadPlaces,
+  type CalendarRow, type GroupKind, type PotOrder,
+} from './structure.ts';
 export { roundsOn, tableOn } from './replay.ts';
 export {
   seatSeasonStart, type SeatOrigin, type Seating, type StartBlock, type StartFinding, type StartGroup, type StartSeat,

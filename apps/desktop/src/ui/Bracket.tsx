@@ -92,7 +92,12 @@ function Canvas({ vm, layout, run }: { vm: BracketVM; layout: BracketLayout; run
   );
 }
 
-function RoundCard({ round, href, state }: { round: BracketRound; href: string; state: 'before' | 'start' | 'shown' }): ReactNode {
+function RoundCard({ round, href, state, run }: { round: BracketRound; href: string; state: 'before' | 'start' | 'shown'; run: BracketRun | null }): ReactNode {
+  // Out without losing a tie: the places nothing reads. A dry run puts the clubs' names to them.
+  const out = round.out.map((o) => {
+    const clubs = run?.out.get(o.pot) ?? [];
+    return clubs.length === 0 ? o.text : `${clubs.map((c) => c.name).join(', ')} (${o.text})`;
+  });
   return (
     <a href={href} className={`road-card is-${state}`} aria-current={state === 'start' ? 'true' : undefined}>
       <span className="road-name">{round.name}</span>
@@ -100,6 +105,7 @@ function RoundCard({ round, href, state }: { round: BracketRound; href: string; 
         <Dotted parts={[roundTeams(round), round.legs === 2 && 'two legs', round.months]} />
       </span>
       {round.entering.length > 0 && <span className="road-enter">Joining: {round.entering.join(' · ')}</span>}
+      {out.length > 0 && <span className="road-out" title="Nothing reads these places, so the clubs in them are out.">Out: {out.join(' · ')}</span>}
       <span className="road-tags">
         {round.drawn && <span className="chip chip-draw">draw</span>}
         {round.consolation && <span className="chip">third place</span>}
@@ -211,7 +217,7 @@ export function BracketScreen({ ctx, path, round, run: asked = null }: { ctx: Ct
         <p className="hint">The road to the final. Click a round to start the bracket there.</p>
         <nav className="road">
           {vm.rounds.map((r, i) => (
-            <RoundCard key={r.id} round={r} href={bracketHref(path, r.short, asked)} state={i < start ? 'before' : i === start ? 'start' : 'shown'} />
+            <RoundCard key={r.id} round={r} href={bracketHref(path, r.short, asked)} state={i < start ? 'before' : i === start ? 'start' : 'shown'} run={run} />
           ))}
         </nav>
       </section>

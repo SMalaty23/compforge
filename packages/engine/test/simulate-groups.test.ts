@@ -7,8 +7,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, checkFormat, cloneModel, FORMAT_RUNS, groupsKnockoutFromOptions, groupStages, keptApart, LEVEL, plainNames, prepareExport, renderText,
-  resolvePath, SEASON, setting, simFindings, simulate, slotCount,
+  addCompetition, checkFormat, cloneModel, FORMAT_RUNS, groupsKnockoutFromOptions, groupStages, keptApart, LEVEL, nodePath, plainNames, prepareExport, renderText,
+  resolvePath, SEASON, setting, simFindings, simulate, slotCount, unreadPlaces, validate,
   type SimFinding, type SimSeason,
 } from '../src/index.ts';
 import { loadStockDb, stockModel } from './helpers.ts';
@@ -360,6 +360,21 @@ describe('stock: after a group stage', () => {
       expect(groupStages(model, at(path)).length, path).toBe(1);
     }
     expect(groupStages(model, at('UEFA/ENGL/C13'))).toEqual([]);
+  });
+
+  it('has two pots whose last places nothing reads: the third-placed clubs of the EURO and of the World Cup', () => {
+    const pots = [...model.nodes.values()].filter((n) => unreadPlaces(model, n.id).length > 0);
+    expect(pots.map((pot) => [nodePath(model, pot.id), unreadPlaces(model, pot.id)])).toEqual([
+      ['C1991/S5/G1', [9, 10, 11, 12]],
+      ['UEFA/C980/S3/G1', [5, 6]],
+    ]);
+    // They are the pots the validator notes as "out", and no other.
+    expect(validate(model).filter((issue) => issue.code === 'ko.out').map((issue) => issue.id)).toEqual(pots.map((pot) => pot.id));
+    // A pot every place of which is read, a pot that is drawn from, a table, a tie and a stage have none.
+    for (const path of ['C1991/S5B/G1', 'UEFA/ENGL/C201/S2/G1', 'UEFA/ENGL/C13/S1/G1', 'UEFA/C980/S7/G1', 'UEFA/C980/S3']) {
+      expect(unreadPlaces(model, at(path)), path).toEqual([]);
+    }
+    expect(unreadPlaces(model, 999999)).toEqual([]);
   });
 
   it('has no rematch and no draw that fails anywhere in the two seasons of stock', () => {

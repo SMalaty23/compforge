@@ -11,7 +11,7 @@
  * when it holds a league place today.
  */
 import {
-  compOf, indexes, nodePath, resolvePath, TASK_COL, toInt, type CompNode, type Row,
+  compOf, indexes, nodePath, resolvePath, TASK_COL, toInt, unreadPlaces, type CompNode, type Row,
 } from '@compforge/engine';
 import { competitionView, type Crumb } from './competition.ts';
 import type { Ctx } from './context.ts';
@@ -66,6 +66,19 @@ export interface BracketTie {
   winnerGets: string;
 }
 
+/**
+ * Clubs that are out before a round without losing a tie (KNOCKOUT.md, Samer's paper): a pot
+ * ranks clubs of several groups, the best of them go on, and nothing reads its other places.
+ */
+export interface BracketOut {
+  /** The pot, by its compobj id. */
+  pot: number;
+  /** Its places that nothing reads, counted from 1. */
+  places: number[];
+  /** "5th – 6th of the 6 clubs placed 3rd in their groups". */
+  text: string;
+}
+
 export interface BracketRound {
   id: number;
   /** The stage's short name (`S7`), used to address the round in the URL. */
@@ -81,6 +94,8 @@ export interface BracketRound {
   consolation: boolean;
   /** Who joins the competition at this round. */
   entering: string[];
+  /** Who is out before it without playing a tie: the places nothing reads of a pot that feeds it. */
+  out: BracketOut[];
   /** Slots of this round with no source, and slots that advancement fills twice. */
   open: number;
   doubled: number;
@@ -287,6 +302,26 @@ function potOrigins(ctx: Ctx, pot: CompNode, taken: number, tieIds: ReadonlySet<
   return origins.map((o) => ({ places: o.places, cut: o.cut === null ? cut : `${o.cut}, then ${cut}` }));
 }
 
+/**
+ * The pots behind a round: those its ties read, and the pots that fill those. Winners of the
+ * competition's own ties are not followed.
+ */
+function potsBehind(ctx: Ctx, potIds: Iterable<number>): CompNode[] {
+  const idx = indexes(ctx.model);
+  const seen = new Map<number, CompNode>();
+  const walk = (id: number): void => {
+    const pot = ctx.model.nodes.get(id);
+    if (!pot || seen.has(id)) return;
+    seen.set(id, pot);
+    for (const row of idx.advTo.get(id) ?? []) {
+      const from = ctx.model.nodes.get(toInt(row[0]));
+      if (from && inSetupStage(ctx, from)) walk(from.id);
+    }
+  };
+  for (const id of potIds) walk(id);
+  return [...seen.values()];
+}
+
 /** "3rd – 4th of EFL Championship"; twelve World Cup groups that each send their top two are said once, not twelve times. */
 function placeLines(ctx: Ctx, comp: CompNode, places: ReadonlyMap<number, number[]>): string[] {
   const byStage = new Map<string, { stage: CompNode | null; places: string; groups: CompNode[] }>();
@@ -380,6 +415,17 @@ function roundsOf(ctx: Ctx, comp: CompNode): BracketRound[] {
     }
     entering.push(...placeLines(ctx, comp, places));
     for (const [cut, cutPlaces] of cuts) entering.push(...placeLines(ctx, comp, cutPlaces).map((line) => `${line} (${cut})`));
+    // The best of several groups go on and the rest are out: the places of such a pot that nothing reads.
+    const out: BracketOut[] = potsBehind(ctx, potSides.keys()).flatMap((pot) => {
+      const unread = unreadPlaces(ctx.model, pot.id);
+      if (unread.length === 0) return [];
+      // "of the 6 clubs placed 3rd in their groups" when the pot takes one place of every group; else the pot by its name.
+      const taken = (idx.advTo.get(pot.id) ?? []).map((row) => toInt(row[1]));
+      const who = taken.length > 0 && taken.every((place) => place >= 1 && place === taken[0])
+        ? `the ${taken.length} clubs placed ${ordinalRanges([taken[0]!])} in their groups`
+        : groupTitle(ctx, pot);
+      return [{ pot: pot.id, places: unread, text: `${ordinalRanges(unread)} of ${who}` }];
+    });
 
     let open = 0;
     let doubled = 0;
@@ -403,6 +449,7 @@ function roundsOf(ctx: Ctx, comp: CompNode): BracketRound[] {
       drawn: all.some((s) => s.from.kind === 'pot' && s.from.drawn),
       consolation: all.length > 0 && all.every((s) => s.from.kind === 'loser'),
       entering,
+      out,
       open,
       doubled,
     };

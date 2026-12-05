@@ -1,5 +1,5 @@
 /** The Bracket view model and its layout on the stock FC 27 data (CLAUDE.md section 7.3). */
-import { LEVEL, nodePath } from '@compforge/engine';
+import { LEVEL, nodePath, resolvePath } from '@compforge/engine';
 import { describe, expect, it } from 'vitest';
 import { bracketView, defaultBracketPath, defaultStart, halvesToFinal, hasBracket, type BracketSide, type BracketVM } from '../src/model/bracket.ts';
 import { CARD, layoutBracket } from '../src/model/bracket-layout.ts';
@@ -130,6 +130,27 @@ describe('play-offs and play-ins: fixed paths', () => {
       `1st ${DASH} 2nd of each of the 6 groups of Group Stage`,
       '3rd of each of the 6 groups of Group Stage (4 of the 6 go on from S3)',
     ]);
+  });
+
+  it('says who is out without losing a tie: the third-placed clubs nothing reads (KNOCKOUT.md)', () => {
+    const euro = view('UEFA/C980');
+    expect(round(euro, 'Round of 16').out).toEqual([
+      { pot: resolvePath(ctx.model, 'UEFA/C980/S3/G1'), places: [5, 6], text: `5th ${DASH} 6th of the 6 clubs placed 3rd in their groups` },
+    ]);
+    // The World Cup's are two pots back from the round: the twelve are ranked, the best eight go into a pot of their own.
+    const worldCup = view('C1991');
+    expect(round(worldCup, 'Round of 32').out).toEqual([
+      { pot: resolvePath(ctx.model, 'C1991/S5/G1'), places: [9, 10, 11, 12], text: `9th ${DASH} 12th of the 12 clubs placed 3rd in their groups` },
+    ]);
+    // It is said once, at the round they miss, and nowhere else.
+    expect(euro.rounds.filter((r) => r.out.length > 0).map((r) => r.name)).toEqual(['Round of 16']);
+    expect(worldCup.rounds.filter((r) => r.out.length > 0).map((r) => r.name)).toEqual(['Round of 32']);
+  });
+
+  it('has nobody out that way where every place of a pot is read or drawn', () => {
+    for (const path of ['UEFA/ENGL/C201', 'AFC/C3005', 'UEFA/SWED/C220', 'UEFA/ENGL/C203', 'UEFA/SCOT/C219', 'UEFA/C223']) {
+      expect(view(path).rounds.flatMap((r) => r.out), path).toEqual([]);
+    }
   });
 
   it('a super cup filled from last season names its clubs', () => {

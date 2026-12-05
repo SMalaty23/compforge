@@ -33,7 +33,7 @@
  */
 import { indexes, nodeLabel, setting, settingsAll, slotCount, type CompNode, type Model } from './model.ts';
 import { LEVEL, TASK_COL } from './schema.ts';
-import { carryOf, groupKind, isShuffled, keptApart, potOrder, stageOfGroup } from './simulate/structure.ts';
+import { carryOf, groupKind, isShuffled, keptApart, potOrder, stageOfGroup, unreadPlaces } from './simulate/structure.ts';
 import { plural, toInt } from './util.ts';
 import type { AddIssue } from './validate.ts';
 
@@ -197,8 +197,9 @@ export function validateKnockout(model: Model, add: AddIssue): void {
       add('error', 'ko.no-stock-format', 'advancement', pot.id,
         `${label(pot.id)} hands on ${read.length} of the ${plural(held, 'club')} it takes from the groups of ${stageNames}. ${why}. KNOCKOUT.md: pick the nearest stock format`);
     }
-    const unread: number[] = [];
-    for (let place = 1; place <= held; place++) if (!read.includes(place)) unread.push(place);
+    // The same list the Bracket screen shows as "out" (simulate/structure.ts).
+    const unread = unreadPlaces(model, pot.id);
+    if (unread.length === 0) continue;
     add('info', 'ko.out', 'advancement', pot.id,
       `${label(pot.id)}: nothing reads ${places(unread)}, so ${unread.length === 1 ? 'that club is' : 'those clubs are'} out`);
   }

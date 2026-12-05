@@ -5,7 +5,7 @@
  * It is the same run the Simulate season screen shows for the same seed, first season. Nothing is played here: this only looks the competition's ties up in that run.
  * Approximate, and not FC's engine.
  */
-import { renderText, resolvePath, type SimComp, type SimMatch } from '@compforge/engine';
+import { renderText, resolvePath, unreadPlaces, type SimComp, type SimMatch } from '@compforge/engine';
 import type { Ctx } from './context.ts';
 import { cached } from './context.ts';
 import { dayLabel } from './format.ts';
@@ -44,6 +44,12 @@ export interface BracketRun {
   ties: Map<number, TieResult>;
   /** Who won it: the club in the champion's place, else the winner of the tie that was played last. */
   winner: Club | null;
+  /**
+   * The clubs that were out without losing a tie, by the pot they were ranked in: those in the
+   * places nothing reads (the worst third-placed clubs of a copy of the EURO). Empty when the
+   * competition was not played or has no such pot.
+   */
+  out: Map<number, Club[]>;
 }
 
 const DASH = String.fromCharCode(0x2013);
@@ -66,8 +72,14 @@ export function bracketRun(ctx: Ctx, path: string, settings: RunSettings): Brack
     if (compId === undefined || !season || !state) return null;
 
     const ties = new Map<number, TieResult>();
+    const out = new Map<number, Club[]>();
     let last: { day: number; winner: number } | null = null;
     if (state.status === 'played') {
+      for (const group of season.groups.values()) {
+        if (group.comp !== compId || group.kind !== 'pot') continue;
+        const clubs = unreadPlaces(ctx.model, group.id).flatMap((place) => (group.order[place - 1] === undefined ? [] : [club(ctx, group.order[place - 1]!)]));
+        if (clubs.length > 0) out.set(group.id, clubs);
+      }
       const games = new Map<number, SimMatch[]>();
       for (const match of season.matches) {
         if (match.comp !== compId) continue;
@@ -95,6 +107,7 @@ export function bracketRun(ctx: Ctx, path: string, settings: RunSettings): Brack
       reason: state.reason === null ? null : renderText(state.reason, simNames(ctx, 0)),
       ties,
       winner: winner === null ? null : club(ctx, winner),
+      out,
     };
   });
 }

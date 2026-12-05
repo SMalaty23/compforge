@@ -200,6 +200,29 @@ export function keptApart(model: Model, group: CompNode): number | null {
 }
 
 /**
+ * The places of a pot that nothing reads, counted from 1, when the pot ranks clubs of several
+ * groups and hands the best of them on by place: the third-placed clubs of the EURO and of
+ * the World Cup. The clubs in those places are out (KNOCKOUT.md). Empty for any other group:
+ * a pot that is drawn from, a pot of one group's clubs, a pot whose every place is read.
+ */
+export function unreadPlaces(model: Model, potId: number): number[] {
+  const pot = model.nodes.get(potId);
+  if (!pot || pot.level !== LEVEL.GROUP || groupKind(model, pot) !== 'pot' || isShuffled(model, pot)) return [];
+  const idx = indexes(model);
+  const tables = new Set<number>();
+  for (const row of idx.advTo.get(potId) ?? []) {
+    const from = model.nodes.get(toInt(row[0]));
+    if (from && from.level === LEVEL.GROUP && groupKind(model, from) === 'table') tables.add(from.id);
+  }
+  if (tables.size < 2) return [];
+  const read = new Set((idx.advFrom.get(potId) ?? []).map((row) => toInt(row[1])).filter((place) => place >= 1));
+  if (read.size === 0) return [];
+  const out: number[] = [];
+  for (let place = 1; place <= slotCount(model, potId); place++) if (!read.has(place)) out.push(place);
+  return out;
+}
+
+/**
  * The group stages of a competition, in order: stages of `GROUP` games with two or more
  * tables. They are what KNOCKOUT.md is about. A league's one table is not one.
  */

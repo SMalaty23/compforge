@@ -8,6 +8,7 @@ import { bracketView } from '../src/model/bracket.ts';
 import { bracketRun, type RunSettings } from '../src/model/bracket-run.ts';
 import { runOf } from '../src/model/simulate.ts';
 import { stockCtx } from './helpers.ts';
+import { built, named } from './project-helpers.ts';
 
 const ctx = stockCtx();
 const RUN: RunSettings = { seed: 1 };
@@ -105,6 +106,29 @@ describe('a dry run on the bracket', () => {
     expect(europe.reason).toContain('open question 5');
     expect(europe.reason).not.toMatch(/\{(team|obj|league|day):/);
     expect(bracketRun(ctx, 'C1991', RUN)).toMatchObject({ status: 'not-due', reason: 'It is next played in 2030.' });
+  });
+
+  it('names the clubs that are out without losing a tie: the last of the third-placed clubs (KNOCKOUT.md)', () => {
+    // A copy of the EURO, as the Builder makes it: six groups of four, the best four third-placed clubs go on.
+    const made = built([['groupsKnockout', 'UEFA/ENGL', named('Six Groups Cup', { enter: [{ league: 14, clubs: 24 }], groups: 6, groupSize: 4, through: 'bestThirds' })]]);
+    const path = 'UEFA/ENGL/C9002';
+    const vm = bracketView(made.ctx, path)!;
+    const [missed] = vm.rounds.flatMap((r) => r.out);
+    expect(missed).toMatchObject({ places: [5, 6] });
+    const run = bracketRun(made.ctx, path, RUN)!;
+    expect(run.status).toBe('played');
+    expect([...run.out.keys()]).toEqual([missed!.pot]);
+    const out = run.out.get(missed!.pot)!;
+    expect(out.length).toBe(2);
+    // They are the fifth and sixth of the pot as the run ranked it, and they play no tie.
+    const pot = runOf(made.ctx, RUN).seasons[0]!.groups.get(missed!.pot)!;
+    expect(out.map((c) => c.id)).toEqual(pot.order.slice(4, 6));
+    const inTies = new Set([...run.ties.values()].flatMap((t) => t.sides.map((side) => side.club.id)));
+    for (const c of out) expect(inTies.has(c.id), c.name).toBe(false);
+    // The four before them do.
+    for (const team of pot.order.slice(0, 4)) expect(inTies.has(team)).toBe(true);
+    // The FA Cup has no such pot.
+    expect(bracketRun(ctx, 'UEFA/ENGL/C201', RUN)!.out.size).toBe(0);
   });
 
   it('is nothing for an address that names no competition', () => {

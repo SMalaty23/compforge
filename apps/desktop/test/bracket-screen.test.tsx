@@ -5,6 +5,7 @@ import { bracketView } from '../src/model/bracket.ts';
 import { bracketRun, type RunSettings } from '../src/model/bracket-run.ts';
 import { BracketScreen } from '../src/ui/Bracket.tsx';
 import { stockCtx } from './helpers.ts';
+import { built, named } from './project-helpers.ts';
 import { visibleText } from './render.ts';
 
 const ctx = stockCtx();
@@ -77,6 +78,21 @@ describe('Bracket screen', () => {
   it('World Cup: the third-place match has its own heading under the final', () => {
     const page = text('C1991');
     for (const s of ['Round of 16', 'Third Place', 'third place', 'Loser of tie 1', '(8 of the 12 go on from S5)']) expect(page).toContain(s);
+  });
+
+  it('says on the round they miss which clubs are out without losing a tie (KNOCKOUT.md)', () => {
+    expect(text('UEFA/C980')).toContain('(4 of the 6 go on from S3) Out: 5th – 6th of the 6 clubs placed 3rd in their groups');
+    expect(text('C1991')).toContain('Out: 9th – 12th of the 12 clubs placed 3rd in their groups');
+    expect(html('UEFA/C980')).toContain('title="Nothing reads these places, so the clubs in them are out."');
+    expect(text('UEFA/ENGL/C201')).not.toContain('Out: ');
+    // With a dry run on the bracket the clubs are named.
+    const made = built([['groupsKnockout', 'UEFA/ENGL', named('Six Groups Cup', { enter: [{ league: 14, clubs: 24 }], groups: 6, groupSize: 4, through: 'bestThirds' })]]);
+    const run = bracketRun(made.ctx, 'UEFA/ENGL/C9002', RUN)!;
+    const names = [...run.out.values()][0]!.map((c) => c.name);
+    expect(names.length).toBe(2);
+    const drawn = visibleText(renderToString(<BracketScreen ctx={made.ctx} path="UEFA/ENGL/C9002" round={null} run={RUN} />));
+    expect(drawn).toContain(`Out: ${names.join(', ')} (5th – 6th of the 6 clubs placed 3rd in their groups)`);
+    expect(visibleText(renderToString(<BracketScreen ctx={made.ctx} path="UEFA/ENGL/C9002" round={null} run={null} />))).toContain('Out: 5th – 6th of the 6 clubs placed 3rd in their groups');
   });
 
   it('shows the structure only until a dry run is asked for, and offers one', () => {

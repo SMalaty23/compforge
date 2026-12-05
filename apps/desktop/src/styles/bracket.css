@@ -85,6 +85,12 @@
   color: var(--ink-soft);
 }
 
+/* Clubs that are out before the round without losing a tie. */
+.road-out {
+  font-size: 12px;
+  color: var(--coral-soft);
+}
+
 .road-tags {
   display: flex;
   gap: 4px;
