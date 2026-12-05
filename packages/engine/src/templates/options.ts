@@ -17,8 +17,9 @@ import { indexes, resolvePath, subtreeIds, compOf, type Model } from '../model.t
 import { toInt } from '../util.ts';
 import { fail, isInt, type Objective, type Round, type SettingRow, type Zones } from './common.ts';
 import { planDrawCup, planSeededCup, type CupEntry, type CupRoundSpec, type CupSpec, type GroupsKnockoutSpec, type SuperCupSpec } from './cup.ts';
-import type { CustomSpec, CustomStageSpec, SlotSource } from './custom.ts';
+import type { CustomSettingRow, CustomSpec, CustomStageSpec, FillSpec, SlotSource } from './custom.ts';
 import { groupsCup, groupsShape, type GroupsRound, type GroupsThrough } from './groups.ts';
+import { leaguePhase, leaguePhaseShape, type LeaguePhaseRound } from './leaguephase.ts';
 import type { LeagueSpec, SplitLeagueSpec } from './league.ts';
 import type { PlayoffSpec, RelegationPlayoffSpec } from './playoff.ts';
 import type { PreseasonSpec } from './preseason.ts';
@@ -519,6 +520,142 @@ export function groupsKnockoutFromOptions(o: GroupsKnockoutOptions): GroupsKnock
     knockout: koDays.map((day, r) => round(day, shape.ties[r]!, legsOf(r))),
     // The World Cup plays for third place the day before its final, at 17:00.
     ...(shape.thirdPlace ? { thirdPlace: { rounds: [wholeRound(finalDay - 1, 1, 1700)], settings: [extraSub] } } : {}),
+  });
+}
+
+/**
+ * What a copy of a stock league phase carries besides the rows the template writes: the
+ * switches and rules of its original, read off the files.
+ *
+ * A copy has every row its original has from the league stage on, and the original's rules
+ * on the competition itself, but for three things. Money (`info_prize_money`), because it is
+ * the real competition's. Dates, because the calendar is made here. And what says which
+ * real competition it is: its nation, that it is a women's competition, the competitions it
+ * waits for. What the copied rows do in the game is not known for all of them; they are
+ * copied because the original has them (KNOCKOUT.md: copy, never make up).
+ */
+interface LeaguePhaseCopy {
+  comp: readonly SettingRow[];
+  /** How the original ranks the pot its table is seated from (`standings_sort` on the pot). */
+  potSort: string;
+  /** The tie-breakers of the table. */
+  sort: readonly string[];
+  /** Rows on the league stage. */
+  league: readonly CustomSettingRow[];
+  /** A day for the draw on the league stage and on every round but the final (`schedule_stage_draw_date`). */
+  drawDates: boolean;
+  /** The play-off, then the rounds after it. */
+  rounds: readonly (Pick<LeaguePhaseRound, 'drawn' | 'pots'> & { settings: readonly CustomSettingRow[] })[];
+}
+
+const FAN_CARDS: CustomSettingRow = ['match_canusefancards', 'on'];
+const EXTRA_SUB: CustomSettingRow = ['rule_allowadditionalsub', 'on'];
+const UEFA_CUP_RULES: readonly SettingRow[] = [['schedule_checkconflict', 1], ['rule_numyellowstored', 3], ['rule_fixedmatchesdates', 'on']];
+/** The tie-breakers all four stock league phases have, in their order. The three UEFA cups end theirs with the coefficient. */
+const LEAGUE_PHASE_SORT: readonly string[] = ['POINTS', 'GOALDIFF', 'GOALSFOR', 'GOALSAWAY', 'WINS'];
+
+const LEAGUE_PHASE_COPIES: Readonly<Record<string, LeaguePhaseCopy>> = {
+  // The Champions League: every round but the final comes out of a draw.
+  'UEFA/C223': {
+    comp: [['match_matchimportance', 90], ...UEFA_CUP_RULES],
+    potSort: 'UEFACOEF', sort: [...LEAGUE_PHASE_SORT, 'UEFACOEF'], league: [FAN_CARDS], drawDates: true,
+    rounds: [
+      { drawn: true, settings: [FAN_CARDS, EXTRA_SUB, ['schedule_matchup_behavior', 'BASIC']] },
+      { drawn: true, settings: [FAN_CARDS, EXTRA_SUB] },
+      { drawn: true, settings: [FAN_CARDS, EXTRA_SUB] },
+      { drawn: true, settings: [FAN_CARDS, EXTRA_SUB] },
+      { settings: [FAN_CARDS, EXTRA_SUB] },
+    ],
+  },
+  // The Conference League: the play-off is not marked as drawn, and the pots of the round of 16 are shuffled.
+  'UEFA/C226': {
+    comp: [['match_matchimportance', 80], ...UEFA_CUP_RULES],
+    potSort: 'UEFACOEF', sort: [...LEAGUE_PHASE_SORT, 'UEFACOEF'], league: [FAN_CARDS], drawDates: true,
+    rounds: [
+      { settings: [EXTRA_SUB, ['schedule_matchup_behavior', 'BASIC']] },
+      { drawn: true, pots: { name: 'FCE_Round_of_16_Draw', shuffled: true }, settings: [EXTRA_SUB] },
+      { drawn: true, settings: [EXTRA_SUB] },
+      { drawn: true, pots: { name: 'FCE_Semi-Finals_Draw' }, settings: [EXTRA_SUB] },
+      { settings: [FAN_CARDS, ['match_matchimportance', 90], EXTRA_SUB] },
+    ],
+  },
+  // The women's Champions League: nothing is marked as drawn. Its own round names (UWCL_Final...) read as the usual ones do.
+  'UEFA/C227': {
+    comp: [['match_matchimportance', 100]],
+    potSort: 'TEAMRATING', sort: LEAGUE_PHASE_SORT, league: [], drawDates: false,
+    rounds: [{ settings: [EXTRA_SUB] }, { settings: [EXTRA_SUB] }, { settings: [EXTRA_SUB] }, { settings: [EXTRA_SUB] }],
+  },
+};
+
+/** The rankings stock has on the pot a league phase is seated from: the three UEFA cups, and the women's Champions League. */
+export const LEAGUE_PHASE_POT_SORTS: readonly string[] = ['UEFACOEF', 'TEAMRATING'];
+
+/** How the stock original of a size ranks the pot its table is seated from. */
+export function leaguePhasePotSort(clubs: number, games: number): string {
+  return LEAGUE_PHASE_COPIES[leaguePhaseShape(clubs, games).original]!.potSort;
+}
+
+export interface LeaguePhaseOptions {
+  assetId: number;
+  /** Clubs in the table and games each plays there: one of the sizes stock has (`LEAGUE_PHASE_SIZES`). */
+  clubs: number;
+  games: number;
+  /** What fills the pot the table is seated from, in order (ENTRY.md). */
+  fill: readonly FillSpec[];
+  /** How that pot is ranked before its clubs take the table's places. Default: as the original of the size. */
+  potSort?: string;
+  season: SeasonWindow;
+}
+
+/**
+ * A league phase and its knockout in one of stock's sizes, as a copy of the stock competition
+ * of that size (KNOCKOUT.md; templates/leaguephase.ts).
+ *
+ * The clubs come out of one pot, ranked as the original ranks its own, and take the table's
+ * places in that order. The calendar is the one of a group cup: the table's rounds a week
+ * apart from the first Saturday of the window, the knockout rounds like a cup's in the rest.
+ * Where the original names a day for a draw, a copy does too: the Friday before the table
+ * starts, and the first Friday after the round before is over, which is where the three
+ * UEFA cups have theirs.
+ */
+export function leaguePhaseFromOptions(o: LeaguePhaseOptions): CustomSpec {
+  const shape = leaguePhaseShape(o.clubs, o.games);
+  const copy = LEAGUE_PHASE_COPIES[shape.original]!;
+  const potSort = o.potSort ?? copy.potSort;
+  if (!LEAGUE_PHASE_POT_SORTS.includes(potSort)) fail(`potSort must be one of ${LEAGUE_PHASE_POT_SORTS.join(', ')}, got "${potSort}"`);
+  const first = onOrAfter(o.season.firstDay, WEEKDAY.SAT);
+  const tableDays = Array.from({ length: shape.games }, (_, r) => first + 7 * r);
+  const lastTableDay = tableDays[tableDays.length - 1]!;
+  const ties = [shape.playoff / 2, ...shape.ties];
+  const koDays = cupDays(ties.length, { firstDay: lastTableDay + 14, lastDay: o.season.lastDay });
+  const drawDay = (day: number): readonly CustomSettingRow[] => (copy.drawDates ? [['schedule_stage_draw_date', day]] : []);
+  const rounds = ties.map((count, r): LeaguePhaseRound => {
+    const isFinal = r === ties.length - 1;
+    const made = cupRound(koDays[r]!, count, isFinal ? 1 : 2, 0);
+    // The round before ends with its return game, eleven days after its first; the table with its last round.
+    const before = r === 0 ? lastTableDay : koDays[r - 1]! + 11;
+    // Stock has board objectives from the quarter-finals on, and none on the play-off or the round of 16.
+    const objectives = r > 0 && count <= 4 ? made.objectives : undefined;
+    const { settings, ...own } = copy.rounds[r]!;
+    return {
+      ...own, rounds: made.schedule.stage!,
+      ...(objectives ? { objectives } : {}),
+      settings: [...settings, ...(isFinal ? [] : drawDay(onOrAfter(before + 1, WEEKDAY.FRI)))],
+    };
+  });
+  return leaguePhase({
+    assetId: o.assetId,
+    entry: [{ type: 'setup', groups: [{ slots: shape.clubs, fill: o.fill, settings: [['standings_sort', potSort]] }] }],
+    seats: Array.from({ length: shape.clubs }, (_, i): SlotSource => ({ stage: 0, group: 0, position: i + 1 })),
+    games: shape.games,
+    league: {
+      sort: copy.sort,
+      rounds: tableDays.map((day) => wholeRound(day, shape.clubs / 2, SATURDAY_TIME)),
+      objectives: [{ type: 'REACH_GROUPS', position: 0 }],
+      settings: [...copy.league, ...drawDay(onOrBefore(first - 1, WEEKDAY.FRI))],
+    },
+    playoff: rounds[0]!, knockout: rounds.slice(1),
+    settings: { comp: copy.comp },
   });
 }
 

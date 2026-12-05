@@ -17,23 +17,9 @@ import {
   type CustomSettingRow, type CustomSpec, type CustomStageSpec, type FillSpec, type GroupsRound, type GroupsThrough, type Model, type SlotSource,
 } from '../src/index.ts';
 import { loadStockDb, stockModel } from './helpers.ts';
-import { expectRebuilt, rebuildIn, signature, stockLastSeason, stockObjectives, stockRounds } from './templates-helpers.ts';
+import { expectRebuilt, rebuildIn, signature, stockLastSeason, stockObjectives, stockRounds, stockSeats } from './templates-helpers.ts';
 
 const stock = stockModel();
-
-/** Who takes every place of a stock group by advancement, with the source written as a place of its own competition. */
-function stockSeats(model: Model, compPath: string, groupPath: string): (SlotSource | null)[] {
-  const comp = model.nodes.get(resolvePath(model, compPath)!)!;
-  const where = new Map<number, { stage: number; group: number }>();
-  comp.children.forEach((stageId, stage) => model.nodes.get(stageId)!.children.forEach((groupId, group) => where.set(groupId, { stage, group })));
-  const out: (SlotSource | null)[] = [];
-  for (const row of indexes(model).advTo.get(resolvePath(model, groupPath)!) ?? []) {
-    const from = where.get(toInt(row[0]));
-    if (!from) throw new Error(`stockSeats: ${groupPath} takes a club from another competition`);
-    out[toInt(row[3]) - 1] = { ...from, position: toInt(row[1]) };
-  }
-  return Array.from(out, (seat) => seat ?? null);
-}
 
 /**
  * The first `count` stages of a stock competition, all of them setup stages, as stages of a

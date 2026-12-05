@@ -8,8 +8,8 @@
  */
 import { expect } from 'vitest';
 import {
-  addCompetition, cloneModel, compOf, indexes, nodePath, REF_KEYS, refColumns, removeNode, renumber, resolvePath, subtreeIds, TASK_COL, toInt,
-  type CompetitionSpec, type DataFile, type Model, type Objective, type Round,
+  addCompetition, cloneModel, compOf, indexes, nodePath, REF_KEYS, refColumns, removeNode, renumber, resolvePath, slotCount, subtreeIds, TASK_COL, toInt,
+  type CompetitionSpec, type CustomSettingRow, type CustomStageSpec, type DataFile, type Model, type Objective, type Round, type SettingRow, type SlotSource,
 } from '../src/index.ts';
 import { isCanonical, unresolved } from './helpers.ts';
 
@@ -153,4 +153,87 @@ export function expectRebuilt(stock: Model, paths: readonly string[], specs: rea
   renumber(model);
   expect(isCanonical(model)).toBe(true);
   expect(signature(model, paths)).toEqual(signature(stock, paths));
+}
+
+// ---------------------------------------------------------------------------
+// reading a stock competition as the data a template is given
+// ---------------------------------------------------------------------------
+
+/** Who takes every place of a stock group by advancement, with the source written as a place of its own competition. */
+export function stockSeats(model: Model, compPath: string, groupPath: string): (SlotSource | null)[] {
+  const comp = model.nodes.get(resolvePath(model, compPath)!)!;
+  const where = new Map<number, { stage: number; group: number }>();
+  comp.children.forEach((stageId, stage) => model.nodes.get(stageId)!.children.forEach((groupId, group) => where.set(groupId, { stage, group })));
+  const out: (SlotSource | null)[] = [];
+  for (const row of indexes(model).advTo.get(resolvePath(model, groupPath)!) ?? []) {
+    const from = where.get(toInt(row[0]));
+    if (!from) throw new Error(`stockSeats: ${groupPath} takes a club from another competition`);
+    out[toInt(row[3]) - 1] = { ...from, position: toInt(row[1]) };
+  }
+  return Array.from(out, (seat) => seat ?? null);
+}
+
+/**
+ * The first `count` stages of a stock competition as bare pots: the same names and the same
+ * places, and nothing else. They stand in for what comes before the stages a template
+ * writes, where stock fills them in ways that go round in a circle (the Europa League takes
+ * the winner of the Conference League, which takes clubs that drop out of the Europa League),
+ * so the competitions cannot be built one after the other with every row in place.
+ */
+export function standIns(model: Model, compPath: string, count: number): CustomStageSpec[] {
+  const comp = model.nodes.get(resolvePath(model, compPath)!)!;
+  return comp.children.slice(0, count).map((stageId): CustomStageSpec => {
+    const stage = model.nodes.get(stageId)!;
+    return { type: 'setup', short: stage.short, name: stage.long, groups: stage.children.map((groupId) => ({ name: model.nodes.get(groupId)!.long, slots: slotCount(model, groupId) })) };
+  });
+}
+
+/** The settings rows of a stock object as rows to pass through, without the keys a template writes itself. */
+export function stockSettings(model: Model, path: string, skip: readonly string[]): CustomSettingRow[] {
+  const id = resolvePath(model, path);
+  if (id === undefined) throw new Error(`stockSettings: nothing at ${path}`);
+  return (indexes(model).settings.get(id) ?? []).filter((r) => !skip.includes(r[1]!)).map((r): CustomSettingRow => {
+    if (REF_KEYS.has(r[1]!)) throw new Error(`stockSettings: ${r[1]} on ${path} names an object, which a row passed through cannot`);
+    return [r[1]!, r[2]!];
+  });
+}
+
+/** The same for a competition's own rows, which are plain values. */
+export function stockCompSettings(model: Model, path: string, skip: readonly string[]): SettingRow[] {
+  return stockSettings(model, path, skip).map(([key, value]): SettingRow => [key, value as string]);
+}
+
+/** The values of one key on a stock object, in file order. */
+export function stockValues(model: Model, path: string, key: string): string[] {
+  const id = resolvePath(model, path);
+  if (id === undefined) throw new Error(`stockValues: nothing at ${path}`);
+  return (indexes(model).settings.get(id) ?? []).filter((r) => r[1] === key).map((r) => r[2]!);
+}
+
+/** The paths of the stages of a stock competition from its `from`-th on (counted from 0). */
+export function stagePaths(model: Model, compPath: string, from: number): string[] {
+  return model.nodes.get(resolvePath(model, compPath)!)!.children.slice(from).map((id) => nodePath(model, id));
+}
+
+/**
+ * What a rebuilt competition has to share with stock when its first stages are stand-ins:
+ * every row of the stages from `from` on, the competition's own settings, what it keeps for
+ * next season and last season's clubs.
+ */
+export function expectRebuiltFrom(stock: Model, model: Model, compPath: string, from: number): void {
+  const later = stagePaths(stock, compPath, from);
+  expect(stagePaths(model, compPath, from)).toEqual(later);
+  expect(signature(model, later)).toEqual(signature(stock, later));
+  const [built, original] = [signature(model, [compPath]), signature(stock, [compPath])];
+  expect(built.settings[compPath]).toEqual(original.settings[compPath]);
+  const ends = (rows: readonly string[] | undefined): string[] => (rows ?? []).filter((row) => row.startsWith('end,'));
+  expect(ends(built.tasks[compPath])).toEqual(ends(original.tasks[compPath]));
+  expect(built.initteams).toEqual(original.initteams);
+  expect(built.compids).toEqual(original.compids);
+  expect(Object.keys(built.objects)).toEqual(Object.keys(original.objects));
+  // And what was built is sound on its own terms: every id resolves and it renumbers into file order.
+  expect(unresolved(model)).toEqual([]);
+  renumber(model);
+  expect(isCanonical(model)).toBe(true);
+  expect(signature(model, later)).toEqual(signature(stock, later));
 }
