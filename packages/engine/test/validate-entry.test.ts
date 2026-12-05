@@ -125,6 +125,32 @@ describe('fill rows, resolved', () => {
     expect(codes(world)).toEqual([]);
   });
 
+  it('a group no fill task names has to get its clubs by advancement', () => {
+    const { world, cup, stage, pot } = cupWithPot(2);
+    const issues = entryIssues(world);
+    expect(issues.map((i) => `${i.sev} ${i.code}`)).toEqual(['error entry.empty']);
+    expect(issues[0]!.msg).toBe('C201/S1/G1 has 2 places and no fill task: nobody comes into it when the season starts');
+    expect(issues[0]!.id).toBe(pot);
+    const earlier = world.group(stage, 'G2', 2);
+    world.task(cup, 'start', 'FillWithTeam', earlier, 1, 901).task(cup, 'start', 'FillWithTeam', earlier, 2, 902);
+    world.advance(earlier, 1, pot, 1);
+    expect(entryIssues(world).map((i) => i.msg)).toEqual(['C201/S1/G1 has 2 places and no fill task, with 1 place filled by advancement: 1 place has nobody when the season starts']);
+    world.advance(earlier, 2, pot, 2);
+    expect(codes(world)).toEqual([]);
+  });
+
+  it('leaves the competitions the game fills itself alone: a friendly, a pre-season tournament', () => {
+    const world = new World();
+    const friendly = world.comp(900, 'INTERFRIENDLY');
+    const games = world.node(4, 'S1', friendly);
+    world.set(games, 'match_stagetype', 'FRIENDLY');
+    world.group(games, 'G1', 8);
+    // A pre-season tournament is a level of its own, with its groups straight under it (CLAUDE.md section 4.1).
+    const summer = world.node(6, 'C90001', world.model().rootId);
+    world.slots(world.node(5, 'G1', summer), 8);
+    expect(codes(world)).toEqual([]);
+  });
+
   it('counts what the rows ask for at most where a rule is not known', () => {
     const { world, cup, pot } = cupWithPot(8);
     world.task(cup, 'start', 'FillFromTopCoefficientCountry', pot, 1, 4, 4);

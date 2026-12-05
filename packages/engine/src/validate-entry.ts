@@ -20,6 +20,8 @@
  *
  * With the resolver (simulate/seating.ts), which needs leagueteamlinks.txt:
  *  - [E] `entry.empty`: places of a group that neither a fill nor advancement brings a club to.
+ *    A group no fill task names at all is held to it too, but for the two kinds of competition
+ *    the game fills itself: the pre-season tournaments and the friendlies (stock's 13 such groups).
  *  - [W] `entry.dead`: a fill row that can never seat anybody, because rows that name their
  *    clubs take every place before it.
  *
@@ -241,5 +243,16 @@ export function validateEntry(model: Model, db: DbLookup | undefined, add: AddIs
       add('warn', 'entry.dead', 'tasks', groupId,
         `${entryCells(row.rule).action} on ${nodeLabel(model, groupId)} can never seat anybody: every place is taken before it, by advancement or by rows that name their teams`, row.row + 1);
     });
+  }
+
+  // A group no fill task names at all: its clubs have to come by advancement. The game fills two kinds of competition
+  // itself, and stock has no other group like this: its 11 pre-season tournaments and its 2 friendlies.
+  for (const [groupId, group] of seating.groups) {
+    if (byGroup.has(groupId) || group.kind === 'friendly') continue;
+    if (compOf(model, groupId)?.level !== LEVEL.COMP) continue;
+    const free = group.seats.filter((seat, i) => seat === null && !group.advanced.has(i)).length;
+    if (free === 0) continue;
+    add('error', 'entry.empty', 'tasks', groupId,
+      `${nodeLabel(model, groupId)} has ${plural(group.seats.length, 'place')} and no fill task${group.advanced.size > 0 ? `, with ${plural(group.advanced.size, 'place')} filled by advancement` : ''}: ${free === group.seats.length ? 'nobody comes into it' : `${plural(free, 'place')} ${free === 1 ? 'has' : 'have'} nobody`} when the season starts`);
   }
 }
