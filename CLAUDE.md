@@ -19,6 +19,7 @@ Reference material in this repo:
 - `reference/stock/` holds the 11 stock FC 27 compdata files (golden fixtures).
 - `limits.json` holds the known hard limits (§12).
 - `reference/db/` holds Samer's FET database exports (teams, leagues, kits, players, language strings…), see §4B. Read-only golden fixtures too.
+- **`KNOCKOUT.md`** is Samer's paper on how clubs get from a group stage into a knockout (pasted into the chat on 4 Dec 2026). Its decision: **stock templates only**, CompForge never invents such a format. Read it before touching anything with a group stage. Its last part, under its own heading, is what Claude found in the stock files.
 - Design canvas with the 5 target screens: https://claude.ai/artifact/STQ7UUUf78ZDSR27vVrvfd
 - Prototype viewer/builder: https://claude.ai/artifact/GcFbDPRFDWtLtB2uvojHuY
 
@@ -49,6 +50,7 @@ Four parts, built in this order:
 ```
 compforge/
   CLAUDE.md
+  KNOCKOUT.md              Samer's paper: from groups into a knockout, stock templates only
   apps/desktop/            Tauri + React app
   packages/engine/         TS compdata engine (parse, model, validate, renumber, templates, simulate)
     test/golden.test.ts    stock round-trip, must be byte-identical
