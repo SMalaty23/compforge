@@ -9,8 +9,11 @@
  * What is Claude's: that only the one competition is played (a whole season 200 times would
  * take minutes), that a competition which is not due in the first year is played in the first
  * year it is, and that every run starts from the files as they are, not from the run before.
+ * Also Claude's: before such a later year, the competitions whose final tables it reads are
+ * played in the years they are due (a tournament's qualifiers), so that its pots have clubs.
  */
 import type { Db } from '../db.ts';
+import { entriesOf, entryTable } from '../entry.ts';
 import { compOf, indexes, type Model } from '../model.ts';
 import { LEVEL } from '../schema.ts';
 import { fmt, plural, toInt } from '../util.ts';
@@ -90,13 +93,31 @@ export function checkFormat(model: Model, db: Db, compId: number, options: { run
     }
   }
 
+  // The competitions whose final tables those read at the start of a season, and theirs: the
+  // qualifiers of a tournament. They are played in the years before, when there are any.
+  const earlier = new Set<number>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const id of [...only, ...earlier]) {
+      for (const entry of entriesOf(model, id)) {
+        const source = entryTable(entry.rule);
+        if (source !== null && model.nodes.has(source) && !only.has(source) && !earlier.has(source)) {
+          earlier.add(source);
+          grew = true;
+        }
+      }
+    }
+  }
+
   const ratings = readRatings(db);
   const start = stockStart(model, db);
   const index = Math.max(0, playedIn(model, comp, base).next - base);
   out.year = base + index;
   out.firstSeason = index === 0;
   for (let k = 0; k < runs; k++) {
-    const season = playSeason(model, ratings, start, index, seed + k, only);
+    let from = start;
+    if (earlier.size > 0) for (let before = 0; before < index; before++) from = playSeason(model, ratings, from, before, seed + k, earlier).end;
+    const season = playSeason(model, ratings, from, index, seed + k, only);
     const mine = season.comps.get(compId);
     const findings = season.findings.filter((f) => f.comp === compId);
     if (mine?.status !== 'played' && mine?.status !== 'unfinished') {

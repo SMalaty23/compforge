@@ -419,10 +419,27 @@ describe('stock: after a group stage', () => {
     expect(check.rematchRuns).toBeGreaterThan(0);
   });
 
-  it('leaves out what the dry run leaves out: the EURO, whose pots nobody has read', () => {
+  it('plays the EURO in 2028 with the 24 its qualifiers left, and counts its rematches', () => {
+    // The qualifiers are played in 2026 first: the files have nobody in their table. The four
+    // pots then each take the next six of it (ENTRY.md §2.4, the paper's reading).
     const check = checkFormat(model, db, at('UEFA/C980'), { runs: 20 });
-    expect(check).toMatchObject({ runs: 1, year: 2028, played: 0, rematchRuns: 0 });
-    expect(check.leftOut).not.toBeNull();
+    expect(check).toMatchObject({ runs: 20, year: 2028, firstSeason: false, played: 20, leftOut: null, emptyRuns: 0, drawRuns: 0, otherRuns: 0, notApplied: [] });
+    // A third-placed club comes into its tie by rank alone, so it can meet the winner of its own group.
+    expect(check.rematchRuns).toBeGreaterThan(0);
+    expect(check.rematchRuns).toBeLessThan(20);
+  });
+
+  it('plays the Asian Champions League, whose draw keeps the two clubs of a group apart', () => {
+    // Its clubs come by FillFromLeagueMaxFromCountry, read as ENTRY.md §2.7 has it.
+    expect(checkFormat(model, db, at('AFC/C3005'), { runs: 20 })).toMatchObject({
+      runs: 20, year: 2026, played: 20, leftOut: null, rematchRuns: 0, emptyRuns: 0, drawRuns: 0, otherRuns: 0,
+    });
+  });
+
+  it('leaves out what the dry run leaves out: the Champions League, whose clubs come by coefficient rank', () => {
+    const check = checkFormat(model, db, at('UEFA/C223'), { runs: 20 });
+    expect(check).toMatchObject({ runs: 1, year: 2026, played: 0, rematchRuns: 0 });
+    expect(check.leftOut).toContain('country coefficient rank');
   });
 
   it('finds nothing in the EFL Trophy: its draw keeps the clubs of a group apart', () => {

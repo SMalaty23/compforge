@@ -62,7 +62,7 @@ interface Run {
 
 /** Settings that may decide who goes where and that the simulator does not apply. */
 const NOT_APPLIED: readonly string[] = [
-  'advance_standingsrank', 'standings_checkrank', 'advance_teamcompdependency', 'advance_lsp_force_stage_logic',
+  'advance_standingsrank', 'standings_checkrank', 'advance_lsp_force_stage_logic',
   'advance_2026_wc_third_place_setup', 'advance_does_not_adv_further',
 ];
 
@@ -723,5 +723,5 @@ export function playSeason(
     .sort((a, b) => (a.match.day ?? Infinity) - (b.match.day ?? Infinity) || (a.match.time ?? 0) - (b.match.time ?? 0) || a.i - b.i)
     .map((m) => m.match);
 
-  return { index, year, start, end: { leagues, tables }, comps, groups, matches, moves, findings };
+  return { index, year, start, end: { leagues, tables, ...(start.nations ? { nations: start.nations } : {}) }, comps, groups, matches, moves, findings };
 }

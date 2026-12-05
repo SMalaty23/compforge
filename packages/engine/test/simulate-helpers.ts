@@ -28,6 +28,9 @@ export class World {
   private readonly initteams: string[] = [];
   private readonly teams: string[] = [];
   private readonly links: string[] = [];
+  private readonly leagueRows: string[] = [];
+  private readonly nationLinks: string[] = [];
+  private readonly nationRows: string[] = [];
   /** The nation every competition goes under unless a test says otherwise. */
   readonly nation = 2;
 
@@ -76,6 +79,27 @@ export class World {
   club(id: number, league: number, position: number, rating = 70): this {
     this.teams.push(`${id}\tClub ${id}\t${rating}`);
     this.links.push(`${id}\t${league}\t${position}`);
+    return this;
+  }
+
+  /**
+   * A league of leagues.txt and the country it is in. The database has a leagues table only
+   * when a test adds one, and then it has to name every league the test fills from.
+   */
+  country(league: number, nation: number): this {
+    this.leagueRows.push(`${league}\t${nation}\tLeague ${league}`);
+    return this;
+  }
+
+  /** A row of teamnationlinks.txt: a club of a list (a league id), and the nation it counts for. */
+  special(list: number, team: number, nation: number): this {
+    this.nationLinks.push(`${list}\t${team}\t${nation}`);
+    return this;
+  }
+
+  /** A nation of nations.txt. The database has that table only when a test adds one. */
+  nationRow(id: number): this {
+    this.nationRows.push(`${id}\tNation ${id}`);
     return this;
   }
 
@@ -148,11 +172,15 @@ export class World {
     };
   }
 
-  /** The two database tables the simulator reads, as text, by file name. */
-  tables(): Record<'teams' | 'leagueteamlinks', string> {
+  /** The database tables the simulator reads, as text, by file name. The last three only when a test added rows to them. */
+  tables(): Record<'teams' | 'leagueteamlinks', string> & Partial<Record<'leagues' | 'teamnationlinks' | 'nations', string>> {
+    const text = (header: string, rows: readonly string[]): string => [header, ...rows].join('\r\n') + '\r\n';
     return {
-      teams: ['teamid\tteamname\toverallrating', ...this.teams].join('\r\n') + '\r\n',
-      leagueteamlinks: ['teamid\tleagueid\tcurrenttableposition', ...this.links].join('\r\n') + '\r\n',
+      teams: text('teamid\tteamname\toverallrating', this.teams),
+      leagueteamlinks: text('teamid\tleagueid\tcurrenttableposition', this.links),
+      ...(this.leagueRows.length > 0 ? { leagues: text('leagueid\tcountryid\tleaguename', this.leagueRows) } : {}),
+      ...(this.nationLinks.length > 0 ? { teamnationlinks: text('leagueid\tteamid\tnationid', this.nationLinks) } : {}),
+      ...(this.nationRows.length > 0 ? { nations: text('nationid\tnationname', this.nationRows) } : {}),
     };
   }
 
@@ -161,8 +189,7 @@ export class World {
   }
 
   db(): Db {
-    const tables = this.tables();
-    return buildDb([parseTable('teams', tables.teams), parseTable('leagueteamlinks', tables.leagueteamlinks)]);
+    return buildDb(Object.entries(this.tables()).map(([name, text]) => parseTable(name, text)));
   }
 }
 

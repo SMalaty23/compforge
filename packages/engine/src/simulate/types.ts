@@ -18,6 +18,22 @@ export interface SeasonStart {
    * (CONFIRMED, CLAUDE.md §4.7). Null where no club is recorded.
    */
   tables: ReadonlyMap<number, readonly (number | null)[]>;
+  /**
+   * Which country a league and a club count for. It is the same every season. Left out when
+   * leagues.txt was not loaded; a fill that needs it then stops its competition.
+   */
+  nations?: NationBook;
+}
+
+/** Which country a league and a club count for (leagues.txt and teamnationlinks.txt, CLAUDE.md §4B). */
+export interface NationBook {
+  /** `countryid` of every league of leagues.txt. */
+  leagues: ReadonlyMap<number, number>;
+  /**
+   * The clubs of teamnationlinks.txt: the list each is in (a league id: Rest of World, the two
+   * CONMEBOL lists, the national teams) and the nation its row gives it.
+   */
+  special: ReadonlyMap<number, { list: number; nation: number }>;
 }
 
 export interface SimOptions {
@@ -86,7 +102,7 @@ export type CompStatus =
 export type SimWhy =
   /** Clubs come by country coefficient rank (open question 5). */
   | 'coefficient'
-  /** `FillFromSpecialTeamsWithNation`, `FillFromLeagueMaxFromCountry`, `FillFromCompTablePosBackupSameLeague`, or a task nobody has read yet. */
+  /** `FillFromSpecialTeamsWithNation` (which of a nation's clubs come is not known), or a task nobody has read yet. */
   | 'task'
   /** A second number on `FillFromLeague`: the MLS conferences (open question 7). */
   | 'conference'
@@ -95,7 +111,7 @@ export type SimWhy =
    * neither table is a cup's, or the cup and its backup league have no club left (open question 6).
    */
   | 'double-winner'
-  /** Several groups read the same final table (open question 6). */
+  /** Kept for older runs: several groups read the same final table. Since ENTRY.md each takes the next places. */
   | 'shared-table'
   /** Last season's table has nobody in a place that is read. */
   | 'empty-table'
@@ -105,7 +121,7 @@ export type SimWhy =
   | 'invited'
   /** A group the simulator has no reading for. */
   | 'no-reading'
-  /** It waits for clubs from a competition that is not played. */
+  /** It waits for clubs from a competition that is not played, or leaves out the clubs of one whose clubs are not known. */
   | 'waits'
   /** A mistake in the data: a place nobody fills, a group that never got its clubs. */
   | 'broken'

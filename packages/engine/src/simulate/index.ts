@@ -26,9 +26,11 @@ export {
 } from './structure.ts';
 export { roundsOn, tableOn } from './replay.ts';
 export {
-  seatSeasonStart, type SeatOrigin, type Seating, type StartBlock, type StartFinding, type StartGroup, type StartSeat,
+  dependsOn, seatSeasonStart,
+  type EntryOutcome, type EntryReading, type PassedWhy, type SeatOrigin, type Seating, type StartBlock, type StartFinding, type StartGroup,
+  type StartSeat,
 } from './seating.ts';
-export { readLeagues, readRatings, readTables, stockStart } from './world.ts';
+export { readLeagues, readNations, readRatings, readTables, stockStart } from './world.ts';
 
 /**
  * How the simulator reads the files, where that is its own reading and not a confirmed fact.
@@ -45,6 +47,9 @@ export const SIM_NOTES: readonly string[] = [
   'advance_standingskeep is read as "the whole record comes along", advance_pointskeep as "the points come along".',
   'A level tie goes to extra time when the end rules list it, then to penalties. No away-goals rule is applied.',
   'Draws are plain random: limits on clubs from one country are not applied. Where a round rules out two clubs of one group (advance_maxteamsgroup 1), the draw is made again until no tie has two. How the game itself makes such a draw is not known.',
+  'Four ways of seating clubs are read as ENTRY.md has them, and the paper itself marks them as not proven in the game. FillFromLeagueMaxFromCountry: the next clubs of the league, while its country has fewer than the cap in the competition. FillFromCompTablePosBackupSameLeague: the backup is the league the club plays in. A table that one competition reads more than once: each row takes the next places. A competition that depends on another (advance_teamcompdependency): the clubs that are in the other one do not come.',
+  'A club counts for the country of its league. A club of a list of teamnationlinks.txt (Rest of World, the CONMEBOL lists) counts for the nation its row there gives it.',
+  'A pot whose advance_standingskeep names a knockout stage hands its clubs on as they were seated.',
 ];
 
 /** Play `seasons` seasons from the files, each from what the one before left. The model and the database are only read. */

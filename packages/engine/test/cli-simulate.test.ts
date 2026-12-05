@@ -160,9 +160,9 @@ describe('compforge simulate --format: one competition, many times over (KNOCKOU
   });
 
   it('says so when the dry run cannot play the competition', () => {
-    const r = run('simulate', 'reference/stock', '--format', 'UEFA/C980');
+    const r = run('simulate', 'reference/stock', '--format', 'UEFA/C223');
     expect(r.code).toBe(EXIT.OK);
-    expect(r.out).toContain('The dry run cannot play it, so nothing was counted. Several groups of C980 each take clubs from the final table of C981.');
+    expect(r.out).toContain('The dry run cannot play it, so nothing was counted. Its clubs come by country coefficient rank, and no file says which rank a country holds (open question 5).');
     expect(r.out).not.toContain('Played ');
   });
 
