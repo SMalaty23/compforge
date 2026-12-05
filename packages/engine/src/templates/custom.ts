@@ -20,10 +20,15 @@
  * the EURO and the World Cup whole. Two things are here for those: a stage with a short name
  * of its own (`short`) and final places read from more than one group (`recordAlso`).
  *
- * Not covered: clubs that come from another competition's table by advancement (the
- * play-off templates do that, with the rows a play-off competition needs).
+ * Every way FC 27 puts teams into a competition can be written (ENTRY.md, Samer's paper): the
+ * ten fill tasks as `FillSpec`, clubs that come out of another competition by advancement
+ * (`fromOutside`: the Libertadores' third-placed clubs into the Sudamericana) and the
+ * competitions that have to be settled first (`dependsOn`, `advance_teamcompdependency`).
+ * So the league phases of the UEFA cups and the two CONMEBOL cups are rebuilt whole too.
  */
-import { resolvePath, type Model } from '../model.ts';
+import { entryRow, type EntryRule } from '../entry.ts';
+import { addRows } from '../edit.ts';
+import { resolvePath, slotCount, type Model } from '../model.ts';
 import { LEVEL } from '../schema.ts';
 import {
   advance, checkAssetFree, checkCompetitionHome, checkGames, checkLegs, checkRounds, checkZones, competition, fail, isInt, lastSeason, node, objectives,
@@ -47,14 +52,46 @@ export interface SlotSource {
  */
 export type CustomSettingRow = readonly [key: string, value: string | number | { stage: number; group?: number }];
 
-/** A fill task: clubs put into a group at season start. */
+/** As the `comp` of a fill: this competition's own table. Stock: the holder of the Champions League comes in by it. */
+export const OWN_TABLE = '.';
+
+/**
+ * A fill task: teams put into a group at season start. One for each of the ten actions of
+ * stock (ENTRY.md §0); what the game does with each is in `ENTRY_READING` (entry.ts).
+ */
 export type FillSpec =
-  /** Every club of a league in the database (`FillFromLeague`, or `FillFromLeagueInOrder`). */
-  | { league: number; inOrder?: boolean }
-  /** Named clubs by team id, into the slots from `firstSlot` (default 1) on (`FillWithTeam`). */
+  /**
+   * Every club of a league in the database (`FillFromLeague`, or `FillFromLeagueInOrder`).
+   * `part` is the task's second number: `0` but for the two MLS conferences (`1`, `2`).
+   */
+  | { league: number; inOrder?: boolean; part?: number }
+  /** The next `top` clubs of a league, while its nation has fewer than `cap` clubs in the competition (`FillFromLeagueMaxFromCountry`). */
+  | { league: number; top: number; cap: number }
+  /** Named teams by id, into the slots from `firstSlot` (default 1) on (`FillWithTeam`). */
   | { teams: readonly number[]; firstSlot?: number }
-  /** The first `places` clubs of another competition's last-season table (`FillFromCompTable`). */
-  | { comp: string; places: number };
+  /**
+   * The first `places` clubs of a competition's last-season table (`FillFromCompTable`). `comp`
+   * is its path, or `OWN_TABLE`. With `backupLeague`, a club that is in already gives its place
+   * to the next club of that league (`FillFromCompTableBackupLeague`); with `backupOwnLeague`,
+   * to the next of its own league (`FillFromCompTablePosBackupSameLeague`).
+   */
+  | { comp: string; places: number; backupLeague?: number; backupOwnLeague?: boolean }
+  /** `clubs` teams of a nation out of teamnationlinks: clubs with no league in the game (`FillFromSpecialTeamsWithNation`). */
+  | { nation: number; clubs: number }
+  /** UEFA's own: `clubs` of the country that holds a coefficient rank, capped per country (`FillFromTopCoefficientCountry`). */
+  | { coefficientRank: number; clubs: number; cap: number }
+  /** UEFA's own: the same by the ranking of one season (`FillFromTopYear5CoefficientCountry`). */
+  | { seasonCoefficientRank: number; clubs: number };
+
+/** A place of a group of another competition, which has to be in the model already. */
+export interface OutsideSource {
+  /** Path of that group (`CNBL/C1003/S3/G3`). */
+  path: string;
+  /** The place there, from 1; 0 draws a club at random from a pot. */
+  position: number;
+  /** The place of this group it takes, from 1. */
+  slot: number;
+}
 
 export interface CustomGroupSpec {
   /** Long name. Default: blank, or `FCE_Group_A`... in a group stage. */
@@ -68,6 +105,11 @@ export interface CustomGroupSpec {
   labels?: boolean;
   /** Who takes slot 1, 2, 3... by advancement. `null` leaves a slot to the fill tasks. */
   from?: readonly (SlotSource | null)[];
+  /**
+   * Clubs that come out of another competition by advancement. Stock: the eight third-placed
+   * clubs of the Libertadores' groups go into a pot of the Sudamericana (KNOCKOUT.md §4).
+   */
+  fromOutside?: readonly OutsideSource[];
   /** Fill tasks, in order. */
   fill?: readonly FillSpec[];
   objectives?: readonly Objective[];
@@ -127,6 +169,11 @@ export interface CustomSpec {
   recordAlso?: readonly { stage: number; group: number; position: number; place: number }[];
   /** Last season's final places as team ids, champion first (initteams.txt). */
   lastSeason?: readonly number[];
+  /**
+   * Competitions that have to be settled before this one, by path (`advance_teamcompdependency`).
+   * Stock: the Europa League names the Champions League, the Sudamericana the Libertadores.
+   */
+  dependsOn?: readonly string[];
   stages: readonly CustomStageSpec[];
   /** Rows written as they are on the competition, after the template's own. */
   settings?: { comp?: readonly SettingRow[] };
@@ -155,8 +202,43 @@ export function customSlots(stage: Pick<CustomStageSpec, 'type'>, group: Pick<Cu
   return stage.type === 'knockout' ? 2 : (group.slots ?? 0);
 }
 
-const isFillLeague = (f: FillSpec): f is Extract<FillSpec, { league: number }> => 'league' in f;
-const isFillTeams = (f: FillSpec): f is Extract<FillSpec, { teams: readonly number[] }> => 'teams' in f;
+type FillCapped = Extract<FillSpec, { top: number }>;
+type FillTeams = Extract<FillSpec, { teams: readonly number[] }>;
+type FillTable = Extract<FillSpec, { comp: string }>;
+type FillNation = Extract<FillSpec, { nation: number }>;
+type FillRank = Extract<FillSpec, { coefficientRank: number }>;
+type FillSeasonRank = Extract<FillSpec, { seasonCoefficientRank: number }>;
+
+const isFillCapped = (f: FillSpec): f is FillCapped => 'top' in f;
+const isFillTeams = (f: FillSpec): f is FillTeams => 'teams' in f;
+const isFillTable = (f: FillSpec): f is FillTable => 'comp' in f;
+const isFillNation = (f: FillSpec): f is FillNation => 'nation' in f;
+const isFillRank = (f: FillSpec): f is FillRank => 'coefficientRank' in f;
+const isFillSeasonRank = (f: FillSpec): f is FillSeasonRank => 'seasonCoefficientRank' in f;
+
+/** How many teams a fill asks for; null for a whole league. */
+export function fillCount(fill: FillSpec): number | null {
+  if (isFillTeams(fill)) return fill.teams.length;
+  if (isFillTable(fill)) return fill.places;
+  if (isFillCapped(fill)) return fill.top;
+  if (isFillNation(fill) || isFillRank(fill) || isFillSeasonRank(fill)) return fill.clubs;
+  return null;
+}
+
+/** The rows of tasks.txt a fill is, once the competition has its id. `own` is the competition, `target` the group. */
+function fillRules(model: Model, own: number, fill: FillSpec): EntryRule[] {
+  if (isFillTeams(fill)) return fill.teams.map((team, i): EntryRule => ({ kind: 'team', slot: (fill.firstSlot ?? 1) + i, team }));
+  if (isFillTable(fill)) {
+    const comp = fill.comp === OWN_TABLE ? own : resolvePath(model, fill.comp)!;
+    if (fill.backupLeague !== undefined) return [{ kind: 'tableBackupLeague', comp, league: fill.backupLeague, count: fill.places }];
+    return [fill.backupOwnLeague ? { kind: 'tableBackupOwnLeague', comp, count: fill.places } : { kind: 'table', comp, count: fill.places }];
+  }
+  if (isFillCapped(fill)) return [{ kind: 'leagueCapped', league: fill.league, count: fill.top, cap: fill.cap }];
+  if (isFillNation(fill)) return [{ kind: 'nation', nation: fill.nation, count: fill.clubs }];
+  if (isFillRank(fill)) return [{ kind: 'coefficient', rank: fill.coefficientRank, count: fill.clubs, cap: fill.cap }];
+  if (isFillSeasonRank(fill)) return [{ kind: 'coefficientSeason', rank: fill.seasonCoefficientRank, count: fill.clubs }];
+  return [{ kind: 'league', league: fill.league, inOrder: fill.inOrder === true, part: fill.part ?? 0 }];
+}
 
 export function checkCustom(model: Model, parentId: number, spec: CustomSpec): void {
   checkCompetitionHome(model, parentId, spec.assetId);
@@ -166,6 +248,10 @@ export function checkCustom(model: Model, parentId: number, spec: CustomSpec): v
   if (spec.promotesTo !== undefined && (!isInt(spec.promotesTo) || spec.promotesTo <= 0)) fail(`promotesTo must be a league's asset id, got ${spec.promotesTo}`);
   if (spec.relegatesTo !== undefined && (!isInt(spec.relegatesTo) || spec.relegatesTo < 0)) fail(`relegatesTo must be a league's asset id or 0, got ${spec.relegatesTo}`);
   if ((spec.lastSeason ?? []).some((t) => !isInt(t))) fail('lastSeason must be team ids');
+  for (const path of spec.dependsOn ?? []) {
+    const id = resolvePath(model, path);
+    if (id === undefined || model.nodes.get(id)?.level !== LEVEL.COMP) fail(`dependsOn: there is no competition at "${path}" to settle first`);
+  }
   // A second asset id (stock: the league's own id on an Apertura) must be free like the first.
   for (const [key, value] of spec.settings?.comp ?? []) if (key === 'asset_id') checkAssetFree(model, value);
 
@@ -209,17 +295,50 @@ export function checkCustom(model: Model, parentId: number, spec: CustomSpec): v
         // Stock draws at random only out of setup pots (all 934 rows).
         if (source.position === 0 && fromStage.type !== 'setup') fail(`${where}, place ${i + 1}: only a pot can be drawn from at random, and stage ${source.stage + 1} is a ${fromStage.type} stage`);
       });
+      const taken = new Set<number>();
+      (group.from ?? []).forEach((source, i) => { if (source !== null) taken.add(i + 1); });
+      for (const outside of group.fromOutside ?? []) {
+        const id = resolvePath(model, outside.path);
+        const there = id === undefined ? undefined : model.nodes.get(id);
+        if (!there || there.level !== LEVEL.GROUP) return fail(`${where}: there is no group at "${outside.path}" to take a club from`);
+        const cap = slotCount(model, there.id);
+        if (!isInt(outside.position) || outside.position < 0 || outside.position > cap) fail(`${where}: asks for place ${outside.position} of "${outside.path}", which has ${cap}`);
+        if (!isInt(outside.slot) || outside.slot < 1 || outside.slot > size) fail(`${where} has ${size} places, and a club of "${outside.path}" is sent to place ${String(outside.slot)}`);
+        if (taken.has(outside.slot)) fail(`${where}: place ${outside.slot} is filled twice by advancement`);
+        taken.add(outside.slot);
+      }
       for (const fill of group.fill ?? []) {
-        if (isFillLeague(fill)) {
-          if (!isInt(fill.league) || fill.league <= 0) fail(`${where}: ${String(fill.league)} is not a league id`);
-        } else if (isFillTeams(fill)) {
+        const count = (n: unknown, what: string): void => {
+          if (!isInt(n) || n < 1) fail(`${where}: ${what} must be 1 or more, got ${String(n)}`);
+        };
+        if (isFillTeams(fill)) {
           if (fill.teams.some((t) => !isInt(t) || t <= 0)) fail(`${where}: named clubs must be team ids`);
           const first = fill.firstSlot ?? 1;
           if (!isInt(first) || first < 1 || first + fill.teams.length - 1 > size) fail(`${where}: ${fill.teams.length} named clubs from place ${first} do not fit its ${size} places`);
-        } else {
-          const id = resolvePath(model, fill.comp);
-          if (id === undefined || model.nodes.get(id)?.level !== LEVEL.COMP) fail(`${where}: there is no competition at "${fill.comp}" to read a table from`);
+        } else if (isFillTable(fill)) {
+          if (fill.comp !== OWN_TABLE) {
+            const id = resolvePath(model, fill.comp);
+            if (id === undefined || model.nodes.get(id)?.level !== LEVEL.COMP) fail(`${where}: there is no competition at "${fill.comp}" to read a table from`);
+          }
           if (!isInt(fill.places) || fill.places < 1) fail(`${where}: "${fill.comp}" must give at least one place, got ${fill.places}`);
+          if (fill.backupLeague !== undefined && (!isInt(fill.backupLeague) || fill.backupLeague <= 0)) fail(`${where}: ${String(fill.backupLeague)} is not a league id to fall back on`);
+          if (fill.backupLeague !== undefined && fill.backupOwnLeague) fail(`${where}: a fill falls back on a named league or on the club's own, not both`);
+        } else if (isFillNation(fill)) {
+          if (!isInt(fill.nation) || fill.nation <= 0) fail(`${where}: ${String(fill.nation)} is not a nation id`);
+          count(fill.clubs, 'the number of clubs of a nation');
+        } else if (isFillRank(fill)) {
+          count(fill.coefficientRank, 'a coefficient rank');
+          count(fill.clubs, 'the number of clubs of a country');
+          count(fill.cap, 'the most clubs of a country');
+        } else if (isFillSeasonRank(fill)) {
+          count(fill.seasonCoefficientRank, 'a coefficient rank');
+          count(fill.clubs, 'the number of clubs of a country');
+        } else {
+          if (!isInt(fill.league) || fill.league <= 0) fail(`${where}: ${String(fill.league)} is not a league id`);
+          if (isFillCapped(fill)) {
+            count(fill.top, 'the number of clubs of a league');
+            count(fill.cap, 'the most clubs of a country');
+          } else if (fill.part !== undefined && (!isInt(fill.part) || fill.part < 0)) fail(`${where}: the second number of a league fill is 0 or more, got ${String(fill.part)}`);
         }
       }
     });
@@ -276,6 +395,7 @@ export function buildCustom(model: Model, parentId: number, spec: CustomSpec, in
   const comp = competition(model, parentId, spec.assetId, spec.compType, index);
   if (spec.promotesTo !== undefined) set(model, comp, 'info_league_promo', spec.promotesTo);
   if (spec.relegatesTo !== undefined) set(model, comp, 'info_league_releg', spec.relegatesTo);
+  for (const path of spec.dependsOn ?? []) set(model, comp, 'advance_teamcompdependency', resolvePath(model, path)!);
   setAll(model, comp, spec.settings?.comp);
 
   // Objects first, so that a group can take clubs from any other group whatever the order.
@@ -337,6 +457,7 @@ export function buildCustom(model: Model, parentId: number, spec: CustomSpec, in
       (group.from ?? []).forEach((source, i) => {
         if (source !== null) advance(model, groupIds[source.stage]![source.group]!, source.position, groupIds[s]![g]!, i + 1);
       });
+      for (const outside of group.fromOutside ?? []) advance(model, resolvePath(model, outside.path)!, outside.position, groupIds[s]![g]!, outside.slot);
     });
   });
 
@@ -345,9 +466,7 @@ export function buildCustom(model: Model, parentId: number, spec: CustomSpec, in
     stage.groups.forEach((group, g) => {
       const target = groupIds[s]![g]!;
       for (const fill of group.fill ?? []) {
-        if (isFillLeague(fill)) task(model, comp, 'start', fill.inOrder ? 'FillFromLeagueInOrder' : 'FillFromLeague', target, fill.league);
-        else if (isFillTeams(fill)) fill.teams.forEach((team, i) => task(model, comp, 'start', 'FillWithTeam', target, (fill.firstSlot ?? 1) + i, team));
-        else task(model, comp, 'start', 'FillFromCompTable', target, resolvePath(model, fill.comp)!, fill.places);
+        addRows(model, 'tasks', fillRules(model, comp, fill).map((rule) => entryRow(comp, target, rule)));
       }
     });
   });
