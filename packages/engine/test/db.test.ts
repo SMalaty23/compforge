@@ -10,7 +10,7 @@ import {
   toInt, validate,
 } from '../src/index.ts';
 import { decodeBytes, encodeText, isValidatorTable, loadDbDir } from '../src/node.ts';
-import { DB_DIR, loadStockDb, stockModel } from './helpers.ts';
+import { beyondStock, DB_DIR, loadStockDb, stockModel } from './helpers.ts';
 
 const tableFiles = readdirSync(DB_DIR).filter((f) => f.endsWith('.txt')).sort();
 
@@ -121,8 +121,8 @@ describe('validate: stock against the real database', () => {
     expect(issues.filter((i) => i.sev !== 'info')).toEqual([]);
   });
 
-  it('the only notes are three stale info_special_team_id values that ship with the game', () => {
-    const issues = validate(stockModel(), { db });
+  it('the only notes about the database are three stale info_special_team_id values that ship with the game', () => {
+    const issues = beyondStock(validate(stockModel(), { db }));
     expect(issues.map((i) => i.code)).toEqual(['team.missing-special', 'team.missing-special', 'team.missing-special']);
     expect(issues.map((i) => /info_special_team_id (\d+)/.exec(i.msg)![1])).toEqual(['315', '100765', '100767']);
     // both on the Europa League and Conference League entry groups

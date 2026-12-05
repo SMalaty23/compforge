@@ -10,7 +10,7 @@ import {
   renumber, resolvePath, serialize, validate, type CompdataFiles, type DbLookup, type Issue, type IssueCode,
   type ValidateOptions,
 } from '../src/index.ts';
-import { crlf, REPO, stockFiles, stockModel, tinyFiles } from './helpers.ts';
+import { beyondStock, crlf, REPO, stockFiles, stockModel, tinyFiles } from './helpers.ts';
 
 type Tiny = ReturnType<typeof tinyFiles>;
 
@@ -28,8 +28,9 @@ const replaceLine = (text: string, from: string, to: string): string => {
 };
 
 describe('validate: clean data', () => {
-  it('stock FC 27 has no issues at all', () => {
-    expect(validate(stockModel())).toEqual([]);
+  it('stock FC 27 has no error and no warning, and four notes about its third-placed clubs', () => {
+    // The notes are the EURO's and the World Cup's (KNOCKOUT.md, validate-knockout.test.ts): they are true of the game itself.
+    expect(validate(stockModel()).map((i) => `${i.sev} ${i.code}`)).toEqual(['info ko.out', 'info ko.out', 'info ko.rematch', 'info ko.rematch']);
   });
 
   it('the small test set has no issues', () => {
@@ -367,7 +368,8 @@ describe('prepareExport', () => {
   it('stock: nothing to renumber, no issues, files identical', () => {
     const m = stockModel();
     const result = prepareExport(m);
-    expect(result).toMatchObject({ ok: true, errors: 0, warnings: 0, infos: 0 });
+    expect(result).toMatchObject({ ok: true, errors: 0, warnings: 0, infos: 4 });
+    expect(beyondStock(result.issues)).toEqual([]);
     expect(result.renumber.changed).toBe(false);
     expect(result.files).toEqual(stockFiles());
   });
@@ -377,10 +379,10 @@ describe('prepareExport', () => {
     addPrototypeCompetition(m, resolvePath(m, 'UEFA/ENGL')!, { kind: 'cup', assetId: 9992, teams: 16, koLegs: 2, feedAsset: 13 });
     const working = serialize(m);
     // the working model is flagged as out of tree order...
-    expect(codes(validate(m))).toEqual(['compobj.not-dfs']);
+    expect(codes(beyondStock(validate(m)))).toEqual(['compobj.not-dfs']);
     // ...the export is not, because it is renumbered first
     const result = prepareExport(m);
-    expect(result.issues).toEqual([]);
+    expect(beyondStock(result.issues)).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.renumber.refsChanged).toBeGreaterThan(5000);
     expect(parse(result.files!).nodes.size).toBe(1947);
@@ -425,9 +427,9 @@ describe('prepareExport', () => {
     expect(countIssues(validate(m)).errors).toBe(1);
     expect(codes(validate(m))).toContain('compobj.not-sequential');
     const result = prepareExport(m);
-    expect(result.issues).toEqual([]);
+    expect(beyondStock(result.issues)).toEqual([]);
     const reparsed = parse(result.files!);
-    expect(validate(reparsed)).toEqual([]);
+    expect(beyondStock(validate(reparsed))).toEqual([]);
     expect(renumber(reparsed).changed).toBe(false);
   });
 });

@@ -13,7 +13,7 @@ import {
   subtreeIds, teamNameStrings, validate, type ClubSpec, type CupSpec, type ListedPlayer,
 } from '../src/index.ts';
 import { loadCompdataDir } from '../src/node.ts';
-import { crlf, DB_DIR, loadClubDb, loadStockDb, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
+import { beyondStock, crlf, DB_DIR, loadClubDb, loadStockDb, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'compforge-cli-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -53,7 +53,7 @@ const tablesOf = (out: string): string => path.join(out, EXPORT_DIRS.tables);
 const COMPDATA_NAMES = FILES.map((f) => `${f}.txt`).sort();
 
 describe('compforge validate', () => {
-  it('stock with its database: no errors, no warnings, three notes', () => {
+  it('stock with its database: no errors, no warnings, seven notes', () => {
     const r = run('validate', 'reference/stock');
     expect(r.code).toBe(EXIT.OK);
     expect(r.err).toBe('');
@@ -61,7 +61,7 @@ describe('compforge validate', () => {
     expect(r.out).toContain('11 files, 1,925 objects, 93 competitions + 11 pre-season tournaments');
     expect(r.out).toContain('(found next to the compdata folder): 117,094 strings, 57 leagues, 870 teams');
     expect(r.out).toContain('Limits: limits.json');
-    expect(r.out).toContain('0 errors, 0 warnings, 3 notes');
+    expect(r.out).toContain('0 errors, 0 warnings, 7 notes');
     expect(r.out.match(/NOTE {3}\[settings\]/g)?.length).toBe(3);
   });
 
@@ -69,21 +69,22 @@ describe('compforge validate', () => {
     const r = run('validate', 'reference/stock', '--clubs');
     expect(r.code).toBe(EXIT.OK);
     expect(r.out).toContain('117,094 strings, 57 leagues, 870 teams, 21,623 players');
-    expect(r.out).toContain('0 errors, 0 warnings, 3 notes');
+    expect(r.out).toContain('0 errors, 0 warnings, 7 notes');
   });
 
   it('--no-db skips the database checks and says so', () => {
     const r = run('validate', 'reference/stock', '--no-db');
     expect(r.code).toBe(EXIT.OK);
     expect(r.out).toContain('Database: skipped (--no-db)');
-    expect(r.out).toContain('0 errors, 0 warnings, 0 notes');
+    expect(r.out).toContain('0 errors, 0 warnings, 4 notes');
   });
 
   it('--json gives the same result for tools', () => {
     const r = run('validate', 'reference/stock', '--json', '--db', 'reference/db');
     const json = JSON.parse(r.out) as { errors: number; warnings: number; infos: number; issues: { code: string }[] };
-    expect(json).toMatchObject({ command: 'validate', errors: 0, warnings: 0, infos: 3 });
-    expect(json.issues.map((i) => i.code)).toEqual(['team.missing-special', 'team.missing-special', 'team.missing-special']);
+    expect(json).toMatchObject({ command: 'validate', errors: 0, warnings: 0, infos: 7 });
+    // Four about the third-placed clubs of the EURO and the World Cup (KNOCKOUT.md), three about the database.
+    expect(json.issues.map((i) => i.code)).toEqual(['ko.out', 'ko.out', 'ko.rematch', 'ko.rematch', 'team.missing-special', 'team.missing-special', 'team.missing-special']);
   });
 
   it('exits 1 and lists the problems when there are errors', () => {
@@ -172,16 +173,16 @@ describe('compforge export', () => {
     expect(r.out).toContain('removed UEFA/ENGL/C414');
     expect(r.out).toContain('rows of other objects that pointed at it');
     expect(r.out).toMatch(/Renumbered [\d,]+ objects: [\d,]+ lines rewritten in 10 files/);
-    expect(r.out).toContain('0 errors, 1 warning, 3 notes');
+    expect(r.out).toContain('0 errors, 1 warning, 7 notes');
     expect(r.out).toContain(`1 string to add in FET (${STRINGS_TO_ADD}; FET assigns the hash): TrophyName_Abbr15_9992`);
     expect(r.out).toContain('Wrote 12 files');
     expect(r.out).toContain(`: 11 compdata files in compdata, ${STRINGS_TO_ADD}`);
     // The names to add are neither compdata nor a table: they stay at the top.
     expect(readdirSync(out).sort()).toEqual(['compdata', STRINGS_TO_ADD]);
 
-    // what was written is a complete, canonical, clean set
+    // what was written is a complete, canonical, clean set: it says nothing stock does not say
     const written = parse(loadCompdataDir(compdataOf(out)).files);
-    expect(validate(written)).toEqual([]);
+    expect(beyondStock(validate(written))).toEqual([]);
     const stock = parse(loadCompdataDir(STOCK_DIR).files);
     const playoffObjects = subtreeIds(stock, resolvePath(stock, 'UEFA/ENGL/C414')!).length;
     expect(playoffObjects).toBe(11);
@@ -230,7 +231,7 @@ describe('compforge export', () => {
     expect(r.code).toBe(EXIT.OK);
     expect(r.out).toContain('Changes: 3 operations');
     expect(r.out).toContain('- wrote league 9001 "Egypt Premier League (1)" into leagues.txt, made like league 350, and moved 18 clubs to it in leagueteamlinks.txt');
-    expect(r.out).toContain('0 errors, 1 warning, 3 notes');
+    expect(r.out).toContain('0 errors, 1 warning, 7 notes');
     expect(r.out).toContain("2 database tables to import in FET (folder squadfiles), with the project's rows in them: leagues.txt, leagueteamlinks.txt");
     expect(r.out).toContain('Wrote 14 files');
     expect(r.out).toContain(`: 11 compdata files in compdata, 2 database tables in squadfiles, ${STRINGS_TO_ADD}`);
@@ -310,7 +311,7 @@ describe('compforge export', () => {
     expect(r.out).toContain('Changes: 5 operations');
     expect(r.out).toContain(`- made club 20000 "Nile City" like team 605, with ${first.squad.length} players, in league 9001`);
     expect(r.out).toContain(`- made club 20001 "Delta Stars" like team 112139, with ${second.squad.length} players, in league 9001`);
-    expect(r.out).toContain('0 errors, 1 warning, 3 notes');
+    expect(r.out).toContain('0 errors, 1 warning, 7 notes');
     expect(r.out).toContain('9 strings to add in FET');
     expect(r.out).toContain("12 database tables to import in FET (folder squadfiles), with the project's rows in them");
     expect(r.out).toContain('Wrote 24 files');
@@ -434,6 +435,6 @@ describe('the compforge command itself', () => {
     const r = spawnSync(process.execPath, [bin, 'validate', 'reference/stock', '--no-db'], { cwd: REPO, encoding: 'utf8' });
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain('0 errors, 0 warnings, 0 notes');
+    expect(r.stdout).toContain('0 errors, 0 warnings, 4 notes');
   });
 });

@@ -14,7 +14,7 @@ import {
   SEASON, serialize, slotCount, splitLeagueFromOptions, superCupFromOptions, validate, WEEKDAY, zonesFromCounts,
   type CompetitionSpec, type CupEntry, type Model,
 } from '../src/index.ts';
-import { isCanonical, loadStockDb, pick, randInt, rng, stockFiles, stockModel, unresolved } from './helpers.ts';
+import { beyondStock, isCanonical, loadStockDb, pick, randInt, rng, stockFiles, stockModel, unresolved } from './helpers.ts';
 
 const stock = stockModel();
 const england = (m: Model): number => resolvePath(m, 'UEFA/ENGL')!;
@@ -199,7 +199,7 @@ describe('one of every template, built from options', () => {
   });
 
   it('without the database there is nothing to report at all', () => {
-    expect(prepareExport(m).issues).toEqual([]);
+    expect(beyondStock(prepareExport(m).issues)).toEqual([]);
   });
 
   it('touches nothing but what it adds, and the two stock leagues a play-off hangs off', () => {
@@ -318,14 +318,14 @@ describe('random competitions from options always export cleanly', () => {
       }
 
       const result = prepareExport(m);
-      expect(result.issues).toEqual([]);
+      expect(beyondStock(result.issues)).toEqual([]);
       expect(result.ok).toBe(true);
       expect(isCanonical(result.model)).toBe(true);
       expect(unresolved(result.model)).toEqual([]);
 
       // reading the export back gives the same thing, already canonical and clean
       const reparsed = parse(result.files!);
-      expect(validate(reparsed)).toEqual([]);
+      expect(beyondStock(validate(reparsed))).toEqual([]);
       expect(renumber(reparsed).changed).toBe(false);
       expect(serialize(reparsed)).toEqual(result.files);
 

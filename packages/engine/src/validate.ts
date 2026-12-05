@@ -6,7 +6,8 @@
  * Severity follows §5: an error blocks export, a warning asks for confirmation, an
  * info is a note. Rules that need the FET database (names, leagues, teams) live in
  * validate-db.ts and run when a database is passed in; the rules about its tables
- * themselves (ids, rows per team, squads) live in validate-tables.ts.
+ * themselves (ids, rows per team, squads) live in validate-tables.ts. The rules about
+ * getting clubs from a group stage into a knockout (KNOCKOUT.md) live in validate-knockout.ts.
  */
 import {
   canonicalOrder, compOf, dfsOrder, indexes, isLiveNode, nodeLabel, setting, slotCount, subtreeIds,
@@ -19,6 +20,7 @@ import {
 } from './schema.ts';
 import { fmt, plural, toInt } from './util.ts';
 import { validateDb, type DbLookup } from './validate-db.ts';
+import { validateKnockout } from './validate-knockout.ts';
 import { validateTables } from './validate-tables.ts';
 
 export type Severity = 'error' | 'warn' | 'info';
@@ -36,6 +38,9 @@ export type IssueCode =
   | 'standings.not-contiguous'
   // competitions
   | 'compids.missing' | 'schedule.missing'
+  // from a group stage into a knockout (validate-knockout.ts, KNOCKOUT.md)
+  | 'ko.teams' | 'ko.collector-keep' | 'ko.no-stock-format' | 'ko.wc-key' | 'ko.same-group' | 'ko.draw-unprotected'
+  | 'ko.pot-sizes' | 'ko.rematch' | 'ko.out'
   // limits
   | 'limit.league-size' | 'limit.compobj-rows' | 'limit.stages' | 'limit.groups' | 'asset.reused'
   // things nobody has classified yet
@@ -94,6 +99,7 @@ export function validate(model: Model, opts: ValidateOptions = {}): Issue[] {
   checkAdvancement(model, add);
   checkStandings(model, add);
   checkCompetitions(model, add);
+  validateKnockout(model, add);
   checkLimits(model, add, opts.limits ?? DEFAULT_LIMITS);
   checkCatalog(model, add);
   if (opts.db) {

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DATA_FILES, isClubTable, isInOrder, parse, refColumns, toInt, type CompdataFiles, type Db, type Model } from '../src/index.ts';
+import { DATA_FILES, isClubTable, isInOrder, parse, refColumns, toInt, validate, type CompdataFiles, type Db, type Issue, type Model } from '../src/index.ts';
 import { isValidatorTable, loadCompdataDir, loadDbDir, type LoadedCompdata } from '../src/node.ts';
 
 /** Canonical form: ids are 0..N-1 in file order and every file is in stock row order. */
@@ -55,6 +55,23 @@ export function stockFiles(): CompdataFiles {
 /** A freshly parsed stock model. Each call returns a new one, so tests can change it freely. */
 export function stockModel(): Model {
   return parse(stockFiles());
+}
+
+let stockNotes: ReadonlySet<string> | undefined;
+
+/**
+ * The issues of a model made from stock that stock itself does not have.
+ *
+ * Stock has no error and no warning. It has four notes, all about the third-placed clubs of
+ * the EURO and of the World Cup (KNOCKOUT.md §7): which places of their pot are out, and that
+ * such a club can meet the winner of its own group again. A model made from stock carries
+ * them along, so "nothing to report" is said of what is left without them. They are told
+ * apart by their text, because ids move. validate.test.ts and validate-knockout.test.ts say
+ * what the four are.
+ */
+export function beyondStock(issues: readonly Issue[]): Issue[] {
+  stockNotes ??= new Set(validate(stockModel()).filter((i) => i.sev === 'info').map((i) => i.msg));
+  return issues.filter((i) => !(i.sev === 'info' && stockNotes!.has(i.msg)));
 }
 
 /** Build compdata text from lines, in stock format (CRLF, trailing CRLF). */

@@ -6,10 +6,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addPrototypeCompetition, cloneModel, diff, LEVEL, nodePath, parse, prepareExport, removeNode, renumber, resolvePath, serialize,
+  addPrototypeCompetition, cloneModel, compOf, diff, LEVEL, nodePath, parse, prepareExport, removeNode, renumber, resolvePath, serialize,
   validate, type PrototypeSpec, type Model,
 } from '../src/index.ts';
-import { isCanonical, pick, randInt, rng, stockFiles, stockModel, unresolved } from './helpers.ts';
+import { beyondStock, isCanonical, pick, randInt, rng, stockFiles, stockModel, unresolved } from './helpers.ts';
 
 function randomSpec(rand: () => number, assetId: number): PrototypeSpec {
   const kind = pick(rand, ['league', 'leagueplayoff', 'cup', 'groupsko'] as const);
@@ -55,19 +55,30 @@ describe('random edits always export cleanly', () => {
       const removals = seed % 3 === 0 ? randInt(rand, 1, 3) : 0;
       for (let i = 0; i < removals; i++) {
         const path = pick(rand, stockComps.filter((p) => !removed.includes(p)));
+        if (resolvePath(m, path) === undefined) continue; // it went with the league it hung off
         removeNode(m, resolvePath(m, path)!);
         removed.push(path);
+        // A competition that took its clubs from the removed one by advancement (a league's play-off)
+        // has ties nobody comes into (`ko.teams`): it cannot be played without it, so it goes too.
+        for (;;) {
+          const stranded = new Set(validate(m).filter((i) => i.code === 'ko.teams').map((i) => nodePath(m, compOf(m, i.id!)!.id)));
+          if (stranded.size === 0) break;
+          for (const left of stranded) {
+            removeNode(m, resolvePath(m, left)!);
+            removed.push(left);
+          }
+        }
       }
 
       const result = prepareExport(m);
-      expect(result.issues).toEqual([]);
+      expect(beyondStock(result.issues)).toEqual([]);
       expect(result.ok).toBe(true);
       expect(isCanonical(result.model)).toBe(true);
       expect(unresolved(result.model)).toEqual([]);
 
       // reading the export back gives the same thing, already canonical and clean
       const reparsed = parse(result.files!);
-      expect(validate(reparsed)).toEqual([]);
+      expect(beyondStock(validate(reparsed))).toEqual([]);
       expect(renumber(reparsed).changed).toBe(false);
       expect(serialize(reparsed)).toEqual(result.files);
 
