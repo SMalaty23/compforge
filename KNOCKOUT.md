@@ -203,7 +203,7 @@ info_label_slot_adv_best (used for "best 3rd" in FCE Creator v7) does not appear
 
 # Checked against the stock files (Claude, 4 Dec 2026)
 
-Everything from here on is Claude's, not Samer's. It is what the stock files in `reference/stock/` say, read on 4 Dec 2026. What CompForge builds from the paper is in CLAUDE.md (§5, §6, §7).
+Everything from here on is Claude's, not Samer's. It is what the stock files in `reference/stock/` say, read on 4 Dec 2026. What CompForge builds from the paper is in CLAUDE.md (§5, §6, §7, §8).
 
 ## What holds
 
@@ -285,3 +285,19 @@ Noted, not changed.
 3. §7 points at "§8 Q1" and §5c at "§8 Q4". The paste has three optional tests and no numbers. Read here as: Q1 is the first of the three (the World Cup key for 6 groups) and "Q4" is the last (protection after a collector).
 4. §8 says "use 5c / 5a" until the World Cup key is tested, while 5c is optional and later. Read here as: use 5a.
 5. §5a is headed "generic, works for any group count", and "Choosing between them" allows it for 6 groups and best 4 only. CompForge follows the table: 6 groups.
+
+## How often the rematch happens in the dry run
+
+The paper calls the rematch of §5a rare. Played 200 times in CompForge's dry run (CLAUDE.md §8; approximate, not FC's engine), it is not:
+
+| what was played | runs with a rematch, of 200 |
+|---|---|
+| a copy of the EURO made in the Builder (6 groups of 4) | 111 and 114 in two trials |
+| a copy of the World Cup made in the Builder (12 groups of 4) | 104 |
+| the stock World Cup, `C1991` | 88 |
+| the Swedish cup, `C2136`, the EFL Trophy, and copies that cross over, pair up or draw | 0 |
+
+- Why: four ties of the round of 16 each take a third-placed club by its rank, and by the files that club can come from any of the six groups. If every order of the best four is as likely, 179 of the 360 orders have at least one tie of a third-placed club against the winner of its own group.
+- The dry run does not apply `advance_2026_wc_third_place_setup`, so for the World Cup and its copy the game may pair differently and the count with it.
+- The dry run cannot play the stock EURO (its four pots each read the qualifiers' table, CLAUDE.md §12 item 6) or the stock AFC Champions League (its `FillFromLeagueMaxFromCountry` task has not been read).
+- Whether the game takes the third-placed clubs purely by rank is the second of the paper's optional tests (§8). Nothing waits for it: the paper accepts the rematch.
