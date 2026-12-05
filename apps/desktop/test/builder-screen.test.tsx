@@ -290,3 +290,41 @@ describe('a competition put together from blocks', () => {
     expect(html).toContain('class="bwire-text is-broken"');
   });
 });
+
+describe('a group cup in the Builder (KNOCKOUT.md)', () => {
+  const cup = built([['groupsKnockout', 'UEFA/ENGL', named('Six Groups Cup', { enter: [{ league: 14, clubs: 24 }], groups: 6, groupSize: 4, through: 'bestThirds' })]]);
+  const html = builder(cup.state, cup.working, 'd1');
+  const page = visibleText(html);
+
+  it('asks how the clubs get into the knockout, and offers the ways stock has', () => {
+    expect(page).toContain('Into the knockout');
+    expect(page).toContain("The ways the game's own competitions have, and no other. Each is a copy of one of them.");
+    for (const [value, label] of [['crossed', 'Top two, crossed over'], ['paired', 'Top two, groups in pairs'], ['draw', 'Top two, then a draw']]) {
+      expect(html).toContain(`<option value="${value}">${label}</option>`);
+    }
+    expect(html).toContain('<option value="bestThirds" selected="">Top two and the best third-placed</option>');
+    // The numbers of groups are those of the way that is picked.
+    expect(html).toContain('<option value="6" selected="">6 groups</option>');
+    expect(html).toContain('<option value="12">12 groups</option>');
+    expect(html).not.toContain('<option value="4">4 groups</option>');
+  });
+
+  it('says in words what happens after the groups, and which competition it is a copy of', () => {
+    expect(page).toContain('The top two of each group and the best 4 third-placed clubs go through to a round of 16.');
+    expect(page).toContain('A third-placed club can meet the winner of its own group again in that round, as it can in stock');
+    expect(page).toContain('does not hold the export. Copied from European Champ. Remove this competition');
+    expect(html).toContain('<a href="#/bracket/UEFA/C980">European Champ.</a>');
+    // Built: it has a board and nothing for the validator to refuse.
+    expect(page).toContain('Writes on export:');
+    expect(page).not.toContain('This cannot be built yet.');
+    expect(page).not.toMatch(/Error /);
+  });
+
+  it('keeps the crossed bracket for a group cup as it was first made', () => {
+    const first = built([['groupsKnockout', 'UEFA/SWED']]);
+    const made = builder(first.state, first.working, 'd1');
+    expect(made).toContain('<option value="crossed" selected="">Top two, crossed over</option>');
+    expect(visibleText(made)).toContain('(with four groups A1 v D2, B1 v C2). Copied from Sveriges Cup Remove this competition');
+    expect(made).toContain('<option value="4" selected="">4 groups</option>');
+  });
+});

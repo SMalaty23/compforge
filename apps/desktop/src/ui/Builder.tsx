@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DEFAULT_SORT, HALF_SEASON_SORT, isStageBlock, type BlocksOptions, type CupEntry, type ZoneCounts } from '@compforge/engine';
 import { blocksFlow, type BlocksFlow } from '../model/blocks-flow.ts';
-import { builderView, FORMATS, type BuilderVM, type Choice, type OpenDesign } from '../model/builder.ts';
+import { builderView, FORMATS, nearestGroupCount, THROUGH, type BuilderVM, type Choice, type OpenDesign } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
 import type { FlowBlock } from '../model/flow.ts';
 import { plural } from '../model/format.ts';
@@ -278,17 +278,26 @@ function CupForm({ vm, design, edit }: { vm: BuilderVM; design: Of<'cup'>; edit:
   );
 }
 
-const GROUP_COUNTS: readonly Choice<number>[] = [2, 4, 8, 16].map((n) => ({ value: n, label: `${n} groups` }));
-
 function GroupsForm({ vm, design, edit }: { vm: BuilderVM; design: Of<'groupsKnockout'>; edit: Edit<Of<'groupsKnockout'>> }): ReactNode {
   const o = design.options;
   const twoLegged = new Set(o.twoLegged ?? []);
   const clubs = o.enter.reduce((n, e) => n + e.clubs, 0);
+  const through = vm.open?.through ?? null;
+  const sizeFor = (groups: number): number => Math.max(3, Math.floor(clubs / groups));
   return (
     <>
       <EntryRows vm={vm} rounds={[o.enter]} drawn={false} onChange={(rounds) => edit({ enter: rounds[0] ?? [] })} />
+      <SelectField
+        label="Into the knockout" value={o.through ?? 'crossed'} choices={THROUGH}
+        hint="The ways the game's own competitions have, and no other. Each is a copy of one of them."
+        onChange={(next) => {
+          // A way has its own numbers of groups: the nearest one is taken, and the clubs are dealt out again.
+          const groups = nearestGroupCount(next, o.groups);
+          edit({ through: next === 'crossed' ? undefined : next, groups, ...(groups === o.groups ? {} : { groupSize: sizeFor(groups) }) });
+        }}
+      />
       <div className="bgrid">
-        <SelectField label="Groups" value={o.groups} choices={GROUP_COUNTS} onChange={(groups) => edit({ groups, groupSize: Math.max(3, Math.floor(clubs / groups)) })} />
+        <SelectField label="Groups" value={o.groups} choices={through?.counts ?? []} onChange={(groups) => edit({ groups, groupSize: sizeFor(groups) })} />
         <NumberField label="Clubs per group" value={o.groupSize} min={3} onChange={(groupSize) => edit({ groupSize: Math.max(3, groupSize) })} />
         <SelectField label="Play each other" value={o.games} choices={GAMES} onChange={(games) => edit({ games })} />
       </div>
@@ -297,7 +306,13 @@ function GroupsForm({ vm, design, edit }: { vm: BuilderVM; design: Of<'groupsKno
         onChange={(on) => edit({ twoLegged: on ? [...twoLegged, 1] : [...twoLegged].filter((n) => n !== 1) })}
       />
       <SeasonField value={o.season} onChange={(season) => edit({ season })} />
-      <p className="bnote">The top two of each group go through and cross over: a group winner meets the runner-up of the group mirrored to it.</p>
+      {through && (
+        <p className="bnote">
+          {through.lines.join(' ')}{' '}
+          {/* No full stop after the name: the game's own names can end in one ("European Champ."). */}
+          Copied from {through.original.path !== null ? <a href={bracketHref(through.original.path)}>{through.original.name}</a> : through.original.name}
+        </p>
+      )}
     </>
   );
 }

@@ -77,6 +77,24 @@ describe('what stands in the way of an export', () => {
     expect(exportBlocker(working)).toBeNull();
     expect(exportDryRun(ctx)).toEqual({ problems: 0, warnings: 0, lines: [] });
   });
+
+  // The ways from a group stage into a knockout that stock has (KNOCKOUT.md): each as the Builder makes it.
+  it.each([
+    ['crossed', 4, [{ league: 14, clubs: 16 }]],
+    ['paired', 4, [{ league: 14, clubs: 16 }]],
+    ['paired', 2, [{ league: 14, clubs: 8 }]],
+    ['draw', 4, [{ league: 14, clubs: 16 }]],
+    ['draw', 8, [{ league: 14, clubs: 24 }, { league: 60, clubs: 8 }]],
+    ['bestThirds', 6, [{ league: 14, clubs: 24 }]],
+    ['bestThirds', 12, [{ league: 14, clubs: 24 }, { league: 60, clubs: 24 }]],
+  ] as const)('a group cup whose clubs go on "%s" from %i groups gives the validator and the dry run nothing to fix', (through, groups, enter) => {
+    const { working, ctx } = built([['groupsKnockout', 'UEFA/ENGL', options({ enter, groups, groupSize: 4, through })]]);
+    expect(working.designs[0]!.error).toBeNull();
+    expect(exportBlocker(working)).toBeNull();
+    // One warning: its name is not in FET yet. Nothing else.
+    expect(working.issues.filter((i) => i.sev !== 'info').map((i) => i.code)).toEqual(['name.missing']);
+    expect(exportDryRun(ctx)).toEqual({ problems: 0, warnings: 0, lines: [] });
+  });
 });
 
 describe('an export', () => {

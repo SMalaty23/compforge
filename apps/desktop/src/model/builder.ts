@@ -2,7 +2,10 @@
  * The Builder screen's view model (CLAUDE.md section 7.5): the project's designs, the one
  * that is open with its board and what it writes, and the lists its inspector chooses from.
  */
-import { compOf, LEVEL, nodePath, resolvePath, subtreeIds, type CompNode, type FileName, type Issue, type LeagueRowSpec } from '@compforge/engine';
+import {
+  compOf, GROUP_COUNTS, groupsShape, LEVEL, nodePath, resolvePath, stockOriginal, subtreeIds,
+  type CompNode, type FileName, type GroupsKnockoutOptions, type GroupsThrough, type Issue, type LeagueRowSpec,
+} from '@compforge/engine';
 import { leaguesAt, leagueTablesAt } from '../project/defaults.ts';
 import { partsOf, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import { leaguePlacesOf, leagueTableName } from '../project/league.ts';
@@ -35,7 +38,7 @@ export const FORMATS: readonly FormatInfo[] = [
   { kind: 'playoff', label: 'Promotion play-off', about: 'Four or six clubs of a league table. As the EFL play-offs.' },
   { kind: 'relegationPlayoff', label: 'Relegation play-off', about: 'One tie between two leagues. As in Germany.' },
   { kind: 'cup', label: 'Cup', about: 'Seeded with byes (Scottish Cup) or a draw before every round (FA Cup).' },
-  { kind: 'groupsKnockout', label: 'Groups, then knockout', about: 'Groups, top two go through. As the Swedish cup.' },
+  { kind: 'groupsKnockout', label: 'Groups, then knockout', about: 'Groups, then a knockout in one of the ways stock has. As the Swedish cup, the AFC Champions League, the EURO or the World Cup.' },
   { kind: 'superCup', label: 'Super cup', about: 'One game between the winners of last season. As the Community Shield.' },
   { kind: 'preseason', label: 'Pre-season tournament', about: '8 clubs, 3 games each. As the stock tournaments.' },
   { kind: 'blocks', label: 'From blocks', about: 'Put it together yourself: drag blocks onto the board and wire them. Rows as stock writes them.' },
@@ -60,6 +63,65 @@ const SORT_LABELS: Readonly<Record<string, string>> = {
 
 export function sortLabel(rule: string): string {
   return SORT_LABELS[rule] ?? humanizeConstant(rule);
+}
+
+/**
+ * How the clubs of a group stage get into the knockout (KNOCKOUT.md). Samer's decision:
+ * stock templates only, so each choice is a copy of one stock competition and there is no
+ * other way to pick. The words are the Builder's.
+ */
+export const THROUGH: readonly Choice<GroupsThrough>[] = [
+  { value: 'crossed', label: 'Top two, crossed over' },
+  { value: 'paired', label: 'Top two, groups in pairs' },
+  { value: 'draw', label: 'Top two, then a draw' },
+  { value: 'bestThirds', label: 'Top two and the best third-placed' },
+];
+
+/** What a stock original is called when the game's own name for it cannot be read. */
+const ORIGINAL_NAMES: Readonly<Record<string, string>> = {
+  'UEFA/SWED/C220': 'the Swedish cup', C2136: "the Women's Intl. Cup", 'AFC/C3005': 'the AFC Champions League', 'UEFA/C980': 'the EURO', C1991: 'the World Cup',
+};
+
+/** The number of groups a way has that is nearest to `groups` (the smaller of two that are as near). */
+export function nearestGroupCount(through: GroupsThrough, groups: number): number {
+  return [...GROUP_COUNTS[through]].sort((a, b) => Math.abs(a - groups) - Math.abs(b - groups) || a - b)[0]!;
+}
+
+export interface ThroughVM {
+  value: GroupsThrough;
+  /** The numbers of groups this way has. */
+  counts: Choice<number>[];
+  /** What happens after the groups, sentence by sentence. */
+  lines: string[];
+  /** The stock competition it is copied from: its name in the game, and where it is when it is still in the tree. */
+  original: { name: string; path: string | null };
+}
+
+/** The way a "Groups, then knockout" design takes its clubs on, in words. */
+export function throughView(ctx: Ctx, options: Pick<GroupsKnockoutOptions, 'groups' | 'through'>): ThroughVM {
+  const value = options.through ?? 'crossed';
+  const { groups } = options;
+  const counts = GROUP_COUNTS[value].map((n) => ({ value: n, label: `${n} groups` }));
+  const lines: string[] = [];
+  if (value === 'crossed') {
+    lines.push('The top two of each group go through and cross over: a group winner meets the runner-up of the group mirrored to it (with four groups A1 v D2, B1 v C2).');
+  } else if (value === 'paired') {
+    lines.push('The top two of each group go through, and the groups are taken two at a time: the winner of A meets the runner-up of B, the winner of B the runner-up of A.');
+  } else if (value === 'draw') {
+    lines.push('The winners go into one pot and the runners-up into another, and every winner is drawn against a runner-up.');
+    lines.push('The draw cannot put two clubs of one group together: the round carries the rows stock has for that (advance_maxteamsgroup, advance_maxteamsstageref).');
+  } else if (GROUP_COUNTS.bestThirds.includes(groups)) {
+    const shape = groupsShape('bestThirds', groups);
+    const out = groups - shape.bestThirds;
+    lines.push(`The top two of each group and the best ${shape.bestThirds} third-placed clubs go through to a round of ${shape.ties[0]! * 2}. The third-placed clubs are ranked against each other in a pot of their own, and the last ${out} of them are out.`);
+    lines.push('A third-placed club can meet the winner of its own group again in that round, as it can in stock: the validator notes it and does not hold the export.');
+    if (shape.thirdPlace) lines.push("The losers of the semi-finals play for third place. The round of the third-placed clubs carries the World Cup's own key (advance_2026_wc_third_place_setup); what that key does is not known.");
+  } else {
+    lines.push('Stock has the best third-placed clubs with 6 groups (the best four go on) and with 12 (the best eight), and with no other number.');
+  }
+  const path = stockOriginal(value, groups);
+  const node = ctx.model.nodes.get(resolvePath(ctx.model, path) ?? -1);
+  return { value, counts, lines, original: node ? { name: compName(ctx, node), path } : { name: ORIGINAL_NAMES[path] ?? path, path: null } };
 }
 
 export interface DesignRow {
@@ -108,6 +170,8 @@ export interface OpenDesign {
   writes: { file: FileName; lines: number }[];
   /** What the validator says about this competition. */
   issues: Issue[];
+  /** "Groups, then knockout": how its clubs get from the groups into the knockout. Null for any other format. */
+  through: ThroughVM | null;
 }
 
 export interface BuilderVM {
@@ -191,15 +255,17 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
         home: (team) => (homes.has(team) ? leagueLabel(ctx, homes.get(team)!) : ''),
       };
     }
+    const parts = built.paths.map((path, i) => ({ label: labels[i] ?? '', path }));
     open = {
       design,
       built,
       league,
       crumbs: ['New', trail.join(' › '), formatLabel.get(design.kind) ?? design.kind].join(' · '),
-      parts: built.paths.map((path, i) => ({ label: labels[i] ?? '', path })),
+      parts,
       flow: built.path === null ? null : flowView(ctx, built.path),
       writes: comps.length > 0 ? linesAbout(ctx, inside).map((f) => ({ file: f.file, lines: f.lines.length })) : [],
       issues: working.issues.filter((issue) => issue.id !== null && (inside.has(issue.id) || compIds.has(compOf(ctx.model, issue.id)?.id ?? -1))),
+      through: design.kind === 'groupsKnockout' ? throughView(ctx, design.options) : null,
     };
   }
 

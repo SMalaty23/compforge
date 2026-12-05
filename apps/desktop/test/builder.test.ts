@@ -1,6 +1,6 @@
 /** The Builder's view model (CLAUDE.md section 7.5): the project's designs, the open one, and what its inspector chooses from. */
 import { describe, expect, it } from 'vitest';
-import { builderView, FORMATS, sortLabel } from '../src/model/builder.ts';
+import { builderView, FORMATS, nearestGroupCount, sortLabel, THROUGH, throughView } from '../src/model/builder.ts';
 import { DESIGN_KINDS, EMPTY_PROJECT } from '../src/project/design.ts';
 import { buildWorking } from '../src/project/working.ts';
 import { stockCtx, stockWorkspace } from './helpers.ts';
@@ -168,5 +168,83 @@ describe('a split league in the Builder', () => {
     expect(open!.flow!.blocks.filter((b) => b.band === 'exit').map((b) => `${b.label}: ${b.sub}`)).toEqual([
       'Exit · title: 1st · 1 club', 'Exit · may go down: 5th · 1 club', 'Exit · relegation: 6th · 1 club', 'Stay: 1st – 4th · 4 clubs',
     ]);
+  });
+});
+
+describe('groups, then a knockout: the ways stock has (KNOCKOUT.md)', () => {
+  const ctx = stockCtx();
+
+  it('offers four ways, each with the numbers of groups stock has it with', () => {
+    expect(THROUGH.map((t) => t.value)).toEqual(['crossed', 'paired', 'draw', 'bestThirds']);
+    expect(THROUGH.map((t) => t.label)).toEqual(['Top two, crossed over', 'Top two, groups in pairs', 'Top two, then a draw', 'Top two and the best third-placed']);
+    for (const through of ['crossed', 'paired', 'draw'] as const) {
+      expect(throughView(ctx, { groups: 4, through }).counts).toEqual([2, 4, 8, 16].map((n) => ({ value: n, label: `${n} groups` })));
+    }
+    // Left out, it is the crossed bracket: the format as it was before.
+    expect(throughView(ctx, { groups: 4 }).value).toBe('crossed');
+    expect(throughView(ctx, { groups: 6, through: 'bestThirds' }).counts.map((c) => c.value)).toEqual([6, 12]);
+  });
+
+  it('takes the nearest number of groups when the way changes, the smaller of two that are as near', () => {
+    expect(nearestGroupCount('bestThirds', 4)).toBe(6);
+    expect(nearestGroupCount('bestThirds', 8)).toBe(6);
+    expect(nearestGroupCount('bestThirds', 9)).toBe(6);
+    expect(nearestGroupCount('bestThirds', 16)).toBe(12);
+    expect(nearestGroupCount('crossed', 6)).toBe(4);
+    expect(nearestGroupCount('paired', 12)).toBe(8);
+    expect(nearestGroupCount('draw', 4)).toBe(4);
+  });
+
+  it('says what each way does and which competition of the game it is a copy of', () => {
+    const crossed = throughView(ctx, { groups: 4, through: 'crossed' });
+    expect(crossed.lines).toEqual(['The top two of each group go through and cross over: a group winner meets the runner-up of the group mirrored to it (with four groups A1 v D2, B1 v C2).']);
+    expect(crossed.original).toEqual({ name: 'Sveriges Cup', path: 'UEFA/SWED/C220' });
+
+    const paired = throughView(ctx, { groups: 8, through: 'paired' });
+    expect(paired.lines[0]).toContain('the winner of A meets the runner-up of B, the winner of B the runner-up of A');
+    expect(paired.original).toEqual({ name: "Women's Intl. Cup", path: 'C2136' });
+
+    const draw = throughView(ctx, { groups: 4, through: 'draw' });
+    expect(draw.lines).toEqual([
+      'The winners go into one pot and the runners-up into another, and every winner is drawn against a runner-up.',
+      'The draw cannot put two clubs of one group together: the round carries the rows stock has for that (advance_maxteamsgroup, advance_maxteamsstageref).',
+    ]);
+    expect(draw.original).toEqual({ name: 'Asia Contl Cup', path: 'AFC/C3005' });
+
+    const six = throughView(ctx, { groups: 6, through: 'bestThirds' });
+    expect(six.lines).toEqual([
+      'The top two of each group and the best 4 third-placed clubs go through to a round of 16. The third-placed clubs are ranked against each other in a pot of their own, and the last 2 of them are out.',
+      'A third-placed club can meet the winner of its own group again in that round, as it can in stock: the validator notes it and does not hold the export.',
+    ]);
+    expect(six.original).toEqual({ name: 'European Champ.', path: 'UEFA/C980' });
+
+    const twelve = throughView(ctx, { groups: 12, through: 'bestThirds' });
+    expect(twelve.lines[0]).toContain('the best 8 third-placed clubs go through to a round of 32');
+    expect(twelve.lines[0]).toContain('the last 4 of them are out');
+    expect(twelve.lines[2]).toBe("The losers of the semi-finals play for third place. The round of the third-placed clubs carries the World Cup's own key (advance_2026_wc_third_place_setup); what that key does is not known.");
+    expect(twelve.original).toEqual({ name: "Men's Int. Cup", path: 'C1991' });
+  });
+
+  it('has no words for a number of groups stock does not have: it says which numbers there are', () => {
+    const four = throughView(ctx, { groups: 4, through: 'bestThirds' });
+    expect(four.lines).toEqual(['Stock has the best third-placed clubs with 6 groups (the best four go on) and with 12 (the best eight), and with no other number.']);
+    expect(four.counts.map((c) => c.value)).toEqual([6, 12]);
+  });
+
+  it('opens a group cup with its way, and any other design without one', () => {
+    const { state, working, ctx: made } = built([
+      ['groupsKnockout', 'UEFA/SWED'],
+      ['groupsKnockout', 'UEFA/ENGL', options({ enter: [{ league: 14, clubs: 24 }], groups: 6, groupSize: 4, through: 'bestThirds' })],
+      ['cup', 'UEFA/SCOT'],
+    ]);
+    const first = builderView(made, state, working, 'd1').open!;
+    expect(first.built.error).toBeNull();
+    expect(first.through).toMatchObject({ value: 'crossed', original: { name: 'Sveriges Cup', path: 'UEFA/SWED/C220' } });
+    const second = builderView(made, state, working, 'd2').open!;
+    expect(second.built.error).toBeNull();
+    expect(second.through).toMatchObject({ value: 'bestThirds', original: { name: 'European Champ.', path: 'UEFA/C980' } });
+    // The stages of the copy: the groups, the two pots, the round of 16 and so on.
+    expect(second.flow!.blocks.filter((b) => b.band === 'stage').length).toBeGreaterThan(5);
+    expect(builderView(made, state, working, 'd3').open!.through).toBeNull();
   });
 });
