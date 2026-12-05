@@ -307,7 +307,7 @@ describe('random competitions from options always export cleanly', () => {
           const groupSize = randInt(rand, 3, 5);
           put(nation, groupsKnockoutFromOptions({ assetId, enter: [{ league: 13, clubs: groups * groupSize }], groups, groupSize, games: randInt(rand, 1, 2), season }));
         } else if (kind === 'superCup') {
-          // Its clubs come from tables that are written and kept for two places (ENTRY.md §7): 61 of stock's competitions.
+          // Its clubs come from tables that are written and kept for two places (ENTRY.md §7): 50 of stock's 104 competitions.
           const [a, b] = [pick(rand, tableComps), pick(rand, tableComps)];
           put(nation, superCupFromOptions(m, { assetId, from: a === b ? [{ comp: a, places: 2 }] : [{ comp: a, places: 1 }, { comp: b, places: 1 }], day: randInt(rand, 20, 600) }));
         } else if (kind === 'preseason') {

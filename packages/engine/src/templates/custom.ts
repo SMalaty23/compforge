@@ -26,9 +26,9 @@
  * competitions that have to be settled first (`dependsOn`, `advance_teamcompdependency`).
  * So the league phases of the UEFA cups and the two CONMEBOL cups are rebuilt whole too.
  */
-import { entryRow, type EntryRule } from '../entry.ts';
+import { entriesOf, entryRow, type EntryRule } from '../entry.ts';
 import { addRows } from '../edit.ts';
-import { resolvePath, slotCount, type Model } from '../model.ts';
+import { compOf, nodePath, resolvePath, slotCount, type Model } from '../model.ts';
 import { LEVEL } from '../schema.ts';
 import {
   advance, checkAssetFree, checkCompetitionHome, checkGames, checkLegs, checkRounds, checkZones, competition, fail, isInt, lastSeason, node, objectives,
@@ -240,6 +240,94 @@ function fillRules(model: Model, own: number, fill: FillSpec): EntryRule[] {
   return [{ kind: 'league', league: fill.league, inOrder: fill.inOrder === true, part: fill.part ?? 0 }];
 }
 
+/** How many rows of tasks.txt a fill is: one for each named team, one for anything else. */
+export function fillRows(fill: FillSpec): number {
+  return isFillTeams(fill) ? fill.teams.length : 1;
+}
+
+/**
+ * A fill row of the model read back as the fill that writes it: what `fillRules` undoes.
+ * `own` is the competition the row belongs to, so a row that reads its own table says so
+ * (`OWN_TABLE`). Null for an action nobody has read: such a row can only be kept as it is.
+ */
+export function fillOfRule(model: Model, own: number, rule: EntryRule): FillSpec | null {
+  const table = (comp: number): string => (comp === own ? OWN_TABLE : nodePath(model, comp));
+  switch (rule.kind) {
+    case 'league': return { league: rule.league, ...(rule.inOrder ? { inOrder: true } : {}), ...(rule.part !== 0 ? { part: rule.part } : {}) };
+    case 'team': return { teams: [rule.team], firstSlot: rule.slot };
+    case 'table': return { comp: table(rule.comp), places: rule.count };
+    case 'tableBackupLeague': return { comp: table(rule.comp), places: rule.count, backupLeague: rule.league };
+    case 'tableBackupOwnLeague': return { comp: table(rule.comp), places: rule.count, backupOwnLeague: true };
+    case 'leagueCapped': return { league: rule.league, top: rule.count, cap: rule.cap };
+    case 'nation': return { nation: rule.nation, clubs: rule.count };
+    case 'coefficient': return { coefficientRank: rule.rank, clubs: rule.count, cap: rule.cap };
+    case 'coefficientSeason': return { seasonCoefficientRank: rule.rank, clubs: rule.count };
+    case 'unknown': return null;
+  }
+}
+
+/**
+ * The fill rows of a group, in file order, as fills: what a copy of that group's entry
+ * starts from (ENTRY.md: a new competition clones a stock competition's entry rows). Named
+ * teams that take places next to each other come back as one fill. Null when a row is an
+ * action nobody has read, which CompForge does not write.
+ */
+export function groupFill(model: Model, group: number): FillSpec[] | null {
+  const own = compOf(model, group)?.id ?? -1;
+  const out: FillSpec[] = [];
+  for (const entry of entriesOf(model)) {
+    if (entry.target !== group) continue;
+    const fill = fillOfRule(model, own, entry.rule);
+    if (fill === null) return null;
+    const last = out[out.length - 1];
+    if (isFillTeams(fill) && last !== undefined && isFillTeams(last) && (last.firstSlot ?? 1) + last.teams.length === fill.firstSlot) {
+      out[out.length - 1] = { teams: [...last.teams, ...fill.teams], firstSlot: last.firstSlot ?? 1 };
+    } else out.push(fill);
+  }
+  return out;
+}
+
+/** A fill of a group with `size` places, checked as far as the model can say. `where` names the group in what is said. */
+export function checkFillSpec(model: Model, fill: FillSpec, size: number, where: string): void {
+  const count = (n: unknown, what: string): void => {
+    if (!isInt(n) || n < 1) fail(`${where}: ${what} must be 1 or more, got ${String(n)}`);
+  };
+  if (isFillTeams(fill)) {
+    if (fill.teams.some((t) => !isInt(t) || t <= 0)) fail(`${where}: named clubs must be team ids`);
+    const first = fill.firstSlot ?? 1;
+    if (!isInt(first) || first < 1 || first + fill.teams.length - 1 > size) fail(`${where}: ${fill.teams.length} named clubs from place ${first} do not fit its ${size} places`);
+  } else if (isFillTable(fill)) {
+    if (fill.comp !== OWN_TABLE) {
+      const id = resolvePath(model, fill.comp);
+      if (id === undefined || model.nodes.get(id)?.level !== LEVEL.COMP) fail(`${where}: there is no competition at "${fill.comp}" to read a table from`);
+    }
+    if (!isInt(fill.places) || fill.places < 1) fail(`${where}: "${fill.comp}" must give at least one place, got ${fill.places}`);
+    if (fill.backupLeague !== undefined && (!isInt(fill.backupLeague) || fill.backupLeague <= 0)) fail(`${where}: ${String(fill.backupLeague)} is not a league id to fall back on`);
+    if (fill.backupLeague !== undefined && fill.backupOwnLeague) fail(`${where}: a fill falls back on a named league or on the club's own, not both`);
+  } else if (isFillNation(fill)) {
+    if (!isInt(fill.nation) || fill.nation <= 0) fail(`${where}: ${String(fill.nation)} is not a nation id`);
+    count(fill.clubs, 'the number of clubs of a nation');
+  } else if (isFillRank(fill)) {
+    count(fill.coefficientRank, 'a coefficient rank');
+    count(fill.clubs, 'the number of clubs of a country');
+    count(fill.cap, 'the most clubs of a country');
+  } else if (isFillSeasonRank(fill)) {
+    count(fill.seasonCoefficientRank, 'a coefficient rank');
+    count(fill.clubs, 'the number of clubs of a country');
+  } else {
+    if (!isInt(fill.league) || fill.league <= 0) fail(`${where}: ${String(fill.league)} is not a league id`);
+    if (isFillCapped(fill)) {
+      count(fill.top, 'the number of clubs of a league');
+      count(fill.cap, 'the most clubs of a country');
+    } else if (fill.part !== undefined && (!isInt(fill.part) || fill.part < 0)) fail(`${where}: the second number of a league fill is 0 or more, got ${String(fill.part)}`);
+  }
+}
+
+/** The fill rows of a group, written in their order (the order matters: ENTRY.md §1). `comp` is the competition, `target` the group. */
+export function writeFills(model: Model, comp: number, target: number, fills: readonly FillSpec[]): void {
+  for (const fill of fills) addRows(model, 'tasks', fillRules(model, comp, fill).map((rule) => entryRow(comp, target, rule)));
+}
+
 export function checkCustom(model: Model, parentId: number, spec: CustomSpec): void {
   checkCompetitionHome(model, parentId, spec.assetId);
   if (typeof spec.compType !== 'string' || spec.compType === '') fail('compType must be given (LEAGUE, CUP...)');
@@ -307,40 +395,7 @@ export function checkCustom(model: Model, parentId: number, spec: CustomSpec): v
         if (taken.has(outside.slot)) fail(`${where}: place ${outside.slot} is filled twice by advancement`);
         taken.add(outside.slot);
       }
-      for (const fill of group.fill ?? []) {
-        const count = (n: unknown, what: string): void => {
-          if (!isInt(n) || n < 1) fail(`${where}: ${what} must be 1 or more, got ${String(n)}`);
-        };
-        if (isFillTeams(fill)) {
-          if (fill.teams.some((t) => !isInt(t) || t <= 0)) fail(`${where}: named clubs must be team ids`);
-          const first = fill.firstSlot ?? 1;
-          if (!isInt(first) || first < 1 || first + fill.teams.length - 1 > size) fail(`${where}: ${fill.teams.length} named clubs from place ${first} do not fit its ${size} places`);
-        } else if (isFillTable(fill)) {
-          if (fill.comp !== OWN_TABLE) {
-            const id = resolvePath(model, fill.comp);
-            if (id === undefined || model.nodes.get(id)?.level !== LEVEL.COMP) fail(`${where}: there is no competition at "${fill.comp}" to read a table from`);
-          }
-          if (!isInt(fill.places) || fill.places < 1) fail(`${where}: "${fill.comp}" must give at least one place, got ${fill.places}`);
-          if (fill.backupLeague !== undefined && (!isInt(fill.backupLeague) || fill.backupLeague <= 0)) fail(`${where}: ${String(fill.backupLeague)} is not a league id to fall back on`);
-          if (fill.backupLeague !== undefined && fill.backupOwnLeague) fail(`${where}: a fill falls back on a named league or on the club's own, not both`);
-        } else if (isFillNation(fill)) {
-          if (!isInt(fill.nation) || fill.nation <= 0) fail(`${where}: ${String(fill.nation)} is not a nation id`);
-          count(fill.clubs, 'the number of clubs of a nation');
-        } else if (isFillRank(fill)) {
-          count(fill.coefficientRank, 'a coefficient rank');
-          count(fill.clubs, 'the number of clubs of a country');
-          count(fill.cap, 'the most clubs of a country');
-        } else if (isFillSeasonRank(fill)) {
-          count(fill.seasonCoefficientRank, 'a coefficient rank');
-          count(fill.clubs, 'the number of clubs of a country');
-        } else {
-          if (!isInt(fill.league) || fill.league <= 0) fail(`${where}: ${String(fill.league)} is not a league id`);
-          if (isFillCapped(fill)) {
-            count(fill.top, 'the number of clubs of a league');
-            count(fill.cap, 'the most clubs of a country');
-          } else if (fill.part !== undefined && (!isInt(fill.part) || fill.part < 0)) fail(`${where}: the second number of a league fill is 0 or more, got ${String(fill.part)}`);
-        }
-      }
+      for (const fill of group.fill ?? []) checkFillSpec(model, fill, size, where);
     });
   });
 
@@ -465,9 +520,7 @@ export function buildCustom(model: Model, parentId: number, spec: CustomSpec, in
   spec.stages.forEach((stage, s) => {
     stage.groups.forEach((group, g) => {
       const target = groupIds[s]![g]!;
-      for (const fill of group.fill ?? []) {
-        addRows(model, 'tasks', fillRules(model, comp, fill).map((rule) => entryRow(comp, target, rule)));
-      }
+      writeFills(model, comp, target, group.fill ?? []);
     });
   });
   const stats = spec.leagueId === undefined ? undefined : stageIds[statsStageOf(spec)!]!;

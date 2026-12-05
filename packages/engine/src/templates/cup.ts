@@ -26,6 +26,7 @@ import {
   knockoutSchedule, knockoutStage, lastSeason, node, objectives, recordPlaces, rounds, set, setAll, slots, task, tie,
   type CreatedCompetition, type KnockoutSchedule, type Objective, type Round, type SettingRow,
 } from './common.ts';
+import { checkFillSpec, writeFills, type FillSpec } from './custom.ts';
 
 /** A league whose clubs enter, with how many clubs it has (the pots are sized from it). */
 export interface CupEntry {
@@ -73,6 +74,13 @@ export interface GroupsKnockoutSpec {
   assetId: number;
   enter: readonly CupEntry[];
   fill: 'FillFromLeague' | 'FillFromLeagueInOrder';
+  /**
+   * The pot's fill rows in their order, when the entry is more than whole leagues (ENTRY.md
+   * §5.2, Samer's paper). They are written in place of the rows of `enter`. The pot keeps its
+   * groups x groupSize places: whether the rows fill them takes the database, so it is the
+   * validator that says (`entry.empty`).
+   */
+  entry?: readonly FillSpec[];
   /** 2, 4, 8 or 16 groups. The top two of each go through. */
   groups: number;
   groupSize: number;
@@ -376,8 +384,12 @@ export function checkGroupsKnockout(model: Model, parentId: number, spec: Groups
   if (!isPowerOfTwo(spec.groups) || spec.groups < 2 || spec.groups > 16) fail(`groups must be 2, 4, 8 or 16, got ${spec.groups}`);
   if (!isInt(spec.groupSize) || spec.groupSize < 3) fail(`a group needs at least 3 clubs for two to go through, got ${spec.groupSize}`);
   checkGames(spec.games, 'groups');
-  const clubs = clubsOf(spec.enter);
-  if (clubs !== spec.groups * spec.groupSize) fail(`${spec.groups} groups of ${spec.groupSize} hold ${spec.groups * spec.groupSize} clubs, but ${clubs} enter`);
+  if (spec.entry !== undefined) {
+    for (const fill of spec.entry) checkFillSpec(model, fill, spec.groups * spec.groupSize, 'the pot');
+  } else {
+    const clubs = clubsOf(spec.enter);
+    if (clubs !== spec.groups * spec.groupSize) fail(`${spec.groups} groups of ${spec.groupSize} hold ${spec.groups * spec.groupSize} clubs, but ${clubs} enter`);
+  }
   if (spec.groupStage.rounds.length === 0) fail('the group stage needs a fixture calendar');
   checkRounds(spec.groupStage.rounds, 'group stage');
   const expected = Math.log2(spec.groups) + 1;
@@ -401,7 +413,8 @@ export function buildGroupsKnockout(model: Model, parentId: number, spec: Groups
   set(model, setup, 'match_stagetype', 'SETUP');
   const pot = node(model, LEVEL.GROUP, 'G1', undefined, setup);
   slots(model, pot, count * spec.groupSize);
-  for (const e of spec.enter) task(model, comp, 'start', spec.fill, pot, e.league);
+  if (spec.entry !== undefined) writeFills(model, comp, pot, spec.entry);
+  else for (const e of spec.enter) task(model, comp, 'start', spec.fill, pot, e.league);
 
   const groupStage = node(model, LEVEL.STAGE, 'S2', spec.groupStage.name ?? 'FCE_Group_Stage', comp);
   set(model, groupStage, 'match_stagetype', 'LEAGUE');

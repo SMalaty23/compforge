@@ -456,6 +456,12 @@ export function cupFromOptions(o: CupOptions): CupSpec {
 export interface GroupsKnockoutOptions {
   assetId: number;
   enter: readonly CupEntry[];
+  /**
+   * Who enters as fill rows in their order (ENTRY.md §5.2, Samer's paper), in place of the
+   * whole leagues of `enter`: named teams, the first clubs of another competition's table, a
+   * league with a cap for its country. The pot has groups x groupSize places either way.
+   */
+  fill?: readonly FillSpec[];
   groups: number;
   groupSize: number;
   games: number;
@@ -489,7 +495,7 @@ export function groupsKnockoutFromOptions(o: GroupsKnockoutOptions): GroupsKnock
   const groupCalendar = groupDays.map((day) => wholeRound(day, perRound, SATURDAY_TIME));
   if (through === 'crossed') {
     return {
-      kind: 'groupsKnockout', assetId: o.assetId, enter: o.enter, fill: 'FillFromLeague',
+      kind: 'groupsKnockout', assetId: o.assetId, enter: o.fill ? [] : o.enter, fill: 'FillFromLeague', ...(o.fill ? { entry: o.fill } : {}),
       groups: o.groups, groupSize: o.groupSize, games: o.games, sort: o.sort ?? DEFAULT_SORT,
       groupStage: {
         rounds: groupCalendar,
@@ -501,7 +507,8 @@ export function groupsKnockoutFromOptions(o: GroupsKnockoutOptions): GroupsKnock
     };
   }
 
-  const clubs = o.enter.reduce((n, e) => n + e.clubs, 0);
+  // With fill rows the pot is as big as the groups; whether the rows fill it takes the database (the validator's `entry.empty`).
+  const clubs = o.fill ? o.groups * o.groupSize : o.enter.reduce((n, e) => n + e.clubs, 0);
   if (clubs !== o.groups * o.groupSize) fail(`${o.groups} groups of ${o.groupSize} hold ${o.groups * o.groupSize} clubs, but ${clubs} enter`);
   // The pot's first places go one to each group in order; every later row of places is dealt out backwards.
   const seats = Array.from({ length: o.groups }, (_, g) =>
@@ -515,7 +522,7 @@ export function groupsKnockoutFromOptions(o: GroupsKnockoutOptions): GroupsKnock
   const finalDay = koDays[koDays.length - 1]!;
   return groupsCup({
     assetId: o.assetId, through,
-    entry: [{ type: 'setup', groups: [{ slots: clubs, fill: o.enter.map((e) => ({ league: e.league })) }] }],
+    entry: [{ type: 'setup', groups: [{ slots: clubs, fill: o.fill ?? o.enter.map((e) => ({ league: e.league })) }] }],
     seats, groupSize: o.groupSize, games: o.games,
     groupStage: { sort: o.sort ?? DEFAULT_SORT, rounds: groupCalendar },
     knockout: koDays.map((day, r) => round(day, shape.ties[r]!, legsOf(r))),
@@ -721,7 +728,7 @@ export function cupPairFromOptions(o: CupPairOptions): { upper: CustomSpec; lowe
       };
     });
   };
-  const upperPath = `${o.parent}/C${o.upper.assetId}`;
+  const upperPath = o.parent === '' ? `C${o.upper.assetId}` : `${o.parent}/C${o.upper.assetId}`;
   const upper = upperCup({
     assetId: o.upper.assetId, entry: entry(o.upper.fill), seats, groupStage,
     // Round of 16, quarter-finals, semi-finals, final. The first carries the fan cards, the first and the last the extra substitute.

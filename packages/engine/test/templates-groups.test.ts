@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, cloneModel, COLLECTOR_SORT, GROUP_COUNTS, groupsCup, groupsKnockoutFromOptions, groupsShape, indexes, nodePath, prepareExport,
+  addCompetition, cloneModel, COLLECTOR_SORT, GROUP_COUNTS, groupFill, groupsCup, groupsKnockoutFromOptions, groupsShape, indexes, nodePath, prepareExport,
   resolvePath, SEASON, setting, settingsAll, slotCount, stockOriginal, TASK_COL, toInt,
   type CustomSettingRow, type CustomSpec, type CustomStageSpec, type FillSpec, type GroupsRound, type GroupsThrough, type Model, type SlotSource,
 } from '../src/index.ts';
@@ -326,6 +326,44 @@ describe('from the options the Builder gives', () => {
     expect(() => groupsKnockoutFromOptions({
       assetId: 9300, enter: [{ league: 13, clubs: 20 }], groups: 6, groupSize: 4, games: 1, season: SEASON.JUL, through: 'bestThirds',
     })).toThrow(/6 groups of 4 hold 24 clubs, but 20 enter/);
+  });
+
+  describe('with any entry rows in place of whole leagues (ENTRY.md §5.2)', () => {
+    // The Asian Champions League's own rows: four leagues with a cap for their country, then India's champions asked for twice.
+    const rows = groupFill(stock, resolvePath(stock, 'AFC/C3005/S1/G1')!)!;
+    const cup = (through: GroupsThrough, fill: readonly FillSpec[]): { model: Model; pot: number } => {
+      const model = cloneModel(stock);
+      const spec = groupsKnockoutFromOptions({ assetId: 9300, enter: [], fill, groups: 4, groupSize: 4, games: 2, season: SEASON.JUL, through });
+      const made = addCompetition(model, resolvePath(model, 'AFC')!, spec);
+      return { model, pot: model.nodes.get(made.stages[0]!)!.children[0]! };
+    };
+    const errors = (model: Model): string[] =>
+      prepareExport(model, { db, nameOverrides: { TrophyName_Abbr15_9300: 'Test' } }).issues.filter((i) => i.sev === 'error').map((i) => `${i.code}: ${i.msg}`);
+
+    it('writes the rows in their order into a pot as big as the groups, whatever way the clubs go on by', () => {
+      expect(rows.map((r) => Object.keys(r).join('+'))).toEqual(['league+top+cap', 'league+top+cap', 'league+top+cap', 'league+top+cap', 'comp+places', 'comp+places']);
+      for (const through of ['crossed', 'paired', 'draw'] as const) {
+        const { model, pot } = cup(through, rows);
+        expect(slotCount(model, pot), through).toBe(16);
+        expect(groupFill(model, pot), through).toEqual(rows);
+        // 4 + 4 + 4 + 2 clubs of the four leagues and India's top two: every place has a club.
+        expect(errors(model), through).toEqual([]);
+      }
+    });
+
+    it('leaves it to the validator to say that the rows do not fill the pot', () => {
+      expect(errors(cup('crossed', rows.slice(0, 3)).model)).toEqual([
+        'entry.empty: C9300/S1/G1 has 16 places and its fill tasks bring 12 clubs: 4 places have nobody when the season starts',
+      ]);
+      expect(errors(cup('draw', []).model)).toEqual(['entry.empty: C9300/S1/G1 has 16 places and no fill task: nobody comes into it when the season starts']);
+    });
+
+    it('refuses a row that cannot be written', () => {
+      for (const through of ['crossed', 'paired'] as const) {
+        expect(() => cup(through, [{ teams: [1, 2], firstSlot: 16 }]), through).toThrow(/2 named clubs from place 16 do not fit its 16 places/);
+        expect(() => cup(through, [{ comp: 'AFC/C1', places: 1 }]), through).toThrow(/there is no competition at "AFC\/C1" to read a table from/);
+      }
+    });
   });
 });
 
