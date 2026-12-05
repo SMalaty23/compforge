@@ -18,6 +18,7 @@ import { toInt } from '../util.ts';
 import { fail, isInt, type Objective, type Round, type SettingRow, type Zones } from './common.ts';
 import { planDrawCup, planSeededCup, type CupEntry, type CupRoundSpec, type CupSpec, type GroupsKnockoutSpec, type SuperCupSpec } from './cup.ts';
 import type { CustomSpec, CustomStageSpec, SlotSource } from './custom.ts';
+import { groupsCup, groupsShape, type GroupsRound, type GroupsThrough } from './groups.ts';
 import type { LeagueSpec, SplitLeagueSpec } from './league.ts';
 import type { PlayoffSpec, RelegationPlayoffSpec } from './playoff.ts';
 import type { PreseasonSpec } from './preseason.ts';
@@ -459,29 +460,66 @@ export interface GroupsKnockoutOptions {
   sort?: readonly string[];
   twoLegged?: readonly number[];
   season: SeasonWindow;
+  /**
+   * How the clubs get from the groups into the knockout: one of the ways stock has
+   * (KNOCKOUT.md, templates/groups.ts). Left out: `crossed`, the fixed bracket of the Swedish cup.
+   */
+  through?: GroupsThrough;
 }
 
-/** Groups in the first part of the window, a week apart; the knockout rounds like a cup's in the rest. */
-export function groupsKnockoutFromOptions(o: GroupsKnockoutOptions): GroupsKnockoutSpec {
-  if (!isInt(o.groups) || o.groups < 2) fail(`groups must be 2, 4, 8 or 16, got ${o.groups}`);
+/**
+ * Groups in the first part of the window, a week apart; the knockout rounds like a cup's in
+ * the rest. The clubs come out of one pot, dealt as the Swedish cup deals its own, whatever
+ * way they go on by: how a competition is entered is not part of how it is left.
+ */
+export function groupsKnockoutFromOptions(o: GroupsKnockoutOptions): GroupsKnockoutSpec | CustomSpec {
+  const through = o.through ?? 'crossed';
+  // Throws for a number of groups the way does not have.
+  const shape = groupsShape(through, o.groups);
   const groupRounds = leagueRounds(o.groupSize, o.games);
-  const knockoutRounds = Math.log2(o.groups) + 1;
+  const knockoutRounds = shape.ties.length;
   const first = onOrAfter(o.season.firstDay, WEEKDAY.SAT);
   const perRound = o.groups * Math.floor(o.groupSize / 2);
   const groupDays = Array.from({ length: groupRounds }, (_, r) => first + 7 * r);
   const koDays = cupDays(knockoutRounds, { firstDay: groupDays[groupDays.length - 1]! + 14, lastDay: o.season.lastDay });
   const twoLegged = new Set(o.twoLegged ?? []);
-  return {
-    kind: 'groupsKnockout', assetId: o.assetId, enter: o.enter, fill: 'FillFromLeague',
-    groups: o.groups, groupSize: o.groupSize, games: o.games, sort: o.sort ?? DEFAULT_SORT,
-    groupStage: {
-      rounds: groupDays.map((day) => wholeRound(day, perRound, SATURDAY_TIME)),
-      // Stock labels the two places that go through on the stage (Swedish cup).
-      settings: [['info_label_slot_adv_group', 1], ['info_label_slot_adv_group', 2]],
-    },
-    knockout: koDays.map((day, r) => cupRound(day, o.groups / 2 ** r, twoLegged.has(knockoutRounds - 1 - r) ? 2 : 1, 0)),
-    recordPlaces: 2,
+  const legsOf = (r: number): 1 | 2 => (twoLegged.has(knockoutRounds - 1 - r) ? 2 : 1);
+  const groupCalendar = groupDays.map((day) => wholeRound(day, perRound, SATURDAY_TIME));
+  if (through === 'crossed') {
+    return {
+      kind: 'groupsKnockout', assetId: o.assetId, enter: o.enter, fill: 'FillFromLeague',
+      groups: o.groups, groupSize: o.groupSize, games: o.games, sort: o.sort ?? DEFAULT_SORT,
+      groupStage: {
+        rounds: groupCalendar,
+        // Stock labels the two places that go through on the stage (Swedish cup).
+        settings: [['info_label_slot_adv_group', 1], ['info_label_slot_adv_group', 2]],
+      },
+      knockout: koDays.map((day, r) => cupRound(day, shape.ties[r]!, legsOf(r), 0)),
+      recordPlaces: 2,
+    };
+  }
+
+  const clubs = o.enter.reduce((n, e) => n + e.clubs, 0);
+  if (clubs !== o.groups * o.groupSize) fail(`${o.groups} groups of ${o.groupSize} hold ${o.groups * o.groupSize} clubs, but ${clubs} enter`);
+  // The pot's first places go one to each group in order; every later row of places is dealt out backwards.
+  const seats = Array.from({ length: o.groups }, (_, g) =>
+    Array.from({ length: o.groupSize }, (_, s): SlotSource => ({ stage: 0, group: 0, position: s === 0 ? g + 1 : (s + 1) * o.groups - g })));
+  // All four stock originals allow the extra substitute in every knockout round.
+  const extraSub: readonly [string, string] = ['rule_allowadditionalsub', 'on'];
+  const round = (day: number, ties: number, legs: 1 | 2): GroupsRound => {
+    const made = cupRound(day, ties, legs, 0);
+    return { legs, rounds: made.schedule.stage!, settings: [extraSub], ...(made.objectives ? { objectives: made.objectives } : {}) };
   };
+  const finalDay = koDays[koDays.length - 1]!;
+  return groupsCup({
+    assetId: o.assetId, through,
+    entry: [{ type: 'setup', groups: [{ slots: clubs, fill: o.enter.map((e) => ({ league: e.league })) }] }],
+    seats, groupSize: o.groupSize, games: o.games,
+    groupStage: { sort: o.sort ?? DEFAULT_SORT, rounds: groupCalendar },
+    knockout: koDays.map((day, r) => round(day, shape.ties[r]!, legsOf(r))),
+    // The World Cup plays for third place the day before its final, at 17:00.
+    ...(shape.thirdPlace ? { thirdPlace: { rounds: [wholeRound(finalDay - 1, 1, 1700)], settings: [extraSub] } } : {}),
+  });
 }
 
 export interface SuperCupOptions {

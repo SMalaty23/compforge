@@ -15,7 +15,10 @@
  *
  * It is checked the same way as the others: stock competitions are taken out and built
  * again from a spec (Liga MX Apertura and Clausura, Argentina's two tournaments, the
- * Premier League, the Community Shield) and every row is compared.
+ * Premier League, the Community Shield) and every row is compared. The ways from a group
+ * stage into a knockout (groups.ts) are written in it too, and rebuild the Women's Intl. Cup,
+ * the EURO and the World Cup whole. Two things are here for those: a stage with a short name
+ * of its own (`short`) and final places read from more than one group (`recordAlso`).
  *
  * Not covered: clubs that come from another competition's table by advancement (the
  * play-off templates do that, with the rows a play-off competition needs).
@@ -75,6 +78,11 @@ export interface CustomGroupSpec {
 
 export interface CustomStageSpec {
   type: 'setup' | 'league' | 'groups' | 'knockout';
+  /**
+   * Short name. Default: `S1`, `S2`... by its place among the stages. Stock has a few others:
+   * the World Cup's stage of the best third-placed clubs is `S5B`, between `S5` and `S6`.
+   */
+  short?: string;
   /** Long name. Default: by the kind of stage and, for a knockout round, by its `situation`. */
   name?: string;
   /** Knockout: one game or two legs. Default 1. */
@@ -111,6 +119,12 @@ export interface CustomSpec {
   relegatesTo?: number;
   /** Final places written to the competition's table at season end (`UpdateTable`), read from this group. */
   record?: { stage: number; group: number; places: number };
+  /**
+   * Further places of that table, each read from a place of another group. Stock: the World
+   * Cup's third and fourth are the two of its third-place game, its fifth to eighth the losers
+   * of the quarter-finals. Written after `record`'s rows, in this order.
+   */
+  recordAlso?: readonly { stage: number; group: number; position: number; place: number }[];
   /** Last season's final places as team ids, champion first (initteams.txt). */
   lastSeason?: readonly number[];
   stages: readonly CustomStageSpec[];
@@ -155,8 +169,14 @@ export function checkCustom(model: Model, parentId: number, spec: CustomSpec): v
   // A second asset id (stock: the league's own id on an Apertura) must be free like the first.
   for (const [key, value] of spec.settings?.comp ?? []) if (key === 'asset_id') checkAssetFree(model, value);
 
+  const shorts = new Set<string>();
   spec.stages.forEach((stage, s) => {
     const what = `stage ${s + 1}`;
+    const short = customShort(stage, s);
+    // Stock stage names: S1, S4S, S4S2, S5B, Q5. A path is made of them, so two stages cannot share one.
+    if (!/^[A-Z][A-Z0-9]*$/.test(short)) fail(`${what}: a stage's short name is capital letters and digits (S1, S5B), got ${JSON.stringify(short)}`);
+    if (shorts.has(short)) fail(`${what}: there are two stages called ${short}`);
+    shorts.add(short);
     if (!STAGE_TYPES.includes(stage.type)) fail(`${what}: type must be setup, league, groups or knockout, got ${JSON.stringify(stage.type)}`);
     if ((stage.groups ?? []).length === 0) fail(`${what} has no ${stage.type === 'knockout' ? 'tie' : 'group'}`);
     if (stage.type === 'knockout') checkLegs(stage.legs, what);
@@ -226,6 +246,22 @@ export function checkCustom(model: Model, parentId: number, spec: CustomSpec): v
     const cap = customSlots(stage, group);
     if (!isInt(spec.record.places) || spec.record.places < 0 || spec.record.places > cap) fail(`record: places must be 0 to ${cap}, got ${spec.record.places}`);
   }
+  const kept = new Set<number>(Array.from({ length: spec.record?.places ?? 0 }, (_, i) => i + 1));
+  for (const also of spec.recordAlso ?? []) {
+    const stage = spec.stages[also.stage];
+    const group = stage?.groups[also.group];
+    if (!stage || !group) return fail(`recordAlso: there is no group ${also.group + 1} in stage ${also.stage + 1}`);
+    const cap = customSlots(stage, group);
+    if (!isInt(also.position) || also.position < 1 || also.position > cap) fail(`recordAlso: stage ${also.stage + 1}, group ${also.group + 1} has ${cap} places, got place ${also.position}`);
+    if (!isInt(also.place) || also.place < 1) fail(`recordAlso: a place of the competition's table is 1 or more, got ${also.place}`);
+    if (kept.has(also.place)) fail(`recordAlso: place ${also.place} of the competition's table is written twice`);
+    kept.add(also.place);
+  }
+}
+
+/** The short name of a stage: its own, or `S1`, `S2`... by its place. */
+export function customShort(stage: Pick<CustomStageSpec, 'short'>, index: number): string {
+  return stage.short ?? `S${index + 1}`;
 }
 
 /** The stage the league statistics are kept on: the one the spec names, or the first league stage. */
@@ -254,7 +290,7 @@ export function buildCustom(model: Model, parentId: number, spec: CustomSpec, in
     } else {
       name ??= STAGE_NAMES[stage.type];
     }
-    const id = node(model, LEVEL.STAGE, `S${s + 1}`, name, comp);
+    const id = node(model, LEVEL.STAGE, customShort(stage, s), name, comp);
     if (stage.type === 'setup') {
       set(model, id, 'match_stagetype', 'SETUP');
       if (stage.drawn) set(model, id, 'advance_randomdraw', 1);
@@ -318,6 +354,7 @@ export function buildCustom(model: Model, parentId: number, spec: CustomSpec, in
   const stats = spec.leagueId === undefined ? undefined : stageIds[statsStageOf(spec)!]!;
   if (stats !== undefined && !spec.keepStats) task(model, comp, 'start', 'ClearLeagueStats', stats, spec.leagueId!);
   if (spec.record) recordPlaces(model, comp, groupIds[spec.record.stage]![spec.record.group]!, spec.record.places);
+  for (const also of spec.recordAlso ?? []) task(model, comp, 'end', 'UpdateTable', comp, groupIds[also.stage]![also.group]!, also.position, also.place);
   if (stats !== undefined) task(model, comp, 'end', 'UpdateLeagueStats', stats, spec.leagueId!);
 
   spec.stages.forEach((stage, s) => {

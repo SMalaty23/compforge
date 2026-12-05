@@ -20,7 +20,9 @@ export type {
   CreatedCompetition, KnockoutSchedule, Objective, Round, SettingRow, Slot, Zones,
 } from './common.ts';
 export type { CustomGroupSpec, CustomSettingRow, CustomSpec, CustomStageSpec, FillSpec, SlotSource } from './custom.ts';
-export { customSituation, customSlots } from './custom.ts';
+export { customShort, customSituation, customSlots } from './custom.ts';
+export { COLLECTOR_SORT, GROUP_COUNTS, GROUPS_THROUGH, groupsCup, groupsShape, stockOriginal } from './groups.ts';
+export type { GroupsCupInput, GroupsRound, GroupsShape, GroupsThrough } from './groups.ts';
 export type { CupEntry, CupRoundSpec, CupSpec, DrawRoundPlan, GroupsKnockoutSpec, SeededPlan, SuperCupSpec } from './cup.ts';
 export { planDrawCup, planSeededCup } from './cup.ts';
 export type { LeagueSpec, SplitLeagueSpec, SplitTableSpec } from './league.ts';
