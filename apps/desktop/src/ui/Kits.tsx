@@ -63,6 +63,28 @@ function fromWords(from: KitFrom | null, club: KitClub, slot: number): string {
   return 'Changed by hand.';
 }
 
+/**
+ * A button for what cannot be taken back. When something made by hand would be lost
+ * (`careful`), the first click says so and the second does it, as "Remove this competition"
+ * does in the Builder.
+ */
+function TwoClicks({ label, again, careful, title, onDo }: { label: string; again: string; careful: boolean; title?: string; onDo: () => void }): ReactNode {
+  const [armed, setArmed] = useState(false);
+  const click = (): void => {
+    if (careful && !armed) {
+      setArmed(true);
+      return;
+    }
+    setArmed(false);
+    onDo();
+  };
+  return (
+    <button type="button" className={`imp-btn is-quiet${armed ? ' is-armed' : ''}`} {...(title !== undefined ? { title } : {})} onClick={click} onBlur={() => setArmed(false)}>
+      {armed ? again : label}
+    </button>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // sidebar
 // ---------------------------------------------------------------------------
@@ -310,6 +332,8 @@ function ClubPage({ ctx, club, project, kits }: { ctx: Ctx; club: KitClub; proje
 
   const painted = club.kits !== null;
   const can = project !== undefined;
+  // A kit that is not as the rule gives it was changed or added by hand: taking the kits off would lose it.
+  const byHand = painted && rows.some((row) => row.from === null);
   return (
     <>
       <header className="page-head">
@@ -359,15 +383,18 @@ function ClubPage({ ctx, club, project, kits }: { ctx: Ctx; club: KitClub; proje
                   {`Add ${slot === KIT_SLOTS.away ? 'an' : 'a'} ${kitSlotName(slot)} kit`}
                 </button>
               ))}
-              {club.rule !== null && rows.some((row) => row.from === null) && (
-                <button
-                  type="button" className="imp-btn is-quiet" title="Home, away and goalkeeper kit as the rule gives them; what was changed by hand is lost"
-                  onClick={() => write((state) => paintClub(ctx, state, club.design, club.source))}
-                >
-                  Paint it by rule again
-                </button>
+              {club.rule !== null && byHand && (
+                <TwoClicks
+                  label="Paint it by rule again" again="Click again: what was changed by hand is lost" careful
+                  title="Home, away and goalkeeper kit as the rule gives them; what was changed by hand is lost"
+                  onDo={() => write((state) => paintClub(ctx, state, club.design, club.source))}
+                />
               )}
-              <button type="button" className="imp-btn is-quiet" onClick={() => write((state) => unpaintClub(state, club.design, club.source))}>Take its painted kits off</button>
+              <TwoClicks
+                label="Take its painted kits off" again="Click again: what was changed by hand is lost" careful={byHand}
+                title={`It has the kit rows of ${club.like.name} again`}
+                onDo={() => write((state) => unpaintClub(state, club.design, club.source))}
+              />
             </div>
           )}
           <p className="hint">
@@ -466,9 +493,12 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
             </button>
           )}
           {project && plan.painted > 0 && (
-            <button type="button" className="imp-btn is-quiet" onClick={() => project.onChange(unpaintAll(project.state))}>
-              {`Take the painted kits off ${plan.painted === 1 ? 'the club' : `all ${plan.painted} clubs`}`}
-            </button>
+            <TwoClicks
+              label={`Take the painted kits off ${plan.painted === 1 ? 'the club' : `all ${plan.painted} clubs`}`}
+              again="Click again to take them off: what was changed by hand is lost" careful
+              title="Every club has the kit rows of the club it is made like again"
+              onDo={() => project.onChange(unpaintAll(project.state))}
+            />
           )}
         </div>
         <About />

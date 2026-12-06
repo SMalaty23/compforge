@@ -625,6 +625,13 @@
   background: transparent;
 }
 
+/* Clicked once; the second click does what cannot be taken back. */
+.imp-btn.is-armed,
+.imp-btn.is-armed:hover:not(:disabled) {
+  border-color: var(--zone-releg);
+  color: #ff8b8e;
+}
+
 .imp-btn:disabled {
   border-color: var(--line);
   color: var(--muted);

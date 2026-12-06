@@ -92,7 +92,7 @@ describe('Kits screen', () => {
     const html = page(kitsHref(NILE), painted);
     const text = visibleText(html);
     expect(text).toContain('Kits 4 clubs · 4 painted · 12 kits');
-    expect(html).toMatch(/<button type="button" class="imp-btn is-quiet">Take the painted kits off all 4 clubs<\/button>/);
+    expect(html).toContain('<button type="button" class="imp-btn is-quiet" title="Every club has the kit rows of the club it is made like again">Take the painted kits off all 4 clubs</button>');
     expect(html).not.toContain('Paint kits for');
     expect(text).toContain('Nile City 3 kits');
     // Its home colours next to its name on the left.
@@ -111,7 +111,7 @@ describe('Kits screen', () => {
     expect(html).toMatch(/<button type="button" class="imp-btn">Add a third kit<\/button><button type="button" class="imp-btn">Add a fourth kit<\/button>/);
     // A shirt of one colour: its row says the colour once here.
     expect(text).toContain('Its row in teamkits.txt: #f2c200 100% of the shirt · shorts #f2c200 · numbers #0c0c0c');
-    expect(html).toMatch(/<button type="button" class="imp-btn is-quiet">Take its painted kits off<\/button>/);
+    expect(html).toContain(`<button type="button" class="imp-btn is-quiet" title="It has the kit rows of ${teamName(at(state).ctx, clubOf(state, NILE).spec.like)} again">Take its painted kits off</button>`);
     // Nothing was changed by hand, so there is nothing to paint by rule again.
     expect(html).not.toContain('Paint it by rule again');
     expect(text).toContain("the kit maker then paints their textures into the export's kits folder, in a folder named 20001.");
