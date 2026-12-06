@@ -253,7 +253,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
         <>
           <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
           <p className="export-path">{phase.dir}</p>
-          <p className="muted" role="status">The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder. That takes about a second a kit...</p>
+          <p className="muted" role="status">The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder. That takes a few seconds for every ten kits...</p>
         </>
       ) : phase.step === 'done' ? (
         <>

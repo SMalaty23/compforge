@@ -146,7 +146,7 @@ describe('shell', () => {
       // While the kit maker runs the files are there already, and there is no button to press.
       const painting = panel({ step: 'none' }, { phase: { step: 'painting', dir, files: 26, kits: 60 }, kits: 60, kitClubs: 20 });
       expect(visibleText(painting)).toContain(`Wrote 26 files to a new folder: ${dir}`);
-      expect(visibleText(painting)).toContain('The kit maker is painting 60 kits into its kits folder. That takes about a second a kit...');
+      expect(visibleText(painting)).toContain('The kit maker is painting 60 kits into its kits folder. That takes a few seconds for every ten kits...');
       expect(painting).not.toContain('<button');
 
       // Painted: the kit maker's own closing words, without its line for every team.
