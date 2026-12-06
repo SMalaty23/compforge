@@ -58,6 +58,8 @@ function fromWords(from: KitFrom | null, club: KitClub, slot: number): string {
   if (from === 'source') return "The club's own colours, from the world database.";
   if (from === 'like-club') return `The colours of ${club.like.name}'s ${kitSlotName(slot)} kit: the source has none for this club.`;
   if (from === 'made-up') return 'Made up from the home kit: no source names it.';
+  // The rule paints a home, an away and a goalkeeper kit; any other kit is one that was added here.
+  if (!club.rule?.some((d) => d.kit.slot === slot)) return `Added by hand: the rule paints no ${kitSlotName(slot)} kit.`;
   return 'Changed by hand.';
 }
 

@@ -5,11 +5,11 @@
  */
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { paintedKit } from '@compforge/engine';
+import { KIT_SLOTS, paintedKit } from '@compforge/engine';
 import { Screens, type ProjectProps } from '../src/App.tsx';
 import { teamName } from '../src/model/names.ts';
 import type { ProjectState } from '../src/project/design.ts';
-import { paintAll, pictureKey, setKit, withColor, withPattern } from '../src/project/kits.ts';
+import { newKit, paintAll, pictureKey, setKit, withColor, withPattern } from '../src/project/kits.ts';
 import { kitsHref, parseHash } from '../src/router.ts';
 import { NO_KIT_PICTURES, type KitsUi } from '../src/ui/Kits.tsx';
 import type { Workspace } from '../src/workspace/load.ts';
@@ -131,6 +131,22 @@ describe('Kits screen', () => {
     expect(html).toContain('>Paint it by rule again</button>');
     // The other two are as the rule gave them.
     expect(text).toContain('Away kit Made up from the home kit: no source names it.');
+  });
+
+  it('a third kit is one that was added by hand: the rule paints three', () => {
+    const club = clubOf(painted, NILE);
+    const third = newKit(at(painted).ctx, club, KIT_SLOTS.third)!;
+    const html = page(kitsHref(NILE), setKit(painted, LEAGUE, club.source, third));
+    const text = visibleText(html);
+    expect(text).toContain('Nile City 4 kits');
+    // Shirt and collar of the home kit the other way round, to start from.
+    expect(text).toContain('Third kit Added by hand: the rule paints no third kit.');
+    expect(text).toContain('Its row in teamkits.txt: #ffffff 93% of the shirt · #cc0000 6% · shorts #ffffff · numbers #0c0c0c');
+    expect(html.match(/>Take it out<\/button>/g)).toHaveLength(3);
+    expect(html).toMatch(/<button type="button" class="imp-btn">Add a fourth kit<\/button>/);
+    expect(html).not.toContain('Add a third kit');
+    // Painting by rule again would take it out, so that is on offer.
+    expect(html).toContain('>Paint it by rule again</button>');
   });
 
   it("shows the kit maker's pictures for the kits it has painted", () => {
