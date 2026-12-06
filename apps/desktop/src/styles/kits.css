@@ -1,0 +1,278 @@
+/* Kits screen: the clubs CompForge makes on the left, the open club's kits as cards. */
+
+.kits-main {
+  gap: 14px;
+}
+
+.kits-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink-soft);
+}
+
+.kits-bar > span {
+  flex: 1 1 220px;
+}
+
+.kits-bar b {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: 0.3px;
+  color: var(--ink);
+  margin-right: 8px;
+}
+
+.kits-about {
+  max-width: 96ch;
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.kits-about summary {
+  cursor: pointer;
+  color: var(--pitch-soft);
+  font-size: 13px;
+}
+
+.kits-about summary:hover {
+  color: #fff;
+}
+
+.kits-about ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.45;
+}
+
+.kits-colors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  max-width: 96ch;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.kits-color {
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+/* A colour as a small square. The ring keeps a dark colour visible on the dark ground. */
+.kit-swatch {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  vertical-align: -2px;
+  box-shadow: 0 0 0 1px rgb(232 239 233 / 32%);
+}
+
+.kits-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+/* ---------------------------------------------------------------- one kit */
+
+.kitcard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  min-width: 0;
+}
+
+.kitcard-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.kitcard-head h3 {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1.05;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.kitcard-head .muted {
+  flex: 1 1 200px;
+  font-size: 13px;
+}
+
+/* The pictures sit on a lit patch of pitch, so a white shirt and a black one both read. */
+.kitcard-art {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px;
+  gap: 12px;
+  align-items: end;
+  padding: 14px 12px 8px;
+  border-radius: var(--radius-sm);
+  background:
+    radial-gradient(120% 90% at 40% 0%, rgb(127 211 163 / 20%), transparent 62%),
+    linear-gradient(180deg, #24443a, #16302a);
+  transition: opacity 120ms ease;
+}
+
+.kitcard-art.is-stale {
+  opacity: 0.55;
+}
+
+.kitcard-art.is-waiting {
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  min-height: 132px;
+}
+
+.kitcard-art figure {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.kitcard-art img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.kitcard-shirt img {
+  filter: drop-shadow(0 5px 7px rgb(0 0 0 / 38%));
+}
+
+.kitcard-flat img {
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px rgb(232 239 233 / 22%);
+}
+
+.kitcard-art figcaption {
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: rgb(232 239 233 / 62%);
+}
+
+.kitcard-blank {
+  width: 56px;
+  height: 64px;
+  border-radius: 8px 8px 14px 14px;
+  border: 4px solid;
+  box-shadow: 0 5px 9px rgb(0 0 0 / 30%);
+}
+
+.kitcard-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px 14px;
+  align-items: start;
+}
+
+.kitcard-form select {
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.kitcard-form select:hover {
+  border-color: var(--pitch);
+}
+
+.kit-color {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kit-color .more {
+  padding: 0;
+  font-size: 12px;
+}
+
+.kit-color-pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kit-color-pick code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.kit-color-pick input[type='color'] {
+  flex: none;
+  width: 38px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--ground);
+  cursor: pointer;
+}
+
+.kit-color-pick input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+
+.kit-color-pick input[type='color']::-webkit-color-swatch {
+  border: 0;
+  border-radius: 4px;
+}
+
+.kit-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: end;
+  padding-bottom: 5px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.kit-check input {
+  accent-color: var(--pitch);
+}
+
+.kitcard-row {
+  padding-top: 9px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+  font-family: var(--font-mono);
+}
+
+@media (max-width: 860px) {
+  .kits-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

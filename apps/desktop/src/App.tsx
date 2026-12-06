@@ -1,7 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { missingClubTables } from '@compforge/engine';
+import { missingClubTables, type KitDesign, type PaintedKit } from '@compforge/engine';
 import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, startRoute } from './workspace/source.ts';
+import type { KitPicture } from './workspace/kits.ts';
 import type { Decision } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
@@ -10,6 +11,7 @@ import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
 import { EMPTY_PROJECT, madeClubsOf, parseProjectState, type ProjectState } from './project/design.ts';
 import { exportBlocker, exportDirOf, exportFileCount, kitsToPaint, planExport, tableFile } from './project/export.ts';
+import { pictureDesign, pictureKey } from './project/kits.ts';
 import { buildWorking, type Working } from './project/working.ts';
 import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
@@ -17,6 +19,7 @@ import { BuilderScreen } from './ui/Builder.tsx';
 import type { SquadsUi } from './ui/NationBuild.tsx';
 import { CompetitionScreen } from './ui/Competition.tsx';
 import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Import.tsx';
+import { KitsScreen, NO_KIT_PICTURES, type KitsUi } from './ui/Kits.tsx';
 import { Shell, type ExportPhase, type ExportUi, type KitsOutcome } from './ui/Shell.tsx';
 import { SimulateScreen } from './ui/Simulate.tsx';
 import { WorldScreen } from './ui/World.tsx';
@@ -62,6 +65,12 @@ function store(key: string, value: unknown): void {
 
 const NOT_EXPORTING: ExportPhase = { step: 'idle' };
 
+/** How long the Kits screen's wish for pictures waits, so a colour that is being dragged is painted where it stops. */
+const PAINT_AFTER_MS = 250;
+/** The most designs the kit maker is asked for at once, and the most pictures that are kept. */
+const PAINT_AT_ONCE = 24;
+const PICTURES_KEPT = 400;
+
 /** The country a new competition goes to by default: the one open in World, when it is in the compdata tree. */
 function builderHome(world: string | null): string {
   return world !== null && !world.startsWith('db:') && !world.startsWith('~') && world.includes('/') ? world : 'UEFA/ENGL';
@@ -87,11 +96,12 @@ export interface ProjectProps {
 /**
  * One screen for a workspace and a route. No effects and no globals, so the tests can
  * render any screen straight to a string. `ws` and `ctx` are the working data: the stock
- * files plus whatever the project adds. Without `project` there is nothing added, and
- * without `world` the Import screen has no world database to show.
+ * files plus whatever the project adds. Without `project` there is nothing added,
+ * without `world` the Import screen has no world database to show, and without `kits` the
+ * Kits screen has no kit maker to ask for pictures.
  */
-export function Screens({ ws, ctx, route, memory, project, world: worldDb }: {
-  ws: Workspace; ctx: Ctx; route: Route; memory: Memory; project?: ProjectProps; world?: WorldUi;
+export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits }: {
+  ws: Workspace; ctx: Ctx; route: Route; memory: Memory; project?: ProjectProps; world?: WorldUi; kits?: KitsUi;
 }): ReactNode {
   const world = route.screen === 'world' && route.key !== null ? route.key : (memory.world ?? defaultNationKey(ctx));
   // Competition and Bracket follow the same "current competition": opening one in either moves both.
@@ -142,10 +152,14 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb }: {
         />
       );
       break;
+    case 'kits':
+      page = <KitsScreen ctx={ctx} team={route.team} kits={kits ?? NO_KIT_PICTURES} {...(project ? { project: { state, working, onChange: project.onChange } } : {})} />;
+      break;
     default:
       page = <SimulateScreen ctx={ctx} route={route} world={world} />;
   }
-  return <Shell ws={ws} screen={route.screen} nav={{ world, competition, bracket, builder }} exportUi={exportUi}>{page}</Shell>;
+  const nav = { world, competition, bracket, builder, kits: route.screen === 'kits' ? route.team : null };
+  return <Shell ws={ws} screen={route.screen} nav={nav} exportUi={exportUi}>{page}</Shell>;
 }
 
 type Load = { state: 'loading'; step: string } | { state: 'ready'; ws: Workspace } | { state: 'failed'; message: string };
@@ -287,10 +301,71 @@ export function App(): ReactNode {
     [worldDb, deciding, decideError, readWorld, onDecide],
   );
 
+  // The kit maker's pictures (CLAUDE.md section 10). The Kits screen says which kits are on screen; the ones with no
+  // picture yet are painted a moment later, a few at a time, and kept for as long as the app is open.
+  const [kitPictures, setKitPictures] = useState<ReadonlyMap<string, KitPicture>>(() => new Map());
+  const [kitError, setKitError] = useState<string | null>(null);
+  const kitsWanted = useRef(new Map<string, KitDesign>());
+  const kitsAsked = useRef(new Set<string>());
+  const kitsTimer = useRef<number | null>(null);
+  const kitsBusy = useRef(false);
+  const paintWanted = useCallback((): void => {
+    kitsTimer.current = null;
+    if (kitsBusy.current || kitsWanted.current.size === 0) return;
+    const batch = [...kitsWanted.current.entries()].slice(0, PAINT_AT_ONCE);
+    for (const [key] of batch) {
+      kitsWanted.current.delete(key);
+      kitsAsked.current.add(key);
+    }
+    kitsBusy.current = true;
+    void (async () => {
+      try {
+        const pictures = await currentSource().previewKits(batch.map(([, design]) => design));
+        setKitPictures((prev) => {
+          const next = new Map(prev);
+          batch.forEach(([key], i) => {
+            const picture = pictures[i];
+            if (picture) next.set(key, picture);
+          });
+          // The oldest go first: a Map keeps the order its keys were put in.
+          for (const key of next.keys()) {
+            if (next.size <= PICTURES_KEPT) break;
+            next.delete(key);
+            kitsAsked.current.delete(key);
+          }
+          return next;
+        });
+        setKitError(null);
+      } catch (e) {
+        // They can be asked for again.
+        for (const [key] of batch) kitsAsked.current.delete(key);
+        kitsWanted.current.clear();
+        setKitError(e instanceof Error ? e.message : String(e));
+      } finally {
+        kitsBusy.current = false;
+        // What was wished for while the kit maker was painting.
+        if (kitsWanted.current.size > 0 && kitsTimer.current === null) kitsTimer.current = window.setTimeout(paintWanted, PAINT_AFTER_MS);
+      }
+    })();
+  }, []);
+  const wantKits = useCallback((kits: readonly PaintedKit[]): void => {
+    // Only what is on screen now is worth painting: a wish from a moment ago that nobody is looking at any more is dropped.
+    kitsWanted.current.clear();
+    for (const kit of kits) {
+      const key = pictureKey(kit);
+      if (!kitsAsked.current.has(key)) kitsWanted.current.set(key, pictureDesign(kit));
+    }
+    if (kitsWanted.current.size === 0) return;
+    if (kitsTimer.current !== null) window.clearTimeout(kitsTimer.current);
+    kitsTimer.current = window.setTimeout(paintWanted, PAINT_AFTER_MS);
+  }, [paintWanted]);
+  const kitsUi = useMemo<KitsUi>(() => ({ pictures: kitPictures, error: kitError, onWant: wantKits }), [kitPictures, kitError, wantKits]);
+
   // A new place starts at the top. Picking a round, an object on the board or a league of a country is not a new place.
   const place = route.screen === 'world' ? `world:${route.key}`
     : route.screen === 'competition' || route.screen === 'bracket' ? `${route.screen}:${route.path}`
-      : route.screen === 'import' ? `import:${route.country}` : route.screen;
+      : route.screen === 'import' ? `import:${route.country}`
+        : route.screen === 'kits' ? `kits:${route.team}` : route.screen;
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [place]);
@@ -380,5 +455,9 @@ export function App(): ReactNode {
       </div>
     );
   }
-  return <Screens ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport, squads: squadsUi }} world={worldUi} />;
+  return (
+    <Screens
+      ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport, squads: squadsUi }} world={worldUi} kits={kitsUi}
+    />
+  );
 }

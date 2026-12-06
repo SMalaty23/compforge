@@ -13,7 +13,7 @@ import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
 import type { ExportDryRun } from '../model/simulate.ts';
 import type { FileName } from '@compforge/engine';
-import { bracketHref, builderHref, competitionHref, importHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
+import { bracketHref, builderHref, competitionHref, importHref, kitsHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
 
 export interface NavTargets {
   world: string | null;
@@ -21,6 +21,8 @@ export interface NavTargets {
   bracket: string | null;
   /** The design that is open in the Builder, by id. */
   builder: string | null;
+  /** The made club whose kits are open on the Kits screen, by its team id. Left out: none. */
+  kits?: number | null;
 }
 
 export type ExportPhase =
@@ -368,6 +370,7 @@ const NAV: readonly { screen: Screen; label: string }[] = [
   { screen: 'simulate', label: 'Simulate season' },
   { screen: 'builder', label: 'Builder' },
   { screen: 'import', label: 'Import' },
+  { screen: 'kits', label: 'Kits' },
 ];
 
 export function Shell({ ws, screen, nav, exportUi, children }: { ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; children: ReactNode }): ReactNode {
@@ -377,6 +380,7 @@ export function Shell({ ws, screen, nav, exportUi, children }: { ws: Workspace; 
     if (s === 'bracket') return bracketHref(nav.bracket);
     if (s === 'builder') return builderHref(nav.builder);
     if (s === 'import') return importHref();
+    if (s === 'kits') return kitsHref(nav.kits ?? null);
     return screenHref(s);
   };
   return (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bracketHref, builderHref, competitionHref, importHref, INTERNATIONAL, parseHash, screenHref, worldHref } from '../src/router.ts';
+import { bracketHref, builderHref, competitionHref, importHref, INTERNATIONAL, kitsHref, parseHash, screenHref, worldHref } from '../src/router.ts';
 
 describe('router', () => {
   it('reads every kind of address', () => {
@@ -38,6 +38,10 @@ describe('router', () => {
     expect(parseHash('#/import')).toEqual({ screen: 'import', country: null, competition: null });
     expect(parseHash('#/import/EG')).toEqual({ screen: 'import', country: 'EG', competition: null });
     expect(parseHash('#/import/GB-SCT/demo%3ASC2')).toEqual({ screen: 'import', country: 'GB-SCT', competition: 'demo:SC2' });
+    // The painted kits, with one made club open by its team id. Anything that is not a number opens no club.
+    expect(parseHash('#/kits')).toEqual({ screen: 'kits', team: null });
+    expect(parseHash('#/kits/20001')).toEqual({ screen: 'kits', team: 20001 });
+    expect(parseHash('#/kits/Al%20Ahly')).toEqual({ screen: 'kits', team: null });
     expect(parseHash('#/something-else')).toEqual({ screen: 'world', key: null });
   });
 
@@ -69,6 +73,9 @@ describe('router', () => {
     expect(builderHref(null)).toBe('#/builder');
     expect(parseHash(builderHref('d12'))).toEqual({ screen: 'builder', design: 'd12' });
     expect(screenHref('simulate')).toBe('#/simulate');
+    expect(kitsHref()).toBe('#/kits');
+    expect(kitsHref(null)).toBe('#/kits');
+    expect(parseHash(kitsHref(20001))).toEqual({ screen: 'kits', team: 20001 });
     expect(importHref()).toBe('#/import');
     expect(importHref('EG')).toBe('#/import/EG');
     expect(importHref(null, 'x:1')).toBe('#/import');

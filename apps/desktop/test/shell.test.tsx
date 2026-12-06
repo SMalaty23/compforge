@@ -16,9 +16,10 @@ const html = (hash: string, memory = NONE): string => renderToString(<Screens ws
 const text = (hash: string, memory = NONE): string => visibleText(html(hash, memory));
 
 describe('shell', () => {
-  it('has the five screens in the top nav and marks the current one', () => {
-    const page = text('#/world/UEFA/ENGL');
-    for (const label of ['World', 'Competition', 'Bracket', 'Simulate season', 'Builder', 'Import']) expect(page).toContain(label);
+  it('has every screen in the top nav and marks the current one', () => {
+    const page = html('#/world/UEFA/ENGL');
+    const tabs = page.match(/<nav[^>]*>.*?<\/nav>/s)?.[0] ?? '';
+    expect([...tabs.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => m[1])).toEqual(['World', 'Competition', 'Bracket', 'Simulate season', 'Builder', 'Import', 'Kits']);
     expect(html('#/world/UEFA/ENGL')).toMatch(/<a href="#\/world\/UEFA\/ENGL" class="is-on" aria-current="page">World<\/a>/);
     expect(html('#/competition/UEFA/ENGL/C13')).toMatch(/class="is-on" aria-current="page">Competition<\/a>/);
   });
