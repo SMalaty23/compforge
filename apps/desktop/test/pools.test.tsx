@@ -119,9 +119,16 @@ describe('what a pool writes', () => {
     expect(working.counts.errors).toBe(0);
   });
 
-  it('gives a CONMEBOL cup\'s list the country the two CONMEBOL lists have', () => {
-    const south = built([['leaguePhase', 'CNBL', (d) => withPool(options({ fill: FILL })(d), 0, MOROCCO, [a])]]).working;
-    expect(south.pools[0]!.league).toMatchObject({ like: 1003, countryId: 225, level: 1, name: 'New league-phase cup' });
+  it('gives a list the country that stands for its confederation, where nations.txt has one', () => {
+    const under = (parent: string) => built([['leaguePhase', parent, (d) => withPool(options({ fill: FILL })(d), 0, MOROCCO, [a])]]).working.pools[0]!.league;
+    // CONMEBOL is nation 225, the country of the two CONMEBOL lists.
+    expect(under('CNBL')).toMatchObject({ like: 1003, countryId: 225, level: 1, name: 'New league-phase cup' });
+    // AFC is nation 226. Its object in compdata carries no confederation_id, so its number is its nations'.
+    expect(under('AFC')).toMatchObject({ like: 1003, countryId: 226 });
+    // No nation stands for UEFA, CONCACAF or OFC, as none does for CAF: Rest of World, the country of list 76.
+    for (const parent of ['UEFA', 'CCAF', 'OFC', 'UEFA/ENGL']) expect(under(parent)).toMatchObject({ countryId: 211 });
+    // A competition of the root sits under no confederation.
+    expect(under('')).toMatchObject({ countryId: 211 });
   });
 
   it('seats the clubs of the competition\'s own list in the dry run, in the order of the file', () => {

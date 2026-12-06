@@ -13,8 +13,8 @@
  *  - Its row in leagues.txt is made like a stock list of clubs of the same kind, a
  *    competition's own first (stock: 1003). Its level is that list's. Its country is the
  *    nation that stands for the competition's confederation where nations.txt has one
- *    (CONMEBOL, 225, which the two CONMEBOL lists have), else Rest of World (211), which the
- *    two Rest of World lists have. CAF has no such nation.
+ *    (CONMEBOL, 225, which the two CONMEBOL lists have; AFC, 226), else Rest of World (211),
+ *    which the two Rest of World lists have. CAF, UEFA, CONCACAF and OFC have no such nation.
  *
  * All of that is Claude's reading of "look at what exists and copy it": no file says what a
  * list's country does.
@@ -40,14 +40,36 @@ export interface PoolPlan {
   error: string | null;
 }
 
-/** The confederation a competition sits under, as its `confederation_id`, or null (a competition of the root, or a confederation that has no such row). */
-function confederationOf(model: Model, comp: number): number | null {
+/** A number an object carries itself in settings.txt, not one it takes from what it sits in. */
+function ownSetting(model: Model, id: number, key: string): number | null {
+  const row = model.rows.settings.find((r) => toInt(r[0]) === id && r[1] === key);
+  const value = row ? toInt(row[2]) : NaN;
+  return Number.isNaN(value) ? null : value;
+}
+
+/**
+ * The confederation a competition sits under, as nations.txt numbers it, or null (a competition
+ * of the root, or a confederation nothing gives the number of). It is the confederation's own
+ * `confederation_id`, which is the number nations.txt has for its nations in every case stock
+ * has. Stock's AFC carries no such row; there it is the confederation that nations.txt gives
+ * the first nation under it.
+ */
+function confederationOf(db: Db, model: Model, comp: number): number | null {
   let node = model.nodes.get(comp);
   for (let guard = 0; node && guard < 8; guard++) {
     if (node.level === LEVEL.CONFED) {
-      const row = model.rows.settings.find((r) => toInt(r[0]) === node!.id && r[1] === 'confederation_id');
-      const id = row ? toInt(row[2]) : NaN;
-      return Number.isNaN(id) ? null : id;
+      const own = ownSetting(model, node.id, 'confederation_id');
+      if (own !== null) return own;
+      const nations = db.tables.get('nations');
+      const [idAt, confedAt] = nations ? [columnIndex(nations, 'nationid'), columnIndex(nations, 'confederation')] : [-1, -1];
+      if (!nations || idAt === -1 || confedAt === -1) return null;
+      for (const child of node.children) {
+        const nation = model.nodes.get(child)?.level === LEVEL.NATION ? ownSetting(model, child, 'nation_id') : null;
+        const row = nation === null ? undefined : nations.rows.find((r) => toInt(r[idAt]) === nation);
+        const confed = row ? toInt(row[confedAt]) : NaN;
+        if (!Number.isNaN(confed)) return confed;
+      }
+      return null;
     }
     node = model.nodes.get(node.parent);
   }
@@ -63,7 +85,7 @@ function listCountry(db: Db, model: Model, comp: number): number | null {
   if (!nations) return null;
   const [idAt, isoAt, confedAt] = [columnIndex(nations, 'nationid'), columnIndex(nations, 'isocountrycode'), columnIndex(nations, 'confederation')];
   if (idAt === -1) return null;
-  const confed = confederationOf(model, comp);
+  const confed = confederationOf(db, model, comp);
   if (confed !== null && isoAt !== -1 && confedAt !== -1) {
     const own = nations.rows.filter((r) => (r[isoAt] ?? '') === '' && toInt(r[confedAt]) === confed);
     if (own.length === 1) return toInt(own[0]![idAt]);
