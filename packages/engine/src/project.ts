@@ -11,6 +11,7 @@ import type { Db } from './db.ts';
 import { removeNode } from './edit.ts';
 import { addLeague, type LeagueRowSpec } from './league.ts';
 import { addNation, type NationSpec } from './nation.ts';
+import { addPool, type PoolSpec } from './pool.ts';
 import { addCompetition, type CompetitionSpec } from './templates/index.ts';
 import { nodePath, resolvePath, type Model, type Row } from './model.ts';
 import type { DataFile } from './schema.ts';
@@ -34,6 +35,12 @@ export type Operation =
    * comes after the operation that writes its league.
    */
   | { op: 'addClub'; spec: ClubSpec }
+  /**
+   * The clubs of a nation's pool (ENTRY.md §2.10; CLAUDE.md §4B): a row in `teamnationlinks` for
+   * each, under a list that is a league of `leagues`. It changes the database, and comes after
+   * the operation that writes its list's league row and after the ones that make its clubs.
+   */
+  | { op: 'addPool'; spec: PoolSpec }
   /** Add a competition from a template under `parent`, a path such as "UEFA/ENGL" ("" is the root). */
   | { op: 'addCompetition'; parent: string; spec: CompetitionSpec }
   /** Remove an object and its whole branch. `node` is a path such as "UEFA/ENGL/C202". */
@@ -101,11 +108,14 @@ export function parseProject(json: unknown): Project {
       } else if (raw.op === 'addClub') {
         if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
         operations.push({ op: 'addClub', spec: raw.spec as unknown as ClubSpec });
+      } else if (raw.op === 'addPool') {
+        if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
+        operations.push({ op: 'addPool', spec: raw.spec as unknown as PoolSpec });
       } else if (raw.op === 'removeNode') {
         if (typeof raw.node !== 'string' || raw.node === '') fail(`${at}: "node" must be a path such as "UEFA/ENGL/C202"`);
         operations.push({ op: 'removeNode', node: raw.node as string });
       } else {
-        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addClub, addCompetition, removeNode)`);
+        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addClub, addPool, addCompetition, removeNode)`);
       }
       return undefined;
     });
@@ -128,14 +138,14 @@ export interface AppliedOperation {
 }
 
 /** True for an operation that writes FET's tables and leaves compdata alone. */
-export function isDbOperation(op: Operation): op is Extract<Operation, { op: 'addLeague' | 'addClub' }> {
-  return op.op === 'addLeague' || op.op === 'addClub';
+export function isDbOperation(op: Operation): op is Extract<Operation, { op: 'addLeague' | 'addClub' | 'addPool' }> {
+  return op.op === 'addLeague' || op.op === 'addClub' || op.op === 'addPool';
 }
 
 /**
  * Apply the compdata operations to a model, in place and in order. Throws on the first one
- * that cannot be applied. An operation that writes the database (`addLeague`, `addClub`) is
- * not compdata's and is skipped: `applyDbOperations` applies those.
+ * that cannot be applied. An operation that writes the database (`addLeague`, `addClub`,
+ * `addPool`) is not compdata's and is skipped: `applyDbOperations` applies those.
  */
 export function applyOperations(model: Model, operations: readonly Operation[]): AppliedOperation[] {
   const log: AppliedOperation[] = [];
@@ -203,6 +213,17 @@ export function applyDbOperations(db: Db | undefined, operations: readonly Opera
         });
       } catch (e) {
         throw new Error(`operation ${i + 1} (addClub): ${e instanceof Error ? e.message.replace(/^addClub: /, '') : String(e)}`);
+      }
+      return;
+    }
+    if (op.op === 'addPool') {
+      try {
+        if (next === undefined) throw new Error('it writes the teamnationlinks table, and no database tables are loaded');
+        next = addPool(next, op.spec);
+        const clubs = Array.isArray(op.spec.clubs) ? op.spec.clubs.length : 0;
+        applied.push({ op, objects: 0, collateral: [], text: `wrote ${plural(clubs, 'club')} into teamnationlinks.txt under list ${op.spec.list}` });
+      } catch (e) {
+        throw new Error(`operation ${i + 1} (addPool): ${e instanceof Error ? e.message.replace(/^addPool: /, '') : String(e)}`);
       }
       return;
     }

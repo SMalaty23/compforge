@@ -14,6 +14,7 @@ export * from './prototype.ts';
 export * from './templates/index.ts';
 export * from './nation.ts';
 export * from './league.ts';
+export * from './pool.ts';
 export * from './club.ts';
 export * from './squad.ts';
 export * from './fifa.ts';

@@ -36,6 +36,8 @@ const KEYS: readonly (readonly [table: string, column: string, free?: string])[]
   ['formations', 'formationid'],
   // 29 formations of stock belong to no team (-1).
   ['formations', 'teamid', '-1'],
+  // A team is listed for one nation (ENTRY.md §2.10): 174 rows of stock, 174 teams.
+  ['teamnationlinks', 'teamid'],
 ];
 
 /** Tables with one row for every team of teams.txt (all 870 teams of stock have one in each). */
@@ -44,6 +46,8 @@ const PER_TEAM = ['leagueteamlinks', 'teamstadiumlinks', 'default_teamsheets', '
 /**
  * Cells that name a row of another table. Holds for every row of stock; teamkits.txt and
  * teamstadiumlinks.txt are left out, because stock has rows there for teams that are gone.
+ * So is `teamid` of teamnationlinks.txt: two of its rows name a team no table has (130000 and
+ * 130001). A row CompForge writes there is checked when it is written (`addPool`).
  */
 const REFS: readonly (readonly [table: string, column: string, target: string, key: string, what: string])[] = [
   ['teamplayerlinks', 'playerid', 'players', 'playerid', 'a player'],
@@ -60,6 +64,9 @@ const REFS: readonly (readonly [table: string, column: string, target: string, k
   ['players', 'commonnameid', 'playernames', 'nameid', 'a name'],
   ['players', 'playerjerseynameid', 'playernames', 'nameid', 'a name'],
   ['players', 'nationality', 'nations', 'nationid', 'a nation'],
+  // A list of teamnationlinks.txt is a league, and its clubs count for a nation (ENTRY.md §2.10).
+  ['teamnationlinks', 'leagueid', 'leagues', 'leagueid', 'a league'],
+  ['teamnationlinks', 'nationid', 'nations', 'nationid', 'a nation'],
 ];
 
 /** Places on a team sheet (`playerid0` to `playerid51`) and in the eleven of a team's tactics. */

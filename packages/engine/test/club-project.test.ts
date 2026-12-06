@@ -73,7 +73,7 @@ describe('the addClub operation', () => {
     expect(project.operations.map(isDbOperation)).toEqual([true, true, true]);
     expect(isDbOperation({ op: 'removeNode', node: 'UEFA/ENGL/C13' })).toBe(false);
     expect(() => parseProject({ version: 2, compdata: 'stock', operations: [{ op: 'addClub' }] })).toThrow(/operations\[0\]: "spec" must be an object/);
-    expect(() => parseProject({ version: 2, compdata: 'stock', operations: [{ op: 'addThing' }] })).toThrow(/known: addNation, addLeague, addClub, addCompetition, removeNode/);
+    expect(() => parseProject({ version: 2, compdata: 'stock', operations: [{ op: 'addThing' }] })).toThrow(/known: addNation, addLeague, addClub, addPool, addCompetition, removeNode/);
   });
 
   it('writes the clubs into the league that was written before them', () => {
