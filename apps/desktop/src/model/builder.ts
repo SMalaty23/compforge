@@ -5,10 +5,10 @@
 import {
   compOf, CUP_PAIR, GROUP_COUNTS, groupsShape, LEAGUE_PHASE_POT_SORTS, LEAGUE_PHASE_SIZES, leaguePhasePotSort, LEVEL, nodePath, resolvePath, stockOriginal,
   subtreeIds, tablePlaces,
-  type CompNode, type FileName, type GroupsKnockoutOptions, type GroupsThrough, type Issue, type LeaguePhaseOptions, type LeagueRowSpec,
+  type CompNode, type FileName, type GroupsKnockoutOptions, type GroupsThrough, type Issue, type LeaguePhaseOptions, type LeagueRowSpec, type PoolClub,
 } from '@compforge/engine';
 import { leaguesAt, leagueTablesAt } from '../project/defaults.ts';
-import { lastSeasonOf, partsOf, takesLastSeason, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
+import { lastSeasonOf, partsOf, poolOf, takesLastSeason, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import { leaguePlacesOf, leagueTableName } from '../project/league.ts';
 import type { BuiltDesign, Working } from '../project/working.ts';
 import { linesAbout } from './compdata.ts';
@@ -256,6 +256,20 @@ export interface OpenDesign {
   checkable: { label: string; path: string }[];
   /** Last season's places of the competitions it made, where they are set by hand (ENTRY.md §5.4). */
   lastSeason: LastSeasonPart[];
+  /** The clubs each competition it makes adds to nations' pools (ENTRY.md §2.10), one entry for each competition, in order. */
+  pools: PoolPart[];
+}
+
+/** What one competition of a design adds to the pools of nations: rows of teamnationlinks.txt under its own list. */
+export interface PoolPart {
+  /** Which of the design's competitions, counted from 0. */
+  part: number;
+  /** Its own list: its asset id. */
+  list: number;
+  /** The clubs it adds, for the nations its rows name. */
+  clubs: PoolClub[];
+  /** Why they cannot be written, when they cannot. */
+  error: string | null;
 }
 
 /**
@@ -379,6 +393,9 @@ export function builderView(ctx: Ctx, state: ProjectState, working: Working, ope
       through: design.kind === 'groupsKnockout' ? throughView(ctx, design.options) : null,
       checkable: parts.filter((part) => hasGroupStage(ctx, part.path)),
       lastSeason: lastSeasonParts(ctx, design, parts),
+      pools: partsOf(design).map((p, part) => ({
+        part, list: p.number, clubs: poolOf(design, part), error: working.pools.find((w) => w.design === design.id && w.part === part)?.error ?? null,
+      })),
     };
   }
 

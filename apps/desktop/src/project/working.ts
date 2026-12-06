@@ -8,13 +8,14 @@
  * export would write. The source model is never changed (CLAUDE.md section 0.2).
  */
 import {
-  addClub, addCompetition, addLeague, addNation, changedTables, cloneModel, columnIndex, DATA_FILES, nodePath, prepareExport, replaceTables, resolvePath, serialize,
+  addClub, addCompetition, addLeague, addNation, addPool, changedTables, cloneModel, columnIndex, DATA_FILES, nodePath, prepareExport, replaceTables, resolvePath, serialize,
   stringsToAdd, teamNameStrings, toInt, totalLinesChanged,
-  type ClubSpec, type CompdataFiles, type Db, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation, type Table,
+  type ClubSpec, type CompdataFiles, type Db, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation, type PoolClub, type Table,
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { extraNamesOf, partsOf, specOf, type MadeClub, type ProjectState } from './design.ts';
 import { leagueIdOf, leagueRowOf } from './league.ts';
+import { poolPlanOf } from './pool.ts';
 
 export interface BuiltDesign {
   id: string;
@@ -62,6 +63,20 @@ export interface BuiltClub {
   error: string | null;
 }
 
+/** The clubs one competition of a design adds to nations' pools (ENTRY.md §2.10): rows of teamnationlinks.txt under its own list. */
+export interface BuiltPool {
+  design: string;
+  /** Which of the design's competitions, counted from 0. */
+  part: number;
+  /** The list they are under: the competition's asset id. */
+  list: number;
+  /** The list's row in leagues.txt, when this project writes it. */
+  league: LeagueRowSpec | null;
+  clubs: PoolClub[];
+  /** Why they are not written, in the engine's words. */
+  error: string | null;
+}
+
 export interface Working {
   model: Model;
   /** The database every screen reads and the export is checked against: the loaded one, with the project's leagues and clubs written in. */
@@ -77,6 +92,8 @@ export interface Working {
   leagues: BuiltLeague[];
   /** The clubs the project makes, design by design. */
   clubs: BuiltClub[];
+  /** The clubs the project adds to nations' pools, one entry for each competition that adds any. */
+  pools: BuiltPool[];
   /** Local names of the designed competitions, by string id. */
   nameOverrides: ReadonlyMap<string, string>;
   /** What an export would write, or null while the validator has errors. */
@@ -90,7 +107,7 @@ export interface Working {
   strings: [stringId: string, text: string][];
 }
 
-const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^(addCompetition|addNation|addLeague|addClub): /, '');
+const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^(addCompetition|addNation|addLeague|addClub|addPool): /, '');
 
 /** The clubs of a project written into a database: the tables that changed, and what went wrong, club by club. */
 interface ClubsStep {
@@ -151,7 +168,7 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     // The database of a workspace is another one once the squad tables are read (workspace/load.ts).
     if (!same || same.db !== base.db) {
       same = {
-        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], clubs: [],
+        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], clubs: [], pools: [],
         nameOverrides: new Map(),
         files: base.counts.errors === 0 ? serialize(base.model) : null,
         added: [], renumbered: { objects: 0, lines: 0 }, operations: [], strings: [],
@@ -259,6 +276,38 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     for (const [key, text] of teamNameStrings(spec.teamId, club.names)) names.set(key, text);
   }
 
+  // The pools: the clubs a competition adds for the nations its rows name (ENTRY.md §2.10). They come last, because
+  // a pool can name a club the project makes. A list that is not a league of the database yet gets its row first.
+  const pools: BuiltPool[] = [];
+  for (const design of state.designs) {
+    const built = designs.find((d) => d.id === design.id);
+    if (!built || built.error !== null || !(design.pools ?? []).some((list) => list.length > 0)) continue;
+    const parts = partsOf(design);
+    built.paths.forEach((path, part) => {
+      const comp = resolvePath(model, path);
+      const plan = comp === undefined ? null : poolPlanOf(db, model, design, part, comp);
+      if (!plan) return;
+      let error = plan.error;
+      if (plan.pool && error === null) {
+        try {
+          // Both are checked before either is kept: a pool that cannot be written leaves no league row behind.
+          const listed = plan.league ? addLeague(db, plan.league) : db;
+          db = addPool(listed, plan.pool);
+          if (plan.league) {
+            operations.push({ op: 'addLeague', spec: plan.league });
+            // A list is a league, and a league has two name strings of its own in stock (CLAUDE.md section 4.9).
+            const name = parts[part]?.name ?? '';
+            if (name !== '') for (const key of [`LeagueName_${plan.list}`, `LeagueName_Abbr15_${plan.list}`]) names.set(key, name);
+          }
+          operations.push({ op: 'addPool', spec: plan.pool });
+        } catch (e) {
+          error = clean(e);
+        }
+      }
+      pools.push({ design: design.id, part, list: plan.list, league: error === null ? plan.league : null, clubs: plan.pool ? [...plan.pool.clubs] : [], error });
+    });
+  }
+
   const overrides = Object.fromEntries(names);
   const result = prepareExport(model, { db, nameOverrides: overrides });
   const added: Working['added'] = [];
@@ -278,6 +327,7 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     nations,
     leagues,
     clubs,
+    pools,
     nameOverrides: names,
     files: result.files,
     added,

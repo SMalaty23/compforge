@@ -38,11 +38,16 @@ export const TEAM_FILTERS: readonly { value: TeamFilter; label: string }[] = [
 ];
 
 /**
- * The nation a team's row of teamnationlinks gives it, by team. Only the teams of the lists
- * themselves count (national teams, special teams, the CONMEBOL placeholders): a club that
- * has moved into a real league gets its country from that league (CLAUDE.md section 4B).
+ * The row of teamnationlinks a team has, by team: its list and the nation it counts for there.
+ * For where a team is from (`teamIndex`) only the teams of the lists themselves count
+ * (national teams, special teams, the CONMEBOL placeholders): a club that has moved into a
+ * real league gets its country from that league (CLAUDE.md section 4B).
  */
-function listedNations(ctx: Ctx): Map<number, { list: number; nation: number }> {
+export function listedNations(ctx: Ctx): Map<number, { list: number; nation: number }> {
+  return cached(ctx, 'listed-nations', () => readListedNations(ctx));
+}
+
+function readListedNations(ctx: Ctx): Map<number, { list: number; nation: number }> {
   const out = new Map<number, { list: number; nation: number }>();
   const links = ctx.db.tables.get('teamnationlinks');
   if (!links) return out;

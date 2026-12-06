@@ -21,13 +21,13 @@ import { formatCheckView, type FormatCheckVM } from '../model/format-check.ts';
 import { plural } from '../model/format.ts';
 import { addBlock, connect, makeBlock, moveBlock, removeBlock, removeWire, type PaletteKind } from '../project/blocks.ts';
 import { newDesign } from '../project/defaults.ts';
-import { partsOf, removeDesign, updateDesign, withLastSeason, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
+import { partsOf, removeDesign, updateDesign, withLastSeason, withPool, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import type { Working } from '../project/working.ts';
 import { bracketHref, builderHref, competitionHref } from '../router.ts';
 import { Guard } from './Crash.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField, TextField } from './fields.tsx';
 import { BlockPalette, BlocksForm, PickedInspector } from './BlocksEditor.tsx';
-import { EntryList } from './EntryList.tsx';
+import { EntryList, type PoolEdit } from './EntryList.tsx';
 import { FlowBoard, type Picked } from './FlowBoard.tsx';
 import { ImportedNote } from './ImportedNote.tsx';
 import { LeagueRowForm } from './LeagueRow.tsx';
@@ -285,7 +285,10 @@ function CupForm({ vm, design, edit }: { vm: BuilderVM; design: Of<'cup'>; edit:
   );
 }
 
-function GroupsForm({ ctx, vm, open, design, edit }: { ctx: Ctx; vm: BuilderVM; open: OpenDesign; design: Of<'groupsKnockout'>; edit: Edit<Of<'groupsKnockout'>> }): ReactNode {
+/** The clubs each of a design's competitions adds to nations' pools, with how to change them (ENTRY.md §2.10). */
+type Pools = (part: number) => PoolEdit | undefined;
+
+function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: BuilderVM; open: OpenDesign; design: Of<'groupsKnockout'>; edit: Edit<Of<'groupsKnockout'>>; pools: Pools }): ReactNode {
   const o = design.options;
   const twoLegged = new Set(o.twoLegged ?? []);
   const clubs = o.enter.reduce((n, e) => n + e.clubs, 0);
@@ -298,7 +301,7 @@ function GroupsForm({ ctx, vm, open, design, edit }: { ctx: Ctx; vm: BuilderVM; 
         <>
           <EntryList
             ctx={ctx} legend="Who enters" pot={potOf(open.built.path)} places={o.groups * o.groupSize} fills={o.fill} leagues={vm.leagues} own={open.built.paths}
-            onChange={(fill) => edit({ fill })}
+            pool={pools(0)} onChange={(fill) => edit({ fill })}
           />
           <p className="bnote">
             The pot has a place for every place of the groups ({o.groups} × {o.groupSize}).{' '}
@@ -349,7 +352,7 @@ function CopiedFrom({ original }: { original: Original }): ReactNode {
 /** The pot a format's clubs come out of, once the competition at `path` is built: its first stage's one group. */
 const potOf = (path: string | null | undefined): string | null => (path === null || path === undefined ? null : `${path}/S1/G1`);
 
-function LeaguePhaseForm({ ctx, vm, open, design, edit }: { ctx: Ctx; vm: BuilderVM; open: OpenDesign; design: Of<'leaguePhase'>; edit: Edit<Of<'leaguePhase'>> }): ReactNode {
+function LeaguePhaseForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: BuilderVM; open: OpenDesign; design: Of<'leaguePhase'>; edit: Edit<Of<'leaguePhase'>>; pools: Pools }): ReactNode {
   const o = design.options;
   const view = leaguePhaseView(ctx, o);
   return (
@@ -363,7 +366,7 @@ function LeaguePhaseForm({ ctx, vm, open, design, edit }: { ctx: Ctx; vm: Builde
           if (size) edit({ clubs: size.clubs, games: size.games, potSort: undefined });
         }}
       />
-      <EntryList ctx={ctx} legend="Who enters" pot={potOf(open.built.path)} places={o.clubs} fills={o.fill} leagues={vm.leagues} own={open.built.paths} onChange={(fill) => edit({ fill })} />
+      <EntryList ctx={ctx} legend="Who enters" pot={potOf(open.built.path)} places={o.clubs} fills={o.fill} leagues={vm.leagues} own={open.built.paths} pool={pools(0)} onChange={(fill) => edit({ fill })} />
       <SelectField
         label="The pot is ranked by" value={o.potSort ?? view.potSort} choices={view.potSorts}
         hint="The clubs take the table's places in that order. The UEFA cups rank their pot by coefficient, the women's Champions League by team rating."
@@ -375,13 +378,13 @@ function LeaguePhaseForm({ ctx, vm, open, design, edit }: { ctx: Ctx; vm: Builde
   );
 }
 
-function CupPairForm({ ctx, vm, open, design, edit }: { ctx: Ctx; vm: BuilderVM; open: OpenDesign; design: Of<'cupPair'>; edit: Edit<Of<'cupPair'>> }): ReactNode {
+function CupPairForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: BuilderVM; open: OpenDesign; design: Of<'cupPair'>; edit: Edit<Of<'cupPair'>>; pools: Pools }): ReactNode {
   const o = design.options;
   const view = cupPairView(ctx);
   const [upper, lower] = open.built.paths;
   return (
     <>
-      <EntryList ctx={ctx} legend="Who enters the upper cup" pot={potOf(upper)} places={view.places} fills={o.upperFill} leagues={vm.leagues} own={open.built.paths} onChange={(upperFill) => edit({ upperFill })} />
+      <EntryList ctx={ctx} legend="Who enters the upper cup" pot={potOf(upper)} places={view.places} fills={o.upperFill} leagues={vm.leagues} own={open.built.paths} pool={pools(0)} onChange={(upperFill) => edit({ upperFill })} />
       <fieldset className="bgroup">
         <legend>The lower cup</legend>
         <TextField label="Name" value={o.lowerName} onChange={(lowerName) => edit({ lowerName })} />
@@ -389,7 +392,7 @@ function CupPairForm({ ctx, vm, open, design, edit }: { ctx: Ctx; vm: BuilderVM;
       </fieldset>
       <EntryList
         ctx={ctx} legend="Who enters the lower cup" pot={potOf(lower)} places={view.places} fills={o.lowerFill} leagues={vm.leagues}
-        own={lower === undefined ? open.built.paths : [lower, ...open.built.paths.filter((p) => p !== lower)]} onChange={(lowerFill) => edit({ lowerFill })}
+        own={lower === undefined ? open.built.paths : [lower, ...open.built.paths.filter((p) => p !== lower)]} pool={pools(1)} onChange={(lowerFill) => edit({ lowerFill })}
       />
       <SeasonField value={o.season} onChange={(season) => edit({ season })} />
       <p className="bnote">
@@ -541,6 +544,12 @@ export function BrokenInspector({ message, onRemove }: { message: string; onRemo
   );
 }
 
+/** One competition's pool as a form changes it: what the view model has for it, and the change written into the design. */
+function poolEdit(open: OpenDesign, part: number, change: (next: (d: Design) => Design) => void): PoolEdit | undefined {
+  const pool = open.pools[part];
+  return pool ? { list: pool.list, clubs: pool.clubs, error: pool.error, onChange: (nation, teams) => change((d) => withPool(d, part, nation, teams)) } : undefined;
+}
+
 /** What the forms of a hand-built competition need besides the design: its board, and how to change and pick on it. */
 interface BoardEdit {
   ctx: Ctx;
@@ -559,6 +568,7 @@ function Inspector({ ctx, vm, open, state, onChange, board }: {
   // Each form edits the options of its own kind; the cast is the one place the kinds meet again.
   const edit = (options: object): void => change((d) => ({ ...d, options: { ...d.options, ...options } }) as Design);
   const number = design.kind === 'preseason' ? design.options.code : design.options.assetId;
+  const pools: Pools = (part) => poolEdit(open, part, change);
   return (
     <aside className="binspector" aria-label="Inspector">
       <h2>{FORMATS.find((f) => f.kind === design.kind)?.label}</h2>
@@ -578,9 +588,9 @@ function Inspector({ ctx, vm, open, state, onChange, board }: {
       {design.kind === 'playoff' && <PlayoffForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'relegationPlayoff' && <RelegationPlayoffForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'cup' && <CupForm vm={vm} design={design} edit={edit} />}
-      {design.kind === 'groupsKnockout' && <GroupsForm ctx={ctx} vm={vm} open={open} design={design} edit={edit} />}
-      {design.kind === 'leaguePhase' && <LeaguePhaseForm ctx={ctx} vm={vm} open={open} design={design} edit={edit} />}
-      {design.kind === 'cupPair' && <CupPairForm ctx={ctx} vm={vm} open={open} design={design} edit={edit} />}
+      {design.kind === 'groupsKnockout' && <GroupsForm ctx={ctx} vm={vm} open={open} design={design} edit={edit} pools={pools} />}
+      {design.kind === 'leaguePhase' && <LeaguePhaseForm ctx={ctx} vm={vm} open={open} design={design} edit={edit} pools={pools} />}
+      {design.kind === 'cupPair' && <CupPairForm ctx={ctx} vm={vm} open={open} design={design} edit={edit} pools={pools} />}
       {design.kind === 'superCup' && <SuperCupForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'preseason' && <PreseasonForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'blocks' && board && (
@@ -776,8 +786,10 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+  // A board is one competition: the clubs it adds to nations' pools are changed on its "clubs of a nation" entries.
+  const boardPool = open && hand ? poolEdit(open, 0, (next) => onChange(updateDesign(state, hand.id, next))) : undefined;
   const pickedInspector = hand && flow && picked !== null
-    ? <PickedInspector ctx={ctx} vm={vm} options={hand.options} flow={flow} setOptions={setOptions} onPick={setPicked} picked={picked} entries={entries} self={builtPath} />
+    ? <PickedInspector ctx={ctx} vm={vm} options={hand.options} flow={flow} setOptions={setOptions} onPick={setPicked} picked={picked} entries={entries} self={builtPath} pool={boardPool} />
     : null;
 
   return (

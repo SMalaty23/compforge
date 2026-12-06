@@ -21,7 +21,7 @@ import { teamName } from '../model/names.ts';
 import {
   blockOf, BLOCK_PALETTE, connect, moveBlock, moveWire, removeBlock, removeWire, setBlock, setLeague, setWire, stagesOf, type PaletteKind,
 } from '../project/blocks.ts';
-import { EntryOutcomeView, FillForm } from './EntryList.tsx';
+import { EntryOutcomeView, FillForm, type PoolEdit } from './EntryList.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField } from './fields.tsx';
 import { boardColumnAt, type Picked } from './FlowBoard.tsx';
 import { TeamPicker } from './TeamPicker.tsx';
@@ -109,6 +109,8 @@ interface EditProps {
   entries?: BoardEntries;
   /** Path of the competition the board was built into, when it is. */
   self?: string | null;
+  /** The clubs the competition adds to nations' pools: changed on a "clubs of a nation" entry. */
+  pool?: PoolEdit | undefined;
 }
 
 /** A block as the board names it: "League", "Semi-finals", "Draw". */
@@ -293,7 +295,7 @@ function BlockForm(props: EditProps & { block: Block }): ReactNode {
       return (
         <>
           <p className="bnote">{entryKindInfo(fillKind(block.fill)).about} It writes {entryKindInfo(fillKind(block.fill)).action}.</p>
-          <FillForm ctx={ctx} fill={block.fill} leagues={vm.leagues} self={props.self ?? null} onChange={(fill) => set({ fill })} />
+          <FillForm ctx={ctx} fill={block.fill} leagues={vm.leagues} self={props.self ?? null} pool={props.pool} onChange={(fill) => set({ fill })} />
           <CheckField
             label="A fallback: it takes no place of its own, and only counts when the entries before it come up short"
             checked={block.spare === true}

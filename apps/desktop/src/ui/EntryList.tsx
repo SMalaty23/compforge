@@ -9,7 +9,7 @@
  * asks the engine's own seating of the model that is loaded.
  */
 import { useState, type ReactNode } from 'react';
-import { OWN_TABLE, type FillSpec } from '@compforge/engine';
+import { OWN_TABLE, type FillSpec, type PoolClub } from '@compforge/engine';
 import type { Choice } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
 import {
@@ -17,6 +17,7 @@ import {
   type EntryRowVM, type FillKind,
 } from '../model/entries.ts';
 import { plural } from '../model/format.ts';
+import { nationPoolView, poolBlocker } from '../model/pools.ts';
 import { KitBadge } from './bits.tsx';
 import { NumberField, SelectField } from './fields.tsx';
 import { TeamPicker } from './TeamPicker.tsx';
@@ -60,13 +61,73 @@ export function EntryOutcomeView({ row }: { row: EntryRowVM }): ReactNode {
   );
 }
 
+/**
+ * What a competition adds to the pools of nations (ENTRY.md §2.10), and how to change it. The
+ * clubs are the design's own; they are written into teamnationlinks under the competition's
+ * own list.
+ */
+export interface PoolEdit {
+  /** The competition's own list: its asset id. */
+  list: number;
+  /** The clubs it adds, for every nation one of its rows names. */
+  clubs: readonly PoolClub[];
+  /** Why they cannot be written, when they cannot. */
+  error: string | null;
+  /** Set the clubs it adds for one nation. */
+  onChange: (nation: number, teams: number[]) => void;
+}
+
+/**
+ * The pool of the nation a row takes clubs of: who the row can take as the files stand, in the
+ * order the dry run takes them, and the clubs this competition adds.
+ */
+export function NationPool({ ctx, comp, nation, pool, leagues }: { ctx: Ctx; comp: string | null; nation: number; pool: PoolEdit; leagues: Leagues }): ReactNode {
+  const vm = nationPoolView(ctx, comp, nation, pool.clubs);
+  const kind = vm.women ? "women's" : "men's";
+  return (
+    <div className="pool">
+      <span className="bfield-label">The pool of {vm.nationName}: the clubs a row can take, in the order the dry run takes them</span>
+      {!vm.live && <span className="muted">Read from the files once the competition is built.</span>}
+      {vm.live && vm.entries.length === 0 && (
+        <span className="muted">
+          No club of {vm.nationName} is in the {kind} club lists of teamnationlinks.txt, so a row for it brings nobody. Add its clubs below.
+        </span>
+      )}
+      {vm.entries.length > 0 && (
+        <ol className="tpick-list pool-list" aria-label={`The pool of ${vm.nationName}`}>
+          {vm.entries.map((entry, i) => (
+            <li key={entry.club.id} title={`Team ${entry.club.id}`}>
+              <span className="tpick-n">{i + 1}</span>
+              <KitBadge club={entry.club} />
+              <span className="tpick-name">{entry.club.name}<small>{entry.added ? `${entry.list} · added here` : entry.list}</small></span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {pool.error !== null && <p className="entry-say is-open">The clubs added here cannot be written yet: {pool.error}</p>}
+      <TeamPicker
+        ctx={ctx} teams={vm.added} leagues={leagues} ordered={false} label={`Clubs you add to the pool of ${vm.nationName}`}
+        blocked={poolBlocker(ctx, vm.women, vm.added)}
+        onChange={(teams) => pool.onChange(nation, [...teams].sort((a, b) => a - b))}
+      />
+      <p className="bnote">
+        A club you add gets a row in teamnationlinks.txt under this competition&apos;s own list (league {pool.list} of leagues.txt, written like the
+        game&apos;s own lists). An export writes both tables. Only a team of the database can be added: a club of the game, or one CompForge has
+        made. A team has one row, so a club of the game&apos;s own lists stays where it is.
+      </p>
+    </div>
+  );
+}
+
 /** The settings of one way in. */
-export function FillForm({ ctx, fill, leagues, self, onChange }: {
+export function FillForm({ ctx, fill, leagues, self, pool, onChange }: {
   ctx: Ctx;
   fill: FillSpec;
   leagues: Leagues;
   /** Path of the competition the fill belongs to, when it is built: it is offered as "its own table", not by its path. */
   self: string | null;
+  /** The clubs the competition adds to nations' pools, where the form can change them. */
+  pool?: PoolEdit | undefined;
   onChange: (fill: FillSpec) => void;
 }): ReactNode {
   // A coefficient row comes with a copy of a stock competition and is left as it is, unless asked.
@@ -118,10 +179,13 @@ export function FillForm({ ctx, fill, leagues, self, onChange }: {
   }
   if ('nation' in fill) {
     return (
-      <div className="bgrid">
-        <SelectField label="Nation" value={fill.nation} choices={nationChoices(ctx)} onChange={(nation) => onChange({ ...fill, nation })} />
-        <NumberField label="Clubs" value={fill.clubs} min={1} onChange={(clubs) => onChange({ ...fill, clubs: count(clubs) })} />
-      </div>
+      <>
+        <div className="bgrid">
+          <SelectField label="Nation" value={fill.nation} choices={nationChoices(ctx)} onChange={(nation) => onChange({ ...fill, nation })} />
+          <NumberField label="Clubs" value={fill.clubs} min={1} onChange={(clubs) => onChange({ ...fill, clubs: count(clubs) })} />
+        </div>
+        {pool && <NationPool ctx={ctx} comp={self} nation={fill.nation} pool={pool} leagues={leagues} />}
+      </>
     );
   }
   if ('coefficientRank' in fill || 'seasonCoefficientRank' in fill) {
@@ -168,6 +232,8 @@ export interface EntryListProps {
   leagues: Leagues;
   /** Paths of the design's own competitions, the one this list fills first. Their rows are not offered for copying. */
   own: readonly string[];
+  /** The clubs the competition adds to nations' pools: shown and changed on a "clubs of a nation" row. */
+  pool?: PoolEdit | undefined;
   onChange: (fills: FillSpec[]) => void;
 }
 
@@ -176,7 +242,7 @@ function nextNamedPlace(fills: readonly FillSpec[]): number {
   return Math.max(1, ...fills.map((f) => ('teams' in f ? (f.firstSlot ?? 1) + f.teams.length : 1)));
 }
 
-export function EntryList({ ctx, legend, pot, places, fills, leagues, own, onChange }: EntryListProps): ReactNode {
+export function EntryList({ ctx, legend, pot, places, fills, leagues, own, pool, onChange }: EntryListProps): ReactNode {
   const [open, setOpen] = useState<number | null>(null);
   const vm = entryListView(ctx, pot, fills);
   const self = own[0] ?? null;
@@ -232,7 +298,7 @@ export function EntryList({ ctx, legend, pot, places, fills, leagues, own, onCha
           <EntryOutcomeView row={row} />
           {open === i && (
             <div className="entry-form">
-              <FillForm ctx={ctx} fill={fills[i]!} leagues={leagues} self={self} onChange={(fill) => onChange(fills.map((f, k) => (k === i ? fill : f)))} />
+              <FillForm ctx={ctx} fill={fills[i]!} leagues={leagues} self={self} pool={pool} onChange={(fill) => onChange(fills.map((f, k) => (k === i ? fill : f)))} />
             </div>
           )}
         </div>

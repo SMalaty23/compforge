@@ -22,7 +22,7 @@ export function teamAbout(team: TeamInfo | null): string {
 
 type Reviewed = PastedLine & { pick: number | null };
 
-export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in the order they take their places', max }: {
+export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in the order they take their places', max, ordered = true, blocked }: {
   ctx: Ctx;
   teams: readonly number[];
   onChange: (teams: number[]) => void;
@@ -31,6 +31,10 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
   label?: string;
   /** The most teams the list holds. What is added beyond it is left out, the first ones first. */
   max?: number;
+  /** False for a list whose order is not the picker's to give (a pool is in the order of its file): no numbers, no moving. */
+  ordered?: boolean;
+  /** Why a team cannot be added, in a few words, or null when it can. A team that cannot is shown and says why. */
+  blocked?: (team: number) => string | null;
 }): ReactNode {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<TeamFilter>('all');
@@ -39,8 +43,14 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
   const [review, setReview] = useState<Reviewed[] | null>(null);
 
   const room = max === undefined ? Infinity : Math.max(0, max - teams.length);
+  const why = (id: number): string | null => blocked?.(id) ?? null;
+  /** What the last list that was added in one go left out, in a sentence. */
+  const [leftOut, setLeftOut] = useState<string | null>(null);
   const add = (ids: readonly number[]): void => {
-    const fresh = ids.filter((id, i) => !teams.includes(id) && ids.indexOf(id) === i).slice(0, room);
+    const wanted = ids.filter((id, i) => !teams.includes(id) && ids.indexOf(id) === i);
+    const fresh = wanted.filter((id) => why(id) === null).slice(0, room);
+    const refused = wanted.filter((id) => why(id) !== null);
+    setLeftOut(refused.length === 0 ? null : `Left out: ${refused.slice(0, 4).map((id) => `${club(ctx, id).name} (${why(id)})`).join(', ')}${refused.length > 4 ? ` and ${refused.length - 4} more` : ''}.`);
     if (fresh.length > 0) onChange([...teams, ...fresh]);
   };
   const move = (index: number, by: -1 | 1): void => {
@@ -61,11 +71,15 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
         <ol className="tpick-list">
           {teams.map((id, i) => (
             <li key={id} title={`Team ${id}`}>
-              <span className="tpick-n">{i + 1}</span>
+              {ordered && <span className="tpick-n">{i + 1}</span>}
               <KitBadge club={club(ctx, id)} />
               <span className="tpick-name">{club(ctx, id).name}<small>{teamAbout(teamInfo(ctx, id))}</small></span>
-              <button type="button" className="bstep" aria-label={`${club(ctx, id).name}: earlier`} title="Earlier" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
-              <button type="button" className="bstep" aria-label={`${club(ctx, id).name}: later`} title="Later" disabled={i === teams.length - 1} onClick={() => move(i, 1)}>↓</button>
+              {ordered && (
+                <>
+                  <button type="button" className="bstep" aria-label={`${club(ctx, id).name}: earlier`} title="Earlier" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+                  <button type="button" className="bstep" aria-label={`${club(ctx, id).name}: later`} title="Later" disabled={i === teams.length - 1} onClick={() => move(i, 1)}>↓</button>
+                </>
+              )}
               <button type="button" className="bremove" aria-label={`Take ${club(ctx, id).name} out`} title="Take it out" onClick={() => onChange(teams.filter((t) => t !== id))}>×</button>
             </li>
           ))}
@@ -86,21 +100,36 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
           </div>
           {shown.length > 0 && (
             <ul className="tpick-found">
-              {shown.map((team) => (
-                <li key={team.id}>
-                  <input
-                    type="checkbox" checked={ticked.includes(team.id)} aria-label={`Tick ${team.name}`}
-                    onChange={(e) => setTicked(e.currentTarget.checked ? [...ticked, team.id] : ticked.filter((id) => id !== team.id))}
-                  />
-                  <button type="button" className="tpick-add" title={`Team ${team.id}: add it`} onClick={() => add([team.id])}>
-                    <KitBadge club={club(ctx, team.id)} />
-                    <span className="tpick-name">+ {team.name}<small>{teamAbout(team)}</small></span>
-                  </button>
-                </li>
-              ))}
+              {shown.map((team) => {
+                const no = why(team.id);
+                // A team that cannot be added is still shown, so that a search for it does not look like it found nothing.
+                if (no !== null) {
+                  return (
+                    <li key={team.id} className="is-blocked" title={`Team ${team.id}: ${no}`}>
+                      <span className="tpick-add" aria-disabled="true">
+                        <KitBadge club={club(ctx, team.id)} />
+                        <span className="tpick-name">{team.name}<small>Cannot be added: {no}</small></span>
+                      </span>
+                    </li>
+                  );
+                }
+                return (
+                  <li key={team.id}>
+                    <input
+                      type="checkbox" checked={ticked.includes(team.id)} aria-label={`Tick ${team.name}`}
+                      onChange={(e) => setTicked(e.currentTarget.checked ? [...ticked, team.id] : ticked.filter((id) => id !== team.id))}
+                    />
+                    <button type="button" className="tpick-add" title={`Team ${team.id}: add it`} onClick={() => add([team.id])}>
+                      <KitBadge club={club(ctx, team.id)} />
+                      <span className="tpick-name">+ {team.name}<small>{teamAbout(team)}</small></span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
           {more > 0 && <span className="bfield-hint">And {more} more: type more of the name.</span>}
+          {leftOut !== null && <span className="bfield-hint">{leftOut}</span>}
           {query.trim().length >= 2 && found.length === 0 && <span className="bfield-hint">No team of the database is found by that.</span>}
           {tickedShown.length > 0 && (
             <button

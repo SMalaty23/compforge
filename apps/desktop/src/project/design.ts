@@ -10,7 +10,7 @@ import {
   blocksFromOptions, cupFromOptions, cupPairFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, leaguePhaseFromOptions,
   OWN_TABLE, playoffFromOptions, preseasonFromOptions, relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
   type BlocksOptions, type ClubNames, type ClubSpec, type CompetitionSpec, type CupOptions, type FillSpec, type GroupsKnockoutOptions, type Half,
-  type HalfSeasonFinals, type LeagueOptions, type LeaguePhaseOptions, type Model, type NationSpec, type PlayoffOptions, type PreseasonOptions,
+  type HalfSeasonFinals, type LeagueOptions, type LeaguePhaseOptions, type Model, type NationSpec, type PlayoffOptions, type PoolClub, type PreseasonOptions,
   type RelegationPlayoffOptions, type SeasonWindow, type SplitLeagueOptions, type SuperCupOptions,
 } from '@compforge/engine';
 
@@ -111,6 +111,13 @@ interface DesignBase {
    * winner. A league keeps its own list in its options (`lastSeason`), where an import writes it.
    */
   lastSeason?: number[][];
+  /**
+   * The clubs Samer adds to the pools of nations, for each competition the design makes
+   * (teamnationlinks.txt; ENTRY.md §2.10). They are written under that competition's own list,
+   * whose id is its asset id, as the Libertadores' clubs are under list 1003. Only the clubs of
+   * a nation one of the competition's rows names are written (`poolOf`).
+   */
+  pools?: PoolClub[][];
 }
 
 /**
@@ -358,6 +365,44 @@ export function withLastSeason(design: Design, part: number, teams: readonly num
   return (lists.some((list) => list.length > 0) ? { ...rest, lastSeason: lists } : rest) as Design;
 }
 
+/** What fills one of a design's competitions, as far as the design holds it as a list of ways in. */
+function fillsOf(design: Design, part: number): readonly FillSpec[] {
+  switch (design.kind) {
+    case 'leaguePhase': return part === 0 ? design.options.fill : [];
+    case 'groupsKnockout': return part === 0 ? (design.options.fill ?? []) : [];
+    case 'cupPair': return part === 0 ? design.options.upperFill : part === 1 ? design.options.lowerFill : [];
+    case 'blocks': return part === 0 ? design.options.blocks.flatMap((b) => (b.type === 'entryRule' ? [b.fill] : [])) : [];
+    default: return [];
+  }
+}
+
+/** The nations one of a design's competitions takes clubs of (`FillFromSpecialTeamsWithNation`), each once, in the order of its rows. */
+export function nationsNamed(design: Design, part = 0): number[] {
+  return [...new Set(fillsOf(design, part).flatMap((fill) => ('nation' in fill ? [fill.nation] : [])))];
+}
+
+/**
+ * The clubs one of a design's competitions adds to nations' pools: only those of a nation one
+ * of its rows names. A club of a row that was taken out is kept in the design and not written,
+ * so it is there again when the row comes back.
+ */
+export function poolOf(design: Design, part = 0): PoolClub[] {
+  const named = new Set(nationsNamed(design, part));
+  return (design.pools?.[part] ?? []).filter((club) => named.has(club.nation));
+}
+
+/** The design with the clubs it adds to one nation's pool set, for one of its competitions. The other nations' clubs stay. */
+export function withPool(design: Design, part: number, nation: number, teams: readonly number[]): Design {
+  const lists = partsOf(design).map((_, i) => {
+    const before = design.pools?.[i] ?? [];
+    if (i !== part) return [...before];
+    const unique = teams.filter((team, k) => teams.indexOf(team) === k);
+    return [...before.filter((club) => club.nation !== nation), ...unique.map((team) => ({ team, nation }))];
+  });
+  const { pools: _old, ...rest } = design;
+  return (lists.some((list) => list.length > 0) ? { ...rest, pools: lists } : rest) as Design;
+}
+
 function plainSpecOf(model: Model, design: Design, part: number): CompetitionSpec {
   switch (design.kind) {
     case 'league': return leagueFromOptions(design.options);
@@ -448,6 +493,7 @@ export function nextDesignId(state: ProjectState): string {
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
 
 /** The league choices of a saved design, keeping only what has the right shape. */
 function readLeagueChoices(raw: unknown): LeagueChoices | null {
@@ -464,6 +510,22 @@ function readLeagueChoices(raw: unknown): LeagueChoices | null {
 function readLastSeason(raw: unknown): number[][] | null {
   if (!Array.isArray(raw) || !raw.every((list) => Array.isArray(list) && list.every((team) => typeof team === 'number' && Number.isInteger(team)))) return null;
   return (raw as number[][]).some((list) => list.length > 0) ? (raw as number[][]).map((list) => [...list]) : null;
+}
+
+/** The pools of a saved design: for each of its competitions a list of { team, nation }, a team once in the whole design. */
+function readPools(raw: unknown): PoolClub[][] | null {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set<number>();
+  const lists = raw.map((list: unknown) => {
+    const out: PoolClub[] = [];
+    for (const club of Array.isArray(list) ? (list as unknown[]) : []) {
+      if (!isRecord(club) || !isWhole(club.team) || !isWhole(club.nation) || club.team < 1 || club.nation < 0 || seen.has(club.team)) continue;
+      seen.add(club.team);
+      out.push({ team: club.team, nation: club.nation });
+    }
+    return out;
+  });
+  return lists.some((list) => list.length > 0) ? lists : null;
 }
 
 const FLAG_WHYS: readonly unknown[] = ['missing', 'review', 'taken'];
@@ -485,8 +547,6 @@ function readImported(raw: unknown): ImportedFrom | null {
     flagged: list, lastSeason: typeof lastSeason === 'string' ? lastSeason : null,
   };
 }
-
-const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
 
 /**
  * The made clubs of a saved design, keeping only what has the shape of one. What is inside a
@@ -540,13 +600,15 @@ export function parseProjectState(json: unknown): ProjectState {
     if (raw.kind === 'groupsKnockout' && raw.options.fill !== undefined && !Array.isArray(raw.options.fill)) continue;
     if (raw.kind === 'cupPair' && (!Array.isArray(raw.options.upperFill) || !Array.isArray(raw.options.lowerFill))) continue;
     seen.add(raw.id);
-    const { league: _league, imported: _imported, clubs: _clubs, lastSeason: _last, ...rest } = raw;
+    const { league: _league, imported: _imported, clubs: _clubs, lastSeason: _last, pools: _pools, ...rest } = raw;
     const league = readLeagueChoices(raw.league);
     const imported = readImported(raw.imported);
     const clubs = readMadeClubs(raw.clubs);
     const lastSeason = readLastSeason(raw.lastSeason);
+    const pools = readPools(raw.pools);
     designs.push({
       ...rest, ...(league ? { league } : {}), ...(imported ? { imported } : {}), ...(clubs.length > 0 ? { clubs } : {}), ...(lastSeason ? { lastSeason } : {}),
+      ...(pools ? { pools } : {}),
     } as unknown as Design);
   }
   const nations: NationDesign[] = [];

@@ -1142,7 +1142,8 @@
 }
 
 .entry-clubs .kit,
-.tpick .kit {
+.tpick .kit,
+.pool .kit {
   flex: none;
   width: 11px;
   height: 11px;
@@ -1287,6 +1288,42 @@
 
 .tpick-add:hover {
   border-color: var(--pitch);
+}
+
+/* A team that cannot be added: shown, with why, and not a button. */
+.tpick-found li.is-blocked .tpick-add {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.tpick-found li.is-blocked .tpick-add:hover {
+  border-color: var(--line-soft);
+}
+
+/* ---------------------------------------------------------------- a nation's pool, on its row */
+
+.pool {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.pool-list {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+/* In a pool the small line says which list a club is under, or why a team cannot be added: it goes under the name and is never cut short. */
+.pool .tpick-name {
+  white-space: normal;
+}
+
+.pool .tpick-name small {
+  display: block;
+  margin-left: 0;
 }
 
 .tpick-more summary,
