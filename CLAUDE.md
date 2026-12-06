@@ -21,6 +21,7 @@ Reference material in this repo:
 - `reference/db/` holds Samer's FET database exports (teams, leagues, kits, players, language strings…), see §4B. Read-only golden fixtures too.
 - **`KNOCKOUT.md`** is Samer's paper on how clubs get from a group stage into a knockout (pasted into the chat on 4 Dec 2026). Its decision: **stock templates only**, CompForge never invents such a format. Read it before touching anything with a group stage. Its last part, under its own heading, is what Claude found in the stock files.
 - **`ENTRY.md`** is Samer's paper on team entry: every way FC 27 puts teams into a competition, all ten fill actions (pasted into the chat on 4 Dec 2026). Read it before touching anything that fills a pot or a table. Its last part, under its own heading, is what Claude found in the stock files, where the paper differs from answers Samer gave earlier, and what he answered to the paper's questions on 5 Dec 2026. What CompForge applies is in §4.5.
+- **`SMART.md`** is Samer's paper on the "smart engine": what every stage and group of a competition is for (the structure analyzer), which of them can be taken out with nothing changing (the simplifier), and how a project follows the real world (the sync engine). He pasted it into the chat of another session on 6 Dec 2026. Read it before touching the analyzer, the simplifier or the sync engine. Its last part, under its own heading, is what Claude found in the stock files and where the paper differs from what was decided or built before.
 - Design canvas with the 5 target screens: https://claude.ai/artifact/STQ7UUUf78ZDSR27vVrvfd
 - Prototype viewer/builder: https://claude.ai/artifact/GcFbDPRFDWtLtB2uvojHuY
 
@@ -53,6 +54,7 @@ compforge/
   CLAUDE.md
   KNOCKOUT.md              Samer's paper: from groups into a knockout, stock templates only
   ENTRY.md                 Samer's paper: team entry, every fill action
+  SMART.md                 Samer's paper: the structure analyzer, the simplifier, the sync engine
   apps/desktop/            Tauri + React app
   packages/engine/         TS compdata engine (parse, model, validate, renumber, templates, simulate)
     test/golden.test.ts    stock round-trip, must be byte-identical
