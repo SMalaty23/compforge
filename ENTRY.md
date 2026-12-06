@@ -355,7 +355,9 @@ Milestone: this is M5b — Team entry. It goes after the scraper (M5), because t
 
 # Checked against the stock files (Claude, 5 Dec 2026)
 
-Everything from here on is Claude's, not Samer's. It is what the files in `reference/stock/` and `reference/db/` say, read on 5 Dec 2026, and where the paper differs from answers Samer gave earlier. What CompForge builds from the paper is in CLAUDE.md (§4.5, §5, §6, §7, §8).
+Everything from here on was written by Claude, not by Samer. It is what the files in `reference/stock/` and `reference/db/` say, read on 5 Dec 2026, and where the paper differs from answers Samer gave earlier. What CompForge builds from the paper is in CLAUDE.md (§4.5, §4B, §5, §6, §7, §8).
+
+Samer answered the paper's questions later that day. His answers are at the end, in his words, and each section they changed says so.
 
 ## What holds
 
@@ -404,7 +406,11 @@ Three readings. In each, the paper marks its own INFERRED and the earlier answer
 
 The third one matters. A row that names a backup league and asks for one club gives two different clubs by the two readings: the cup's runner-up, or the league's next club. Stock has 24 such rows (the Europa League's 18, the Conference League's 4 and the Libertadores' 2) and the paper's Egyptian Super Cup would be one. Samer is asked (CLAUDE.md §12).
 
-Stock's own first season has the case, and there the paper's reading is the one that gives a club. The Libertadores takes the champion of Argentina's Apertura and the champion of its Clausura, each with league 353 as the backup. In initteams both tables are the same 14 clubs with Rosario Central first, so the second row names a club that is in already. Neither table is a cup's, so "the cup's runner-up" names nobody, and CompForge's rule stops there. By the paper the place goes to the league's next club.
+Stock's own first season has the case, and there the paper's reading is the one that gives a club. The Libertadores takes the champion of Argentina's Apertura and the champion of its Clausura, each with league 353 as the backup. In initteams both tables are the same 14 clubs with Rosario Central first, so the second row names a club that is in already. Neither table is a cup's, so "the cup's runner-up" names nobody, and CompForge's rule stopped there. By the paper the place goes to the league's next club.
+
+**Answered on 5 Dec 2026.** Samer was asked about the third one again and picked "The league's next club", which is the paper's reading. Since then a row that names a backup league gives the place of a club that is in already to that league's best-placed club that is not in. A plain `FillFromCompTable` row keeps his answers of 30 Nov 2026. The table above is as it stood when he was asked.
+
+In stock's Libertadores the dry run now seats Vélez Sarsfield for Rosario Central. League 353 has no competition of its own and counts its table places twice, once in each zone, so "the league's next club" is taken as the first club of its table as the season starts that is not in, and of two clubs with one place the one that comes first in the file. The Apertura's own table would name Boca Juniors. Which of the two the game takes is not known (CLAUDE.md §12 item 6).
 
 The opening says the build "only writes FillFromLeague". When the paper came, the templates wrote four of the ten wherever the stock competition they copy has them: `FillFromLeague`, `FillFromLeagueInOrder`, `FillWithTeam` and `FillFromCompTable`. What the Builder let Samer choose was a league or named clubs. The other six were not written at all.
 
@@ -467,36 +473,76 @@ The file has three columns (`leagueid`, `teamid`, `nationid`) and 174 rows, in `
   - with list 76 as well: the same.
 - **The UWCL** asks for clubs of nine nations, and list 2226 has exactly as many for eight of them (Italy 2, Sweden 2, and one each of the Czech Republic, Iceland, Norway, Portugal, Scotland and Switzerland). It has two Dutch clubs for one asked.
 - **So neither answer of question 2 fits as it is worded.** "Only the special league tied to the comp's asset" leaves the Libertadores one club short, and is not how the UWCL finds list 2226. "Every teamnationlinks row of that nation" would bring men's clubs into the women's cup: the Czech Republic has three clubs in list 76. What fits every number is: the clubs of that nation in the lists of the competition's kind, the men's lists or the women's. Whether the game does that, only Samer or a test in the game can say.
+- **Samer, 5 Dec 2026: "Every list of its kind".** That is the reading that fits every number, and CompForge reads a nation row that way since.
 
 ## What CompForge does with each action
 
-The resolver (`resolveEntries`, CLAUDE.md §8) applies the rows as below. "How sure" is `confirmed` where Samer has said what the game does, and `paper` where it is this paper's INFERRED reading and the numbers of stock fit it.
+The resolver (`resolveEntries`, CLAUDE.md §8) applies the rows as below. "How sure" is `confirmed` where Samer has said what the game does, and `paper` where it is this paper's INFERRED reading and the numbers of stock fit it. `own` is a reading of the dry run's own, where no file says and nobody knows; there is one, and Samer allowed it. Two rows of the table changed with his answers of 5 Dec 2026 and say so.
 
 | action | how sure | what happens |
 |---|---|---|
 | `FillFromLeague`, `FillFromLeagueInOrder` | confirmed | the league's clubs by its table as the season starts, into the next free places; a club that is in already does not come again; the row stops when the group is full. With a second number (MLS) it stops the competition: CLAUDE.md §12 item 7 |
 | `FillWithTeam` | confirmed | the team into the place the row names |
-| `FillFromCompTable` | confirmed | the first n of last season's final table. A table the competition has read already gives its next places (paper) |
-| `FillFromCompTableBackupLeague` | confirmed | the same; for a club that is in already, the third reading of the table above |
+| `FillFromCompTable` | confirmed | the first n of last season's final table. A table the competition has read already gives its next places (paper). A club that is in already gives its place to the cup's next club, and to the backup league of the cup's own fill when the cup has nobody left (Samer, 30 Nov 2026) |
+| `FillFromCompTableBackupLeague` | confirmed | the same first n; a club that is in already gives its place to the backup league's best-placed club that is not in (Samer, 5 Dec 2026; before that, the cup's next club was asked first) |
 | `FillFromCompTablePosBackupSameLeague` | paper | the same; for a club that is in already, the best-placed club of the league that club plays in |
 | `FillFromLeagueMaxFromCountry` | paper | the next n clubs of the league that are not in, while the league's nation has fewer than the cap in the whole competition |
 | the two coefficient actions | paper for the columns | the competition stops there: no file says which rank a country holds (CLAUDE.md §12 item 5) |
-| `FillFromSpecialTeamsWithNation` | paper for the columns | the competition stops there: which of the nation's clubs come is question 2 |
+| `FillFromSpecialTeamsWithNation` | confirmed for the lists, paper for the columns, own for the order | the next n clubs of the nation that are not in, out of every list of the competition's kind (Samer, 5 Dec 2026; before that, the competition stopped there). When the nation has more clubs than the row takes: the clubs of the competition's own list first, then the other lists', in the order of the file. That order is the dry run's own, and such a row says so |
 
 The clubs of a competition this one depends on are left out by every row (§1, paper).
 
 ## What is not built
 
-- **Special pools** (§2.10, §5.4): CompForge writes no teamnationlinks rows and the Builder cannot add a club to a nation's pool. It waits for questions 2 and 3. The plan when they are answered: a pool as stock has its two, a league of leagues.txt with its clubs in it and a teamnationlinks row for each.
+- **Special pools** (§2.10, §5.4) were not built when this part was first written: CompForge wrote no teamnationlinks rows, and it waited for questions 2 and 3. Both were answered on 5 Dec 2026 and pools were built later that day ("Pools, as built", below). Still not built: making a club for a pool, and taking a club out of one of the game's own lists.
 - **Coefficient rows by hand.** They come with a copy of a stock competition's rows and are shown read-only until "Edit anyway", as §5.2 says.
 - Two rules of §7 are not validator rules. A club in two competitions on one day is what the dry run reports, and Samer said on 30 Nov 2026 that this is a note. "Coefficient rows edited" is the Builder's own business: the validator has no rows to compare with.
 
 ## The paper's questions (§10)
 
-1. **Skipping and stopping in the game:** open. Only a test season in the game can say. The numbers of stock fit it (the Copa, the Asian cup), and the dry run does both.
-2. **Which list a nation row searches:** counted above; neither worded answer fits. Samer is asked.
-3. **teamnationlinks rows and a new special league through FET:** Samer is asked. CompForge already writes whole tables for FET (CLAUDE.md §4B), leagues.txt among them.
-4. **Asset ids for Egypt's lower tiers and cup:** Samer is asked. His own export of 4 Dec 2026 has the league as 1336, not 9001, and a cup of his as 9002.
-5. **Which CAF nations get a league:** Samer's to decide. Nothing that is built waits for it.
+1. **Skipping and stopping in the game:** open. Only a test season in the game can say. The numbers of stock fit it (the Copa, the Asian cup), and the dry run does both. Asked on 5 Dec 2026 whether such a season has been played, Samer said: "Not yet".
+2. **Which list a nation row searches:** counted above; neither worded answer fits. Samer, 5 Dec 2026: "Every list of its kind".
+3. **teamnationlinks rows and a new special league through FET:** CompForge already wrote whole tables for FET (CLAUDE.md §4B), leagues.txt among them. Samer, 5 Dec 2026: "Yes, write it". Whether FET and the game take a new list is still not known (CLAUDE.md §12 item 36).
+4. **Asset ids for Egypt's lower tiers and cup:** his own export of 4 Dec 2026 has the league as 1336, not 9001, and a cup of his as 9002. Samer, 5 Dec 2026: "1336, then 9002 to 9004".
+5. **Which CAF nations get a league:** Samer's to decide. Asked on 5 Dec 2026: "Decide later".
 
-Samer's answers are in CLAUDE.md §12.
+## Samer's answers (5 Dec 2026)
+
+Asked in the chat, each with choices to pick from. The words in quotes are the choice he picked. CLAUDE.md §12 has every question as it was asked and the choices he did not pick.
+
+| asked | his answer | what CompForge does since |
+|---|---|---|
+| Question 1: has a test season of a Copa del Rey clone been played in the game yet | "Not yet" | reads "a fill skips and stops" off the files, as before |
+| Question 2: which clubs of teamnationlinks a nation row searches | "Every list of its kind" | the men's club lists for a men's competition, the women's list for a women's, never the national teams |
+| Question 3: may CompForge write teamnationlinks.txt whole, like the other tables, "so that a CAF pool is a new league row plus a row for each of its clubs" | "Yes, write it" | writes a pool: the list's row in leagues.txt and a row for each club in teamnationlinks.txt |
+| Question 4: which asset ids are Egypt's | "1336, then 9002 to 9004" | the league is 1336, Egypt Cup 9002, the second tier 9003, the third 9004; 9001 is kept for nothing |
+| Question 5: which CAF nations get a real league, and which only a pool | "Decide later" | nothing yet; making clubs for a pool waits for it |
+| §2.5 against his answer of 30 Nov 2026: a row "cup winner, fallback league", when the cup winner is in already | "The league's next club" | the backup league's best-placed club that is not in; a plain row keeps the cup's runner-up |
+| A nation row can ask for fewer clubs than the nation has, and no file says which come first: what should the dry run do | "Own list first" | the clubs of the competition's own list first, then the other lists', in the order of the file; said on screen as the dry run's own reading |
+| Is what was built from the paper what he wanted | "Yes, that's it" | he said it before pools were built, and has not said that he tried any of it in his own window |
+
+One number in the fifth question was short. It said that Brazil has 13 clubs in the lists. That is the two CONMEBOL lists (6 and 7); Bahia is in list 76, so Brazil has 14 in the lists a men's cup searches.
+
+## What his answers changed in the dry run
+
+- **The Libertadores, the Sudamericana and the UWCL are seated and played.** 81 of stock's 104 competitions are played in each of the two seasons, where it was 78. No error and no warning.
+- **Who the nation rows bring.** Of stock's 40 nation rows, 21 took fewer clubs than they could pick from, so which clubs they brought is the dry run's own order. 4 passed over a club that is in the Libertadores (§1 of the paper, INFERRED). 15 had no choice to make.
+  - For every CONMEBOL nation the Libertadores first takes the clubs of its own list, 1003. Chile, Uruguay and Venezuela have two there for three asked, so the third is the first club of list 1014 in the order of the file. The Sudamericana then passes that club over and takes the other two of its list.
+  - Brazil: the Libertadores takes the six of list 1003 by its two rows, Botafogo comes as the holder by the table row, and the Sudamericana takes the other six of list 1014. Both spare rows find their pot full. Bahia, in list 76, comes into neither.
+  - Colombia: the Libertadores takes three of the four of list 1003, the Sudamericana the two of list 1014, and both spare rows find their pot full. The fourth club of list 1003 and the one Colombian club of list 76 come into neither.
+  - The UWCL: three of its eleven nation rows had two clubs to pick from (two Italian, two Swedish and two Dutch clubs, all in list 2226). Its first pot has 14 places and its rows ask for 17, so the last three of them find it full: Scotland's, Switzerland's and a league row. Those two clubs do not come in.
+- **The Libertadores' second Argentine champion** is Vélez Sarsfield in for Rosario Central (above).
+- **Played 200 times each** (seeds 1 to 200, as 2026/27): no place ever stayed empty, each was played to the end every time, and in the Libertadores and the Sudamericana no two clubs of one group met again straight after the groups.
+- **The validator's warning** about a nation with too few clubs (`entry.pool-short`) counts the lists the competition searches. Stock has no such row.
+
+## Pools, as built (5 Dec 2026)
+
+The rules are in CLAUDE.md §4B, the screen in its §7. In short:
+
+- A club that a competition adds for a nation goes under **the competition's own list**: the list whose id is the competition's asset id, as 1003 and 1014 are the two CONMEBOL cups'. The dry run takes those clubs first.
+- The list is a league, so it gets **a row in leagues.txt**, made like list 1003 (2226 for women's clubs): level 1, and as its country the nation that stands for the competition's confederation (CONMEBOL 225, AFC 226), else Rest of World (211). CAF has no such nation, so a CAF cup's list is under Rest of World.
+- Each club gets **a row in teamnationlinks.txt** (list, team, nation), where its team id belongs. A team has one row, so a club that is in one of the game's lists cannot be added to another.
+- An export writes both tables whole, and the list's two names (`LeagueName_<list>`, `LeagueName_Abbr15_<list>`) go to `strings_to_add.txt`.
+- In the Builder a row "Clubs of a nation (no league)" shows the nation's pool as the dry run reads it and takes the clubs to add.
+
+That a pool is a new special league for the competition, with a teamnationlinks row for each club, is the paper's (§2.10). That CompForge writes it is Samer's answer. The list's id, what its row in leagues.txt holds and which teams can be added are Claude's reading of "look at what exists and copy it". **Not known:** whether a club of a pool has to play in the league of its list (stock has both), what a list's country and level do, and whether FET and the game take a new list. **Not built:** making a club for a pool. No African club is in the game, so a CAF pool can only be tried with clubs of other nations standing in until clubs are made for it, and that waits for question 5.

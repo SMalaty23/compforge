@@ -346,8 +346,12 @@ Approximate, not FC's engine (CLAUDE.md §8). 200 runs each unless said.
 | a league phase made in the Builder (20 runs) | no group stage to ask it of | never |
 | the stock EURO, `UEFA/C980`, played as 2028/29 | 114 runs (57%), 156 ties in all | never |
 | the stock AFC Champions League, `AFC/C3005` | never | never |
+| the stock Libertadores, `CNBL/C1003` (since later that day, below) | never | never |
+| the stock Sudamericana, `CNBL/C1014` (the same) | never | never |
+| the stock UWCL, `UEFA/C227` (the same) | no group stage to ask it of | never |
 
 - A copy of the upper cup carries `advance_does_not_adv_further` and a league phase `advance_lsp_force_stage_logic`. The dry run applies neither and says so in a note.
 - A pair or a league phase adds no note of the validator's: stock's 7 stay 7.
 - **The stock EURO and the stock AFC Champions League are played now.** ENTRY.md reads a table that one competition asks more than once as "each row takes the next places" and `FillFromLeagueMaxFromCountry` as "the next clubs of a league, up to a number for its country". Both readings are the paper's INFERRED ones.
-- **The stock originals of the two new formats are still not played.** The three UEFA cups take clubs by coefficient rank, which is in no file (CLAUDE.md §12 item 5). The UWCL, the Libertadores and the Sudamericana take clubs of a nation out of teamnationlinks.txt, and which of them come is not known (ENTRY.md question 2).
+- **Three of the six stock originals of the two new formats are played since later on 5 Dec 2026: the UWCL, the Libertadores and the Sudamericana.** They take clubs of a nation out of teamnationlinks.txt. Samer said that day which lists such a row searches ("Every list of its kind") and allowed the dry run a reading of its own for which of a nation's clubs come first ("Own list first"); the last part of ENTRY.md has both. Each was played to the end in all 200 runs. The stock Libertadores carries `advance_does_not_adv_further` and the stock UWCL `advance_lsp_force_stage_logic`, which the dry run does not apply, as in the copies.
+- **The three UEFA cups for men are still not played.** They take clubs by coefficient rank, which is in no file (CLAUDE.md §12 item 5).
