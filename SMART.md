@@ -202,3 +202,91 @@ Each block's inspector shows exactly these keys, with the stock value it was clo
 4. World Cup entrants: should sync replace the fixed lists with real qualifiers, even if that changes slot counts (e.g. CAF 5 → 9)?
 
 Milestones (Samer is at M5): M5c structure analyzer + simplifier, M5d sync engine. §4 simulator details are a retrofit of M4, and §6 is a retrofit of M3. Check the existing code against them first and list the gaps for Samer before changing anything.
+
+---
+
+# Checked against the stock files (Claude, 6 Dec 2026)
+
+Everything from here on was written by Claude, not by Samer. It is what the files in `reference/stock/` and `reference/db/` say, read on 6 Dec 2026, and where the paper differs from what Samer decided earlier or from what CompForge does. What CompForge builds from the paper is in CLAUDE.md (§5 to §9).
+
+## What holds
+
+The paper's competition numbers are object ids of the stock files. They move when anything is added before them; the paths do not.
+
+| the paper's comp | in the tree | the game calls it |
+|---|---|---|
+| 1 | `C1991`, under the root | Men's Int. Cup |
+| 85 | `UEFA/C980` | European Champ. |
+| 135 | `UEFA/C223` | UEFA Champions League |
+| 864 | `UEFA/FRAN/C204` | Coupe de France |
+| 950 | `UEFA/GERM/C206` | DFB-Pokal |
+| 1602 | `CCAF/UNIT/C39` | MLS |
+
+- **Setup stages for each competition (§1).** All eight numbers are stock's: Champions League 12, Europa League 8, UECL 8, FA Cup 8, Copa del Rey 8, Libertadores 7, Sudamericana 7, World Cup 5. Stock has 147 SETUP stages in 49 competitions, with 296 groups in them. Four competitions with five or more are not in the paper's list: the Carabao Cup (`UEFA/ENGL/C202`) has 8, the Coupe de France and the DFB-Pokal 6 each, the EFL Trophy 5.
+- **The World Cup's table (§2.1), row for row.**
+  - `S1` is object 2 with the five lists 3 to 7: CAF 5, AFC 9, CONCACAF 2, UEFA 27, CONMEBOL 8, each filled by `FillWithTeam`, 51 teams in all. `standings_sort TEAMRATING` is on the stage.
+  - `S2` is object 8 with the seven pots 9 to 15. UEFA's list goes to three of them: places 1, 3, 5, 7, 9 and 11 to pot 9, the even places 2 to 12 to pot 10, places 13 to 27 to pot 11. Every other list goes to a pot of its own, place for place.
+  - `S3` is object 16 with the twelve groups 17 to 28. Each gets four `#0` rows: one from pot 9 or 10, one from pot 11, two from two of the other four pots. Then `17#1..4` go to `30@1..4`, and so on to `28` and `41`.
+  - `S5/G1` (43) has `advance_standingskeep 29`, twelve places and eight of them read. `S5B/G1` (45) has `advance_2026_wc_third_place_setup 29` and eight places.
+- **What removing S3 takes (§2.1).** 13 objects, 48 standings rows and 48 advancement rows go, and 48 draw rows get another target, as the paper says. One row more goes that it does not list: the stage's own settings row (`match_stagetype SETUP`). Nothing else names 16 to 28: no task, no value of a settings key, no schedule row, no objectives row.
+- **Draws straight into a table (§2.1).** 72 of stock's 934 `#0` rows go into a table: 24 in the EURO, whose four pots are drawn into its six groups, and 48 in the EFL Trophy. The other `#0` rows go into pots (228) and into ties (634).
+- **What is "fake" (§2.1).** CAF's list is Cameroon, Morocco, Egypt, Ghana and Congo DR. Pot 11 has 15 places and 12 draw rows leave it, so three of its clubs are never drawn. Which three is the draw's to say, not "the last 3".
+
+## The 30 pass-throughs
+
+The count does not come out of the paper's own definition.
+
+| the test | groups | competitions |
+|---|---|---|
+| a SETUP group, every row out has position = slot, all into one group, every place leaves, no settings on the group | 34 | 12 |
+| the same, with the World Cup's four entry lists left out | 30 | 12 |
+| and it is not a fill target (the paper's own words) | 17 | 4 |
+| and its stage carries no rule key | 14 | 3 |
+
+- **The paper's 30** is the second row: World Cup 12, Champions League 4, MLS 3, Coupe de France 2, DFB-Pokal 2, and one each in the EC Qualifiers, the UECL, the FA Cup, the German and the Italian super cup, the Libertadores and the Sudamericana.
+- **13 of the 30 are entry pools.** A fill task seats their clubs, and the paper's own list (§2.2, "Never simplify") has fill targets on it. They are the Champions League's `S1/G1` (the holder), `S1/G2` and `S1/G4`, one pot of the UECL (object 316), the FA Cup's `S1/G1` (League Two's 24), two each in the Coupe de France and the DFB-Pokal, the one pot of each super cup, and one each in the Libertadores and the Sudamericana.
+- **MLS's three** (`S5/G1`, `S5/G2`, `S7/G1`) are pots of two between its rounds. Their stages carry `advance_standingsrank` with the regular season's stage. That reads like "order the two by their place in the table", which decides who is at home. Nobody has said what the key does, and the dry run does not apply it. They are not offered for removal.
+- **The 14 that are left:** the World Cup's twelve, the EC Qualifiers' `S2/G1` (five clubs drawn out of three pots, handed on to the one group) and the Champions League's `S11/G1` (one place, the holder on his way into the league table).
+- **Only the World Cup's twelve leave a stage empty.** Taking out one of the other two leaves a stage whose groups are `G2`, or `G2` and `G3`. Stock has no stage like that: the groups of every stage are `G1` to `Gn` in order (the EFL Trophy's sections are `NG1` to `NG8` and `SG1` to `SG8`). Whether the game minds is not known.
+- **A gap in the stages' names is stock's own.** The Champions League has no `S7`, the U.S. Open Cup no `S3`, the Sudamericana no `S2` and no `S5`, and Denmark's play-off (`C216`) is `S1` and `S4`. So the World Cup without `S3` keeps the names of its other stages.
+
+## "Sorter": what the files have
+
+- The paper's detector is "SETUP stage with standings_sort". The key is on 3 SETUP stages and on 69 groups of SETUP stages. The three stages are the World Cup's `S1` (`TEAMRATING`), the U.S. Open Cup's `S1` (`PREVRANK`) and the Sudamericana's `S3` (`COUNTRY`).
+- On groups: `TEAMRATING` on 55, `UEFACOEF` on 8, `COUNTRY` and `PREVRANK` on a few, and the two pots of third-placed clubs with a list (`POINTS`, `GOALDIFF`, ...).
+- 38 of the 55 `TEAMRATING` pots are in a stage that also says `advance_randomdraw 1`: the Copa del Rey's pots of two, each drawn out of a bigger pot and handed on as place 2 v place 1. So the key there orders the two clubs of a tie that was drawn.
+- **What the game does with the key on a pot is not confirmed.** The dry run ranks a pot by it (CLAUDE.md §8). `COUNTRY` and `PREVRANK` are not ranks a file gives, and `UEFACOEF` is in no file (CLAUDE.md §12 item 5). A sentence on a card says "ordered by ...", and says so when the order is one CompForge cannot work out.
+
+## "Dead": what the files have
+
+- **19 SETUP stages have no group.** All are the opening stages of the eleven play-off competitions (CLAUDE.md §4.8). Eleven carry `advance_calccompavgs 1`, which is a rule key. Eight carry nothing but `match_stagetype SETUP`: nothing goes in, nothing comes out, nothing names them, and they have no schedule rows. Three play-offs do without one (Austria, Denmark, Romania). What an empty stage does in the game is not known.
+- **13 groups have places and nothing that fills them:** the 11 pre-season tournaments and the two friendlies. The game fills those itself (CLAUDE.md §4.5), so they are not dead.
+- **Two pots have nothing going out,** both in the EC Qualifiers (`S2/G2`, six places, and `S3/G1`, sixteen). `UpdateTable` reads every place of both: with the group's two they are the 24 places the EURO's pots take. They are not dead either.
+- Every other group of stock has rows in and rows out, or is played.
+
+## What the nine jobs do not cover
+
+- **A pot that only holds clubs for a draw.** 139 of the 296 pots are left by `#0` rows alone, and 17 more are in a stage with `advance_randomdraw 1` and are read by place. Such a pot need not be an entry pool, a sorter or a pass-through: it is what a draw is made from (the FA Cup's "Round 1 draw", the World Cup's seven pots). The paper has "Draw target" for where a draw lands and no job for where it comes from.
+- **A group that only holds other groups.** Six groups have no places of their own: the sections of the EFL Trophy (`C203/S4/G1` and `G2`, `S6/G1` and `G2`) and the two conferences of MLS's `S4`. The EFL Trophy's carry the two keys that keep clubs of one group apart.
+- **The 13 groups the game fills itself** (above).
+
+Each gets a job of its own in the analyzer, and CLAUDE.md says that those are Claude's.
+
+## Where the paper differs from what was decided or built
+
+Noted here and put to Samer. Until he says otherwise, the earlier answer stands.
+
+1. **§5 says Transfermarkt and TM ids.** Samer decided on 3 Dec 2026 that the source is Wikipedia and Wikidata (CLAUDE.md §9). Crest pictures, sponsors, kit makers, stadium capacity and squad values are not read today. Each new thing to fetch needs his word on the source first.
+2. **§5 says "reserved like 9001".** Since 5 Dec 2026 Egypt's asset ids are 1336 and 9002 to 9004, and 9001 is kept for nothing (CLAUDE.md §4.9).
+3. **§2.3 says new competitions are built lean.** Today every template is proven by taking its stock original out and building it again row for row, and KNOCKOUT.md decided "stock templates only". A lean template is no longer its original row for row. It is the paper's own question 3.
+4. **§4 describes a simulator that is not the one that was built.** The dry run tilts its results by `overallrating` alone, plays what the files describe in the order of the files, and leaves out what nobody knows. A club CompForge makes has its like-club's ratings. The paper says to list the gaps before anything is changed.
+5. **§1 and §2.1 take `advance_2026_wc_third_place_setup` as known.** CLAUDE.md §4.2 has it INFERRED, from KNOCKOUT.md, and the dry run does not apply it. A card says what the key is taken to do and that no test in the game has shown it.
+6. **§1's sentence for a sorter** says "ranks teams by rating". See "Sorter" above.
+7. **KITS.md is not in the repo.** The kit maker (M6) was built from CLAUDE.md §10.
+
+## The World Cup's lists and the game's national teams (for question 4)
+
+- The game has 51 men's national teams: list 78 of `teamnationlinks`. **The World Cup's five lists are those 51, every one.** By the confederation `nations` gives them: UEFA 27, CONMEBOL 8, AFC 8, CAF 5, CONCACAF 2 (Mexico and the United States), OFC 1 (New Zealand, which is in the AFC list).
+- So CAF's "fixed 5" are all the African national teams the game has. The nine places CAF had in 2026 would take four national teams that are not in the game, and CONCACAF's six would take four more.
+- The game's World Cup is first played in 2030 (`schedule_year_start 2030`, every four years; CLAUDE.md §4.6). Who qualifies for that one is not known to anybody yet.
+- The pots are a list of rows, not a rule: UEFA's 27 are split 6, 6 and 15, and each of the twelve groups names the two pots its third and fourth club come from. CAF's pot feeds five groups. Another number of clubs in a list is another draw, and stock has one World Cup to copy.
