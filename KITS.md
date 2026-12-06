@@ -1,0 +1,224 @@
+# Kits — real kits, not generic ones
+
+<!--
+Samer's paper, as he pasted it into the chat on 6 Dec 2026 (the paste held the text twice;
+it is here once). The words are his. Only the Markdown was put back by Claude: headings,
+tables and lists. What Claude found when checking the paper against the sample kit set and
+the game's kit table, what Samer answered to its questions, and what CompForge does with it
+is in the last part, under its own heading.
+
+Three things differ from this repo as it stood that day: the Egyptian Premier League is
+league 1336 and not 9001 (Samer, 5 Dec 2026), the scraper reads Wikipedia and not
+Transfermarkt (Samer, 3 Dec 2026), and the paper's last question was answered earlier on
+6 Dec 2026 (shorts and socks, PNG, slots 3 and 4).
+-->
+
+Companion to CLAUDE.md §10 (which this replaces in detail). Same labels: **CONFIRMED** = proven from the sample files and DB, **INFERRED** = best reading, not yet proven in-game.
+
+**Samer's rule (Dec 2026): every kit must look like the club's real kit.** That means:
+
+- the real crest
+- the real kit-maker logo
+- the real sponsors
+- the real design
+- the real number and name colours
+
+A plain coloured shirt is a failure state, not an output. If the app can't make the real thing, it says what's missing and flags the kit. It never quietly ships a generic shirt.
+
+## 1. What the stock files tell us
+
+### 1.1 A kit is several layers, not one picture (CONFIRMED from reference/kits/, Egypt away)
+
+| layer | file | what's in it | made by us? |
+|---|---|---|---|
+| Design | `jersey_<team>_<type>_0_color.png` 2048² | base colour, trims, panels and patterns on the UV layout. No crest and no kit-maker logo baked in, just a dark placeholder blob where the crest goes and the FC hem label | yes, per kit |
+| Crest | `crest_<team>_<type>_0_color/normal/coeff.png` 256/256/128 | the chest badge with alpha (Egypt's stock crest is the flag) | yes, per club |
+| Kit maker | `brand_jersey_<team>_<type>_0_color/normal/coeff.png` | the manufacturer logo with alpha (Egypt = Puma cat) | yes, from a brand library |
+| Seams/material | `jersey_…_normal`, `_coeff`, `_taa` | stitching, regions, unknown TAA mask | copy from a template |
+| Fabric | `weave_jersey_…_array_000–003` | weave tiles | copy from a template |
+
+So the game places the crest and the logo itself. We supply them as separate textures, and we never paint them into the design.
+
+### 1.2 teamkits.txt carries the rest (CONFIRMED columns; 4,054 stock kits)
+
+| field(s) | meaning | stock evidence |
+|---|---|---|
+| `teamtechid`, `teamkittypetechid`, `year` | team, slot, season | slots 0 home 1520, 1 away 964, 2 GK 1400, 3 third 92, 4–7 extras 76 |
+| `isgeneric` | 0 = real kit | 4,053 of 4,054 are 0. Stock has basically no generic kits, so ours mustn't be generic either |
+| `hasadvertisingkit` | kit carries a sponsor | 598 kits = 1 (Everton, Man City, Middlesbrough…). INFERRED: sponsors are part of the design texture and this flag tells the game they're there |
+| `jerseyrightsleevebadge` | league patch = league asset id | 13 PL, 14 Championship, 60/61 L1/L2, 353 Argentina, 54 Segunda… |
+| `jerseyleftsleevebadge` | second patch (competition / league) | 350 Saudi, 2012 China, 2149 India, 83 Korea, 39, 68, 4… |
+| `chestbadge` | extra chest badge (champions / special) | 80, 351, 500308… (meaning of each id INFERRED) |
+| `numberfonttype`, `jerseynamefonttype`, `shortsnumberfonttype` | number and name fonts | many fonts (260, 1, 23, 267…), club-specific |
+| `jerseynumbercolor{prim,sec,ter}{r,g,b}`, `jerseynamecolor*`, `jerseynameoutline*`, `shortsnumbercolor*` | number and name colours | per kit |
+| `teamcolor{prim,sec,tert}{r,g,b}` + `…percent` | dominant colours and their share | Egypt away: 221,221,221 at 93%, red 6%, … must match the texture |
+| `jerseycollargeometrytype`, `jerseyshapestyle`, `jerseyfit`, `jerseytemplateindex`, `shortstemplateindex`, `sockstemplateindex`, `shortstyle` | the 3D shape (collar, cut) and the shorts/socks templates | collar 0 / 7 / 8 / 11 / 19 most common |
+| `captainarmband`, `armbandtype` | armband | |
+
+**Egyptian Premier League patch:** the sleeve badge is a league asset id. New kits for 9001 clubs set `jerseyrightsleevebadge = 9001`, which needs a 9001 league badge asset in the game. Where that lives is open question Q3.
+
+## 2. Where each real piece comes from
+
+| piece | primary source | fallback | stored in world.db |
+|---|---|---|---|
+| Crest | Transfermarkt club page crest (the scraper already visits it); HQ PNG with alpha | Samer drops a PNG | `club_assets(crest_png, source, approved)` |
+| Kit maker per season | Transfermarkt / kit DB field if the scraper finds it | Samer picks from the brand list | `kits(maker)` |
+| Kit-maker logo | brand library in `assets/brands/`. Seed it by extracting every `brand_jersey_*` texture from stock FC 27 kits (Adidas, Nike, Puma, Umbro, Kappa…), so the logos are already game-ready | Samer adds a PNG | `brands(name, png)` |
+| Sponsors (chest, sleeve, back) | sponsor names from the scraper where available; logos in `assets/sponsors/` | Samer drops PNGs; mono-white / mono-black variants generated | `kits(sponsor_chest, sponsor_sleeve, sponsor_back)` |
+| Design | a reference image per kit (front, ideally back): Samer drops it, or a kit-reference source he chooses | nothing. No reference = kit flagged "needs reference", never generic | `kits(ref_front, ref_back)` |
+| Number/name font & colours | the club's existing stock FC 27 kit if it has one; otherwise picked from the reference | closest stock font | `kits(font, number_rgb…)` |
+| League patch | league asset id of the club's league | none | derived |
+
+Copyright/terms: crests, logos and kit photos belong to their owners. This is personal use only (CLAUDE.md §1). Don't redistribute the asset library, and respect each site's terms when scraping.
+
+## 3. The big shortcut: don't remake what FC 27 already has
+
+Most clubs in stock FC 27 already have real, licensed kits. The kit maker has three jobs, in this order:
+
+1. **Keep:** the club exists in stock with a real kit → copy its textures and teamkits rows as they are (re-id if the team id changes). Zero work.
+2. **Update:** the stock kit is last season's → rebuild only the design layer (and sponsor/maker if they changed). Keep the stock crest, fonts and shape.
+3. **Create:** clubs with no stock kit (the whole Egyptian league, other new clubs) → full pipeline (§4).
+
+The Kits screen shows each club's status: Stock ✓ / Needs update / Needs creating / Missing piece (crest, sponsor, reference…).
+
+## 4. Create pipeline (per club, per slot)
+
+1. **Kit recipe** (JSON, editable in the Kits screen), built from the reference image:
+   - `base`: colour (or gradient)
+   - `pattern`: one of plain / stripes (count, width, colours) / hoops / halves / quarters / sash / chevron / pinstripe / sublimated pattern image (tiled or placed, for modern kits with prints)
+   - `sleeves`: colour, cuff trim (colour and width)
+   - `collar`: colour, trim, `jerseycollargeometrytype`
+   - `side_panels`, `shoulder_stripes` (3-stripe or brand tape)
+   - `sponsors`: logo, position (chest / sleeve / back), size, mono or full colour
+   - `maker`, `crest`
+   - `numbers`: font, colours, outline
+2. **Colour help:** extract dominant colours from the reference (k-means), then Samer confirms or edits. No colour is ever made up.
+3. **Render `jersey_color` at 2048²** onto the approved UV region map (built once from the stock seams; Samer signs it off by eye).
+   - Sponsors are composited into the front-torso, sleeve or back regions at real-world proportions, if Q1 confirms they're baked into the design.
+   - Leave the crest placeholder area as stock does.
+4. **Crest & maker textures:**
+   - Resize to 256² RGBA with clean alpha (no halo).
+   - `normal` = flat (128,128,255) with a subtle edge from the alpha; `coeff` copied from the template.
+   - Brand logos come from the library, already game-ready.
+5. **Copy** `normal`, `coeff`, `taa` and weave files from the template kit (the closest stock kit by collar/shape).
+6. **Write teamkits:**
+   - Clone the template row.
+   - Set team, slot, year and `isgeneric=0`.
+   - `hasadvertisingkit` = sponsors present.
+   - Sleeve badges = league ids; fonts and colours from the recipe.
+   - `teamcolor*` and the percents computed from the rendered pixels, not typed. That's how the match check stays green.
+7. **Validate** (§6), then show the side-by-side: reference photo | our render on the shirt mock | flat UV.
+
+Batch mode runs steps 1–7 for a whole league. Kits with a missing reference or asset stop at the right step and go to the "needs" queue.
+
+## 5. Kits screen (replaces the generic mock in canvas artboard 6)
+
+- **Left:** league → clubs, each with a status chip (Stock ✓ / Update / Create / Missing).
+- **Centre:**
+  - reference image on the left, our render on the right, same size, with a toggle for flat UV
+  - the crest and maker logo rendered where the game puts them, so Samer sees the full shirt
+- **Right:**
+  - slots Home 0 / Away 1 / GK 2 / Third 3
+  - the recipe editor (base, pattern, sleeves, collar, sponsors, numbers)
+  - crest / maker / sponsor wells showing the actual logos (drag a PNG to replace)
+  - colour chips with "from reference" markers
+  - the teamkits row preview
+  - checks
+- **Bottom strip:** the whole league as real-looking shirts with crest + sponsor. Generate all only works on clubs that have their pieces; the rest are listed as "missing X".
+
+## 6. Checks (validator)
+
+- [E] Kit with no crest, no maker logo, or no design reference (`isgeneric` would effectively be a lie).
+- [E] `hasadvertisingkit=1` but no sponsor logo, or a sponsor logo present with the flag at 0.
+- [E] `teamcolor*` don't match the rendered texture (computed, so this should never fire unless someone edits by hand).
+- [E] Crest or logo PNG without alpha, wrong size, or with a visible halo (alpha edge check).
+- [E] Missing any of the 18 files for a kit, or wrong names (`part_team_type_year_map.png`).
+- [W] Number colour too close to the shirt colour (unreadable numbers): contrast < 3:1.
+- [W] Home and away too similar (clash) for the same club; GK kit clashes with both outfield kits.
+- [W] Sleeve badge league id ≠ the club's league (wrong patch after promotion/relegation).
+- [I] Stock kit kept unchanged.
+
+## 7. Questions for Samer (ask, don't guess)
+
+1. **Sponsors:** are they painted into `jersey_color`, or separate textures like the crest? Please send one club kit file set that has a sponsor (any PL club, e.g. Everton home). That one sample answers it.
+2. **Crest for national teams:** keep the stock style (Egypt = flag), or use the real federation badge?
+3. **League patch:** where does the game get the sleeve badge picture for a league id (needed for 9001)? Is it a texture you can add with FET?
+4. **Kit references:** will you drop reference images yourself, or should the scraper pull them from a kit site you pick?
+5. Still open from before: shorts/socks texture sets, PNG vs DDS in FET, how slots 3–7 (third / special kits) are used.
+
+**Milestone:** M6 (CLAUDE.md §11). It needs the scraper (crests, sponsors, kit makers) and the team picker from M5b.
+
+---
+
+# Checked against the stock files (Claude, 6 Dec 2026)
+
+Everything from here on is Claude's: what the sample kit set (`reference/kits/`, Egypt away) and the game's kit table (`reference/db/teamkits.txt`) say about the paper, what Samer answered to its questions, and what follows from both. Counts of "the game's teams" are over the 2,686 kit rows of the 870 teams of `teams.txt`; the table has 4,054 rows.
+
+## What holds
+
+- **The layers and the 18 files** (§1.1): as the paper has them. Nothing is on the chest of the jersey's own texture, so crest and maker's logo are placed by the game.
+- **The slots** (§1.2): 1,520 / 964 / 1,400 / 92, and 76 rows of slots 4 to 7 (11, 63, 1, 1). Slots 8 and 9 have one row each. Slots 5 to 9 are only on teams that are not in `teams.txt`.
+- **`isgeneric`:** `0` in 4,053 rows, `1` in one. The sample kit's row has `0`, so every row CompForge writes has it.
+- **`year`:** `0` in all 4,054 rows.
+- **The right sleeve names the team's own league** in 1,621 of the 2,686 rows (`13` on 74 Premier League rows, `14` on all 72 of the Championship).
+- **Fonts are many:** 104 number fonts, 72 name fonts, 101 fonts for the shorts' number. A league can have one for all its clubs: all 54 rows of the Saudi league have `51`, `6` and `51`.
+- **Collars:** 27 values; `0` in 1,560 rows, then `7` (532), `11` and `8` (126 each), `19` (97). `jerseyshapestyle` and `jerseyfit` are `0` in every row of the game's teams.
+
+## Where the files say something else
+
+- **The dark shape in the middle of the jersey's texture is the collar, not a place for the crest.** It lies on the shoulder line between front and back, and the sample's `taa` map marks it as collar (CLAUDE.md §10 has the region map Samer approved). The texture has nothing that says where the crest goes. Where the game puts crest and logo, and how large, is in none of these files.
+- **The sample row's second colour is dark, not red:** `teamcolorprim` (221,221,221) at 93%, `teamcolorsec` (30,30,30) at 6%, `teamcolortert` (222,222,222) at 99%. The texture is 93.9% that grey and 6.1% dark trim and label.
+- **`hasadvertisingkit` is not "this kit has a sponsor".** It is `1` on 597 rows of the game's teams: the kits of 221 teams (228 home, 225 away, 112 goalkeeper, 32 third). In the Premier League that is four clubs (Bournemouth, Everton, Manchester City, Tottenham), 16 of 78 rows, though every club of that league wears a sponsor. MLS has one such club, Liga MX has the flag on all 54 rows, the Saudi league on none. What the flag marks is not known. (Claude's guess: a kit that also exists in a second version without its advertising. `jerseyrestriction`, `1` on 332 rows, does not go with it: 72 rows have both.) **So a kit CompForge writes keeps the sample row's `0`, and the paper's check about the flag is not built.**
+- **The `taa` map is known now:** a map of the surfaces (cloth, cuffs, collar, hem label, patches), five flat colours. It is still copied unchanged.
+- **Normal maps of crest and logo are not (128,128,255).** In the sample both have blue `0` and alpha `255` in every pixel. Flat is (127,127) for the crest and (128,128) for the logo; the crest tilts only along the flag's edges, the logo around the cat. CompForge writes them that way.
+- **A maker's logo is not game-ready for every kit.** The sample's logo is one colour, (173,154,121), in nearly every pixel, see-through or not; only its alpha draws the cat. So the colour of a logo belongs to the kit it is on, and a brand library keeps shapes.
+- **The left sleeve is the league's own patch for some leagues, not a second patch.** MLS, Korea, China, India and the Saudi league (51 of 54 rows) have their league on the left sleeve and `0` on the right. Belgium, Turkey and Switzerland have it on the left or on both, Ireland on both, Argentina on the right or on both. 107 rows have a patch on both sleeves.
+- **Some leagues wear the league on the chest:** `chestbadge 80` on all 36 rows of the Austrian league, `351` on 33 of the A-League's 36. National teams, the NWSL and the A-League have no sleeve patch.
+- **The Egyptian Premier League is league 1336** (Samer, 5 Dec 2026), not 9001.
+- **The scraper reads Wikipedia** (Samer, 3 Dec 2026), not Transfermarkt, and it reads no pictures.
+
+## What the stock files add
+
+- **The crest's three maps** (the sample's, a flag): `color` is 256 × 256 RGBA with the flag in a box from (12,51) to (244,205); 45.5% of its pixels are fully see-through, and those carry (134,134,134). `normal` is 256 × 256 RGBA. `coeff` is 128 × 128 RGBA, one value in every pixel: (52,51,0,0).
+- **The logo's three maps:** `color` 256 × 256 RGBA, 17.6% of it opaque; `normal` 256 × 256 RGBA; `coeff` 128 × 128 RGBA, (77,51,0,0) in every pixel.
+- **A few rows name a patch that is no league:** `500013` on 4 Premier League rows, `800019`, `500050`, `800053`, `500350` on 3 Saudi rows, `2168` on rows of the two CONMEBOL lists. What they are is not known (Claude's guess: a champion's patch).
+- **The sample row beyond its colours:** fonts `1`, `1`, `1`; every number and name colour (12,12,12); collar `0`; `jerseytemplateindex 0`; `sockstemplateindex 3`; no sleeve patch, no chest badge; a number on the chest; armband `79`, type `1`.
+
+## What M6 had built that morning, and what the paper changes
+
+On 6 Dec 2026, before the paper came, the kit maker was built for shirts (CLAUDE.md §10): a shirt painted from a pattern and colours, three kits a club by rule (the away and the goalkeeper kit made up), crest and logo blank, and an export that painted every such kit.
+
+The paper is later and is Samer's rule, so it stands where the two differ. What has to change:
+
+- **No kit by rule.** A kit is made from a reference picture of the real kit. The away and goalkeeper kits that were made up have to go: no colour is made up.
+- **No blank crest or logo.** A kit without its club's crest or its maker's logo is not to be written. (Earlier that day Samer had picked "Blank ones" for a painted kit until he supplies them.)
+- **An export writes only the kits that have all their pieces** and says what is missing for the others.
+- **The row's colours come from the painted pixels,** not from the design's arithmetic.
+
+The last part of this file, "As built", says how far that has come.
+
+What stays: the region map, the patterns, the painter, the file set, the row made like the sample kit's with the like-club's chest number and armband, `kits/` with a folder for each team.
+
+## The paper's questions (§7), and Samer's answers (6 Dec 2026)
+
+Asked in the chat with choices to pick from; the words in quotes are the choice he picked. CLAUDE.md §12 has the choices he did not pick.
+
+1. **Sponsors: "Painted into the jersey".** The sponsor is part of `jersey_color`, so CompForge puts sponsor logos into the shirt it paints. (He answered from what he knows; no sample set with a sponsor was read.)
+2. **National teams: "Real federation badge".** Nothing waits for it: only clubs CompForge makes get kits so far.
+3. **League patch: "Yes, right sleeve".** He can add the patch picture of a new league in FET, and the row names the league on the right sleeve (`jerseyrightsleevebadge 1336` for Egypt). Where the game keeps that picture was not asked.
+4. **Kit references: "I drop them in a folder".**
+5. Answered earlier that day: shorts and socks have texture sets of their own, FET takes PNG, slots 3 and 4 are the third and fourth kit.
+
+Two questions the paper did not have, asked because the files or the repo raised them:
+
+- **Where the crests come from** (the paper names Transfermarkt): **"The club's Wikipedia page"**, read only if the picture host's robots.txt and terms allow it.
+- **What an export does with a made club whose real kit is not ready: "Export it unpainted, say so".** The club keeps the kit rows of the club it is made like, as before M6, and the Export panel lists what is missing.
+
+## Still open
+
+- What `hasadvertisingkit` marks (above).
+- Where the game puts the crest and the logo on the shirt, and how large.
+- Which sleeve patch ids above 500000 are.
+- A maker's logo for every maker (Samer exports one `brand_jersey` set per maker from FET, or drops a PNG), and which maker and sponsors each club has.
+- Templates with another collar: there is one sample set, with collar `0`.
+- "Keep" and "Update" (§3) for clubs of the game: CompForge writes nothing for a club that is in the game, so its stock kit is kept by doing nothing. Updating one needs that kit's own texture set from FET.
