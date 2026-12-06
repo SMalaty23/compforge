@@ -295,9 +295,59 @@ The paper calls the rematch of §5a rare. Played 200 times in CompForge's dry ru
 | a copy of the EURO made in the Builder (6 groups of 4) | 111 and 114 in two trials |
 | a copy of the World Cup made in the Builder (12 groups of 4) | 104 |
 | the stock World Cup, `C1991` | 88 |
-| the Swedish cup, `C2136`, the EFL Trophy, and copies that cross over, pair up or draw | 0 |
+| the stock EURO, `UEFA/C980` (played since 5 Dec 2026, see the last part) | 114 |
+| the Swedish cup, `C2136`, the EFL Trophy, the stock AFC Champions League (since 5 Dec 2026), and copies that cross over, pair up or draw | 0 |
 
 - Why: four ties of the round of 16 each take a third-placed club by its rank, and by the files that club can come from any of the six groups. If every order of the best four is as likely, 179 of the 360 orders have at least one tie of a third-placed club against the winner of its own group.
 - The dry run does not apply `advance_2026_wc_third_place_setup`, so for the World Cup and its copy the game may pair differently and the count with it.
-- The dry run cannot play the stock EURO (its four pots each read the qualifiers' table, CLAUDE.md §12 item 6) or the stock AFC Champions League (its `FillFromLeagueMaxFromCountry` task has not been read).
+- On 4 Dec 2026 the dry run could not play the stock EURO (its four pots each read the qualifiers' table) or the stock AFC Champions League (its `FillFromLeagueMaxFromCountry` task had not been read). Since the paper on team entry (ENTRY.md) it plays both, by that paper's readings: see the last part.
 - Whether the game takes the third-placed clubs purely by rank is the second of the paper's optional tests (§8). Nothing waits for it: the paper accepts the rematch.
+
+---
+
+# The two formats that were left (Claude, 5 Dec 2026)
+
+Rows 4 and 5 of the paper's table were not built on 4 Dec 2026. Asked that day whether to build them, Samer said "Yes, build them". They were built on 5 Dec 2026. This part is Claude's: what was copied, what a copy has besides what the paper lists, and what the dry run says. The Builder's side is in CLAUDE.md §7.
+
+## The pair: third-placed clubs that drop into another competition (§3, §4)
+
+`packages/engine/src/templates/cuppair.ts`. Stock has it once, as the Libertadores (`CNBL/C1003`) and the Sudamericana (`CNBL/C1014`). Both are copied from their group stages on.
+
+- **One size, and nothing is resized:** eight groups of four in each cup, each pair twice. A group's fixtures are a list in the files (`schedule_custom_matchup_behavior`) and it is a list for four clubs. The pots before the upper cup's semi-finals and final each name the stage two rounds back, which a smaller bracket does not have. And stock has no second pair to read a rule off.
+- **The upper cup after its round of 16:** quarter-finals out of a draw, then semi-finals and a final out of pots whose places are read one by one (4th v 1st and 3rd v 2nd; then 2nd v 1st).
+- **The lower cup:** its runners-up play a play-off against the eight clubs that came down. The winners are drawn against the group winners in the round of 16. Every round after that is drawn out of one pot.
+- **Stage names:** the Libertadores' group stage is `S2` and its fifth stage; the Sudamericana's is `S6` and its fourth. A copy keeps both.
+- **Not known, copied as it is:** what the pots before the semi-finals and the final are ranked by in the game. Each carries `advance_standingskeep` with a knockout stage.
+- **Checked:** both stock competitions are taken out of the files and built again row for row from their group stages on, with the eight rows that cross from one to the other. No other competition of stock sends clubs on out of a pot that does not go further.
+
+## The league phase (§6)
+
+`packages/engine/src/templates/leaguephase.ts`. Stock has it four times in two shapes, and all four are copied from their league stage on.
+
+| size | the top | the play-off | out | copied from |
+|---|---|---|---|---|
+| 36 clubs, 8 games each | 1st to 8th wait in the round of 16 | 9th to 24th, from the outside in (9th and 10th against 23rd and 24th) | 25th to 36th | Champions League `UEFA/C223`, Europa League `UEFA/C224` |
+| 36 clubs, 6 games each | the same | the same | the same | Conference League `UEFA/C226` |
+| 18 clubs, 6 games each | 1st to 4th wait in the quarter-finals | 5th to 12th, a club of 9th to 12th against one of 5th to 8th | 13th to 18th | UWCL `UEFA/C227` |
+
+- **Nothing is resized.** Who meets whom after the table is a list in the files, and how the game makes the fixture list of such a table (`schedule_matchup_behavior UEFA`) is known for these sizes only, because stock has no other.
+- **The paper names the Champions League.** That the other three are copied too, and that the 18-club shape is offered, is Claude's reading of "clone one EA already ships".
+- **Where the four differ** a copy takes its original's rows: whether a round's ties come out of a draw, whether a stage of pots is shuffled, how many final places are kept for next season (the Champions League and the UWCL 1, the Conference League 2; the Europa League keeps 2 as well, and a copy of its size is a copy of the Champions League). What the two switches change in the game is not known.
+- **Checked:** each of the four is taken out of the files and built again row for row from its league stage on.
+
+## What the dry run says (5 Dec 2026)
+
+Approximate, not FC's engine (CLAUDE.md §8). 200 runs each unless said.
+
+| what was played | two clubs of one group met again | a place stayed empty |
+|---|---|---|
+| a pair made in the Builder, the upper cup | never | never |
+| the same pair, the lower cup | never | never |
+| a league phase made in the Builder (20 runs) | no group stage to ask it of | never |
+| the stock EURO, `UEFA/C980`, played as 2028/29 | 114 runs (57%), 156 ties in all | never |
+| the stock AFC Champions League, `AFC/C3005` | never | never |
+
+- A copy of the upper cup carries `advance_does_not_adv_further` and a league phase `advance_lsp_force_stage_logic`. The dry run applies neither and says so in a note.
+- A pair or a league phase adds no note of the validator's: stock's 7 stay 7.
+- **The stock EURO and the stock AFC Champions League are played now.** ENTRY.md reads a table that one competition asks more than once as "each row takes the next places" and `FillFromLeagueMaxFromCountry` as "the next clubs of a league, up to a number for its country". Both readings are the paper's INFERRED ones.
+- **The stock originals of the two new formats are still not played.** The three UEFA cups take clubs by coefficient rank, which is in no file (CLAUDE.md §12 item 5). The UWCL, the Libertadores and the Sudamericana take clubs of a nation out of teamnationlinks.txt, and which of them come is not known (ENTRY.md question 2).

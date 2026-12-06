@@ -350,3 +350,153 @@ Run the resolver at every season start, in dependency order (advance_teamcompdep
 5. Which CAF nations get a real league vs a special-teams pool?
 
 Milestone: this is M5b — Team entry. It goes after the scraper (M5), because the picker needs world.db, and before kits (M6).
+
+---
+
+# Checked against the stock files (Claude, 5 Dec 2026)
+
+Everything from here on is Claude's, not Samer's. It is what the files in `reference/stock/` and `reference/db/` say, read on 5 Dec 2026, and where the paper differs from answers Samer gave earlier. What CompForge builds from the paper is in CLAUDE.md (§4.5, §5, §6, §7, §8).
+
+## What holds
+
+Every count of the catalog (§0) is the count in stock: 62, 12, 165, 25, 26, 1, 19, 212, 2 and 40 rows, 564 in all. Every one runs at `start`, every target is a group, no other action begins with `Fill`, and the last number of `FillWithTeam` is `0` in all 165 rows.
+
+The paper's competition numbers are object ids of the stock files. They move when anything is added before them; the paths do not.
+
+| the paper's comp | in the tree | the game calls it |
+|---|---|---|
+| 1 | `C1991`, under the root | Men's Int. Cup |
+| 85 | `UEFA/C980` | European Champ. |
+| 119 | `UEFA/C981` | EC Qualifiers |
+| 132 | `UEFA/C232` | UEFA Super Cup |
+| 135 | `UEFA/C223` | UEFA Champions League |
+| 234 | `UEFA/C224` | UEFA Europa League |
+| 313 | `UEFA/C226` | UECL |
+| 387 | `UEFA/C227` | UWCL |
+| 508 | `UEFA/ENGL/C228` | FA Community Shield |
+| 511 | `UEFA/ENGL/C201` | Emirates FA Cup |
+| 818 | `UEFA/ENGL/C13` | Premier League |
+| 1314 | `UEFA/SPAN/C225` | Supercopa |
+| 1322 | `UEFA/SPAN/C208` | Copa de España |
+| 1422 | `UEFA/SPAN/C53` | LALIGA EA SPORTS |
+| 1566 | `CCAF/UNIT/C234` | U.S. Open Cup |
+| 1655 | `AFC/C3005` | Asia Contl Cup |
+| 1727 | `CNBL/C1003` | Libertadores |
+| 1786 | `CNBL/C1014` | Sudamericana |
+| 1849 | `CNBL/ARGE/C152` | Torneo Apertura |
+
+- **The sums of §1.** The Copa's three pots have 4, 18 and 20 places, 42 in all, and the two leagues 20 and 22 clubs. The Asian cup's pot has 16 places and its six rows ask for 17.
+- **The places of §2.3.** Argentina's two zones have 15 rows for 15 places each, in both tournaments. The U.S. Open Cup has 27 for 27. The World Cup's five pots have 5, 9, 2, 27 and 8 rows for as many places.
+- **The tables of §3.** Each of these has as many initteams rows as `UpdateTable` tasks: the EC Qualifiers 24, the FA Cup 2, the Indian league 3, the Champions League 1, the World Cup 8.
+- **The pool of §2.10.** List 1003 of teamnationlinks has 6 Brazilian clubs and 4 Colombian ones, and the Libertadores asks for 5 + 1 and for 2 + 1 + 1.
+- **`info_special_team_id` (§4).** 12 rows on each of the two groups, and three of the ids (315, 100765, 100767) are in no table.
+- **The cap of §2.7** fits the Libertadores to the club. Its Argentine clubs are the Sudamericana's holder (Racing Club, by the table row), one by each of the two champions' rows, 3 by the capped row, 1 in the qualifying pot and 1 by a spare row: 8, and the cap those rows carry is 8.
+
+## Where the paper and Samer's earlier answers differ
+
+Three readings. In each, the paper marks its own INFERRED and the earlier answer is CONFIRMED in CLAUDE.md §4.5, so CompForge follows the answer.
+
+| the paper | Samer's answer | CompForge |
+|---|---|---|
+| §2.1: the order inside the group is not by table | 30 Nov 2026: a league's clubs go into a pot "By league table order" | table order, for `FillFromLeague` too |
+| §2.2: best-first by last season's finish | 2 Dec 2026: "The table as it stands" when the season starts (`currenttableposition`) | the table as it stands |
+| §2.5, and the Super Cup recipe of §9: when the cup winner is in already, the league's next club comes ("the league runner-up plays") | 30 Nov 2026, asked about a super cup: "The cup's runner-up". Asked about the Supercopa when a Copa finalist is also in LaLiga's top two: "LaLiga's next club" | the cup's next club first; the backup league when the cup has nobody left. The putting together is Claude's |
+
+The third one matters. A row that names a backup league and asks for one club gives two different clubs by the two readings: the cup's runner-up, or the league's next club. Stock has 24 such rows (the Europa League's 18, the Conference League's 4 and the Libertadores' 2) and the paper's Egyptian Super Cup would be one. Samer is asked (CLAUDE.md §12).
+
+Stock's own first season has the case, and there the paper's reading is the one that gives a club. The Libertadores takes the champion of Argentina's Apertura and the champion of its Clausura, each with league 353 as the backup. In initteams both tables are the same 14 clubs with Rosario Central first, so the second row names a club that is in already. Neither table is a cup's, so "the cup's runner-up" names nobody, and CompForge's rule stops there. By the paper the place goes to the league's next club.
+
+The opening says the build "only writes FillFromLeague". When the paper came, the templates wrote four of the ten wherever the stock competition they copy has them: `FillFromLeague`, `FillFromLeagueInOrder`, `FillWithTeam` and `FillFromCompTable`. What the Builder let Samer choose was a league or named clubs. The other six were not written at all.
+
+## What the stock files add
+
+**Which kind of group a fill task names.**
+
+| action | a pot (a group of a SETUP stage) | the group of a league table | the tie of a final |
+|---|---|---|---|
+| `FillFromLeague` | 22 | 40 | |
+| `FillFromLeagueInOrder` | 12 | | |
+| `FillWithTeam` | 105 | 60 (Argentina's zones) | |
+| `FillFromCompTable` | 17 | | 8 (the super cups) |
+| the other six | 300 | | |
+
+- 111 groups of 80 competitions have fill rows.
+- **13 groups have places and neither a fill task nor advancement:** the 11 pre-season tournaments (8 places each) and the two friendlies (`C900/S1/G1` with 51 places, `C901/S1/G1` with 18). The game fills those itself.
+- **The holder.** Three competitions read the first place of their own table: the Champions League (`S1/G1`), the UWCL (`S1/G1`) and the Libertadores (`S1/G1`).
+- **Dependencies** (`advance_teamcompdependency`): the Europa League names the Champions League; the Conference League names both; the Sudamericana names the Libertadores.
+- **The "84 rows" of §2.8** are 82 `FillFromTopCoefficientCountry` rows and the two `FillFromTopYear5CoefficientCountry` rows of §2.9, which fill the pot `UEFA/C223/S1/G2`. The Europa League has 71 coefficient rows and the Conference League 59.
+- **`FillWithTeam` names teams of three leagues only:** the men's national teams (league 78: 78 rows), Argentina (353: 60) and MLS (39: 27). No club of them goes up or down.
+- **A table one competition reads more than once** is in stock twice: the EURO's four pots (6 each of the qualifiers' 24 places) and the Asian cup (the Indian league for `1`, then for `2`; the league keeps 3 places and the pot has room for two of the three clubs).
+- **A fill row needs a table that is kept.** 64 of the 104 competitions have `UpdateTable` tasks, 50 of them for two places or more. The Premier League keeps 9, the FA Cup 2, the Carabao Cup 1 and the Championship's play-off none.
+
+## teamnationlinks.txt, and the paper's question 2
+
+The file has three columns (`leagueid`, `teamid`, `nationid`) and 174 rows, in `teamid` order. No team is in it twice.
+
+| list | teams | what plays in it |
+|---|---|---|
+| 78 | 51 | men's national teams |
+| 76 | 38 | Rest of World, men |
+| 1003 | 26 | the Libertadores' clubs |
+| 1014 | 26 | the Sudamericana's clubs |
+| 2136 | 18 | women's national teams |
+| 2226 | 15 | Rest of World, women |
+
+- **A list is a league.** Each of the six is a row of leagues.txt, and every team of lists 1003, 1014 and 2226 plays in that league by leagueteamlinks. Of list 76's 38 rows, 24 are teams of league 76 and 12 play in a real league (four Welsh clubs in England, three Canadian ones in MLS, two from New Zealand in the A-League, and Vaduz, Derry City and FC Andorra). Two name a team no table has (130000 and 130001).
+- **The list is not always the competition's asset id.** 1003 and 1014 are the two cups' own ids. The UWCL's asset id is 227 and its clubs are in list 2226.
+
+**What the two CONMEBOL cups ask for, beside the lists.** Spare rows are the rows after the ones that fill the pot.
+
+| nation | the Libertadores asks for | list 1003 has | the Sudamericana asks for | list 1014 has |
+|---|---|---|---|---|
+| Bolivia | 2 | 2 | 2 | 2 |
+| Brazil | 5 + 1, and 1 spare | 6 | 6, and 1 spare | 7 |
+| Chile | 2 + 1 | **2** | 2 | **3** |
+| Colombia | 2 + 1, and 1 spare | 4 | 2, and 1 spare | 2 |
+| Ecuador | 2 + 1 | 3 | 2 | 2 |
+| Paraguay | 2 | 2 | 2 | 2 |
+| Peru | 2 + 1 | 3 | 2 | 2 |
+| Uruguay | 2 + 1 | **2** | 2 | **3** |
+| Venezuela | 2 + 1 | **2** | 2 | **3** |
+
+- For Chile, Uruguay and Venezuela the Libertadores asks for three clubs and its own list has two; the Sudamericana's list has one more than that cup asks for. Over both lists every nation has exactly the clubs the two cups ask for.
+- The seventh Brazilian of list 1014 is Botafogo, the Libertadores' holder in initteams. It comes into the Libertadores by the table row.
+- **Counted three ways** (counts only, since the order inside a pool is not known; the Argentine rows counted as bringing what they ask for):
+  - only the cup's own list: the Libertadores' qualifying pot gets 7 clubs for its 8 places. The other three pots are full.
+  - lists 1003 and 1014 read together, the Libertadores first: all four pots are full (28, 8, 12 and 16).
+  - with list 76 as well: the same.
+- **The UWCL** asks for clubs of nine nations, and list 2226 has exactly as many for eight of them (Italy 2, Sweden 2, and one each of the Czech Republic, Iceland, Norway, Portugal, Scotland and Switzerland). It has two Dutch clubs for one asked.
+- **So neither answer of question 2 fits as it is worded.** "Only the special league tied to the comp's asset" leaves the Libertadores one club short, and is not how the UWCL finds list 2226. "Every teamnationlinks row of that nation" would bring men's clubs into the women's cup: the Czech Republic has three clubs in list 76. What fits every number is: the clubs of that nation in the lists of the competition's kind, the men's lists or the women's. Whether the game does that, only Samer or a test in the game can say.
+
+## What CompForge does with each action
+
+The resolver (`resolveEntries`, CLAUDE.md §8) applies the rows as below. "How sure" is `confirmed` where Samer has said what the game does, and `paper` where it is this paper's INFERRED reading and the numbers of stock fit it.
+
+| action | how sure | what happens |
+|---|---|---|
+| `FillFromLeague`, `FillFromLeagueInOrder` | confirmed | the league's clubs by its table as the season starts, into the next free places; a club that is in already does not come again; the row stops when the group is full. With a second number (MLS) it stops the competition: CLAUDE.md §12 item 7 |
+| `FillWithTeam` | confirmed | the team into the place the row names |
+| `FillFromCompTable` | confirmed | the first n of last season's final table. A table the competition has read already gives its next places (paper) |
+| `FillFromCompTableBackupLeague` | confirmed | the same; for a club that is in already, the third reading of the table above |
+| `FillFromCompTablePosBackupSameLeague` | paper | the same; for a club that is in already, the best-placed club of the league that club plays in |
+| `FillFromLeagueMaxFromCountry` | paper | the next n clubs of the league that are not in, while the league's nation has fewer than the cap in the whole competition |
+| the two coefficient actions | paper for the columns | the competition stops there: no file says which rank a country holds (CLAUDE.md §12 item 5) |
+| `FillFromSpecialTeamsWithNation` | paper for the columns | the competition stops there: which of the nation's clubs come is question 2 |
+
+The clubs of a competition this one depends on are left out by every row (§1, paper).
+
+## What is not built
+
+- **Special pools** (§2.10, §5.4): CompForge writes no teamnationlinks rows and the Builder cannot add a club to a nation's pool. It waits for questions 2 and 3. The plan when they are answered: a pool as stock has its two, a league of leagues.txt with its clubs in it and a teamnationlinks row for each.
+- **Coefficient rows by hand.** They come with a copy of a stock competition's rows and are shown read-only until "Edit anyway", as §5.2 says.
+- Two rules of §7 are not validator rules. A club in two competitions on one day is what the dry run reports, and Samer said on 30 Nov 2026 that this is a note. "Coefficient rows edited" is the Builder's own business: the validator has no rows to compare with.
+
+## The paper's questions (§10)
+
+1. **Skipping and stopping in the game:** open. Only a test season in the game can say. The numbers of stock fit it (the Copa, the Asian cup), and the dry run does both.
+2. **Which list a nation row searches:** counted above; neither worded answer fits. Samer is asked.
+3. **teamnationlinks rows and a new special league through FET:** Samer is asked. CompForge already writes whole tables for FET (CLAUDE.md §4B), leagues.txt among them.
+4. **Asset ids for Egypt's lower tiers and cup:** Samer is asked. His own export of 4 Dec 2026 has the league as 1336, not 9001, and a cup of his as 9002.
+5. **Which CAF nations get a league:** Samer's to decide. Nothing that is built waits for it.
+
+Samer's answers are in CLAUDE.md §12.

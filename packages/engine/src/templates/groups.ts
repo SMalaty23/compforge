@@ -18,8 +18,9 @@
  * `crossed`, the fixed bracket of the Swedish cup (A1 v D2, B1 v C2), is the older
  * `groupsKnockout` template (cup.ts) and is not built here.
  *
- * Not built at all yet: the Libertadores and Sudamericana pair (third-placed clubs that drop
- * into another competition) and the league phase of the Champions League.
+ * The paper's other two ways have files of their own: the Libertadores and Sudamericana pair,
+ * whose third-placed clubs drop into another competition (cuppair.ts), and the league phase
+ * of the Champions League (leaguephase.ts).
  *
  * What comes before the group stage is not this file's business. The caller spells out the
  * pots (`entry`) and who takes every place of every group (`seats`); the tests read both
