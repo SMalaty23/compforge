@@ -15,7 +15,7 @@ const CHAMPIONSHIP = [{ league: 14, clubs: 24 }];
 describe('a design played many times over', () => {
   it('counts the rematches of a copy of the EURO, and shows the first on the bracket', () => {
     const { ctx } = built([['groupsKnockout', 'UEFA/ENGL', options({ enter: CHAMPIONSHIP, groups: 6, groupSize: 4, through: 'bestThirds' })]]);
-    const path = 'UEFA/ENGL/C9002';
+    const path = 'UEFA/ENGL/C9005';
     expect(hasGroupStage(ctx, path)).toBe(true);
     const vm = formatCheckView(ctx, path, RUNS)!;
     expect(vm.runs).toBe(RUNS);
@@ -26,7 +26,7 @@ describe('a design played many times over', () => {
     // A rematch is a note: nothing to fix.
     expect(vm).toMatchObject({ found: false, leftOut: false });
     const seed = Number(/seed (\d+)\.$/.exec(vm.lines[1]!)![1]);
-    expect(vm.rematch).toEqual({ seed, href: `#/bracket/UEFA/ENGL/C9002?run=${seed}` });
+    expect(vm.rematch).toEqual({ seed, href: `#/bracket/UEFA/ENGL/C9005?run=${seed}` });
     // That link is the dry run with that seed: the Bracket screen draws the same season.
     const comp = resolvePath(ctx.model, path);
     const shown = simulate(ctx.model, ctx.db, { seed, seasons: 1 }).seasons[0]!;
@@ -35,7 +35,7 @@ describe('a design played many times over', () => {
 
   it.each(['crossed', 'paired', 'draw'] as const)('finds no rematch when the clubs go on "%s"', (through) => {
     const { ctx } = built([['groupsKnockout', 'UEFA/ENGL', options({ enter: [{ league: 14, clubs: 16 }], groups: 4, groupSize: 4, through })]]);
-    const vm = formatCheckView(ctx, 'UEFA/ENGL/C9002', RUNS)!;
+    const vm = formatCheckView(ctx, 'UEFA/ENGL/C9005', RUNS)!;
     expect(vm.lines).toEqual([
       'Played 30 times as the season 2026/27, each time with other draws and results (seeds 1 to 30).',
       'Two clubs of one group never met again straight after the groups.',
@@ -46,7 +46,7 @@ describe('a design played many times over', () => {
 
   it('says of a copy of the World Cup that its key for the third-placed clubs is not applied', () => {
     const { ctx } = built([['groupsKnockout', 'UEFA/ENGL', options({ enter: [{ league: 14, clubs: 24 }, { league: 60, clubs: 24 }], groups: 12, groupSize: 4, through: 'bestThirds' })]]);
-    const vm = formatCheckView(ctx, 'UEFA/ENGL/C9002', RUNS)!;
+    const vm = formatCheckView(ctx, 'UEFA/ENGL/C9005', RUNS)!;
     expect(vm.leftOut).toBe(false);
     expect(vm.lines.at(-1)).toBe('It carries advance_2026_wc_third_place_setup, which the dry run does not apply: in the game, who meets whom there may differ, and these counts with it.');
   });

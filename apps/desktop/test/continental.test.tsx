@@ -66,8 +66,8 @@ describe('a league phase, then knockout', () => {
 
   it('is one of the formats, and starts at the Champions League\'s size with whole leagues', () => {
     expect(FORMATS.map((f) => f.label)).toContain('League phase, then knockout');
-    expect(phaseOf(phase)).toEqual({ assetId: 9002, clubs: 36, games: 8, fill: [{ league: 80 }, { league: 4 }, { league: 1 }], season: SEASON });
-    expect(phase.working.designs[0]).toEqual({ id: 'd1', path: 'UEFA/C9002', paths: ['UEFA/C9002'], error: null });
+    expect(phaseOf(phase)).toEqual({ assetId: 9005, clubs: 36, games: 8, fill: [{ league: 80 }, { league: 4 }, { league: 1 }], season: SEASON });
+    expect(phase.working.designs[0]).toEqual({ id: 'd1', path: 'UEFA/C9005', paths: ['UEFA/C9005'], error: null });
     expect(errors(phase)).toEqual([]);
     expect(leagues(phaseOf(built([['leaguePhase', 'UEFA/ENGL']])).fill)).toEqual([13, 14]);
   });
@@ -91,7 +91,7 @@ describe('a league phase, then knockout', () => {
     const small = leaguePhaseView(ctx, { clubs: 18, games: 6 });
     expect(small).toMatchObject({ size: '18x6', potSort: 'TEAMRATING', original: { name: 'UWCL', path: 'UEFA/C227' } });
     expect(small.lines[1]).toBe('Places 1 to 4 wait in the quarter-finals. Places 5 to 12 play a knockout play-off over two legs for the other 4 places. Places 13 to 18 are out.');
-    expect(built([['leaguePhase', 'UEFA', options({ clubs: 18, games: 6 })]]).working.designs[0]).toMatchObject({ path: 'UEFA/C9002', error: null });
+    expect(built([['leaguePhase', 'UEFA', options({ clubs: 18, games: 6 })]]).working.designs[0]).toMatchObject({ path: 'UEFA/C9005', error: null });
 
     // Any other size is refused, in the paper's words: pick the nearest stock format.
     const odd = built([['leaguePhase', 'UEFA', options({ clubs: 20, games: 8 })]]);
@@ -130,7 +130,7 @@ describe('a league phase, then knockout', () => {
   it('marks a row the pot has no room for as a fallback', () => {
     const more = built([['leaguePhase', 'UEFA', options({ fill: [{ league: 80 }, { league: 4 }, { league: 1 }, { league: 13 }] })]]);
     expect(errors(more)).toEqual([]);
-    const list = entryListView(more.ctx, 'UEFA/C9002/S1/G1', phaseOf(more).fill);
+    const list = entryListView(more.ctx, 'UEFA/C9005/S1/G1', phaseOf(more).fill);
     expect(list.rows.map((r) => [r.clubs.length, r.over, r.fallback])).toEqual([[12, 0, false], [18, 0, false], [6, 6, false], [0, 20, true]]);
     expect(visibleText(builder(more))).toContain('Whole league Every club of Premier League ↑ ↓ × Fallback: used only if earlier rows come up short.');
   });
@@ -139,13 +139,13 @@ describe('a league phase, then knockout', () => {
     // South America has one league in the game: 30 clubs for 36 places.
     const short = built([['leaguePhase', 'CNBL']]);
     expect(phaseOf(short).fill).toEqual([{ league: 353 }]);
-    expect(errors(short)).toEqual(['entry.empty: C9002/S1/G1 has 36 places and its fill tasks bring 30 clubs: 6 places have nobody when the season starts']);
+    expect(errors(short)).toEqual(['entry.empty: C9005/S1/G1 has 36 places and its fill tasks bring 30 clubs: 6 places have nobody when the season starts']);
     expect(visibleText(builder(short))).toContain('Who enters: 30 of 36 places');
     // Africa has none: the list starts empty and says so.
     const none = built([['leaguePhase', 'CAF']]);
     expect(phaseOf(none).fill).toEqual([]);
-    expect(none.working.designs[0]).toMatchObject({ path: 'CAF/C9002', error: null });
-    expect(errors(none)).toEqual(['entry.empty: C9002/S1/G1 has 36 places and no fill task: nobody comes into it when the season starts']);
+    expect(none.working.designs[0]).toMatchObject({ path: 'CAF/C9005', error: null });
+    expect(errors(none)).toEqual(['entry.empty: C9005/S1/G1 has 36 places and no fill task: nobody comes into it when the season starts']);
     expect(visibleText(builder(none))).toContain('Nobody enters yet. Add a way in below.');
   });
 
@@ -159,9 +159,9 @@ describe('a league phase, then knockout', () => {
     // A cup in Scotland, and a league phase that takes its holder and that cup's winner.
     const both = built([
       ['cup', 'UEFA/SCOT', named('Thistle Cup')],
-      ['leaguePhase', 'UEFA', options({ fill: [{ comp: OWN_TABLE, places: 1 }, { comp: 'UEFA/SCOT/C9002', places: 1 }, { league: 80 }, { league: 4 }, { league: 1 }] })],
+      ['leaguePhase', 'UEFA', options({ fill: [{ comp: OWN_TABLE, places: 1 }, { comp: 'UEFA/SCOT/C9005', places: 1 }, { league: 80 }, { league: 4 }, { league: 1 }] })],
     ]);
-    expect(both.working.designs.map((d) => [d.path, d.error])).toEqual([['UEFA/SCOT/C9002', null], ['UEFA/C9003', null]]);
+    expect(both.working.designs.map((d) => [d.path, d.error])).toEqual([['UEFA/SCOT/C9005', null], ['UEFA/C9006', null]]);
     expect(errors(both)).toEqual([]);
     const moved = updateDesign(both.state, 'd1', (d) => ({ ...d, options: { ...d.options, assetId: 9050 } }) as Design);
     const fill = (moved.designs[1] as Extract<Design, { kind: 'leaguePhase' }>).options.fill;
@@ -178,18 +178,18 @@ describe('two cups that hang together', () => {
   it('are one design that makes two competitions, each with a number and a name of its own', () => {
     expect(FORMATS.map((f) => f.label)).toContain('Two cups that hang together');
     expect(pairOf(pair)).toEqual({
-      assetId: 9002, lowerId: 9003, lowerName: 'New lower cup', upperFill: [{ league: 13 }, { league: 14 }], lowerFill: [{ league: 60 }, { league: 61 }], season: SEASON,
+      assetId: 9005, lowerId: 9006, lowerName: 'New lower cup', upperFill: [{ league: 13 }, { league: 14 }], lowerFill: [{ league: 60 }, { league: 61 }], season: SEASON,
     });
     expect(partsOf(design)).toEqual([
-      { label: 'Upper cup', number: 9002, nameKey: 'TrophyName_Abbr15_9002', name: 'Upper Cup' },
-      { label: 'Lower cup', number: 9003, nameKey: 'TrophyName_Abbr15_9003', name: 'New lower cup' },
+      { label: 'Upper cup', number: 9005, nameKey: 'TrophyName_Abbr15_9005', name: 'Upper Cup' },
+      { label: 'Lower cup', number: 9006, nameKey: 'TrophyName_Abbr15_9006', name: 'New lower cup' },
     ]);
-    expect(pathsOf(design)).toEqual(['UEFA/ENGL/C9002', 'UEFA/ENGL/C9003']);
-    expect(numbersOf(design)).toEqual([9002, 9003]);
-    expect(pair.working.designs[0]).toEqual({ id: 'd1', path: 'UEFA/ENGL/C9002', paths: ['UEFA/ENGL/C9002', 'UEFA/ENGL/C9003'], error: null });
+    expect(pathsOf(design)).toEqual(['UEFA/ENGL/C9005', 'UEFA/ENGL/C9006']);
+    expect(numbersOf(design)).toEqual([9005, 9006]);
+    expect(pair.working.designs[0]).toEqual({ id: 'd1', path: 'UEFA/ENGL/C9005', paths: ['UEFA/ENGL/C9005', 'UEFA/ENGL/C9006'], error: null });
     expect(errors(pair)).toEqual([]);
     // The next design takes the number after both.
-    expect(built([['cupPair', 'UEFA'], ['cup', 'UEFA/SCOT']]).state.designs[1]!.options).toMatchObject({ assetId: 9004 });
+    expect(built([['cupPair', 'UEFA'], ['cup', 'UEFA/SCOT']]).state.designs[1]!.options).toMatchObject({ assetId: 9007 });
   });
 
   it('start from different leagues: a club plays in one of the two', () => {
@@ -200,8 +200,8 @@ describe('two cups that hang together', () => {
 
   it('are wired as stock wires its two: the lower cup waits for the upper one', () => {
     const model = pair.working.model;
-    const upper = model.nodeList.find((n) => n.short === 'C9002')!;
-    const lower = model.nodeList.find((n) => n.short === 'C9003')!;
+    const upper = model.nodeList.find((n) => n.short === 'C9005')!;
+    const lower = model.nodeList.find((n) => n.short === 'C9006')!;
     expect(model.rows.settings.filter((r) => r[1] === 'advance_teamcompdependency' && r[0] === String(lower.id))).toEqual([[String(lower.id), 'advance_teamcompdependency', String(upper.id)]]);
     expect(model.rows.settings.some((r) => r[1] === 'advance_teamcompdependency' && r[0] === String(upper.id))).toBe(false);
     const view = cupPairView(ctx);
@@ -215,7 +215,7 @@ describe('two cups that hang together', () => {
   });
 
   it('need two asset ids', () => {
-    const same = built([['cupPair', 'UEFA/ENGL', options({ lowerId: 9002 })]]);
+    const same = built([['cupPair', 'UEFA/ENGL', options({ lowerId: 9005 })]]);
     expect(same.working.designs[0]).toEqual({ id: 'd1', path: null, paths: [], error: 'the two cups need an asset id each' });
   });
 
@@ -224,7 +224,7 @@ describe('two cups that hang together', () => {
     const page = visibleText(html);
     expect(page).toContain('Upper Cup New · European FA › England · Two cups that hang together');
     expect(page).toContain('Upper cup Tables Structure Bracket Compdata Lower cup Tables Structure Bracket Compdata');
-    for (const href of ['#/competition/UEFA/ENGL/C9002', '#/bracket/UEFA/ENGL/C9002', '#/competition/UEFA/ENGL/C9003', '#/bracket/UEFA/ENGL/C9003']) expect(html).toContain(`href="${href}"`);
+    for (const href of ['#/competition/UEFA/ENGL/C9005', '#/bracket/UEFA/ENGL/C9005', '#/competition/UEFA/ENGL/C9006', '#/bracket/UEFA/ENGL/C9006']) expect(html).toContain(`href="${href}"`);
     for (const text of [
       'Play the Upper cup 200 times', 'Play the Lower cup 200 times',
       'Name of the upper cup', 'Who enters the upper cup: 32 of 32 places', 'The lower cup Name Asset id Who enters the lower cup: 32 of 32 places',
@@ -233,7 +233,7 @@ describe('two cups that hang together', () => {
       'A club that is in the upper cup does not come into the lower one: the lower cup waits for it (advance_teamcompdependency).',
       'The board shows the upper cup. Copied from Libertadores and Sudamericana',
       'Writes on export: +91 compobj +184 settings +286 standings +222 advancement +28 schedule +6 tasks +2 initteams +32 objectives +2 compids',
-      'Warning C9002: TrophyName_Abbr15_9002 is not in the language database.', 'Warning C9003: TrophyName_Abbr15_9003 is not in the language database.',
+      'Warning C9005: TrophyName_Abbr15_9005 is not in the language database.', 'Warning C9006: TrophyName_Abbr15_9006 is not in the language database.',
     ]) expect(page).toContain(text);
     expect(html).toContain('value="New lower cup"');
     expect(html).toContain('<a href="#/bracket/CNBL/C1003">Libertadores</a>');
@@ -246,10 +246,10 @@ describe('two cups that hang together', () => {
 
   it('are held while a pot is not full, and are dropped when a list of ways in is not a list', () => {
     const none = built([['cupPair', 'CAF']]);
-    expect(none.working.designs[0]).toMatchObject({ paths: ['CAF/C9002', 'CAF/C9003'], error: null });
+    expect(none.working.designs[0]).toMatchObject({ paths: ['CAF/C9005', 'CAF/C9006'], error: null });
     expect(errors(none)).toEqual([
-      'entry.empty: C9002/S1/G1 has 32 places and no fill task: nobody comes into it when the season starts',
-      'entry.empty: C9003/S1/G1 has 32 places and no fill task: nobody comes into it when the season starts',
+      'entry.empty: C9005/S1/G1 has 32 places and no fill task: nobody comes into it when the season starts',
+      'entry.empty: C9006/S1/G1 has 32 places and no fill task: nobody comes into it when the season starts',
     ]);
     expect(parseProjectState(JSON.parse(JSON.stringify(pair.state)))).toEqual(pair.state);
     for (const list of ['upperFill', 'lowerFill']) {
@@ -261,7 +261,7 @@ describe('two cups that hang together', () => {
   it('follow a competition of the project that one of them reads', () => {
     const both = built([
       ['cup', 'UEFA/SCOT', named('Thistle Cup')],
-      ['cupPair', 'UEFA', options({ lowerFill: [{ comp: 'UEFA/SCOT/C9002', places: 2 }, { league: 13 }, { league: 16 }] })],
+      ['cupPair', 'UEFA', options({ lowerFill: [{ comp: 'UEFA/SCOT/C9005', places: 2 }, { league: 13 }, { league: 16 }] })],
     ]);
     const moved = updateDesign(both.state, 'd1', (d) => ({ ...d, options: { ...d.options, assetId: 9050 } }) as Design);
     expect((moved.designs[1] as Extract<Design, { kind: 'cupPair' }>).options.lowerFill[0]).toEqual({ comp: 'UEFA/SCOT/C9050', places: 2 });
@@ -271,17 +271,17 @@ describe('two cups that hang together', () => {
 describe('a group cup that is entered by any rows (ENTRY.md §5.2)', () => {
   it('starts with whole leagues where no league is at home, and with one league in a country', () => {
     const uefa = built([['groupsKnockout', 'UEFA', named('Group Cup')]]);
-    expect(groupsOf(uefa)).toEqual({ assetId: 9002, enter: [], fill: [{ league: 80 }, { league: 4 }], groups: 4, groupSize: 4, games: 1, season: SEASON });
-    expect(uefa.working.designs[0]).toMatchObject({ path: 'UEFA/C9002', error: null });
+    expect(groupsOf(uefa)).toEqual({ assetId: 9005, enter: [], fill: [{ league: 80 }, { league: 4 }], groups: 4, groupSize: 4, games: 1, season: SEASON });
+    expect(uefa.working.designs[0]).toMatchObject({ path: 'UEFA/C9005', error: null });
     expect(errors(uefa)).toEqual([]);
     // In a country it is as it was: one league, dealt into groups.
     const england = groupsOf(built([['groupsKnockout', 'UEFA/ENGL']]));
-    expect(england).toEqual({ assetId: 9002, enter: [{ league: 13, clubs: 20 }], groups: 4, groupSize: 5, games: 1, season: SEASON });
+    expect(england).toEqual({ assetId: 9005, enter: [{ league: 13, clubs: 20 }], groups: 4, groupSize: 5, games: 1, season: SEASON });
     expect(england.fill).toBeUndefined();
     // Nothing to start from in Africa: the validator holds it until somebody enters.
     const caf = built([['groupsKnockout', 'CAF']]);
     expect(groupsOf(caf).fill).toEqual([]);
-    expect(errors(caf)).toEqual(['entry.empty: C9002/S1/G1 has 16 places and no fill task: nobody comes into it when the season starts']);
+    expect(errors(caf)).toEqual(['entry.empty: C9005/S1/G1 has 16 places and no fill task: nobody comes into it when the season starts']);
   });
 
   it('shows the rows with their clubs, and the way back to whole leagues', () => {
@@ -317,7 +317,7 @@ describe('a group cup that is entered by any rows (ENTRY.md §5.2)', () => {
   it('is saved and read back, dropped when its rows are not a list, and follows what it reads', () => {
     const both = built([
       ['cup', 'UEFA/SCOT', named('Thistle Cup')],
-      ['groupsKnockout', 'UEFA', options({ fill: [{ comp: 'UEFA/SCOT/C9002', places: 2 }, { league: 80 }, { league: 4 }] })],
+      ['groupsKnockout', 'UEFA', options({ fill: [{ comp: 'UEFA/SCOT/C9005', places: 2 }, { league: 80 }, { league: 4 }] })],
     ]);
     expect(errors(both)).toEqual([]);
     expect(parseProjectState(JSON.parse(JSON.stringify(both.state)))).toEqual(both.state);

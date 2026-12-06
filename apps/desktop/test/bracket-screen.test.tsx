@@ -87,12 +87,12 @@ describe('Bracket screen', () => {
     expect(text('UEFA/ENGL/C201')).not.toContain('Out: ');
     // With a dry run on the bracket the clubs are named.
     const made = built([['groupsKnockout', 'UEFA/ENGL', named('Six Groups Cup', { enter: [{ league: 14, clubs: 24 }], groups: 6, groupSize: 4, through: 'bestThirds' })]]);
-    const run = bracketRun(made.ctx, 'UEFA/ENGL/C9002', RUN)!;
+    const run = bracketRun(made.ctx, 'UEFA/ENGL/C9005', RUN)!;
     const names = [...run.out.values()][0]!.map((c) => c.name);
     expect(names.length).toBe(2);
-    const drawn = visibleText(renderToString(<BracketScreen ctx={made.ctx} path="UEFA/ENGL/C9002" round={null} run={RUN} />));
+    const drawn = visibleText(renderToString(<BracketScreen ctx={made.ctx} path="UEFA/ENGL/C9005" round={null} run={RUN} />));
     expect(drawn).toContain(`Out: ${names.join(', ')} (5th – 6th of the 6 clubs placed 3rd in their groups)`);
-    expect(visibleText(renderToString(<BracketScreen ctx={made.ctx} path="UEFA/ENGL/C9002" round={null} run={null} />))).toContain('Out: 5th – 6th of the 6 clubs placed 3rd in their groups');
+    expect(visibleText(renderToString(<BracketScreen ctx={made.ctx} path="UEFA/ENGL/C9005" round={null} run={null} />))).toContain('Out: 5th – 6th of the 6 clubs placed 3rd in their groups');
   });
 
   it('shows the structure only until a dry run is asked for, and offers one', () => {

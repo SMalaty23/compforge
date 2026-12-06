@@ -111,7 +111,7 @@ describe('a dry run on the bracket', () => {
   it('names the clubs that are out without losing a tie: the last of the third-placed clubs (KNOCKOUT.md)', () => {
     // A copy of the EURO, as the Builder makes it: six groups of four, the best four third-placed clubs go on.
     const made = built([['groupsKnockout', 'UEFA/ENGL', named('Six Groups Cup', { enter: [{ league: 14, clubs: 24 }], groups: 6, groupSize: 4, through: 'bestThirds' })]]);
-    const path = 'UEFA/ENGL/C9002';
+    const path = 'UEFA/ENGL/C9005';
     const vm = bracketView(made.ctx, path)!;
     const [missed] = vm.rounds.flatMap((r) => r.out);
     expect(missed).toMatchObject({ places: [5, 6] });

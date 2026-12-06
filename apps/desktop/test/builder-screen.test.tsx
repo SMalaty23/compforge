@@ -23,7 +23,7 @@ const base = stockWorkspace();
 const zones = { champion: true, promotion: 2, promotionPlayoff: 4, relegation: 3, relegationPlayoff: 0 };
 const project = built([
   ['league', 'UEFA/ENGL', named('Second Division', { leagueId: 14, teams: 24, zones, promotesTo: 13, relegatesTo: 60 })],
-  ['playoff', 'UEFA/ENGL', named('Second Division Play-Off', { table: 'UEFA/ENGL/C9002/S1/G1' })],
+  ['playoff', 'UEFA/ENGL', named('Second Division Play-Off', { table: 'UEFA/ENGL/C9005/S1/G1' })],
   ['cup', 'UEFA/SCOT', named('Thistle Cup')],
   ['playoff', 'UEFA', named('Nowhere Play-Off')],
 ]);
@@ -61,7 +61,7 @@ describe('Builder screen', () => {
     }
     expect(page).toContain('Writes on export: +3 compobj +34 settings +24 standings +4 advancement +46 schedule +7 tasks +4 initteams +3 objectives +1 compids');
     expect(page).toMatch(/ids assigned, and [\d,]+ later ids renumbered for you \([\d,]+ lines across the files\)/);
-    expect(page).toContain('Warning C9002: TrophyName_Abbr15_9002 is not in the language database.');
+    expect(page).toContain('Warning C9005: TrophyName_Abbr15_9005 is not in the language database.');
     // The inspector holds what was chosen.
     expect(html).toContain('value="Second Division"');
     expect(html).toMatch(/<option value="14" selected="">EFL Championship \(14\)<\/option>/);
@@ -69,7 +69,7 @@ describe('Builder screen', () => {
     for (const rule of ['Points', 'Goal difference', 'Goals scored', 'Head-to-head points']) expect(page).toContain(rule);
     expect(page).toContain('Remove this competition');
     // It opens everywhere else as well.
-    for (const href of ['#/competition/UEFA/ENGL/C9002', '#/competition/UEFA/ENGL/C9002?view=structure', '#/bracket/UEFA/ENGL/C9002', '#/competition/UEFA/ENGL/C9002?view=data']) {
+    for (const href of ['#/competition/UEFA/ENGL/C9005', '#/competition/UEFA/ENGL/C9005?view=structure', '#/bracket/UEFA/ENGL/C9005', '#/competition/UEFA/ENGL/C9005?view=data']) {
       expect(html).toContain(`href="${href}"`);
     }
   });
@@ -106,16 +106,16 @@ describe('Builder screen', () => {
     const html = builder(pair.state, pair.working, 'd1');
     const page = visibleText(html);
     expect(page).toContain('Liga Nueva New · CCAF › Mexico · Apertura / Clausura');
-    for (const href of ['#/competition/CCAF/MEXI/C9002', '#/bracket/CCAF/MEXI/C9002', '#/competition/CCAF/MEXI/C9003', '#/bracket/CCAF/MEXI/C9003?']) {
+    for (const href of ['#/competition/CCAF/MEXI/C9005', '#/bracket/CCAF/MEXI/C9005', '#/competition/CCAF/MEXI/C9006', '#/bracket/CCAF/MEXI/C9006?']) {
       expect(html).toContain(`href="${href.replace(/\?$/, '')}"`);
     }
     expect(page).toContain('Asset id of the Apertura');
     expect(page).toContain('Asset id of the Clausura');
-    expect(page).toContain('Two competitions are made: Liga Nueva Apertura (C9002) and Liga Nueva Clausura (C9003).');
+    expect(page).toContain('Two competitions are made: Liga Nueva Apertura (C9005) and Liga Nueva Clausura (C9006).');
     expect(page).toContain('A new league: CompForge writes it into the database (below).');
-    expect(page).toContain('League 9004 in the database');
+    expect(page).toContain('League 9007 in the database');
     // The league has no clubs yet: that is the error that keeps the export shut; the board is there all the same.
-    expect(page).toMatch(/Error League 9004 has no clubs in leagueteamlinks\.txt/);
+    expect(page).toMatch(/Error League 9007 has no clubs in leagueteamlinks\.txt/);
     expect(html).toContain('class="flow"');
     expect(html.match(/class="fblock is-two-leg/g)).toHaveLength(3);
   });
@@ -149,16 +149,16 @@ describe('the app with a project', () => {
   it('shows a designed competition on every other screen like a stock one', () => {
     const world = visibleText(app('#/world/UEFA/ENGL', project.state, project.working));
     expect(world).toContain('Second Division');
-    expect(app('#/world/UEFA/ENGL', project.state, project.working)).toContain('href="#/competition/UEFA/ENGL/C9002"');
+    expect(app('#/world/UEFA/ENGL', project.state, project.working)).toContain('href="#/competition/UEFA/ENGL/C9005"');
     expect(visibleText(app('#/world/UEFA/SCOT', project.state, project.working))).toContain('Thistle Cup');
 
-    const table = visibleText(app('#/competition/UEFA/ENGL/C9002', project.state, project.working));
+    const table = visibleText(app('#/competition/UEFA/ENGL/C9005', project.state, project.working));
     expect(table).toContain('Second Division');
     expect(table).toContain('Promoted to Premier League');
-    expect(visibleText(app('#/bracket/UEFA/SCOT/C9004', project.state, project.working))).toContain('Thistle Cup');
-    expect(visibleText(app('#/competition/UEFA/SCOT/C9004?view=structure', project.state, project.working))).toContain('Quarter-Finals');
-    expect(visibleText(app('#/competition/UEFA/ENGL/C9003?view=data', project.state, project.working))).toContain('schedule_forcecomp');
-    for (const hash of ['#/world/UEFA/ENGL', '#/competition/UEFA/ENGL/C9002', '#/competition/UEFA/ENGL/C9003', '#/bracket/UEFA/ENGL/C9003', '#/bracket/UEFA/SCOT/C9004', '#/competition/UEFA/SCOT/C9004?view=data']) {
+    expect(visibleText(app('#/bracket/UEFA/SCOT/C9007', project.state, project.working))).toContain('Thistle Cup');
+    expect(visibleText(app('#/competition/UEFA/SCOT/C9007?view=structure', project.state, project.working))).toContain('Quarter-Finals');
+    expect(visibleText(app('#/competition/UEFA/ENGL/C9006?view=data', project.state, project.working))).toContain('schedule_forcecomp');
+    for (const hash of ['#/world/UEFA/ENGL', '#/competition/UEFA/ENGL/C9005', '#/competition/UEFA/ENGL/C9006', '#/bracket/UEFA/ENGL/C9006', '#/bracket/UEFA/SCOT/C9007', '#/competition/UEFA/SCOT/C9007?view=data']) {
       expect(visibleText(app(hash, project.state, project.working)), hash).not.toMatch(/undefined|NaN|\[object/);
     }
   });
@@ -340,13 +340,13 @@ describe('a group cup in the Builder (KNOCKOUT.md)', () => {
   });
 
   it('shows what the runs found, with a run to look at on the bracket', () => {
-    const vm = formatCheckView(cup.ctx, 'UEFA/ENGL/C9002', 30)!;
+    const vm = formatCheckView(cup.ctx, 'UEFA/ENGL/C9005', 30)!;
     const report = renderToString(<FormatReport vm={vm} />);
     const said = visibleText(report);
     expect(said).toContain('Played 30 times as the season 2026/27');
     expect(said).toMatch(/Two clubs of one group met again straight after the groups in \d+ of the 30 runs/);
     expect(said).toContain('No place stayed empty, and it was played to the end every time.');
-    expect(report).toMatch(/<a href="#\/bracket\/UEFA\/ENGL\/C9002\?run=\d+">See the run with seed/);
+    expect(report).toMatch(/<a href="#\/bracket\/UEFA\/ENGL\/C9005\?run=\d+">See the run with seed/);
     // Nothing to fix: the list is not marked.
     expect(report).not.toContain('is-found');
   });

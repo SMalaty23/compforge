@@ -194,8 +194,8 @@ describe('the board of a competition that is being designed', () => {
     const zones = { champion: true, promotion: 2, promotionPlayoff: 4, relegation: 3, relegationPlayoff: 0 };
     const before = built([['league', 'UEFA/ENGL', options({ leagueId: 14, teams: 24, zones, promotesTo: 13, relegatesTo: 60 })]]);
     const after = built([['league', 'UEFA/ENGL', options({ leagueId: 14, teams: 24, zones: { ...zones, relegationPlayoff: 2 }, promotesTo: 13, relegatesTo: 60 })]]);
-    const a = flowView(before.ctx, 'UEFA/ENGL/C9002')!;
-    const b = flowView(after.ctx, 'UEFA/ENGL/C9002')!;
+    const a = flowView(before.ctx, 'UEFA/ENGL/C9005')!;
+    const b = flowView(after.ctx, 'UEFA/ENGL/C9005')!;
 
     expect(a.blocks.map((x) => x.label)).toEqual(['League table', 'Entry · from league', 'Exit · promotion', 'Exit · play-off', 'Exit · relegation', 'Stay']);
     expect(b.blocks.map((x) => x.label)).toEqual(['League table', 'Entry · from league', 'Exit · promotion', 'Exit · play-off', 'Exit · may go down', 'Exit · relegation', 'Stay']);
@@ -210,7 +210,7 @@ describe('the board of a competition that is being designed', () => {
 
   it('shows a seeded cup with byes as a pot, a first round and the rounds after it', () => {
     const { ctx: c } = built([['cup', 'UEFA/SCOT']]);
-    const vm = flowView(c, 'UEFA/SCOT/C9002')!;
+    const vm = flowView(c, 'UEFA/SCOT/C9005')!;
     expect(vm.blocks.filter((x) => x.band !== 'exit').map((x) => `${x.label}: ${x.title} (${x.sub.split(' · ')[0]})`)).toEqual([
       'Draw / pots: Setup Stage (12 clubs)',
       'Knockout round: Round 1 (4 ties)',
@@ -241,7 +241,7 @@ describe('fitting a board into its place', () => {
 
   it('is what the Liga MX format needs: seven columns at half size are 934 pixels', () => {
     const { ctx: c } = built([['aperturaClausura', 'CCAF/MEXI', options({ finals: 'playIn' })]]);
-    const layout = layoutFlow(flowView(c, 'CCAF/MEXI/C9002')!);
+    const layout = layoutFlow(flowView(c, 'CCAF/MEXI/C9005')!);
     expect(layout.width).toBe(7 * (FLOW.width + FLOW.gapX) - FLOW.gapX);
     expect(Math.round(layout.width * fitScale(layout.width, 900))).toBeLessThanOrEqual(934);
   });

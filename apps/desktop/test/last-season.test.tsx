@@ -48,7 +48,7 @@ describe('the places of last season a design can say', () => {
     // A design that makes two competitions says them for each.
     expect(places('aperturaClausura', 'CCAF/MEXI')).toEqual([['Apertura', 1], ['Clausura', 1]]);
     expect(places('cupPair', 'UEFA')).toEqual([['Upper cup', 1], ['Lower cup', 1]]);
-    expect(kept(built([['cupPair', 'UEFA']]))[1]).toEqual({ part: 1, label: 'Lower cup', path: 'UEFA/C9003', places: 1, teams: [] });
+    expect(kept(built([['cupPair', 'UEFA']]))[1]).toEqual({ part: 1, label: 'Lower cup', path: 'UEFA/C9006', places: 1, teams: [] });
   });
 
   it('and nothing where no table is kept, or where an import reads them', () => {
@@ -108,25 +108,25 @@ describe('last season\'s places in the files', () => {
   const cupOf = (teams: number[]): Project => built([['cup', 'UEFA/ENGL', last(0, teams)]]);
 
   it('are the rows of initteams.txt, with an empty row for a place nobody is named for', () => {
-    expect(initteams(cupOf([ARSENAL, LIVERPOOL]), 'UEFA/ENGL/C9002')).toEqual([[0, ARSENAL], [1, LIVERPOOL]]);
-    expect(initteams(cupOf([ARSENAL]), 'UEFA/ENGL/C9002')).toEqual([[0, ARSENAL], [1, -1]]);
-    expect(initteams(cupOf([]), 'UEFA/ENGL/C9002')).toEqual([[0, -1], [1, -1]]);
+    expect(initteams(cupOf([ARSENAL, LIVERPOOL]), 'UEFA/ENGL/C9005')).toEqual([[0, ARSENAL], [1, LIVERPOOL]]);
+    expect(initteams(cupOf([ARSENAL]), 'UEFA/ENGL/C9005')).toEqual([[0, ARSENAL], [1, -1]]);
+    expect(initteams(cupOf([]), 'UEFA/ENGL/C9005')).toEqual([[0, -1], [1, -1]]);
     expect(errors(cupOf([ARSENAL, LIVERPOOL]))).toEqual([]);
   });
 
   it('of every competition a design makes', () => {
     const pair = built([['cupPair', 'UEFA', last(1, [LIVERPOOL])]]);
-    expect(initteams(pair, 'UEFA/C9002')).toEqual([[0, -1]]);
-    expect(initteams(pair, 'UEFA/C9003')).toEqual([[0, LIVERPOOL]]);
+    expect(initteams(pair, 'UEFA/C9005')).toEqual([[0, -1]]);
+    expect(initteams(pair, 'UEFA/C9006')).toEqual([[0, LIVERPOOL]]);
     const halves = built([['aperturaClausura', 'CCAF/MEXI', (d) => withLastSeason(withLastSeason(d, 0, [ARSENAL]), 1, [LIVERPOOL])]]);
-    expect(initteams(halves, 'CCAF/MEXI/C9002')).toEqual([[0, ARSENAL]]);
-    expect(initteams(halves, 'CCAF/MEXI/C9003')).toEqual([[0, LIVERPOOL]]);
+    expect(initteams(halves, 'CCAF/MEXI/C9005')).toEqual([[0, ARSENAL]]);
+    expect(initteams(halves, 'CCAF/MEXI/C9006')).toEqual([[0, LIVERPOOL]]);
     // A league made by hand, and a competition put together from blocks.
-    expect(initteams(built([['league', 'UEFA/ENGL', last(0, [ARSENAL, LIVERPOOL])]]), 'UEFA/ENGL/C9002')).toEqual([[0, ARSENAL], [1, LIVERPOOL], [2, -1], [3, -1]]);
-    expect(initteams(built([['blocks', 'UEFA/ENGL', last(0, [ARSENAL])]]), 'UEFA/ENGL/C9002')).toEqual([[0, ARSENAL], [1, -1], [2, -1], [3, -1]]);
-    expect(initteams(built([['leaguePhase', 'UEFA', last(0, [ARSENAL])]]), 'UEFA/C9002')).toEqual([[0, ARSENAL]]);
-    expect(initteams(built([['groupsKnockout', 'UEFA/ENGL', last(0, [ARSENAL, LIVERPOOL])]]), 'UEFA/ENGL/C9002')).toEqual([[0, ARSENAL], [1, LIVERPOOL]]);
-    expect(initteams(built([['splitLeague', 'UEFA/SCOT', last(0, [ARSENAL])]]), 'UEFA/SCOT/C9002')).toEqual([[0, ARSENAL], [1, -1], [2, -1], [3, -1]]);
+    expect(initteams(built([['league', 'UEFA/ENGL', last(0, [ARSENAL, LIVERPOOL])]]), 'UEFA/ENGL/C9005')).toEqual([[0, ARSENAL], [1, LIVERPOOL], [2, -1], [3, -1]]);
+    expect(initteams(built([['blocks', 'UEFA/ENGL', last(0, [ARSENAL])]]), 'UEFA/ENGL/C9005')).toEqual([[0, ARSENAL], [1, -1], [2, -1], [3, -1]]);
+    expect(initteams(built([['leaguePhase', 'UEFA', last(0, [ARSENAL])]]), 'UEFA/C9005')).toEqual([[0, ARSENAL]]);
+    expect(initteams(built([['groupsKnockout', 'UEFA/ENGL', last(0, [ARSENAL, LIVERPOOL])]]), 'UEFA/ENGL/C9005')).toEqual([[0, ARSENAL], [1, LIVERPOOL]]);
+    expect(initteams(built([['splitLeague', 'UEFA/SCOT', last(0, [ARSENAL])]]), 'UEFA/SCOT/C9005')).toEqual([[0, ARSENAL], [1, -1], [2, -1], [3, -1]]);
   });
 });
 
@@ -134,9 +134,9 @@ describe('a super cup of a cup that is made here', () => {
   /** A cup, and a super cup between its two finalists of last season. */
   const shield = (finalists: number[]): Project => built([
     ['cup', 'UEFA/ENGL', (d) => withLastSeason({ ...d, name: 'Trial Cup' }, 0, finalists)],
-    ['superCup', 'UEFA/ENGL', (d) => ({ ...d, name: 'Trial Shield', options: { ...d.options, from: [{ comp: 'UEFA/ENGL/C9002', places: 2 }] } }) as Design],
+    ['superCup', 'UEFA/ENGL', (d) => ({ ...d, name: 'Trial Shield', options: { ...d.options, from: [{ comp: 'UEFA/ENGL/C9005', places: 2 }] } }) as Design],
   ]);
-  const tie = (p: Project) => startSeating(p.ctx).groups.get(resolvePath(p.working.model, 'UEFA/ENGL/C9003/S1/G1')!)!;
+  const tie = (p: Project) => startSeating(p.ctx).groups.get(resolvePath(p.working.model, 'UEFA/ENGL/C9006/S1/G1')!)!;
   const seats = (p: Project): (number | null)[] => tie(p).seats.map((seat) => (seat === null ? null : seat.team));
 
   it('has the clubs that were named for last season when the first season starts', () => {
@@ -248,7 +248,7 @@ describe('what a super cup can read', () => {
     expect(page(short)).toContain('It keeps only 1 place of its table: 2 clubs cannot come from it.');
     // The validator holds the export for the same reason.
     expect(errors(short)).toEqual([
-      'entry.table-short: C9002 takes 2 clubs from the final table of C202, and no UpdateTable task writes place 2 of it (it writes 1 place)',
+      'entry.table-short: C9005 takes 2 clubs from the final table of C202, and no UpdateTable task writes place 2 of it (it writes 1 place)',
     ]);
     const fine = built([['superCup', 'UEFA/ENGL', (d) => ({ ...d, options: { ...d.options, from: [{ comp: 'UEFA/ENGL/C201', places: 2 }] } }) as Design]]);
     expect(page(fine)).not.toContain('cannot come from it');

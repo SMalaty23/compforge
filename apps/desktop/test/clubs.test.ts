@@ -123,7 +123,7 @@ describe('what can be made for an imported league', () => {
     const plan = planClubs(ctx, state, world, working, 'd1')!;
     // Egypt is made like Saudi Arabia, so its league is made like the Saudi league, and its clubs like that league's clubs.
     expect(plan).toMatchObject({
-      design: 'd1', leagueId: 9001, likeLeague: { id: 350, name: leagueName(ctx, 350) }, order: 'the table of 2026/27 after 3 games', lastSeason: '2025/26', made: [], toReview: 0,
+      design: 'd1', leagueId: 1336, likeLeague: { id: 350, name: leagueName(ctx, 350) }, order: 'the table of 2026/27 after 3 games', lastSeason: '2025/26', made: [], toReview: 0,
     });
     const saudi = saudiClubs(ctx);
     expect(saudi).toHaveLength(18);
@@ -198,12 +198,12 @@ describe('making clubs', () => {
     expect(clubs.map((c) => c.source)).toEqual(['test:n2', 'test:n1', 'test:n4', 'test:n3']);
     expect(clubs.map((c) => { const { squad: _squad, rival: _rival, ...spec } = c.spec; return spec; })).toEqual([
       // Third last season. No colours in the source: the like-club's stay.
-      { teamId: 20000, like: saudi[0], name: 'Delta Stars', leagueId: 9001, tablePosition: 1, lastPosition: 3, founded: 1950 },
+      { teamId: 20000, like: saudi[0], name: 'Delta Stars', leagueId: 1336, tablePosition: 1, lastPosition: 3, founded: 1950 },
       // Last season's champions.
-      { teamId: 20001, like: saudi[6], name: 'Nile City', leagueId: 9001, tablePosition: 2, lastPosition: 1, champion: true, colors: ['#cc0000', '#ffffff'], founded: 1931 },
+      { teamId: 20001, like: saudi[6], name: 'Nile City', leagueId: 1336, tablePosition: 2, lastPosition: 1, champion: true, colors: ['#cc0000', '#ffffff'], founded: 1931 },
       // Came up: the source has no place for it last season.
-      { teamId: 20002, like: saudi[11], name: 'Delta Port', leagueId: 9001, tablePosition: 3, colors: ['#0044aa'] },
-      { teamId: 20003, like: saudi[17], name: 'Canal Bank of Sinai', leagueId: 9001, tablePosition: 4, lastPosition: 2 },
+      { teamId: 20002, like: saudi[11], name: 'Delta Port', leagueId: 1336, tablePosition: 3, colors: ['#0044aa'] },
+      { teamId: 20003, like: saudi[17], name: 'Canal Bank of Sinai', leagueId: 1336, tablePosition: 4, lastPosition: 2 },
     ]);
     // Their names in the game: three letters of the source's, else of the name, and no two clubs of the league share them.
     expect(clubs.map((c) => c.names)).toEqual([
@@ -583,7 +583,7 @@ describe('a made club that takes the place of a club that has left the league', 
     const links = built.db.tables.get('leagueteamlinks')!;
     const cells = ['teamid', 'previousyeartableposition', 'champion'].map((c) => columnIndex(links, c));
     expect(links.rows.filter((r) => r[cells[0]!] === '20002').map((r) => cells.map((c) => r[c]).join(' '))).toEqual(['20002 4 0']);
-    const comp = resolvePath(built.model, 'CAF/EGYP/C9001')!;
+    const comp = resolvePath(built.model, 'CAF/EGYP/C1336')!;
     expect(built.model.rows.initteams.filter((r) => r[0] === String(comp)).map((r) => r[2])).toEqual(['20001', '20003', '20000', '20002']);
     expect(built.counts.errors).toBe(0);
     // It is what the import reads today: there is nothing to bring up to date.
@@ -730,13 +730,13 @@ describe('a project that makes clubs', () => {
   it('writes them into the tables, into the league of their design', () => {
     const { working } = at(state);
     expect(working.clubs).toEqual(clubsOf(state).map((c) => ({
-      design: 'd1', source: c.source, teamId: c.spec.teamId, name: c.names.full, like: c.spec.like, players: c.spec.squad.length, leagueId: 9001, error: null,
+      design: 'd1', source: c.source, teamId: c.spec.teamId, name: c.names.full, like: c.spec.like, players: c.spec.squad.length, leagueId: 1336, error: null,
     })));
-    expect(working.db.leagueSizes!.get(9001)).toBe(4);
+    expect(working.db.leagueSizes!.get(1336)).toBe(4);
     for (const id of [20000, 20001, 20002, 20003]) expect(working.db.teamIds!.has(id)).toBe(true);
     const links = working.db.tables.get('leagueteamlinks')!;
     const cells = ['teamid', 'leagueid', 'currenttableposition', 'champion'].map((c) => columnIndex(links, c));
-    expect(links.rows.filter((r) => r[cells[1]!] === '9001').map((r) => cells.map((c) => r[c]).join(' '))).toEqual(['20000 9001 1 0', '20001 9001 2 1', '20002 9001 3 0', '20003 9001 4 0']);
+    expect(links.rows.filter((r) => r[cells[1]!] === '1336').map((r) => cells.map((c) => r[c]).join(' '))).toEqual(['20000 1336 1 0', '20001 1336 2 1', '20002 1336 3 0', '20003 1336 4 0']);
     // Four places and four clubs: the validator has nothing against the league, and nothing against the tables.
     expect(working.counts.errors).toBe(0);
     expect(working.issues.filter((i) => /^(db|squad|league)\./.test(i.code))).toEqual([]);
@@ -761,7 +761,7 @@ describe('a project that makes clubs', () => {
       ['TeamName_20000', 'Delta Stars'], ['TeamName_Abbr15_20000', 'Delta Stars'], ['TeamName_Abbr10_20000', 'Delta'], ['TeamName_Abbr3_20000', 'DEL'],
     ]));
     // The made clubs are in the league a screen reads, with their places.
-    expect(ctx.links.get(9001)!.map((l) => l.teamId)).toEqual([20000, 20001, 20002, 20003]);
+    expect(ctx.links.get(1336)!.map((l) => l.teamId)).toEqual([20000, 20001, 20002, 20003]);
     expect(ctx.teams.get(20001)!.overall).toBe(ctx.teams.get(clubsOf(state)[1]!.spec.like)!.overall);
   });
 
@@ -777,7 +777,7 @@ describe('a project that makes clubs', () => {
     expect(second.clubs).toEqual(first.clubs);
     for (const name of ['players', 'teamplayerlinks', 'teams', 'teamkits', 'leagueteamlinks']) expect(second.db.tables.get(name), name).toBe(first.db.tables.get(name));
     expect(second.db.tables.get('leagues')).not.toBe(first.db.tables.get('leagues'));
-    expect(second.strings).toEqual(expect.arrayContaining([['LeagueName_9001', 'Egyptian League'], ['TeamName_20000', 'Delta Stars']]));
+    expect(second.strings).toEqual(expect.arrayContaining([['LeagueName_1336', 'Egyptian League'], ['TeamName_20000', 'Delta Stars']]));
     // A club that is made like another club is written again.
     const other = updateDesign(state, 'd1', (d) => ({ ...d, clubs: d.clubs!.map((c, i) => (i === 3 ? { ...c, spec: { ...c.spec, tablePosition: 5 } } : c)) }));
     const third = buildWorking(base, other);

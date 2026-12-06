@@ -7,8 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_LIMITS, NO_ZONES, resolvePath, SEASON, type WorldData } from '@compforge/engine';
 import { dbNationName, leagueName, teamName } from '../src/model/names.ts';
 import { builtNationKey } from '../src/model/nation-build.ts';
-import { freeNumber } from '../src/project/defaults.ts';
-import { parseProjectState, updateDesign, type Design, type NationDesign, type ProjectState } from '../src/project/design.ts';
+import { FIRST_ASSET_ID, freeNumber, keptIdOf, newDesign, RESERVED_ASSET_IDS } from '../src/project/defaults.ts';
+import { numbersOf, parseProjectState, updateDesign, type Design, type NationDesign, type ProjectState } from '../src/project/design.ts';
 import { applyImport, planImport, type ImportPlan } from '../src/project/import.ts';
 import { buildWorking } from '../src/project/working.ts';
 import { stockCtx, stockWorkspace } from './helpers.ts';
@@ -57,7 +57,7 @@ describe('what an import would make', () => {
     expect(p).toMatchObject({ competition: 'test:T2', name: 'Second league', blocker: null, existing: null });
     const draft = p.draft!;
     expect(draft).toMatchObject({
-      parent: nationPath, country: dbNationName(stock, nation.nationId), assetId: freeNumber(stock, NO_PROJECT, 9002), reserved: false, level: tier,
+      parent: nationPath, country: dbNationName(stock, nation.nationId), assetId: freeNumber(stock, NO_PROJECT, 9005), reserved: false, level: tier,
       teams: 4, games: 3, season: '2026/27', yearReal: 2026,
     });
     // In the source's order: the second team and the made-up club are left out, each with why.
@@ -90,7 +90,7 @@ describe('what an import would make', () => {
     expect(noTier.level).toBe(1);
     expect(noTier.notes[0]).toBe('The source does not say which tier it is, so level 1 is used.');
     // The kept id is for the league the source calls Egypt's first tier, not for one it gives no tier for.
-    expect(noTier).toMatchObject({ assetId: 9002, reserved: false });
+    expect(noTier).toMatchObject({ assetId: 9005, reserved: false });
 
     const old = plan(NO_PROJECT, 'OLD').draft!;
     expect(old.notes).toContain("Its clubs are those of 2025/26, the newest season in the file. The game's season starts in 2026.");
@@ -124,11 +124,36 @@ describe('what an import would make', () => {
     expect(plan(withEgypt, 'E1').draft!.lastSeason.season).toBe(null);
   });
 
-  it('keeps asset id 9001 for the Egyptian top league, and gives it to nothing else', () => {
-    expect(plan(withEgypt, 'E1').draft).toMatchObject({ parent: 'CAF/EGYP', country: 'Egypt', assetId: 9001, reserved: true, level: 1, teams: 3, clubs: [] });
-    expect(plan(withEgypt, 'E2').draft).toMatchObject({ assetId: 9002, reserved: false, level: 2 });
-    // A league that is made by hand is never handed it, so it is free until the import takes it.
-    expect(freeNumber(workingCtx(buildWorking(base, withEgypt)), withEgypt, 9001)).toBe(9002);
+  it('keeps the asset ids of Egypt for its leagues, tier by tier, and gives them to nothing else (Samer, 5 Dec 2026)', () => {
+    // "1336, then 9002 to 9004": the league is 1336, the second tier 9003. (9002 is the cup's, 9004 the third tier's.)
+    expect(plan(withEgypt, 'E1').draft).toMatchObject({ parent: 'CAF/EGYP', country: 'Egypt', assetId: 1336, reserved: true, level: 1, teams: 3, clubs: [] });
+    expect(plan(withEgypt, 'E2').draft).toMatchObject({ assetId: 9003, reserved: true, level: 2 });
+    // Nothing else is handed one of them, so each is free until its own competition takes it.
+    const ctx = workingCtx(buildWorking(base, withEgypt));
+    expect(freeNumber(ctx, withEgypt, 9002)).toBe(9005);
+    expect(freeNumber(ctx, withEgypt, 1336)).toBe(1337);
+    // 9001 was kept for the league before, and is kept for nothing now.
+    expect(freeNumber(ctx, withEgypt, 9001)).toBe(9001);
+  });
+
+  it('gives the first cup under Egypt the number kept for its cup, and no other design a number of Egypt', () => {
+    expect(RESERVED_ASSET_IDS.map((r) => r.assetId)).toEqual([1336, 9002, 9003, 9004]);
+    expect(FIRST_ASSET_ID).toBe(9005);
+    expect([keptIdOf(111, { tier: 1 }), keptIdOf(111, 'cup'), keptIdOf(111, { tier: 2 }), keptIdOf(111, { tier: 3 })]).toEqual([1336, 9002, 9003, 9004]);
+    // No fourth tier is kept, and no other nation has anything kept.
+    expect([keptIdOf(111, { tier: 4 }), keptIdOf(14, 'cup'), keptIdOf(14, { tier: 1 })]).toEqual([null, null, null]);
+
+    const ctx = workingCtx(buildWorking(base, withEgypt));
+    const cup = newDesign(ctx, withEgypt, 'cup', 'CAF/EGYP');
+    expect(numbersOf(cup)).toEqual([9002]);
+    // The next cup under Egypt gets the first number after the ones that are kept, and so does a cup anywhere else.
+    const withCup: ProjectState = { ...withEgypt, designs: [cup] };
+    expect(numbersOf(newDesign(workingCtx(buildWorking(base, withCup)), withCup, 'cup', 'CAF/EGYP'))).toEqual([9005]);
+    expect(numbersOf(newDesign(ctx, withEgypt, 'cup', 'UEFA/SCOT'))).toEqual([9005]);
+    // It is the Cup format that gets it: a group cup under Egypt does not.
+    expect(numbersOf(newDesign(ctx, withEgypt, 'groupsKnockout', 'CAF/EGYP'))).toEqual([9005]);
+    // A league that is made by hand gets none of them either: a league's number is kept for the import.
+    expect(numbersOf(newDesign(ctx, withEgypt, 'league', 'CAF/EGYP'))).toEqual([9005]);
   });
 
   it('says why a competition cannot be imported', () => {
@@ -165,7 +190,7 @@ describe('importing a league', () => {
     expect(design).toEqual({
       id: 'd1', kind: 'league', parent: nationPath, name: 'Second league',
       options: {
-        assetId: 9002, teams: 4, games: 3, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026,
+        assetId: 9005, teams: 4, games: 3, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026,
         lastSeason: [-1, first.teamId, -1, second.teamId],
       },
       league: { level: tier, clubs: [first.teamId, second.teamId] },
@@ -177,13 +202,13 @@ describe('importing a league', () => {
     });
 
     const working = buildWorking(base, state);
-    expect(working.designs).toEqual([{ id: 'd1', path: `${nationPath}/C9002`, paths: [`${nationPath}/C9002`], error: null }]);
+    expect(working.designs).toEqual([{ id: 'd1', path: `${nationPath}/C9005`, paths: [`${nationPath}/C9005`], error: null }]);
     // CompForge writes the league: its row, and its two clubs moved to it.
     expect(working.leagues).toHaveLength(1);
-    expect(working.leagues[0]).toMatchObject({ design: 'd1', leagueId: 9002, error: null, spec: { leagueId: 9002, countryId: nation.nationId, level: tier, clubs: [first.teamId, second.teamId] } });
+    expect(working.leagues[0]).toMatchObject({ design: 'd1', leagueId: 9005, error: null, spec: { leagueId: 9005, countryId: nation.nationId, level: tier, clubs: [first.teamId, second.teamId] } });
     expect(working.operations.map((o) => o.op)).toEqual(['addLeague', 'addCompetition']);
     // Last season in initteams: an empty place where the club is not in the game.
-    const comp = resolvePath(working.model, `${nationPath}/C9002`)!;
+    const comp = resolvePath(working.model, `${nationPath}/C9005`)!;
     expect(working.model.rows.initteams.filter((r) => r[0] === String(comp)).map((r) => `${r[1]}:${r[2]}`)).toEqual([
       '0:-1', `1:${first.teamId}`, '2:-1', `3:${second.teamId}`,
     ]);
@@ -194,21 +219,21 @@ describe('importing a league', () => {
     expect(parseProjectState(JSON.parse(JSON.stringify(state)))).toEqual(state);
   });
 
-  it('Egypt: built first, then its top league under asset id 9001 with every club flagged', () => {
+  it('Egypt: built first, then its top league under asset id 1336 with every club flagged', () => {
     const { state, design } = imported(withEgypt, 'E1');
     expect(design).toMatchObject({
       id: 'd1', kind: 'league', parent: 'CAF/EGYP', name: 'Example premier league',
-      options: { assetId: 9001, teams: 3, games: 2, recordPlaces: 3, lastSeason: [-1, -1, -1] },
+      options: { assetId: 1336, teams: 3, games: 2, recordPlaces: 3, lastSeason: [-1, -1, -1] },
       league: { level: 1, clubs: [] },
       imported: { competition: 'test:E1', country: 'EG', season: '2026/27', clubs: 3, teams: [], lastSeason: null },
     });
     expect(design.imported!.flagged.map((f) => `${f.name}: ${f.why}`)).toEqual(['Example Nile: missing', 'Example Delta: missing', 'Example Canal: missing']);
 
     const working = buildWorking(base, state);
-    expect(working.designs).toEqual([{ id: 'd1', path: 'CAF/EGYP/C9001', paths: ['CAF/EGYP/C9001'], error: null }]);
-    expect(working.leagues[0]).toMatchObject({ leagueId: 9001, error: null, spec: { leagueId: 9001, countryId: 111, level: 1, clubs: [] } });
+    expect(working.designs).toEqual([{ id: 'd1', path: 'CAF/EGYP/C1336', paths: ['CAF/EGYP/C1336'], error: null }]);
+    expect(working.leagues[0]).toMatchObject({ leagueId: 1336, error: null, spec: { leagueId: 1336, countryId: 111, level: 1, clubs: [] } });
     // The league is written with no club in it, and the validator says so: nothing can be exported yet.
-    const comp = resolvePath(working.model, 'CAF/EGYP/C9001')!;
+    const comp = resolvePath(working.model, 'CAF/EGYP/C1336')!;
     expect(working.issues.filter((i) => i.sev === 'error').map((i) => i.code)).toEqual(['league.empty']);
     expect(working.files).toBe(null);
     // Every place the league keeps for next season has its row, empty for now.
@@ -216,19 +241,19 @@ describe('importing a league', () => {
     expect(working.model.rows.tasks.filter((r) => r[0] === String(comp) && r[2] === 'UpdateTable')).toHaveLength(3);
     // Its names go to FET: the competition's and the league's two (CLAUDE.md section 4.9).
     expect(working.strings).toEqual(expect.arrayContaining([
-      ['TrophyName_Abbr15_9001', 'Example premier league'], ['LeagueName_9001', 'Example premier league'], ['LeagueName_Abbr15_9001', 'Example premier league'],
+      ['TrophyName_Abbr15_1336', 'Example premier league'], ['LeagueName_1336', 'Example premier league'], ['LeagueName_Abbr15_1336', 'Example premier league'],
     ]));
 
-    // The next league of Egypt gets the next free number, and sits beside it.
+    // The next league of Egypt gets the number kept for its tier, and sits beside it.
     const both = imported(state, 'E2');
-    expect(both.design).toMatchObject({ id: 'd2', parent: 'CAF/EGYP', options: { assetId: 9002 }, league: { level: 2 } });
+    expect(both.design).toMatchObject({ id: 'd2', parent: 'CAF/EGYP', options: { assetId: 9003 }, league: { level: 2 } });
     expect(buildWorking(base, both.state).designs.map((d) => d.error)).toEqual([null, null]);
   });
 
-  it('a league made by hand that took 9001 leaves the import the next free number', () => {
-    const byHand = projectOf([['league', nationPath, options({ assetId: 9001 })]], base);
+  it('a league made by hand that took 1336 leaves the import the next free number', () => {
+    const byHand = projectOf([['league', nationPath, options({ assetId: 1336 })]], base);
     const state: ProjectState = { ...byHand, nations: [EGYPT] };
-    expect(plan(state, 'E1').draft).toMatchObject({ assetId: 9002, reserved: false });
+    expect(plan(state, 'E1').draft).toMatchObject({ assetId: 9005, reserved: false });
   });
 });
 
@@ -240,7 +265,7 @@ describe('a league that is already imported', () => {
     expect(again.blocker).toBe(null);
     expect(again.existing).toEqual({ id: 'd1', name: 'Second league', was: 2, changed: false, changes: [] });
     // Its own league is not in its way, and its clubs are where it put them.
-    expect(again.draft).toMatchObject({ assetId: 9002, clubs: [first.teamId, second.teamId], leaves: [] });
+    expect(again.draft).toMatchObject({ assetId: 9005, clubs: [first.teamId, second.teamId], leaves: [] });
     const same = applyImport(start.state, world, again)!;
     expect(same.id).toBe('d1');
     expect(same.state.designs).toEqual(start.state.designs);
@@ -273,7 +298,7 @@ describe('a league that is already imported', () => {
     const design = state.designs[0]!;
     expect(design).toMatchObject({
       id: 'd1', name: 'My second league',
-      options: { assetId: 9002, teams: 4, games: 1, recordPlaces: 4, lastSeason: [-1, first.teamId, third.teamId, second.teamId] },
+      options: { assetId: 9005, teams: 4, games: 1, recordPlaces: 4, lastSeason: [-1, first.teamId, third.teamId, second.teamId] },
       // The new club comes after what was there, and the club that was put in by hand stays.
       league: { level: tier, clubs: [first.teamId, second.teamId, byHand, third.teamId] },
       imported: { teams: [first.teamId, third.teamId, second.teamId], flagged: [{ id: 'test:made-up', name: 'Zzyzx Qwertyuiop', why: 'missing' }] },

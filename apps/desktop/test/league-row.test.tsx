@@ -51,7 +51,7 @@ describe('which league a design is played in', () => {
       ['aperturaClausura', 'UEFA/SCOT'], ['blocks', 'UEFA/SCOT'], ['cup', 'UEFA/SCOT'], ['superCup', 'UEFA/SCOT'],
     ]);
     expect(designs.map((d) => [d.kind, leagueIdOf(d)])).toEqual([
-      ['league', 9002], ['league', 50], ['splitLeague', (designs[2] as Extract<Design, { kind: 'splitLeague' }>).options.leagueId ?? (designs[2] as Extract<Design, { kind: 'splitLeague' }>).options.assetId],
+      ['league', 9005], ['league', 50], ['splitLeague', (designs[2] as Extract<Design, { kind: 'splitLeague' }>).options.leagueId ?? (designs[2] as Extract<Design, { kind: 'splitLeague' }>).options.assetId],
       ['aperturaClausura', (designs[3] as Extract<Design, { kind: 'aperturaClausura' }>).options.leagueId], ['blocks', (designs[4] as Extract<Design, { kind: 'blocks' }>).options.leagueId ?? null],
       ['cup', null], ['superCup', null],
     ]);
@@ -122,7 +122,7 @@ describe('a new league in the project', () => {
   it('says why a league cannot be written', () => {
     // Under a confederation there is no country to give it.
     const loose = built([['league', 'UEFA', options({ leagueId: undefined })]]);
-    expect(loose.working.leagues).toMatchObject([{ leagueId: 9002, spec: null }]);
+    expect(loose.working.leagues).toMatchObject([{ leagueId: 9005, spec: null }]);
     expect(loose.working.leagues[0]!.error).toContain('a league needs a country');
     expect(exportBlocker(loose.working)).toBe('One new league cannot be written into the database yet. Open its competition in the Builder to see why.');
     expect(errors(loose.working)).toEqual(['league.missing']);
@@ -131,8 +131,8 @@ describe('a new league in the project', () => {
     const start = projectOf([['league', 'UEFA/SCOT', options({ leagueId: undefined, teams: 4 })], ['league', 'UEFA/SCOT', options({ leagueId: undefined, teams: 4 })]]);
     const clash: ProjectState = { ...start, designs: start.designs.map((d, i) => ({ ...d, league: { clubs: restOfWorld.slice(i * 3, i * 3 + 4) } }) as Design) };
     const working = buildWorking(base, clash);
-    expect(working.leagues.map((l) => l.error)).toEqual([null, `team ${restOfWorld[3]} is already put in league 9002 of this project; a club plays in one league`]);
-    expect(workingCtx(working).links.get(9002)!.length).toBe(4);
+    expect(working.leagues.map((l) => l.error)).toEqual([null, `team ${restOfWorld[3]} is already put in league 9005 of this project; a club plays in one league`]);
+    expect(workingCtx(working).links.get(9005)!.length).toBe(4);
     expect(exportBlocker(working)).toMatch(/^One new league cannot be written/);
 
     // A league it cannot be made like.

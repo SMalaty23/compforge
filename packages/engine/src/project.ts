@@ -46,7 +46,7 @@ export interface Project {
   /** Folder with the FET database exports. Optional; without it the name, league and team checks are skipped. */
   db?: string;
   /**
-   * Local display names by string id, e.g. { "TrophyName_Abbr15_9001": "Egyptian Premier League" }.
+   * Local display names by string id, e.g. { "TrophyName_Abbr15_1336": "Egyptian Premier League" }.
    * Display only: the game shows a name only once the string exists in FET (CLAUDE.md §4.9).
    */
   nameOverrides: Record<string, string>;

@@ -21,7 +21,7 @@ const DEFAULTS = { league: 50, clubs: 12 };
 
 /** What a new "From blocks" design in Scotland starts as: the league's clubs in one table, with a champion. */
 const start = (): BlocksOptions => ({
-  assetId: 9002, compType: 'LEAGUE', leagueId: 50, season: SEASON.JUL, yearReal: 2026,
+  assetId: 9005, compType: 'LEAGUE', leagueId: 50, season: SEASON.JUL, yearReal: 2026,
   blocks: [{ id: 'b1', type: 'entryLeague', league: 50, clubs: 12 }, { id: 'b2', type: 'table', clubs: 12, games: 2 }, { id: 'b3', type: 'exit', exit: 'champion' }],
   wires: [{ id: 'w1', from: 'b1', to: 'b2' }, { id: 'w2', from: 'b2', to: 'b3', first: 1, count: 1 }],
 });
@@ -39,7 +39,7 @@ describe('a new design from blocks', () => {
     if (design.kind !== 'blocks') return;
     expect(design.options).toEqual(start());
     expect(inspectBlocks(design.options).ok).toBe(true);
-    expect(working.designs[0]).toMatchObject({ path: 'UEFA/SCOT/C9002', error: null });
+    expect(working.designs[0]).toMatchObject({ path: 'UEFA/SCOT/C9005', error: null });
     expect(working.counts.errors).toBe(0);
   });
 
@@ -213,7 +213,7 @@ describe('changing a board', () => {
     // The table still has 12 places, and the board says so rather than changing it by itself.
     expect(blocksFlow(ctx, moved).vm.blocks.find((b) => b.key === 'b2')!.problem).toBe('24 clubs come in and it has room for 12');
     // A league the database does not know keeps the number of clubs the entry had.
-    expect(setLeague(start(), 9002, 0).blocks[0]).toEqual({ id: 'b1', type: 'entryLeague', league: 9002, clubs: 12 });
+    expect(setLeague(start(), 9005, 0).blocks[0]).toEqual({ id: 'b1', type: 'entryLeague', league: 9005, clubs: 12 });
   });
 
   it('changes what a wire takes, and the order wires fill a block in', () => {
@@ -355,7 +355,7 @@ describe('wires that skip a stage', () => {
 describe('an entry by any fill task (ENTRY.md §5.2)', () => {
   /** What a new "From blocks" design under a confederation starts as: a pot of eight into four ties. */
   const cup = (): BlocksOptions => ({
-    assetId: 9002, compType: 'CUP', season: SEASON.JUL, yearReal: 2026,
+    assetId: 9005, compType: 'CUP', season: SEASON.JUL, yearReal: 2026,
     blocks: [{ id: 'b1', type: 'pot', clubs: 8, drawn: false }, { id: 'b2', type: 'knockout', ties: 4, legs: 1, pairing: 'seeded' }],
     wires: [{ id: 'w1', from: 'b1', to: 'b2', first: 1, count: 8 }],
   });

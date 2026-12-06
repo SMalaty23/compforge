@@ -74,7 +74,7 @@ export interface ValidateOptions {
   db?: DbLookup;
   /**
    * Local display-name overrides from the project file, keyed by string id
-   * (`TrophyName_Abbr15_9001`). A competition whose string is missing from the
+   * (`TrophyName_Abbr15_1336`). A competition whose string is missing from the
    * database but has an override is a warning instead of an error (CLAUDE.md §5).
    */
   nameOverrides?: ReadonlyMap<string, string> | Readonly<Record<string, string>>;

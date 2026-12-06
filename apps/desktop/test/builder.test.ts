@@ -41,7 +41,7 @@ describe('the Builder with a project', () => {
   const zones = { champion: true, promotion: 2, promotionPlayoff: 4, relegation: 3, relegationPlayoff: 0 };
   const { state, working, ctx } = built([
     ['league', 'UEFA/ENGL', named('Second Division', { leagueId: 14, teams: 24, zones, promotesTo: 13, relegatesTo: 60 })],
-    ['playoff', 'UEFA/ENGL', named('Second Division Play-Off', { table: 'UEFA/ENGL/C9002/S1/G1' })],
+    ['playoff', 'UEFA/ENGL', named('Second Division Play-Off', { table: 'UEFA/ENGL/C9005/S1/G1' })],
     ['cup', 'UEFA/SCOT', named('Thistle Cup')],
     ['playoff', 'UEFA', named('Nowhere Play-Off')],
   ]);
@@ -49,9 +49,9 @@ describe('the Builder with a project', () => {
   it('lists the designs with their format and place, and says which cannot be built', () => {
     const vm = builderView(ctx, state, working, null);
     expect(vm.rows.map((r) => [r.design.id, r.where, r.built.path])).toEqual([
-      ['d1', 'League · England', 'UEFA/ENGL/C9002'],
-      ['d2', 'Promotion play-off · England', 'UEFA/ENGL/C9003'],
-      ['d3', 'Cup · Scotland', 'UEFA/SCOT/C9004'],
+      ['d1', 'League · England', 'UEFA/ENGL/C9005'],
+      ['d2', 'Promotion play-off · England', 'UEFA/ENGL/C9006'],
+      ['d3', 'Cup · Scotland', 'UEFA/SCOT/C9007'],
       ['d4', 'Promotion play-off · European FA', null],
     ]);
     expect(vm.rows[3]!.built.error).toMatch(/\S/);
@@ -72,7 +72,7 @@ describe('the Builder with a project', () => {
       { file: 'schedule', lines: 46 }, { file: 'tasks', lines: 7 }, { file: 'initteams', lines: 4 }, { file: 'objectives', lines: 3 }, { file: 'compids', lines: 1 },
     ]);
     expect(open!.issues.map((i) => [i.sev, i.code])).toEqual([['warn', 'name.missing']]);
-    expect(open!.issues[0]!.msg).toContain('TrophyName_Abbr15_9002');
+    expect(open!.issues[0]!.msg).toContain('TrophyName_Abbr15_9005');
   });
 
   it('follows the play-off into the exit of its league', () => {
@@ -108,11 +108,11 @@ describe('the Builder with a project', () => {
 
   it('offers the league tables and competitions of its country, the designed ones too', () => {
     const vm = builderView(ctx, state, working, 'd2');
-    expect(vm.tables.map((t) => t.value)).toEqual(expect.arrayContaining(['UEFA/ENGL/C13/S1/G1', 'UEFA/ENGL/C14/S1/G1', 'UEFA/ENGL/C9002/S1/G1']));
-    expect(vm.tables.find((t) => t.value === 'UEFA/ENGL/C9002/S1/G1')).toMatchObject({ slots: 24, label: 'Second Division: League (24 places)' });
+    expect(vm.tables.map((t) => t.value)).toEqual(expect.arrayContaining(['UEFA/ENGL/C13/S1/G1', 'UEFA/ENGL/C14/S1/G1', 'UEFA/ENGL/C9005/S1/G1']));
+    expect(vm.tables.find((t) => t.value === 'UEFA/ENGL/C9005/S1/G1')).toMatchObject({ slots: 24, label: 'Second Division: League (24 places)' });
     expect(vm.comps.map((c) => c.label)).toEqual(expect.arrayContaining(['Premier League', 'Emirates FA Cup', 'Second Division']));
     // It cannot read itself.
-    expect(vm.comps.map((c) => c.value)).not.toContain('UEFA/ENGL/C9003');
+    expect(vm.comps.map((c) => c.value)).not.toContain('UEFA/ENGL/C9006');
   });
 });
 
@@ -129,8 +129,8 @@ describe('an Apertura and a Clausura in the Builder', () => {
   const { open, rows } = builderView(ctx, state, working, 'd1');
 
   it('are one row and one open design with two competitions', () => {
-    expect(rows.map((r) => [r.where, r.built.paths])).toEqual([['Apertura / Clausura · Mexico', ['CCAF/MEXI/C9002', 'CCAF/MEXI/C9003']]]);
-    expect(open!.parts).toEqual([{ label: 'Apertura', path: 'CCAF/MEXI/C9002' }, { label: 'Clausura', path: 'CCAF/MEXI/C9003' }]);
+    expect(rows.map((r) => [r.where, r.built.paths])).toEqual([['Apertura / Clausura · Mexico', ['CCAF/MEXI/C9005', 'CCAF/MEXI/C9006']]]);
+    expect(open!.parts).toEqual([{ label: 'Apertura', path: 'CCAF/MEXI/C9005' }, { label: 'Clausura', path: 'CCAF/MEXI/C9006' }]);
     expect(open!.crumbs).toBe('New · CCAF › Mexico · Apertura / Clausura');
   });
 
@@ -154,10 +154,10 @@ describe('an Apertura and a Clausura in the Builder', () => {
     expect(open!.writes.find((w) => w.file === 'advancement')).toEqual({ file: 'advancement', lines: 40 });
     expect(open!.writes.find((w) => w.file === 'compids')).toEqual({ file: 'compids', lines: 2 });
     // Liga MX itself (341) belongs to the stock pair, so the new pair starts with a league id the database does not have yet.
-    expect(state.designs[0]).toMatchObject({ options: { leagueId: 9004 } });
+    expect(state.designs[0]).toMatchObject({ options: { leagueId: 9007 } });
     // CompForge writes that league into the database; until it has clubs there is nobody to fill the tables from.
     expect(open!.issues.map((i) => [i.sev, i.code]).sort()).toEqual([['error', 'league.empty'], ['warn', 'name.missing'], ['warn', 'name.missing']]);
-    expect(open!.league).toMatchObject({ leagueId: 9004, places: 18, error: null, spec: { like: 341, countryId: 83, level: 1 } });
+    expect(open!.league).toMatchObject({ leagueId: 9007, places: 18, error: null, spec: { like: 341, countryId: 83, level: 1 } });
   });
 });
 
@@ -251,7 +251,7 @@ describe('groups, then a knockout: the ways stock has (KNOCKOUT.md)', () => {
 
   it('lists what can be played many times over: a competition with a group stage', () => {
     const { state, working, ctx: made } = built([['groupsKnockout', 'UEFA/SWED'], ['cup', 'UEFA/SCOT'], ['league', 'UEFA/ENGL', options({ leagueId: 14, teams: 24 })]]);
-    expect(builderView(made, state, working, 'd1').open!.checkable).toEqual([{ label: '', path: 'UEFA/SWED/C9002' }]);
+    expect(builderView(made, state, working, 'd1').open!.checkable).toEqual([{ label: '', path: 'UEFA/SWED/C9005' }]);
     expect(builderView(made, state, working, 'd2').open!.checkable).toEqual([]);
     expect(builderView(made, state, working, 'd3').open!.checkable).toEqual([]);
   });

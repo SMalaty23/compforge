@@ -288,8 +288,8 @@ describe('the entries of a board of blocks', () => {
   if (design.kind !== 'blocks') throw new Error('not a blocks design');
 
   it('are the clubs each entry block seats, in the order of the wires', () => {
-    expect(project.working.designs[0]).toMatchObject({ path: 'CAF/C9002', error: null });
-    const entries = boardEntries(project.ctx, design.options, 'CAF/C9002');
+    expect(project.working.designs[0]).toMatchObject({ path: 'CAF/C9005', error: null });
+    const entries = boardEntries(project.ctx, design.options, 'CAF/C9005');
     expect([...entries.pots]).toEqual([['b1', { filled: 8, places: 8 }]]);
     expect([...entries.rows].map(([id, row]) => [id, row.label, row.clubs.map((c) => `${c.place} ${c.name}`)])).toEqual([
       ['b3', 'Pick teams', ['1 Arsenal', '2 Liverpool']],
@@ -304,12 +304,12 @@ describe('the entries of a board of blocks', () => {
   });
 
   it('are nothing while the board is not built, or is another board than the one that was built', () => {
-    expect(boardEntries(project.ctx, null, 'CAF/C9002')).toEqual({ rows: new Map(), pots: new Map() });
+    expect(boardEntries(project.ctx, null, 'CAF/C9005')).toEqual({ rows: new Map(), pots: new Map() });
     expect(boardEntries(project.ctx, design.options, null)).toEqual({ rows: new Map(), pots: new Map() });
     // One entry fewer than the model has rows for: nothing is said about any of them.
     const fewer = { ...design.options, blocks: design.options.blocks.filter((b) => b.id !== 'b7'), wires: design.options.wires.filter((w) => w.from !== 'b7') };
-    expect(boardEntries(project.ctx, fewer, 'CAF/C9002').rows.size).toBe(0);
+    expect(boardEntries(project.ctx, fewer, 'CAF/C9005').rows.size).toBe(0);
     // The stock model has no such competition.
-    expect(boardEntries(ctx, design.options, 'CAF/C9002').rows.size).toBe(0);
+    expect(boardEntries(ctx, design.options, 'CAF/C9005').rows.size).toBe(0);
   });
 });

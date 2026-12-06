@@ -256,12 +256,12 @@ describe('Simulate season: what the dry run caught', () => {
   it('lists a rematch after the groups as a note, and takes the tick away (KNOCKOUT.md)', () => {
     // A copy of the EURO: six groups, the best four third-placed clubs go on, and one of them can meet the winner of its own group.
     const made = built([['groupsKnockout', 'UEFA/ENGL', named('Six Groups Cup', { enter: [{ league: 14, clubs: 24 }], groups: 6, groupSize: 4, through: 'bestThirds' })]]);
-    const seed = formatCheckView(made.ctx, 'UEFA/ENGL/C9002', 40)!.rematch!.seed;
+    const seed = formatCheckView(made.ctx, 'UEFA/ENGL/C9005', 40)!.rematch!.seed;
     const list = simulateView(made.ctx, { ...DEFAULTS, seed }, 'UEFA/ENGL').checks;
     const notes = list.filter((c) => c.state === 'note' && / meet again straight after the groups, in /.test(c.text));
     expect(notes.length).toBeGreaterThan(0);
     expect(notes[0]!.text).toMatch(/^202[67]\/2[78]: .+ and .+ were both in .+ and meet again straight after the groups, in .+\. Stock's EURO can do the same \(KNOCKOUT\.md\)\.$/);
-    expect(notes[0]!.path).toBe('UEFA/ENGL/C9002');
+    expect(notes[0]!.path).toBe('UEFA/ENGL/C9005');
     expect(list.some((c) => c.text === 'No two clubs of one group met again straight after the groups')).toBe(false);
     // A note holds nothing up.
     expect(list.filter((c) => c.state === 'bad' || c.state === 'warn')).toEqual([]);

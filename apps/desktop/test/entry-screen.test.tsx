@@ -268,10 +268,10 @@ describe('the entry blocks of a board', () => {
   if (design.kind !== 'blocks') throw new Error('not a blocks design');
   const vm = builderView(wctx, state, working, 'd1');
   const flow = blocksFlow(wctx, design.options);
-  const entries = boardEntries(wctx, design.options, 'CAF/C9002');
+  const entries = boardEntries(wctx, design.options, 'CAF/C9005');
   const inspector = (picked: Picked, withEntries = true): string => renderToString(
     <PickedInspector
-      ctx={wctx} vm={vm} options={design.options} flow={flow} setOptions={never} onPick={never} picked={picked} self="CAF/C9002"
+      ctx={wctx} vm={vm} options={design.options} flow={flow} setOptions={never} onPick={never} picked={picked} self="CAF/C9005"
       {...(withEntries ? { entries } : {})}
     />,
   );

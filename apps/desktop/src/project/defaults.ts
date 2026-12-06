@@ -11,16 +11,34 @@ import type { Ctx } from '../model/context.ts';
 import { isCompetition, stageKind, stagesOf, teamGroups } from '../model/structure.ts';
 import { nextDesignId, numbersOf, type Design, type DesignKind, type ProjectState } from './design.ts';
 
-/** Asset id 9001 is reserved for the Egyptian Premier League (CLAUDE.md section 4.9); new ones start after it. */
-export const FIRST_ASSET_ID = 9002;
+/**
+ * New asset ids are handed out from here. Below it are 9002 to 9004, which are Egypt's (see
+ * `RESERVED_ASSET_IDS`), and 9001. That one was kept for the Egyptian Premier League until
+ * 5 Dec 2026 and is kept for nothing now. It is still not handed out by itself, which is
+ * Claude's choice: the name Samer once added for it in FET as a test may still be there.
+ * Any of them can be typed in the Builder.
+ */
+export const FIRST_ASSET_ID = 9005;
+
+/** An asset id that is kept for one competition of a nation: its men's league of a tier, or its cup. */
+export type KeptAssetId = { assetId: number; nationId: number } & ({ tier: number } | { cup: true });
 
 /**
- * Asset ids Samer has kept for one league (CLAUDE.md section 4.9: "Use it for that league;
- * don't reallocate it"): the men's league of that tier in that nation.
+ * The asset ids Samer has kept for Egypt (5 Dec 2026, asked which ids are Egypt's: "1336,
+ * then 9002 to 9004"; CLAUDE.md section 4.9). The league is 1336, the id it has in his own
+ * export of 4 Dec 2026. Nothing else is given one of these by itself.
+ *
+ * When each is handed out is Claude's: a league's when a league of that tier is imported, the
+ * cup's to the first design of the Cup format under the nation.
  */
-export const RESERVED_ASSET_IDS: readonly { assetId: number; nationId: number; tier: number }[] = [
-  // The Egyptian Premier League: Samer added its name in FET by hand as a test.
-  { assetId: 9001, nationId: 111, tier: 1 },
+export const RESERVED_ASSET_IDS: readonly KeptAssetId[] = [
+  // The Egyptian Premier League.
+  { assetId: 1336, nationId: 111, tier: 1 },
+  // "Egypt Cup", as in his export.
+  { assetId: 9002, nationId: 111, cup: true },
+  // Egypt's second and third tiers.
+  { assetId: 9003, nationId: 111, tier: 2 },
+  { assetId: 9004, nationId: 111, tier: 3 },
 ];
 /** Stock pre-season tournaments are C90001 to C90011. */
 const FIRST_PRESEASON_CODE = 90012;
@@ -62,6 +80,17 @@ export function freeNumbers(ctx: Ctx, state: ProjectState, start: number, count:
 /** The first number from `start` that nothing uses. */
 export function freeNumber(ctx: Ctx, state: ProjectState, start: number): number {
   return freeNumbers(ctx, state, start, 1)[0]!;
+}
+
+/** The asset id that is kept for a nation's men's league of a tier, or for its cup, whether or not something has it. Null when none is kept. */
+export function keptIdOf(nationId: number, what: { tier: number } | 'cup'): number | null {
+  return RESERVED_ASSET_IDS.find((r) => r.nationId === nationId && (what === 'cup' ? 'cup' in r : 'tier' in r && r.tier === what.tier))?.assetId ?? null;
+}
+
+/** The same, while it is free: null too when a competition of the model or a design of the project has it already. */
+export function keptAssetId(ctx: Ctx, state: ProjectState, nationId: number, what: { tier: number } | 'cup'): number | null {
+  const kept = keptIdOf(nationId, what);
+  return kept !== null && !usedNumbers(ctx, state).has(kept) ? kept : null;
 }
 
 /** The nation a path is in (or is), or null for a confederation or the root. */
@@ -163,7 +192,10 @@ export function seasonYear(ctx: Ctx): number {
 export function newDesign(ctx: Ctx, state: ProjectState, kind: DesignKind, parent: string): Design {
   const id = nextDesignId(state);
   const name = DEFAULT_NAMES[kind];
-  const assetId = freeNumber(ctx, state, FIRST_ASSET_ID);
+  const nation = nationOf(ctx, parent);
+  const nationId = nation ? toInt(setting(ctx.model, nation.id, 'nation_id')) : NaN;
+  // The first cup under a nation that has an id kept for its cup gets that id (Egypt Cup: 9002).
+  const assetId = (kind === 'cup' && !Number.isNaN(nationId) ? keptAssetId(ctx, state, nationId, 'cup') : null) ?? freeNumber(ctx, state, FIRST_ASSET_ID);
   const season = seasonAt(ctx, parent);
   const leagues = leaguesAt(ctx, parent);
   const top = leagues[0];
