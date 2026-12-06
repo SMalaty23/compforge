@@ -9,7 +9,7 @@ import { createCtx, type Ctx } from './model/context.ts';
 import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
 import { EMPTY_PROJECT, madeClubsOf, parseProjectState, type ProjectState } from './project/design.ts';
-import { exportBlocker, exportDirOf, exportFileCount, planExport, tableFile } from './project/export.ts';
+import { exportBlocker, exportDirOf, exportFileCount, kitsToPaint, planExport, tableFile } from './project/export.ts';
 import { buildWorking, type Working } from './project/working.ts';
 import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
@@ -17,7 +17,7 @@ import { BuilderScreen } from './ui/Builder.tsx';
 import type { SquadsUi } from './ui/NationBuild.tsx';
 import { CompetitionScreen } from './ui/Competition.tsx';
 import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Import.tsx';
-import { Shell, type ExportPhase, type ExportUi } from './ui/Shell.tsx';
+import { Shell, type ExportPhase, type ExportUi, type KitsOutcome } from './ui/Shell.tsx';
 import { SimulateScreen } from './ui/Simulate.tsx';
 import { WorldScreen } from './ui/World.tsx';
 
@@ -102,6 +102,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb }: {
   const state = project?.state ?? EMPTY_PROJECT;
   const working = project?.working ?? buildWorking(ws, state);
   const builder = route.screen === 'builder' ? route.design : null;
+  const painted = kitsToPaint(working);
   const exportUi: ExportUi = {
     blocked: exportBlocker(working),
     designs: state.designs.length,
@@ -111,6 +112,8 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb }: {
     added: working.added,
     strings: working.strings.length,
     tables: working.tables.map((t) => tableFile(t.name)),
+    kits: painted.kits,
+    kitClubs: painted.clubs,
     // The dry run of what would be written: the same run the Simulate season screen opens on.
     dryRun: () => exportDryRun(ctx),
     phase: project?.phase ?? NOT_EXPORTING,
@@ -334,7 +337,21 @@ export function App(): ReactNode {
           const written = await source.write(check.plan.folder, file.name, file.bytes);
           dir = exportDirOf(written, file.name);
         }
-        setPhase({ step: 'done', dir, files: check.plan.files.length });
+        const files = check.plan.files.length;
+        if (check.plan.kits === 0) {
+          setPhase({ step: 'done', dir, files });
+          return;
+        }
+        // The kits the export lists are painted last. The files are written either way: kits that
+        // could not be painted are said so, with the command that paints them later.
+        setPhase({ step: 'painting', dir, files, kits: check.plan.kits });
+        let kits: KitsOutcome;
+        try {
+          kits = { painted: true, report: await source.paintKits(check.plan.folder) };
+        } catch (e) {
+          kits = { painted: false, why: e instanceof Error ? e.message : String(e) };
+        }
+        setPhase({ step: 'done', dir, files, kits });
       } catch (e) {
         setPhase({ step: 'failed', message: e instanceof Error ? e.message : String(e) });
       }

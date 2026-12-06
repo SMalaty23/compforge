@@ -8,7 +8,7 @@
  * refuses an export: the simulator is approximate (Samer: "warn, then let me export").
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { compOf, EXPORT_DIRS, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
+import { compOf, EXPORT_DIRS, KITS_DIR, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
 import type { ExportDryRun } from '../model/simulate.ts';
@@ -26,8 +26,13 @@ export interface NavTargets {
 export type ExportPhase =
   | { step: 'idle' }
   | { step: 'writing' }
-  | { step: 'done'; dir: string; files: number }
+  /** The files are written, and the kit maker is painting the kits they list (CLAUDE.md section 10). */
+  | { step: 'painting'; dir: string; files: number; kits: number }
+  | { step: 'done'; dir: string; files: number; kits?: KitsOutcome }
   | { step: 'failed'; message: string };
+
+/** What became of the kits an export lists: the kit maker's own report, or why they are not painted. The export's files are written either way. */
+export type KitsOutcome = { painted: true; report: string } | { painted: false; why: string };
 
 /** What the project adds, in words: "1 country and 2 competitions", "1 country, 1 competition and 20 clubs". Null when it adds nothing. */
 export function yours(ui: Pick<ExportUi, 'designs' | 'nations' | 'clubs'>): string | null {
@@ -61,6 +66,12 @@ export interface ExportUi {
    * An export puts them in a folder of their own, next to the folder with the compdata files (the engine's `EXPORT_DIRS`).
    */
   tables?: string[];
+  /**
+   * Painted kits the export lists for the kit maker (kits.json), and the clubs they are of. After the files are written the kit
+   * maker paints their textures into the export's `kits` folder.
+   */
+  kits?: number;
+  kitClubs?: number;
   /**
    * Play the dry run of what would be written and say what it found. It is only called when
    * the panel is opened: two seasons take a moment. Without it the panel shows no dry run.
@@ -205,14 +216,44 @@ function Status({ ws }: { ws: Workspace }): ReactNode {
   );
 }
 
+/** What became of an export's kits, under the folder it was written to. */
+function KitsNote({ kits, dir }: { kits: KitsOutcome; dir: string }): ReactNode {
+  if (!kits.painted) {
+    return (
+      <>
+        <p className="export-warn">The kits were not painted: {kits.why}</p>
+        <p className="muted">
+          The export itself is whole, and kits.json in it lists the kits. To paint them later: <code>npm run kits -- paint {dir}</code>
+        </p>
+      </>
+    );
+  }
+  // The kit maker's report ends with what it painted and what it leaves out; the lines before name each team.
+  const lines = kits.report.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '');
+  const said = lines.filter((line) => !/^\d+\s/.test(line));
+  return (
+    <p className="muted">
+      <span className="export-ok">The kit maker painted the kits into its <code>{KITS_DIR}</code> folder, a folder for each team.</span>{' '}
+      {said.join(' ')} Import the textures in FET; their rows are in teamkits.txt, among the tables.
+    </p>
+  );
+}
+
 /** What the Export to FET panel says: where it stands, what an export writes, and what is in its way. */
 export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: ExportUi; dry: DryRunState }): ReactNode {
   const { phase } = ui;
   const found = dry.step === 'done' ? dry.found.lines.length : 0;
+  const kits = ui.kits ?? 0;
   return (
     <div className="issues-panel export-panel" role="dialog" aria-label="Export to FET">
       <div className="issues-head"><b>Export to FET</b></div>
-      {phase.step === 'done' ? (
+      {phase.step === 'painting' ? (
+        <>
+          <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
+          <p className="export-path">{phase.dir}</p>
+          <p className="muted" role="status">The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder. That takes about a second a kit...</p>
+        </>
+      ) : phase.step === 'done' ? (
         <>
           <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
           <p className="export-path">{phase.dir}</p>
@@ -226,6 +267,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
               in {ui.tables!.length === 1 ? 'it' : 'them'}: import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
             </p>
           )}
+          {phase.kits !== undefined && <KitsNote kits={phase.kits} dir={phase.dir} />}
           <button type="button" className="export-again" onClick={ui.onConfirm}>Export again, to another new folder</button>
         </>
       ) : ui.blocked !== null ? (
@@ -244,7 +286,13 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
               Your new league and its clubs go into {listed(ui.tables ?? [])}: {ui.tables!.length === 1 ? 'the whole table' : 'the whole tables'}, to import into FET&apos;s database.
             </p>
           )}
-          {warnings > 0 && <p className="export-warn">{plural(warnings, 'warning')}. Read {warnings === 1 ? 'it' : 'them'} in the validator list before you export.</p>}
+          {kits > 0 && (
+            <p className="muted">
+              {plural(kits, 'painted kit')} of {plural(ui.kitClubs ?? 0, 'club')} {kits === 1 ? 'is' : 'are'} listed in kits.json. When the files are written, the kit maker
+              paints {kits === 1 ? 'its' : 'their'} textures into the export&apos;s <code>{KITS_DIR}</code> folder, a folder for each team.
+            </p>
+          )}
+          {warnings > 0 &&<p className="export-warn">{plural(warnings, 'warning')}. Read {warnings === 1 ? 'it' : 'them'} in the validator list before you export.</p>}
           <DryRunNote dry={dry} />
           {phase.step === 'failed' && <p className="export-blocked">The export stopped: {phase.message}</p>}
           <button type="button" className="export" disabled={phase.step === 'writing' || dry.step === 'running'} onClick={ui.onConfirm}>
@@ -267,7 +315,7 @@ function Export({ ws, ui }: { ws: Workspace; ui: ExportUi }): ReactNode {
   // The newest way to play the dry run, without making the effect below run on every render.
   const play = useRef(ui.dryRun);
   play.current = ui.dryRun;
-  const wanted = open && ui.blocked === null && ui.dryRun !== undefined && ui.phase.step !== 'done';
+  const wanted = open && ui.blocked === null && ui.dryRun !== undefined && ui.phase.step !== 'done' && ui.phase.step !== 'painting';
   // A dry run is of one set of data: when the project changes, the model is a new one and it is played again.
   const data = ws.model;
   useEffect(() => {

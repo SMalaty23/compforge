@@ -13,9 +13,16 @@
  * stay at the top of the export's folder. The engine names the two folders (`EXPORT_DIRS`),
  * and `compforge export` writes the same layout.
  *
+ * A project whose clubs have painted kits (CLAUDE.md section 10) also writes kits.json at
+ * the top: the list of kits the kit maker paints into the export's `kits` folder. The rows of
+ * those kits are in teamkits.txt, which is among the tables.
+ *
  * This file only decides what goes out. Writing is the data source's job.
  */
-import { exportCompdataFile, exportTableFile, FILES, formatStringsToAdd, PROJECT_VERSION, serializeTable, type Project } from '@compforge/engine';
+import {
+  exportCompdataFile, exportTableFile, FILES, formatKitManifest, formatStringsToAdd, KITS_FILE, PROJECT_VERSION, projectKits, serializeTable, type KitManifest,
+  type Project,
+} from '@compforge/engine';
 import { encodeText, type Workspace } from '../workspace/load.ts';
 import type { ProjectState } from './design.ts';
 import type { Working } from './working.ts';
@@ -37,7 +44,30 @@ export interface ExportPlan {
   strings: number;
   /** Database tables to import in FET: the ones the project wrote rows into, by file name (`teams.txt`). They are in the export's `squadfiles` folder. */
   tables: string[];
+  /** Kits the export lists for the kit maker to paint (kits.json), and how many clubs they are of. Both 0 when the project paints none. */
+  kits: number;
+  kitClubs: number;
   warnings: number;
+}
+
+/** The kits a project paints, counted. */
+export interface KitsToPaint {
+  /** The list the kit maker reads, or null when no club of the project has painted kits. */
+  manifest: KitManifest | null;
+  kits: number;
+  clubs: number;
+  /** Why the list cannot be made, or null. */
+  error: string | null;
+}
+
+/** The kits the kit maker is to paint for what the project makes (`projectKits`). A list that cannot be made says why. */
+export function kitsToPaint(working: Pick<Working, 'operations'>): KitsToPaint {
+  try {
+    const manifest = projectKits(working.operations);
+    return { manifest, kits: manifest?.kits.length ?? 0, clubs: new Set(manifest?.kits.map((k) => k.team)).size, error: null };
+  } catch (e) {
+    return { manifest: null, kits: 0, clubs: 0, error: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 export type ExportCheck = { ok: true; plan: ExportPlan } | { ok: false; reason: string };
@@ -61,6 +91,8 @@ export function exportBlocker(working: Working): string | null {
   if (unmade > 0) return `${unmade === 1 ? 'One club' : `${unmade} clubs`} cannot be written into the database yet. Open ${unmade === 1 ? 'its' : 'their'} league on the Import screen to see why.`;
   const unlisted = working.pools.filter((p) => p.error !== null).length;
   if (unlisted > 0) return `The clubs ${unlisted === 1 ? 'one competition adds' : `${unlisted} competitions add`} to a nation's pool cannot be written into the database yet. Open ${unlisted === 1 ? 'it' : 'them'} in the Builder to see why.`;
+  const kits = kitsToPaint(working);
+  if (kits.error !== null) return `The painted kits cannot be listed for the kit maker: ${kits.error}. Open the Kits screen to change them.`;
   if (working.counts.errors > 0 || working.files === null) {
     return `The validator has ${working.counts.errors === 1 ? 'an error' : `${working.counts.errors} errors`}. Nothing is exported until ${working.counts.errors === 1 ? 'it is' : 'they are'} fixed.`;
   }
@@ -84,9 +116,13 @@ export function exportDirOf(written: string, name: string): string {
   return written.slice(0, Math.max(slashed.lastIndexOf('/'), 0));
 }
 
-/** How many files an export writes: the compdata files, the database tables the project changed, the names to add when there are any, and the project. */
+/**
+ * How many files an export writes: the compdata files, the database tables the project changed, the names to add when there are any,
+ * the list of kits to paint when there are any, and the project. The textures of the kits are the kit maker's files and are not counted.
+ */
 export function exportFileCount(working: Working): number {
-  return FILES.filter((f) => working.files?.[f] !== undefined).length + working.tables.length + (working.strings.length > 0 ? 1 : 0) + 1;
+  return FILES.filter((f) => working.files?.[f] !== undefined).length + working.tables.length + (working.strings.length > 0 ? 1 : 0)
+    + (kitsToPaint(working).manifest !== null ? 1 : 0) + 1;
 }
 
 export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEncodings'>, state: ProjectState, working: Working, when: Date): ExportCheck {
@@ -103,6 +139,9 @@ export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEnc
     files.push({ name: exportTableFile(table.name), bytes: encodeText(serializeTable(table), base.dbEncodings?.[table.name.toLowerCase()] ?? 'utf8') });
   }
   if (working.strings.length > 0) files.push({ name: STRINGS_TO_ADD, bytes: encodeText(formatStringsToAdd(working.strings), 'utf8') });
+  // The kits to paint: their rows are in teamkits.txt above, written from the same designs.
+  const kits = kitsToPaint(working);
+  if (kits.manifest !== null) files.push({ name: KITS_FILE, bytes: encodeText(formatKitManifest(kits.manifest), 'utf8') });
 
   // The project as the command line reads it: `compforge export project.json <out>` gives the same compdata again.
   const project: Project = {
@@ -117,6 +156,9 @@ export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEnc
 
   return {
     ok: true,
-    plan: { folder: exportFolder(when), files, strings: working.strings.length, tables: working.tables.map((t) => tableFile(t.name)), warnings: working.counts.warnings },
+    plan: {
+      folder: exportFolder(when), files, strings: working.strings.length, tables: working.tables.map((t) => tableFile(t.name)),
+      kits: kits.kits, kitClubs: kits.clubs, warnings: working.counts.warnings,
+    },
   };
 }

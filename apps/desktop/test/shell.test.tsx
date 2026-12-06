@@ -132,6 +132,40 @@ describe('shell', () => {
       const one = visibleText(panel({ step: 'none' }, { phase, files: 14, designs: 1, strings: 1, tables: ['leagues.txt'] }));
       expect(one).toContain("Its squadfiles folder has the database table with your new league and its clubs in it: import it into FET's database as well.");
     });
+
+    it('says what becomes of painted kits: listed, then painted by the kit maker into a folder for each team (Samer)', () => {
+      const dir = 'exports/compforge-20261206-101500';
+      // Before: the kits are listed, and the kit maker paints them once the files are written.
+      const before = visibleText(panel({ step: 'none' }, { files: 26, designs: 1, kits: 60, kitClubs: 20 }));
+      expect(before).toContain('60 painted kits of 20 clubs are listed in kits.json. When the files are written, the kit maker paints their textures into the export\'s kits folder, a folder for each team.');
+      expect(visibleText(panel({ step: 'none' }, { kits: 1, kitClubs: 1 }))).toContain('1 painted kit of 1 club is listed in kits.json. When the files are written, the kit maker paints its textures');
+      // A project that paints none says nothing about kits.
+      expect(visibleText(panel({ step: 'none' }))).not.toContain('kits');
+
+      // While the kit maker runs the files are there already, and there is no button to press.
+      const painting = panel({ step: 'none' }, { phase: { step: 'painting', dir, files: 26, kits: 60 }, kits: 60, kitClubs: 20 });
+      expect(visibleText(painting)).toContain(`Wrote 26 files to a new folder: ${dir}`);
+      expect(visibleText(painting)).toContain('The kit maker is painting 60 kits into its kits folder. That takes about a second a kit...');
+      expect(painting).not.toContain('<button');
+
+      // Painted: the kit maker's own closing words, without its line for every team.
+      const report = [
+        '  20000  Nile City: home, away, goalkeeper', '  20001  Delta Stars: home',
+        `Painted 4 kits of 2 teams into ${dir}/kits (72 files).`,
+        "Shirts only: shorts and socks need a sample set of their own, and crest and maker's logo are blank.", '',
+      ].join('\r\n');
+      const painted = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: true, report } } }));
+      expect(painted).toContain('The kit maker painted the kits into its kits folder, a folder for each team.');
+      expect(painted).toContain(`Painted 4 kits of 2 teams into ${dir}/kits (72 files). Shirts only: shorts and socks need a sample set of their own, and crest and maker's logo are blank.`);
+      expect(painted).toContain('Import the textures in FET; their rows are in teamkits.txt, among the tables.');
+      expect(painted).not.toContain('Nile City');
+
+      // Not painted: the export is whole all the same, and the command that paints it later is named.
+      const failed = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: false, why: 'The kit maker is a Python tool, and "python" was not found.' } } }));
+      expect(failed).toContain(`Wrote 26 files to a new folder: ${dir}`);
+      expect(failed).toContain('The kits were not painted: The kit maker is a Python tool, and "python" was not found.');
+      expect(failed).toContain(`The export itself is whole, and kits.json in it lists the kits. To paint them later: npm run kits -- paint ${dir}`);
+    });
   });
 
   it('says what is on screen: the stock data, with nothing added', () => {
