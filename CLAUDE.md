@@ -790,6 +790,11 @@ Asked in the chat on 6 Dec 2026, with choices to pick from, before anything of t
 - may the kit tool use Pillow, the Python image library (the scraper uses the standard library only): "Yes, use Pillow" (§10). The other choice was "No, standard library only".
 - a kit also has a crest and a maker's-logo texture, which are his to supply; what should a painted kit carry until he does: "Blank ones", a fully transparent crest and logo (§10). The other choices were "The sample's" and "Leave the files out".
 
+Asked in the chat on 6 Dec 2026, later, with choices to pick from, while the kit maker was being built:
+- is the split of the jersey's texture right (he was sent the picture `data/kits/regions-check.png`: the front below, the back above, a sleeve at each side, side panels at the top corners, with hem, cuffs, collar and label): "Yes, paint from it" (§10). The other choice was "Change it". The map he saw has lost a few stray pixels since: the dotted outlines of the sample's `taa` map are no longer read as trim (the strips are 2.1% of the texture, where they were 2.2%).
+- the two strips beside the side panels, which are dark on the Egypt sample like its collar and cuffs: does he know what they are on the shirt: "Not sure" (§10). The other choices were "Collar pieces" and "Stripes down the sides". They are painted in the trim colour, as the sample has them.
+- painted kits copy the row of the Egypt away kit, a national team's kit: its row puts a number on the chest and has an armband only national teams have, and club kits in the game have no chest number (2,476 of 2,479 rows); what should a painted club kit have: "The like-club's". So chest number and captain's armband are taken from the home kit of the club it is made like, and every other cell stays the sample kit's (§10). The other choice was "The sample's row whole". The question said which choice Claude recommended, and he picked that one.
+
 **Still OPEN — ask, don't guess** (an answered item keeps its number, because code and messages point at the numbers):
 1. **Hard limits** other than 64 teams per league: unknown. Keep them in `limits.json` (known: `maxTeamsPerLeague: 64`; everything else `null`). When testing hits one, record it and tell Samer.
 2. **weather.txt:** order of p2/p3/p5 (Samer's notes list one fewer field than the files have).
