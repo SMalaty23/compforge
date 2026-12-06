@@ -87,7 +87,10 @@ describe('compforge simulate', () => {
     expect(json.seasons[0]!.games).toBeGreaterThan(5000);
     const fallbacks = json.seasons[0]!.findings.filter((f) => f.code === 'fallback');
     expect(fallbacks.length).toBeGreaterThan(0);
-    expect(fallbacks.every((f) => f.sev === 'info' && f.text.includes('were named twice'))).toBe(true);
+    // A double winner of a super cup, and the Libertadores, whose two Argentine champions are one club.
+    expect(fallbacks.every((f) => f.sev === 'info' && /were named twice|were in already/.test(f.text))).toBe(true);
+    expect(fallbacks.some((f) => f.text.includes('were named twice'))).toBe(true);
+    expect(fallbacks.some((f) => /^C1003\/S1\/G1: .+ were in already, so the place went to .+, the best-placed club of .+ that was not in\.$/.test(f.text))).toBe(true);
     // Another seed is another season.
     const other = JSON.parse(run('simulate', 'reference/stock', '--seasons', '1', '--seed', '8', '--json').out) as typeof json;
     expect(other.seasons[0]!.played).toBe(json.seasons[0]!.played);

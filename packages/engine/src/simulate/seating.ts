@@ -15,20 +15,24 @@
  * How sure each reading is (`EntryOutcome.reading`):
  *  - `confirmed`: Samer has said what the game does (CLAUDE.md §4.5): a league's clubs go in
  *    by the table as it stands, a club that is in already does not come again, a fill takes
- *    the next free places, a table fill takes the first n of last season's table, and a
- *    double winner's place goes to the cup's runner-up or to the backup league's next club.
+ *    the next free places, a table fill takes the first n of last season's table, a double
+ *    winner's place goes to the cup's runner-up, a row that names a backup league gives the
+ *    place of a club that is in already to that league's next club, and a nation row searches
+ *    every list of the competition's kind.
  *  - `paper`: ENTRY.md's reading, which the paper itself marks INFERRED. The numbers of stock
  *    fit it; no test in the game has shown it. These are: `FillFromLeagueMaxFromCountry` as
  *    "the next n of the league, while its country has fewer than the cap in the competition";
  *    `FillFromCompTablePosBackupSameLeague` with the club's own league as the backup; a table
  *    that one competition reads more than once, each row taking the next places; and leaving
  *    out the clubs of a competition this one depends on.
+ *  - `own`: the dry run's own reading, where no file says and nobody knows. There is one: a
+ *    nation row that has more clubs to pick from than it takes. Samer allowed it on
+ *    5 Dec 2026: the clubs of the competition's own list first, then the file's order.
  *
- * Nothing is made up here. A row whose rule or whose data is not known closes its group and
- * its competition: what the rows after it would do with a half-filled competition says
- * nothing, so they are not applied. That is so for the coefficient rows (no file says which
- * rank a country holds, CLAUDE.md §12 item 5) and for `FillFromSpecialTeamsWithNation` (which
- * of a nation's clubs come is not known, ENTRY.md question 2).
+ * Apart from that one order, nothing is made up here. A row whose rule or whose data is not
+ * known closes its group and its competition: what the rows after it would do with a
+ * half-filled competition says nothing, so they are not applied. That is so for the
+ * coefficient rows (no file says which rank a country holds, CLAUDE.md §12 item 5).
  */
 import { entryCount, entryRuleOf, isEntryRow, type EntryRule } from '../entry.ts';
 import { setting, settingsAll, slotCount, type CompNode, type Model } from '../model.ts';
@@ -36,6 +40,7 @@ import { TASK_COL } from '../schema.ts';
 import { toInt } from '../util.ts';
 import { competitions, groupKind, teamGroups, type GroupKind } from './structure.ts';
 import type { SeasonStart, SimCode, SimSeverity, SimWhy } from './types.ts';
+import { nationPool } from './world.ts';
 
 /** Where the club in a place came from. */
 export type SeatOrigin =
@@ -55,6 +60,10 @@ export type SeatOrigin =
    * the next one of the cup's table (`cupPlace`), or, when the cup had nobody left to give, the
    * best-placed club of the backup league (`league`). CONFIRMED, Samer; CLAUDE.md §4.5.
    *
+   * `backup`: the row itself names the league (`FillFromCompTableBackupLeague`), and that
+   * league's best-placed club came straight away, without the cup being asked for its next
+   * club (CONFIRMED, Samer, 5 Dec 2026). `cup` is then the competition whose table named the club.
+   *
    * `own`: the row names no league; the backup is the league the named club plays in
    * (`FillFromCompTablePosBackupSameLeague`, ENTRY.md §2.6). `cup` is then the competition whose
    * table named the club. `parent`: the named club was not in this competition but in one it
@@ -62,8 +71,13 @@ export type SeatOrigin =
    */
   | {
     kind: 'instead'; of: number; named: { comp: number; place: number }; cup: number; cupPlace: number | null; league: number | null;
-    own?: true; parent?: number;
-  };
+    backup?: true; own?: true; parent?: number;
+  }
+  /**
+   * `FillFromSpecialTeamsWithNation`: a club of a nation out of teamnationlinks.txt. `list` is
+   * the list its row is in (a league id: 1003, the Libertadores' own list).
+   */
+  | { kind: 'nation'; nation: number; list: number };
 
 export interface StartSeat {
   team: number;
@@ -104,7 +118,7 @@ export interface StartFinding {
 }
 
 /** How sure the reading is that a row was applied by (see the head of this file). */
-export type EntryReading = 'confirmed' | 'paper';
+export type EntryReading = 'confirmed' | 'paper' | 'own';
 
 /** Why a row passed a club over. */
 export type PassedWhy =
@@ -161,7 +175,7 @@ export interface Seating {
 
 const WHY = {
   coefficient: 'Its clubs come by country coefficient rank, and no file says which rank a country holds (open question 5).',
-  special: 'It takes clubs of a nation out of teamnationlinks.txt (FillFromSpecialTeamsWithNation), and which of that nation\'s clubs come is not known (ENTRY.md question 2).',
+  special: 'It takes clubs of a nation out of teamnationlinks.txt (FillFromSpecialTeamsWithNation), and that table or leagues.txt is not loaded.',
 } as const;
 
 /** The competitions a competition depends on (`advance_teamcompdependency` on the competition), as compobj ids. */
@@ -376,6 +390,56 @@ export function seatSeasonStart(model: Model, start: SeasonStart, due: (comp: Co
     return [...new Set([...final, ...now])];
   };
 
+  /**
+   * `FillFromSpecialTeamsWithNation count, nation`: clubs of a nation out of teamnationlinks.txt
+   * (ENTRY.md §2.10). CONFIRMED (Samer, 5 Dec 2026): every list of the competition's kind is
+   * searched, the men's club lists for a men's competition and the women's for a women's, never
+   * a list of national teams. Stock fits it: with the two CONMEBOL lists read together every pot
+   * of the Libertadores and of the Sudamericana is exactly full, and with its own list alone the
+   * Libertadores' qualifying pot is one club short.
+   *
+   * Which of a nation's clubs come first is in no file. The dry run takes the clubs of the
+   * competition's own list first (the list whose id is its asset id: 1003 for the
+   * Libertadores), then the others, each in the order of the file (`nationPool`). That is its
+   * own reading, which Samer allowed on 5 Dec 2026; a row that had more clubs to pick from
+   * than it seated says so (`own`).
+   */
+  const fillFromNation = (group: Open, out: EntryOutcome, rule: Extract<EntryRule, { kind: 'nation' }>): void => {
+    const book = start.nations;
+    if (!book || book.pool === null) {
+      block(group, out, 'task', WHY.special);
+      return;
+    }
+    if (waitsFor(group, out)) return;
+    const already = inCompetition.get(group.comp) ?? new Set<number>();
+    // The clubs that can still come, in the order they are taken. A club that is passed over is
+    // only written down while the row is still looking for clubs.
+    const open: { team: number; list: number }[] = [];
+    for (const row of nationPool(model, book, group.comp, rule.nation)) {
+      const parent = already.has(row.team) ? undefined : parentWith(group.comp, row.team);
+      if (already.has(row.team) || parent !== undefined) {
+        if (open.length >= rule.count) continue;
+        out.passed.push({ team: row.team, why: parent === undefined ? 'in' : 'parent' });
+        // ENTRY.md §1 (INFERRED): the clubs of a competition this one depends on are left out.
+        if (parent !== undefined) paper(out);
+        continue;
+      }
+      open.push(row);
+    }
+    let taken = 0;
+    for (const row of open.slice(0, rule.count)) {
+      const free = freeSeats(group)[0];
+      if (free === undefined) {
+        out.over = rule.count - taken;
+        break;
+      }
+      seat(group, out, free, row.team, { kind: 'nation', nation: rule.nation, list: row.list });
+      taken++;
+    }
+    // More clubs could have come than did: which ones came is the order's doing.
+    if (taken > 0 && open.length > taken) out.reading = 'own';
+  };
+
   /** How many places of a table each competition has read so far: `<comp>:<source>` -> places. */
   const readSoFar = new Map<string, number>();
   /** The table each club of a group came from at the start of the season: group -> club -> competition. */
@@ -436,8 +500,12 @@ export function seatSeasonStart(model: Model, start: SeasonStart, due: (comp: Co
     }
 
     // Then a club for every place whose own club was in already: a double winner. Stock does this
-    // itself (CLAUDE.md §4.5). CONFIRMED (Samer): the cup's runner-up takes the place; and when the
-    // cup has nobody left to give, the best-placed club of the backup league its fill names.
+    // itself (CLAUDE.md §4.5). Who comes depends on the row.
+    //  - A row that names a backup league (`FillFromCompTableBackupLeague`): that league's
+    //    best-placed club that is not in (CONFIRMED, Samer, 5 Dec 2026: "The league's next club").
+    //  - A row that names none (`FillFromCompTable`): the cup's runner-up takes the place; and
+    //    when the cup has nobody left to give, the best-placed club of the backup league that
+    //    the cup's own fill of this group names (CONFIRMED, Samer, 30 Nov 2026).
     // That club takes the next free place, after the clubs this fill named once (CONFIRMED, Samer,
     // 2 Dec 2026: with Barcelona winning the Copa and LaLiga, Barcelona meet Atlético, LaLiga's
     // third, and Real Madrid, its second, meet the Copa's runner-up).
@@ -447,6 +515,7 @@ export function seatSeasonStart(model: Model, start: SeasonStart, due: (comp: Co
       const free = freeSeats(group)[0];
       if (free === undefined) return;
       const extra = parent === undefined ? {} : { parent };
+      const wasIn = parent === undefined ? 'were in already' : `are in ${obj(parent)}`;
       if (backup === 'own') {
         // ENTRY.md §2.6 (INFERRED from the task's name): the backup is the league the club plays in.
         const league = leagueOf.get(team);
@@ -456,7 +525,19 @@ export function seatSeasonStart(model: Model, start: SeasonStart, due: (comp: Co
           return;
         }
         seat(group, out, free, instead, { kind: 'instead', of: team, named: { comp: source, place }, cup: source, cupPlace: null, league, own: true, ...extra });
-        find('info', 'fallback', group, `${here}: ${club(team)} were in already, so the place went to ${club(instead)}, the best-placed club of {league:${league}} that was not in.`);
+        find('info', 'fallback', group, `${here}: ${club(team)} ${wasIn}, so the place went to ${club(instead)}, the best-placed club of {league:${league}} that was not in.`);
+        continue;
+      }
+      if (backup !== null) {
+        const instead = Number.isNaN(backup) ? undefined : bestPlaced(backup).find((t) => !isIn(t));
+        if (instead === undefined) {
+          block(group, out, 'double-winner', `${club(team)} would come into ${here} twice, and {league:${backup}}, the backup league the row names, has no club left that is not in.`);
+          return;
+        }
+        seat(group, out, free, instead, { kind: 'instead', of: team, named: { comp: source, place }, cup: source, cupPlace: null, league: backup, backup: true, ...extra });
+        // A later row that names this club again finds it as a club of this table's row.
+        from.set(instead, source);
+        find('info', 'fallback', group, `${here}: ${club(team)} ${wasIn}, so the place went to ${club(instead)}, the best-placed club of {league:${backup}} that was not in.`);
         continue;
       }
       const cups = [...new Set([from.get(team), source])].filter(isCup);
@@ -561,7 +642,7 @@ export function seatSeasonStart(model: Model, start: SeasonStart, due: (comp: Co
         case 'tableBackupOwnLeague': fillFromTable(group, out, rule.comp, rule.count, 'own'); break;
         case 'coefficient':
         case 'coefficientSeason': block(group, out, 'coefficient', WHY.coefficient); break;
-        case 'nation': block(group, out, 'task', WHY.special); break;
+        case 'nation': fillFromNation(group, out, rule); break;
         case 'unknown': block(group, out, 'task', `${obj(group.id)} is filled by ${rule.action || 'a task with no name'}${rule.action in KNOWN_SHAPES ? ', with numbers that task does not have in stock' : ', a task the simulator has no reading for'}.`); break;
       }
     }

@@ -340,6 +340,19 @@ describe('other shapes', () => {
     expect(italy.members.map((m) => m.source)).toEqual(['1st of Serie A Enilive last season', '2nd of Coppa Italia last season, in for Lombardia FC']);
   });
 
+  it('a row that names a fallback league gives the place to that league\'s next club (CONFIRMED, Samer, 5 Dec 2026)', () => {
+    // Stock: both Argentine tournaments name Rosario Central first, and the Libertadores takes the champion of each by a row that names league 353.
+    const pot = groupMembers(ctx, ctx.model.nodes.get(resolvePath(ctx.model, 'CNBL/C1003/S1/G1')!)!);
+    expect(pot.members.slice(7, 9).map((m) => [m.club?.name, m.source])).toEqual([
+      ['Rosario Central', '1st of Torneo Apertura last season'],
+      ['Vélez Sarsfield', 'Best-placed club of Liga Profesional de Fútbol that is not in, in for Rosario Central'],
+    ]);
+    expect(pot.notes).toEqual(['Rosario Central are in already, so the place goes to Vélez Sarsfield, the best-placed club of Liga Profesional de Fútbol that is not in. The row names that league as its fallback.']);
+    // A club that came by a nation row says which nation it counts for.
+    expect(pot.members[2]).toMatchObject({ club: { name: 'Palmeiras' }, source: 'Club of Brazil', provisional: false });
+    expect(pot.members.every((m) => m.club !== null)).toBe(true);
+  });
+
   it('seats a pot by the league table as it stands, without the clubs that are in already', () => {
     // The Copa del Rey: four clubs from last season's tables, then a pot of 18 from LaLiga's 20 and
     // the league below, then a pot of 20 from that league again (CLAUDE.md section 4.5).

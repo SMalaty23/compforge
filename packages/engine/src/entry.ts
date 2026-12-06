@@ -28,7 +28,10 @@ export type EntryRule =
   | { kind: 'team'; slot: number; team: number }
   /** `FillFromCompTable`: the first `count` of another competition's table (or of its own: the holder). */
   | { kind: 'table'; comp: number; count: number }
-  /** `FillFromCompTableBackupLeague`: the first `count` of a competition's table; for a club that is in already, the next of `league`. */
+  /**
+   * `FillFromCompTableBackupLeague`: the first `count` of a competition's table; for a club that
+   * is in already, the best-placed club of `league` that is not in (CONFIRMED, Samer, 5 Dec 2026).
+   */
   | { kind: 'tableBackupLeague'; comp: number; league: number; count: number }
   /** `FillFromCompTablePosBackupSameLeague`: the same, the backup being the winner's own league (one row in stock). */
   | { kind: 'tableBackupOwnLeague'; comp: number; count: number }
@@ -59,10 +62,14 @@ export const ENTRY_SOURCE: Readonly<Record<EntryKind, EntrySource>> = {
  *  - `paper`: ENTRY.md's reading, which the paper itself marks INFERRED. The numbers of
  *    stock fit it; no test in the game has shown it.
  *  - `unknown`: nobody has a reading.
+ *
+ * A nation row is `confirmed` for which lists of teamnationlinks it searches (Samer,
+ * 5 Dec 2026). In which order a nation's clubs come is the dry run's own reading; a row that
+ * had to pick says so in what it did (`EntryOutcome.reading` is then `own`).
  */
 export const ENTRY_READING: Readonly<Record<EntryKind, 'confirmed' | 'paper' | 'unknown'>> = {
   league: 'confirmed', team: 'confirmed', table: 'confirmed', tableBackupLeague: 'confirmed',
-  tableBackupOwnLeague: 'paper', leagueCapped: 'paper', coefficient: 'paper', coefficientSeason: 'paper', nation: 'paper', unknown: 'unknown',
+  tableBackupOwnLeague: 'paper', leagueCapped: 'paper', coefficient: 'paper', coefficientSeason: 'paper', nation: 'confirmed', unknown: 'unknown',
 };
 
 /** One fill row of tasks.txt, read. */

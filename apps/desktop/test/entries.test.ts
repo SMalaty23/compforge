@@ -137,24 +137,70 @@ describe('who a list of ways in brings, as the files stand', () => {
     expect(list.rows[5]!.over).toBe(1);
   });
 
-  it('the Libertadores: the holder and the Sudamericana\'s winner, and then a row nobody can read yet', () => {
+  it('the Libertadores: the holder, the Sudamericana\'s winner, Argentina\'s champions, and the clubs of nine nations', () => {
     const fills = copiedFill(ctx, LIBERTADORES)!;
     expect(fills).toHaveLength(14);
     expect(fills.slice(0, 4)).toEqual([
       { comp: OWN_TABLE, places: 1 }, { comp: 'CNBL/C1014', places: 1 }, { nation: 54, clubs: 5 }, { comp: 'CNBL/ARGE/C152', places: 1, backupLeague: 353 },
     ]);
     const list = entryListView(ctx, LIBERTADORES, fills);
-    expect(list).toMatchObject({ live: true, places: 28, filled: 2 });
+    expect(list).toMatchObject({ live: true, places: 28, filled: 28 });
+    expect(list.rows.every((r) => r.state === 'applied' && r.why === null && !r.fallback && r.over === 0)).toBe(true);
     expect(shown(list.rows[0]!)).toEqual({ label: 'From another competition (top N)', words: 'The holder: 1st of its own table last season', clubs: ['1 Botafogo'] });
     expect(shown(list.rows[1]!)).toEqual({ label: 'From another competition (top N)', words: '1st of Sudamericana last season', clubs: ['2 Racing Club'] });
-    // Which of a nation's special teams come is ENTRY.md's question 2: the paper has a reading of the row, and the
-    // engine does not apply it. Nobody is made up for it, and what follows it is not read.
-    expect(list.rows[2]).toMatchObject({
-      label: 'Clubs of a nation (no league)', words: '5 clubs of Brazil out of the special teams', state: 'unknown', reading: 'paper', clubs: [],
-      why: 'It takes clubs of a nation out of teamnationlinks.txt (FillFromSpecialTeamsWithNation), and which of that nation\'s clubs come is not known (ENTRY.md question 2).',
+    // A nation row searches every men's club list of teamnationlinks (CONFIRMED, Samer, 5 Dec 2026). Brazil has 13
+    // clubs in them and the row takes 5. No file says which five, so they are the dry run's own pick, which he
+    // allowed: the clubs of the Libertadores' own list first.
+    expect(list.rows[2]).toMatchObject({ label: 'Clubs of a nation (no league)', words: '5 clubs of Brazil out of the special teams', reading: 'own', passed: [] });
+    expect(list.rows[2]!.clubs.map((c) => `${c.place} ${c.name}`)).toEqual(['3 Palmeiras', '4 Fluminense', '5 Cruzeiro', '6 Corinthians', '7 Flamengo']);
+    // Both Argentine tournaments name Rosario Central first. The second row names the league as its fallback, so
+    // that league's best-placed club that is not in comes (CONFIRMED, Samer, 5 Dec 2026).
+    expect(shown(list.rows[3]!)).toEqual({
+      label: 'Cup winner, fallback league', words: '1st of Torneo Apertura last season. For a club that is in already: the next of Liga Profesional de Fútbol', clubs: ['8 Rosario Central'],
     });
-    expect(list.rows.slice(3).map((r) => r.state)).toEqual(new Array(11).fill('unreached'));
-    expect(list.rows.slice(3).every((r) => r.clubs.length === 0)).toBe(true);
+    expect(shown(list.rows[4]!)).toEqual({
+      label: 'Cup winner, fallback league', words: '1st of Torneo Clausura last season. For a club that is in already: the next of Liga Profesional de Fútbol', clubs: ['9 Vélez Sarsfield'],
+    });
+    expect(list.rows[4]).toMatchObject({ reading: 'confirmed', passed: [{ club: { name: 'Rosario Central' }, why: 'is in already' }] });
+    expect(list.rows[5]).toMatchObject({ label: 'Top N of league, cap per nation', reading: 'paper' });
+    // The other eight nations: two clubs each, and each has more than two to pick from.
+    expect(list.rows.slice(6).map((r) => [r.words, r.reading, r.clubs.length])).toEqual(
+      ['Bolivia', 'Chile', 'Colombia', 'Ecuador', 'Paraguay', 'Peru', 'Uruguay', 'Venezuela'].map((nation) => [`2 clubs of ${nation} out of the special teams`, 'own', 2]),
+    );
+  });
+
+  it('the Libertadores\' qualifying pot: a nation\'s next club can come out of another list, and the last rows are only fallbacks', () => {
+    const pot = 'CNBL/C1003/S1/G2';
+    const list = entryListView(ctx, pot, copiedFill(ctx, pot)!);
+    expect(list).toMatchObject({ live: true, places: 8, filled: 8 });
+    // Chile has two clubs in the Libertadores' own list, and both are in. The third is the first of the Sudamericana's list.
+    expect(shown(list.rows[2]!)).toEqual({ label: 'Clubs of a nation (no league)', words: '1 club of Chile out of the special teams', clubs: ['3 Audax Italiano'] });
+    expect(list.rows[2]!.passed.map((p) => `${p.club.name} (${p.why})`)).toEqual(['Universidad Católica (is in already)', 'Coquimbo Unido (is in already)']);
+    expect(list.rows[2]!.reading).toBe('own');
+    // The pot is full after eight rows. The three that follow only count when a row before them comes up short.
+    expect(list.rows.slice(8).map((r) => [r.state, r.fallback, r.over, r.clubs.length])).toEqual(new Array(3).fill(['applied', true, 1, 0]));
+  });
+
+  it('the Sudamericana: the clubs the Libertadores has are passed over, and a nation that gives all it has needs no pick', () => {
+    const pot = 'CNBL/C1014/S1/G2';
+    const list = entryListView(ctx, pot, copiedFill(ctx, pot)!);
+    expect(list).toMatchObject({ live: true, places: 16, filled: 16 });
+    // Bolivia has four clubs in the lists. Two are in the Libertadores; the two that are left are the two the row asks for.
+    expect(shown(list.rows[0]!)).toEqual({ label: 'Clubs of a nation (no league)', words: '2 clubs of Bolivia out of the special teams', clubs: ['1 Club Blooming', '2 Independiente Petrolero'] });
+    expect(list.rows[0]!.reading).toBe('confirmed');
+    // Chile: Audax Italiano went to the Libertadores. That a club of the competition this one waits for is left out is ENTRY.md's reading.
+    expect(list.rows[1]!.clubs.map((c) => c.name)).toEqual(['Palestino', "O'Higgins FC"]);
+    expect(list.rows[1]).toMatchObject({ reading: 'paper', passed: [{ club: { name: 'Audax Italiano' }, why: 'plays in the competition this one waits for' }] });
+  });
+
+  it('the UWCL: a women\'s competition takes its clubs out of the women\'s list', () => {
+    const pot = 'UEFA/C227/S1/G1';
+    const list = entryListView(ctx, pot, copiedFill(ctx, pot)!);
+    expect(list).toMatchObject({ live: true, places: 14, filled: 14 });
+    expect(shown(list.rows[5]!)).toEqual({ label: 'Clubs of a nation (no league)', words: '1 club of Italy out of the special teams', clubs: ['9 Juventus FC'] });
+    // Italy has two clubs in the women's list (Juventus, Roma), so which comes first is the dry run's pick. Czechia has one.
+    expect(list.rows[5]!.reading).toBe('own');
+    expect(list.rows[7]).toMatchObject({ words: '1 club of Czechia out of the special teams', reading: 'confirmed' });
   });
 
   it('describes the rows and seats nobody while the pot is not in the model as the list has it', () => {

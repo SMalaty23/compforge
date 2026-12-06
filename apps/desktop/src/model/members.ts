@@ -33,7 +33,7 @@ import {
 import type { Ctx, LeagueLink } from './context.ts';
 import { cached } from './context.ts';
 import { ordinal } from './format.ts';
-import { compName, objectName, teamCode, teamName } from './names.ts';
+import { compName, dbNationName, objectName, teamCode, teamName } from './names.ts';
 import { leagueLabel, stageKind, stageOf } from './structure.ts';
 
 export interface Club {
@@ -230,7 +230,10 @@ function originLabel(ctx: Ctx, origin: SeatOrigin, leaguePlace: boolean): string
       return leaguePlace ? `${ordinal(origin.place)} of ${leagueLabel(ctx, origin.league)} ${AS_SEASON_STARTS}` : null;
     case 'table':
       return `${ordinal(origin.place)} of ${name(origin.comp)} last season`;
-    default: {
+    case 'nation':
+      // Which list of teamnationlinks the club is in says nothing a reader of a bracket needs.
+      return `Club of ${dbNationName(ctx, origin.nation)}`;
+    case 'instead': {
       const inFor = `in for ${teamName(ctx, origin.of)}`;
       return origin.league === null
         ? `${ordinal(origin.cupPlace ?? 0)} of ${name(origin.cup)} last season, ${inFor}`
@@ -239,16 +242,29 @@ function originLabel(ctx: Ctx, origin: SeatOrigin, leaguePlace: boolean): string
   }
 }
 
-/** What to say under a group about a club that came in for one that was named twice. */
+/**
+ * What to say under a group about a club that came in for one that could not come again. The
+ * three rules are the engine's (`SeatOrigin`): a plain row asks the cup for its next club and
+ * then the cup's backup league; a row that names a backup league goes straight to that league
+ * (CONFIRMED, Samer, 5 Dec 2026); a row with no league goes to the league the club plays in.
+ */
 function insteadNote(ctx: Ctx, seat: StartSeat): string | null {
   const origin = seat.origin;
   if (origin.kind !== 'instead') return null;
-  const cup = ctx.model.nodes.get(origin.cup);
-  const cupName = cup ? compName(ctx, cup) : `#${origin.cup}`;
-  const twice = `${teamName(ctx, origin.of)} are named twice here`;
-  return origin.league === null
-    ? `${twice}, so the place goes to ${teamName(ctx, seat.team)}, the next club of ${cupName} last season.`
-    : `${twice} and ${cupName} has nobody left to give, so the place goes to ${teamName(ctx, seat.team)}, the best-placed club of ${leagueLabel(ctx, origin.league)} that is not in.`;
+  const name = (compId: number): string => {
+    const comp = ctx.model.nodes.get(compId);
+    return comp ? compName(ctx, comp) : `#${compId}`;
+  };
+  const of = teamName(ctx, origin.of);
+  const to = teamName(ctx, seat.team);
+  // Where the named club is: in a competition this one waits for, in this one by an earlier row, or named twice by two tables.
+  const was = origin.parent !== undefined ? `${of} play in ${name(origin.parent)}`
+    : origin.backup === true || origin.own === true ? `${of} are in already` : `${of} are named twice here`;
+  if (origin.league === null) return `${was}, so the place goes to ${to}, the next club of ${name(origin.cup)} last season.`;
+  const best = `the best-placed club of ${leagueLabel(ctx, origin.league)} that is not in`;
+  if (origin.backup === true) return `${was}, so the place goes to ${to}, ${best}. The row names that league as its fallback.`;
+  if (origin.own === true) return `${was}, so the place goes to ${to}, ${best}. That is the league ${of} play in.`;
+  return `${was} and ${name(origin.cup)} has nobody left to give, so the place goes to ${to}, ${best}.`;
 }
 
 const startFills = (ctx: Ctx, groupId: number): Row[] =>

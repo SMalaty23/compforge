@@ -241,7 +241,9 @@ describe('Simulate season: what the dry run caught', () => {
     expect(fallbacks.length).toBeGreaterThan(0);
     expect(notes.length).toBe(clashes.length + fallbacks.length + sim.seasons[0]!.findings.filter((f) => f.code === 'rule.ignored').length);
     expect(notes.filter((c) => / two games on /.test(c.text)).length).toBe(clashes.length);
-    expect(notes.filter((c) => / were named twice, so the place went to /.test(c.text)).length).toBe(fallbacks.length);
+    // "were named twice" by two tables; "were in already" for a row that names a backup league (the Libertadores' two Argentine champions).
+    expect(notes.filter((c) => / were (named twice|in already), so the place went to /.test(c.text)).length).toBe(fallbacks.length);
+    expect(notes.filter((c) => / were in already, so the place went to .+, the best-placed club of .+ that was not in\.$/.test(c.text)).length).toBeGreaterThan(0);
     expect(notes.every((c) => /^202[67]\/2[78]: /.test(c.text) && c.path !== null)).toBe(true);
     // The tick for "no club has two games on one day" is only there when it is true.
     expect(checks.some((c) => c.text === 'No club has two games on one day')).toBe(false);

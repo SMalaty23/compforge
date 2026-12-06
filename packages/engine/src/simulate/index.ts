@@ -31,7 +31,7 @@ export {
   type EntryOutcome, type EntryReading, type PassedWhy, type SeatOrigin, type Seating, type StartBlock, type StartFinding, type StartGroup,
   type StartSeat,
 } from './seating.ts';
-export { readLeagues, readNations, readRatings, readTables, stockStart, type Tables } from './world.ts';
+export { nationPool, readLeagues, readNations, readRatings, readTables, stockStart, type Tables } from './world.ts';
 
 /**
  * How the simulator reads the files, where that is its own reading and not a confirmed fact.
@@ -50,6 +50,7 @@ export const SIM_NOTES: readonly string[] = [
   'Draws are plain random: limits on clubs from one country are not applied. Where a round rules out two clubs of one group (advance_maxteamsgroup 1), the draw is made again until no tie has two. How the game itself makes such a draw is not known.',
   'Four ways of seating clubs are read as ENTRY.md has them, and the paper itself marks them as not proven in the game. FillFromLeagueMaxFromCountry: the next clubs of the league, while its country has fewer than the cap in the competition. FillFromCompTablePosBackupSameLeague: the backup is the league the club plays in. A table that one competition reads more than once: each row takes the next places. A competition that depends on another (advance_teamcompdependency): the clubs that are in the other one do not come.',
   'A club counts for the country of its league. A club of a list of teamnationlinks.txt (Rest of World, the CONMEBOL lists) counts for the nation its row there gives it.',
+  'Which of a nation\'s clubs come first when a row asks for fewer than the nation has (FillFromSpecialTeamsWithNation) is in no file. The dry run takes the clubs of the competition\'s own list of teamnationlinks.txt first (list 1003 for the Libertadores), then the clubs of the other lists of its kind, each in the order of the file. Which lists are searched is confirmed; this order is the dry run\'s own.',
   'A pot whose advance_standingskeep names a knockout stage hands its clubs on as they were seated.',
 ];
 

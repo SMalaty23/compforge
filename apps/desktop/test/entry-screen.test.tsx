@@ -105,6 +105,12 @@ describe('what a way in brings', () => {
     expect(say({ reading: 'paper' })).toContain('Read as ENTRY.md has it. No test in the game has shown it.');
     expect(say({ reading: 'confirmed' })).not.toContain('ENTRY.md');
     expect(say({ state: null, reading: 'paper' })).not.toContain('ENTRY.md');
+    // Which of a nation's clubs come first is in no file: the dry run's own pick, said as that (Samer, 5 Dec 2026).
+    const own = "The nation has more clubs than the row takes, and no file says which come first. These are the dry run's own pick: the clubs of the competition's own list, then the other lists', in the order of the file.";
+    expect(say({ kind: 'nation', reading: 'own' })).toContain(own);
+    expect(say({ kind: 'nation', reading: 'own' })).not.toContain('ENTRY.md');
+    expect(say({ kind: 'nation', reading: 'confirmed' })).not.toContain('own pick');
+    expect(say({ kind: 'nation', state: null, reading: 'own' })).not.toContain('own pick');
   });
 });
 
@@ -146,7 +152,9 @@ describe('the form of a way in', () => {
   it('a cup winner with a league behind it: the league, and what it is for', () => {
     const page = visibleText(form({ comp: 'UEFA/SPAN/C208', places: 2, backupLeague: 53 }));
     expect(page).toContain('Fallback league');
-    expect(page).toContain("For a club that is in already: the cup's next club comes, and when the cup has nobody left, the best-placed club of this league that is not in.");
+    // CONFIRMED, Samer, 5 Dec 2026: the league's next club, not the cup's runner-up.
+    expect(page).toContain('For a club that is in already: the best-placed club of this league that is not in comes.');
+    expect(page).not.toContain("the cup's next club");
     expect(form({ comp: 'UEFA/SPAN/C208', places: 2, backupLeague: 53 })).toMatch(/<option value="53" selected="">/);
     // Its own league needs no league named.
     expect(visibleText(form({ comp: 'CNBL/C1014', places: 1, backupOwnLeague: true }))).not.toContain('Fallback league');
@@ -283,7 +291,7 @@ describe('the entry blocks of a board', () => {
     const html = inspector({ kind: 'block', id: 'b4' });
     const page = visibleText(html);
     expect(page).toContain('‹ The competition Entry: cup winner, fallback league');
-    expect(page).toContain("The first clubs of a cup's final table. A club that is in already gives its place to the cup's next club, then to the best club of the league that is not in. It writes FillFromCompTableBackupLeague.");
+    expect(page).toContain("The first clubs of a cup's final table. A club that is in already gives its place to the best-placed club of the league that is not in. It writes FillFromCompTableBackupLeague.");
     for (const label of ['Its final table of last season', 'Clubs, from the top', 'Fallback league']) expect(page).toContain(label);
     expect(html).toMatch(/<label class="bcheck"><input type="checkbox"\/><span>A fallback: it takes no place of its own, and only counts when the entries before it come up short<\/span><\/label>/);
     expect(page).toContain('Who it brings, as the files stand');

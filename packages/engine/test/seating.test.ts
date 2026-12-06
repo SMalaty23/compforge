@@ -8,7 +8,7 @@ import {
   indexes, nodeLabel, plainNames, renderText, resolveEntries, resolvePath, seatSeasonStart, slotCount, stockStart, TASK_COL,
   type Seating, type StartGroup,
 } from '../src/index.ts';
-import { loadStockDb, stockModel } from './helpers.ts';
+import { loadEntryDb, loadStockDb, stockModel } from './helpers.ts';
 import { World } from './simulate-helpers.ts';
 
 const seat = (world: World): Seating => seatSeasonStart(world.model(), stockStart(world.model(), world.db()));
@@ -115,6 +115,140 @@ describe('seating from last season\'s tables', () => {
     // The clubs that were named once are in their places; the last place has nobody.
     expect(teams(group)).toEqual([103, 104, 106, null]);
     expect(seating.stopped.get(group.comp)).toBe(pot);
+  });
+
+  /** ENTRY.md's recipe for a super cup: the league's champion, then the cup's winner with the league as backup. */
+  function leagueThenCup(league: readonly number[], cupTable: readonly number[], clubs = 6): { world: World; pot: number; cup: number; top: number } {
+    const world = new World();
+    const top = world.league(13, clubs);
+    world.clubs(13, 101, clubs).lastSeason(top.comp, league);
+    const cup = world.comp(201, 'CUP');
+    world.lastSeason(cup, cupTable);
+    const comp = world.comp(228, 'SUPERCUP');
+    const pot = world.group(world.stage(comp, 'S1', 'SETUP'), 'G1', 2);
+    world.task(comp, 'start', 'FillFromCompTable', pot, top.comp, 1);
+    world.task(comp, 'start', 'FillFromCompTableBackupLeague', pot, cup, 13, 1);
+    return { world, pot, cup, top: top.comp };
+  }
+
+  it("a row that names a backup league: that league's next club comes, not the cup's runner-up (CONFIRMED, Samer, 5 Dec 2026)", () => {
+    // 103 won the league and the cup. 104 lost the cup final; 106 was second in the league.
+    const { world, pot, cup, top } = leagueThenCup([103, 106, 105], [103, 104]);
+    const seating = seat(world);
+    expect(seating.groups.get(pot)!.seats).toEqual([
+      { team: 103, origin: { kind: 'table', comp: top, place: 1 } },
+      { team: 106, origin: { kind: 'instead', of: 103, named: { comp: cup, place: 1 }, cup, cupPlace: null, league: 13, backup: true } },
+    ]);
+    const row = seating.rows.find((r) => r.rule.kind === 'tableBackupLeague')!;
+    expect(row).toMatchObject({ state: 'applied', reading: 'confirmed', passed: [{ team: 103, why: 'in' }], seated: [{ place: 2, team: 106 }] });
+    expect(seating.findings.map((f) => [f.sev, f.code, renderText(f.msg, plainNames(world.model()))])).toEqual([
+      ['info', 'fallback', 'C228/S1/G1: team 103 were in already, so the place went to team 106, the best-placed club of league 13 that was not in.'],
+    ]);
+  });
+
+  it('closes the group when the backup league a row names has nobody left either', () => {
+    // A league of one club, who won it and the cup.
+    const { world, pot } = leagueThenCup([101], [101, 104], 1);
+    const group = seat(world).groups.get(pot)!;
+    expect(group.blocked?.why).toBe('double-winner');
+    expect(renderText(group.blocked!.text, plainNames(world.model()))).toBe('team 101 would come into C228/S1/G1 twice, and league 13, the backup league the row names, has no club left that is not in.');
+    expect(teams(group)).toEqual([101, null]);
+  });
+});
+
+describe('clubs of a nation (FillFromSpecialTeamsWithNation)', () => {
+  /**
+   * teamnationlinks.txt with two men's club lists (1003 and 1014), Rest of World (76), a
+   * women's list (2226) and the national teams (78). Nation 54 has a club in each, in this
+   * file order: 801 (1014), 802 (1003), 803 (76), 804 (1003), 805 (women), 806 (a national team).
+   */
+  function lists(): World {
+    const world = new World();
+    world.country(1003, 225).country(1014, 225).country(76, 211).country(2226, 211, { women: true }).country(78, 75, { international: true });
+    world.special(1014, 801, 54).special(1003, 802, 54).special(76, 803, 54).special(1003, 804, 54).special(2226, 805, 54).special(78, 806, 54);
+    world.special(1003, 807, 55);
+    return world;
+  }
+  const potOf = (world: World, asset: number, places: number, women = false): { comp: number; pot: number } => {
+    const comp = world.comp(asset, 'INTERCUP', 1);
+    if (women) world.set(comp, 'is_women_competition', 'true');
+    return { comp, pot: world.group(world.stage(comp, 'S1', 'SETUP'), 'G1', places) };
+  };
+
+  it("searches every men's club list for a men's competition, its own list first (CONFIRMED and allowed, Samer, 5 Dec 2026)", () => {
+    const world = lists();
+    const { comp, pot } = potOf(world, 1003, 5);
+    world.task(comp, 'start', 'FillFromSpecialTeamsWithNation', pot, 2, 54);
+    world.task(comp, 'start', 'FillFromSpecialTeamsWithNation', pot, 3, 54);
+    const seating = seat(world);
+    // The two clubs of list 1003 first, in file order; then the clubs of the other men's lists, in file order.
+    // The women's club and the national team are never taken, and nor is a club of another nation.
+    expect(seating.groups.get(pot)!.seats).toEqual([
+      { team: 802, origin: { kind: 'nation', nation: 54, list: 1003 } },
+      { team: 804, origin: { kind: 'nation', nation: 54, list: 1003 } },
+      { team: 801, origin: { kind: 'nation', nation: 54, list: 1014 } },
+      { team: 803, origin: { kind: 'nation', nation: 54, list: 76 } },
+      null,
+    ]);
+    const [first, second] = seating.rows.filter((r) => r.comp === comp);
+    // The first row had four clubs to take two from: which two is the dry run's own reading.
+    expect(first).toMatchObject({ state: 'applied', reading: 'own', asked: 2, passed: [], over: 0 });
+    // The second took every club that was left: there was nothing to choose.
+    expect(second).toMatchObject({ state: 'applied', reading: 'confirmed', asked: 3, over: 0, passed: [{ team: 802, why: 'in' }, { team: 804, why: 'in' }] });
+    expect(second!.seated).toEqual([{ place: 3, team: 801 }, { place: 4, team: 803 }]);
+    expect(seating.stopped.size).toBe(0);
+  });
+
+  it("searches the women's list for a women's competition", () => {
+    const world = lists();
+    const { comp, pot } = potOf(world, 227, 2, true);
+    world.task(comp, 'start', 'FillFromSpecialTeamsWithNation', pot, 2, 54);
+    const seating = seat(world);
+    expect(teams(seating.groups.get(pot)!)).toEqual([805, null]);
+    expect(seating.rows.find((r) => r.comp === comp)).toMatchObject({ reading: 'confirmed', seated: [{ place: 1, team: 805 }] });
+  });
+
+  it('leaves out the clubs of the competition it depends on, and stops when its pot is full', () => {
+    const world = lists();
+    const upper = potOf(world, 1003, 2);
+    const lower = potOf(world, 1014, 2);
+    world.set(lower.comp, 'advance_teamcompdependency', upper.comp);
+    // The lower cup's rows come first in the file; the upper cup is seated first all the same.
+    world.task(lower.comp, 'start', 'FillFromSpecialTeamsWithNation', lower.pot, 2, 54);
+    world.task(lower.comp, 'start', 'FillFromSpecialTeamsWithNation', lower.pot, 1, 54);
+    world.task(upper.comp, 'start', 'FillFromSpecialTeamsWithNation', upper.pot, 2, 54);
+    const seating = seat(world);
+    expect(teams(seating.groups.get(upper.pot)!)).toEqual([802, 804]);
+    // Its own list first (801), then the file's order: 802 is in the upper cup, 803 comes.
+    expect(teams(seating.groups.get(lower.pot)!)).toEqual([801, 803]);
+    const [first, spare] = seating.rows.filter((r) => r.comp === lower.comp);
+    expect(first).toMatchObject({ reading: 'paper', passed: [{ team: 802, why: 'parent' }], over: 0 });
+    // The spare row finds no club and no place.
+    expect(spare).toMatchObject({ state: 'applied', room: 0, seated: [], over: 0 });
+  });
+
+  it('a row with a club to give and no place left says how many it had over', () => {
+    const world = lists();
+    const { comp, pot } = potOf(world, 1003, 1);
+    world.task(comp, 'start', 'FillFromSpecialTeamsWithNation', pot, 1, 55);
+    world.task(comp, 'start', 'FillFromSpecialTeamsWithNation', pot, 2, 54);
+    const rows = seat(world).rows.filter((r) => r.comp === comp);
+    expect(rows.map((r) => [r.seated.length, r.over, r.reading])).toEqual([[1, 0, 'confirmed'], [0, 2, 'confirmed']]);
+  });
+
+  it('stops its competition when teamnationlinks.txt or leagues.txt is not loaded', () => {
+    for (const withLeagues of [true, false]) {
+      const world = new World();
+      if (withLeagues) world.country(1003, 225);
+      const { comp, pot } = potOf(world, 1003, 2);
+      world.task(comp, 'start', 'FillFromSpecialTeamsWithNation', pot, 2, 54);
+      const seating = seat(world);
+      const group = seating.groups.get(pot)!;
+      expect(group.blocked?.why).toBe('task');
+      expect(group.blocked!.text).toBe('It takes clubs of a nation out of teamnationlinks.txt (FillFromSpecialTeamsWithNation), and that table or leagues.txt is not loaded.');
+      expect(seating.rows.find((r) => r.comp === comp)).toMatchObject({ state: 'unknown', reading: null });
+      expect(seating.stopped.get(comp)).toBe(pot);
+    }
   });
 });
 
@@ -350,28 +484,30 @@ describe("the paper's readings (ENTRY.md, each marked INFERRED there)", () => {
 
   it('leaves out the clubs of a competition this one depends on, which is seated first', () => {
     const { world, upper, lower, lowerPot, cup } = pair(false);
-    // The cup's winner is in the upper competition; its runner-up is not.
+    // The cup's winner is in the upper competition; its runner-up is not. The row names a backup
+    // league, so the place goes to that league's next club and not to the runner-up (CONFIRMED,
+    // Samer, 5 Dec 2026): 101 and 102 are in the upper competition, 103 is the next.
     world.lastSeason(cup, [101, 105]);
     const seating = seat(world);
-    expect(teams(seating.groups.get(lowerPot)!)).toEqual([105, 103, 104]);
+    expect(teams(seating.groups.get(lowerPot)!)).toEqual([103, 104, 105]);
     expect(seating.groups.get(lowerPot)!.seats[0]!.origin).toEqual({
-      kind: 'instead', of: 101, named: { comp: cup, place: 1 }, cup, cupPlace: 2, league: null, parent: upper,
+      kind: 'instead', of: 101, named: { comp: cup, place: 1 }, cup, cupPlace: null, league: 13, backup: true, parent: upper,
     });
     const rows = seating.rows.filter((r) => r.comp === lower);
     expect(rows.map((r) => [r.rule.kind, r.reading])).toEqual([['tableBackupLeague', 'paper'], ['league', 'paper']]);
     expect(rows[0]!.passed).toEqual([{ team: 101, why: 'parent' }]);
-    expect(rows[1]!.passed).toEqual([{ team: 101, why: 'parent' }, { team: 102, why: 'parent' }, { team: 105, why: 'in' }]);
+    expect(rows[1]!.passed).toEqual([{ team: 101, why: 'parent' }, { team: 102, why: 'parent' }, { team: 103, why: 'in' }]);
     expect(rows[1]!.over).toBe(1);
     const note = seating.findings.find((f) => f.comp === lower)!;
-    expect(renderText(note.msg, plainNames(world.model()))).toBe("C302/S1/G1: team 101 are in C301, so the place went to team 105, the next club in last season's table of C201.");
+    expect(renderText(note.msg, plainNames(world.model()))).toBe('C302/S1/G1: team 101 are in C301, so the place went to team 103, the best-placed club of league 13 that was not in.');
   });
 
-  it('the cup has nobody left for a winner that is in the other competition: the backup league gives its best-placed club', () => {
+  it('a row with a backup league does not ask the cup for its next club, whoever that is', () => {
     const { world, lowerPot, cup } = pair(false);
     world.lastSeason(cup, [101, 102]);
     const origin = seat(world).groups.get(lowerPot)!.seats[0]!;
     expect(origin.team).toBe(103);
-    expect(origin.origin).toMatchObject({ kind: 'instead', of: 101, cupPlace: null, league: 13 });
+    expect(origin.origin).toMatchObject({ kind: 'instead', of: 101, cupPlace: null, league: 13, backup: true });
   });
 
   it('waits when the clubs of the competition it depends on are not known', () => {
@@ -461,5 +597,81 @@ describe('stock, row by row', () => {
     expect(seating.stopped.get(euro)).toBe(at('UEFA/C980/S1/G1'));
     expect(seating.groups.get(at('UEFA/C980/S1/G1'))!.blocked?.why).toBe('empty-table');
     expect(seating.rows.filter((r) => r.comp === euro).map((r) => r.state)).toEqual(['unknown', 'unreached', 'unreached', 'unreached']);
+  });
+
+  it('stops the three cups that take clubs of a nation while teamnationlinks.txt is not loaded', () => {
+    // The validator's four tables do not have it; the next block reads it too.
+    for (const path of ['CNBL/C1003', 'CNBL/C1014', 'UEFA/C227']) expect(seating.stopped.has(at(path)), path).toBe(true);
+    expect(seating.rows.filter((r) => r.rule.kind === 'nation' && r.state === 'applied')).toEqual([]);
+  });
+});
+
+describe('stock with teamnationlinks.txt: the cups that take clubs of a nation', () => {
+  const model = stockModel();
+  const seating = seatSeasonStart(model, stockStart(model, loadEntryDb()));
+  const at = (path: string): number => resolvePath(model, path)!;
+  const seatsOf = (comp: number) => [...seating.groups.values()].filter((g) => g.comp === comp).flatMap((g) => g.seats).filter((s) => s !== null);
+  const nationSeats = (comp: number, nation: number): number[] => seatsOf(comp).flatMap((s) => (s.origin.kind === 'nation' && s.origin.nation === nation ? [s.origin.list] : []));
+
+  it('fills every pot of the Libertadores, the Sudamericana and the UWCL exactly (CONFIRMED, Samer, 5 Dec 2026: every list of its kind)', () => {
+    const pots: [string, number][] = [
+      ['CNBL/C1003/S1/G1', 28], ['CNBL/C1003/S1/G2', 8], ['CNBL/C1014/S1/G1', 12], ['CNBL/C1014/S1/G2', 16], ['UEFA/C227/S1/G1', 14], ['UEFA/C227/S1/G2', 8],
+    ];
+    for (const [path, places] of pots) {
+      const pot = seating.groups.get(at(path))!;
+      expect(pot.settled, path).toBe(true);
+      expect(pot.seats.length, path).toBe(places);
+      expect(pot.seats.filter((s) => s !== null).length, path).toBe(places);
+    }
+    for (const path of ['CNBL/C1003', 'CNBL/C1014', 'UEFA/C227']) {
+      expect(seating.stopped.has(at(path)), path).toBe(false);
+      // Nobody is in a competition twice.
+      const clubs = seatsOf(at(path)).map((s) => s.team);
+      expect(new Set(clubs).size, path).toBe(clubs.length);
+    }
+    expect(seating.rows.filter((r) => r.rule.kind === 'nation').every((r) => r.state === 'applied')).toBe(true);
+  });
+
+  it("takes the clubs of a cup's own list first, and the other lists' when it has none left", () => {
+    const libertadores = at('CNBL/C1003');
+    const sudamericana = at('CNBL/C1014');
+    // Brazil: five and one, all six of list 1003. Chile: the two of list 1003, and a third from list 1014.
+    expect(nationSeats(libertadores, 54)).toEqual([1003, 1003, 1003, 1003, 1003, 1003]);
+    expect(nationSeats(libertadores, 55)).toEqual([1003, 1003, 1014]);
+    expect(nationSeats(libertadores, 60)).toEqual([1003, 1003, 1014]);
+    expect(nationSeats(libertadores, 61)).toEqual([1003, 1003, 1014]);
+    // The Sudamericana, which waits for the Libertadores, takes what is left of its own list.
+    expect(nationSeats(sudamericana, 54)).toEqual([1014, 1014, 1014, 1014, 1014, 1014]);
+    expect(nationSeats(sudamericana, 55)).toEqual([1014, 1014]);
+    const upper = new Set(seatsOf(libertadores).map((s) => s.team));
+    expect(seatsOf(sudamericana).filter((s) => upper.has(s.team))).toEqual([]);
+    // The women's Champions League has no list of its own: its clubs are in Rest of World Women.
+    expect(new Set(seatsOf(at('UEFA/C227')).flatMap((s) => (s.origin.kind === 'nation' ? [s.origin.list] : [])))).toEqual(new Set([2226]));
+  });
+
+  it("says where the order of a nation's clubs was the dry run's own doing", () => {
+    const own = seating.rows.filter((r) => r.reading === 'own');
+    expect(new Set(own.map((r) => r.rule.kind))).toEqual(new Set(['nation']));
+    expect(new Set(own.map((r) => nodeLabel(model, r.comp)))).toEqual(new Set(['C1003', 'C1014', 'C227']));
+    // Holland has two clubs in the women's list and the UWCL asks for one of them.
+    const holland = seating.rows.find((r) => r.rule.kind === 'nation' && r.rule.nation === 34)!;
+    expect(holland).toMatchObject({ reading: 'own', asked: 1 });
+    expect(holland.seated.length).toBe(1);
+    // Bolivia has two clubs in each CONMEBOL list. The Sudamericana takes the two that are left to it: nothing to choose.
+    const bolivia = seating.rows.filter((r) => r.rule.kind === 'nation' && r.rule.nation === 53);
+    expect(bolivia.map((r) => [nodeLabel(model, r.comp), r.reading])).toEqual([['C1003', 'own'], ['C1014', 'confirmed']]);
+  });
+
+  it("gives the Libertadores its league's next club for the champion both Argentine tournaments name (CONFIRMED, Samer, 5 Dec 2026)", () => {
+    const pot = seating.groups.get(at('CNBL/C1003/S1/G1'))!;
+    const rows = seating.rows.filter((r) => r.group === pot.id && r.rule.kind === 'tableBackupLeague');
+    expect(rows.map((r) => [r.state, r.reading, r.seated.length])).toEqual([['applied', 'confirmed', 1], ['applied', 'confirmed', 1]]);
+    const champion = rows[0]!.seated[0]!;
+    expect(rows[1]!.passed).toEqual([{ team: champion.team, why: 'in' }]);
+    const instead = pot.seats[rows[1]!.seated[0]!.place - 1]!;
+    expect(instead.origin).toEqual({
+      kind: 'instead', of: champion.team, named: { comp: at('CNBL/ARGE/C153'), place: 1 }, cup: at('CNBL/ARGE/C153'), cupPlace: null, league: 353, backup: true,
+    });
+    expect(instead.team).not.toBe(champion.team);
   });
 });

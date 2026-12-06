@@ -51,10 +51,10 @@ export const ENTRY_KINDS: readonly EntryKindInfo[] = [
   { kind: 'leagueInOrder', label: 'League by tier → round', action: 'FillFromLeagueInOrder', about: 'Every club of a league, the way the FA Cup takes a tier into the round it joins at.' },
   { kind: 'teams', label: 'Pick teams', action: 'FillWithTeam', about: 'Teams you name, one row for each, into the places you give them.' },
   { kind: 'table', label: 'From another competition (top N)', action: 'FillFromCompTable', about: "The first clubs of a competition's final table of last season. Its own table gives the holder." },
-  { kind: 'tableBackupLeague', label: 'Cup winner, fallback league', action: 'FillFromCompTableBackupLeague', about: "The first clubs of a cup's final table. A club that is in already gives its place to the cup's next club, then to the best club of the league that is not in." },
+  { kind: 'tableBackupLeague', label: 'Cup winner, fallback league', action: 'FillFromCompTableBackupLeague', about: "The first clubs of a cup's final table. A club that is in already gives its place to the best-placed club of the league that is not in." },
   { kind: 'tableBackupOwnLeague', label: 'Continental winner, fallback own league', action: 'FillFromCompTablePosBackupSameLeague', about: "The first clubs of a competition's final table. A club that is in already gives its place to the next club of its own league." },
   { kind: 'leagueCapped', label: 'Top N of league, cap per nation', action: 'FillFromLeagueMaxFromCountry', about: 'The next clubs of a league that are not in, while its country has fewer than the cap in the competition.' },
-  { kind: 'nation', label: 'Clubs of a nation (no league)', action: 'FillFromSpecialTeamsWithNation', about: 'Clubs of a nation that has no league in the game, out of the special teams (teamnationlinks).' },
+  { kind: 'nation', label: 'Clubs of a nation (no league)', action: 'FillFromSpecialTeamsWithNation', about: "Clubs of a nation that has no league in the game, out of the club lists of teamnationlinks: the men's lists for a men's competition, the women's list for a women's." },
   { kind: 'coefficient', label: 'UEFA coefficient allocation', action: 'FillFromTopCoefficientCountry', about: 'Clubs of the country that holds a coefficient rank. No file says which rank a country holds.', cloneOnly: true },
   { kind: 'coefficientSeason', label: 'UEFA coefficient allocation, one season', action: 'FillFromTopYear5CoefficientCountry', about: "Clubs of the country that holds a rank of one season's coefficient.", cloneOnly: true },
 ];
@@ -132,8 +132,13 @@ export interface EntryRowVM {
    * it. Null while the competition is not built, or the row writes nothing yet.
    */
   state: EntryOutcome['state'] | null;
-  /** `confirmed`: Samer has said what the game does. `paper`: ENTRY.md's reading, not proven in the game. */
-  reading: 'confirmed' | 'paper' | 'unknown';
+  /**
+   * `confirmed`: Samer has said what the game does. `paper`: ENTRY.md's reading, not proven in
+   * the game. `own`: the dry run's own reading, where no file says (which of a nation's clubs
+   * come first). It is what the engine says the row was applied by; for a row that is not
+   * applied, what is known about its kind.
+   */
+  reading: 'confirmed' | 'paper' | 'own' | 'unknown';
   /** The clubs it seats as the files stand, with the place each takes. */
   clubs: (Club & { place: number })[];
   /** Clubs it passed over, with why. */
@@ -179,9 +184,10 @@ export function entryListView(ctx: Ctx, pot: string | null, fills: readonly Fill
           : mine.some((o) => o.state === 'unreached') ? 'unreached' : 'applied';
     const clubs = mine.flatMap((o) => o.seated.map((s) => ({ ...club(ctx, s.team), place: s.place })));
     const why = mine.find((o) => o.why !== null)?.why ?? null;
+    const readings = mine.map((o) => o.reading);
     return {
       kind, label: info.label, action: info.action, words: fillWords(ctx, fill), asked: fillCount(fill), state,
-      reading: ENTRY_READING[RULE_OF[kind]],
+      reading: state !== 'applied' ? ENTRY_READING[RULE_OF[kind]] : readings.includes('own') ? 'own' : readings.includes('paper') ? 'paper' : 'confirmed',
       clubs,
       passed: mine.flatMap((o) => o.passed.map((p) => ({ club: club(ctx, p.team), why: PASSED[p.why] }))),
       over: mine.reduce((n, o) => n + o.over, 0),

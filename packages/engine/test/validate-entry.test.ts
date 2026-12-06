@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, cloneModel, entriesOf, entryRow, leagueFromOptions, resolvePath, SEASON, superCupFromOptions, tablePlaces, validate,
+  addCompetition, cloneModel, entriesOf, entryRow, leagueFromOptions, nodeLabel, resolvePath, SEASON, superCupFromOptions, tablePlaces, validate,
   type Issue,
 } from '../src/index.ts';
 import { loadEntryDb, loadStockDb, stockModel } from './helpers.ts';
@@ -86,16 +86,42 @@ describe('fill rows, from the rows alone', () => {
 describe('fill rows, with the database', () => {
   it('a nation that nations.txt does not have, and one with fewer clubs than the row asks for', () => {
     const { world, cup, pot } = cupWithPot(3);
-    world.nationRow(54).nationRow(55);
+    world.nationRow(54).nationRow(55).nationRow(56);
+    // Two men's club lists, a women's list and a list of national teams (leagues.txt says which is which).
+    world.country(13, 14).country(1003, 225).country(1014, 225).country(2226, 211, { women: true }).country(78, 75, { international: true });
     world.special(1003, 901, 54).special(1003, 902, 54).special(1014, 903, 54);
     world.task(cup, 'start', 'FillFromSpecialTeamsWithNation', pot, 3, 54);
     expect(codes(world)).toEqual([]);
     world.task(cup, 'start', 'FillFromSpecialTeamsWithNation', pot, 1, 55);
     world.task(cup, 'start', 'FillFromSpecialTeamsWithNation', pot, 1, 99);
+    // Nation 56 has a women's club and a national team, and a men's cup takes neither (CONFIRMED, Samer, 5 Dec 2026).
+    world.special(2226, 904, 56).special(78, 905, 56);
+    world.task(cup, 'start', 'FillFromSpecialTeamsWithNation', pot, 1, 56);
     const issues = entryIssues(world);
-    expect(issues.map((i) => `${i.sev} ${i.code}`)).toEqual(['warn entry.pool-short', 'error entry.nation']);
-    expect(issues[0]!.msg).toBe('FillFromSpecialTeamsWithNation on C201/S1/G1 asks for 1 club of nation 55, and teamnationlinks.txt has 0 of that nation');
+    expect(issues.map((i) => `${i.sev} ${i.code}`)).toEqual(['warn entry.pool-short', 'error entry.nation', 'warn entry.pool-short']);
+    expect(issues[0]!.msg).toBe("FillFromSpecialTeamsWithNation on C201/S1/G1 asks for 1 club of nation 55, and the men's club lists of teamnationlinks.txt have 0 of that nation");
     expect(issues[1]!.msg).toBe('FillFromSpecialTeamsWithNation on C201/S1/G1 asks for clubs of nation 99, which is not in nations.txt');
+    expect(issues[2]!.msg).toBe("FillFromSpecialTeamsWithNation on C201/S1/G1 asks for 1 club of nation 56, and the men's club lists of teamnationlinks.txt have 0 of that nation");
+  });
+
+  it("a women's competition is held to the women's list", () => {
+    const { world, cup, pot } = cupWithPot(1);
+    world.set(cup, 'is_women_competition', 'true');
+    world.nationRow(56).country(13, 14).country(1003, 225).country(2226, 211, { women: true });
+    world.special(2226, 904, 56).special(1003, 906, 56);
+    world.task(cup, 'start', 'FillFromSpecialTeamsWithNation', pot, 1, 56);
+    expect(codes(world)).toEqual([]);
+    world.task(cup, 'start', 'FillFromSpecialTeamsWithNation', pot, 2, 56);
+    expect(entryIssues(world).map((i) => i.msg)).toEqual([
+      "FillFromSpecialTeamsWithNation on C201/S1/G1 asks for 2 clubs of nation 56, and the women's club lists of teamnationlinks.txt have 1 of that nation",
+    ]);
+  });
+
+  it('without leagues.txt nothing says what a list is, and a pool is not judged', () => {
+    const { world, cup, pot } = cupWithPot(1);
+    world.nationRow(55).special(1003, 901, 54);
+    world.task(cup, 'start', 'FillFromSpecialTeamsWithNation', pot, 1, 55);
+    expect(codes(world)).toEqual([]);
   });
 
   it('a club named by FillWithTeam that plays in a league clubs go down from', () => {
@@ -250,6 +276,9 @@ describe('stock', () => {
     };
     expect(change(entry.rule)).toEqual([]);
     expect(change({ ...entry.rule, nation: 9999 })).toEqual(['error entry.nation']);
-    expect(change({ ...entry.rule, count: 99 })).toEqual(['warn entry.pool-short']);
+    // It is the women's Champions League's first Italian club. Asked for 99, the row takes both
+    // Italian clubs of the women's list, and the pot the second one is for is a place short.
+    expect(nodeLabel(stock, entry.target)).toBe('C227/S1/G1');
+    expect(change({ ...entry.rule, count: 99 })).toEqual(['warn entry.pool-short', 'error entry.empty']);
   });
 });

@@ -98,8 +98,9 @@ describe('a rule', () => {
     expect(rules.map(entryCount)).toEqual([null, 1, 2, 2, 1, 4, 3, 1, 5]);
     expect(rules.map(entryTable)).toEqual([null, null, 7, 7, 7, null, null, null, null]);
     expect(rules.map(entryLeague)).toEqual([13, null, null, 53, null, 350, null, null, null]);
-    // What Samer confirmed (CLAUDE.md §4.5) and what is the paper's best reading.
-    expect(rules.map((r) => ENTRY_READING[r.kind])).toEqual(['confirmed', 'confirmed', 'confirmed', 'confirmed', 'paper', 'paper', 'paper', 'paper', 'paper']);
+    // What Samer confirmed (CLAUDE.md §4.5) and what is the paper's best reading. Which lists a
+    // nation row searches is his answer of 5 Dec 2026.
+    expect(rules.map((r) => ENTRY_READING[r.kind])).toEqual(['confirmed', 'confirmed', 'confirmed', 'confirmed', 'paper', 'paper', 'paper', 'paper', 'confirmed']);
   });
 
   it('is written with the columns the paper gives each action', () => {

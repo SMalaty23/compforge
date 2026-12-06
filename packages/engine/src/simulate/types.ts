@@ -34,6 +34,25 @@ export interface NationBook {
    * CONMEBOL lists, the national teams) and the nation its row gives it.
    */
   special: ReadonlyMap<number, { list: number; nation: number }>;
+  /**
+   * Every row of teamnationlinks.txt in the order of the file, a team once (its first row).
+   * Null when the table is not loaded: a row that takes clubs of a nation then stops its
+   * competition.
+   */
+  pool: readonly PoolRow[] | null;
+  /**
+   * What each league of leagues.txt is a list of (`iswomencompetition`,
+   * `isinternationalleague`): women's teams, national teams. A nation row searches the lists of
+   * its competition's kind (CONFIRMED, Samer, 5 Dec 2026; see `nationPool`).
+   */
+  lists: ReadonlyMap<number, { women: boolean; international: boolean }>;
+}
+
+/** One row of teamnationlinks.txt: a team, the list it is in (a league id) and its nation. */
+export interface PoolRow {
+  list: number;
+  team: number;
+  nation: number;
 }
 
 export interface SimOptions {

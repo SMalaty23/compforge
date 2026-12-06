@@ -50,6 +50,12 @@ export function EntryOutcomeView({ row }: { row: EntryRowVM }): ReactNode {
       {row.state === 'unreached' && <p className="entry-say is-open">Not read: a row before it stops this competition.</p>}
       {row.state === 'bad' && <p className="entry-say is-open">This row cannot be applied as it is: the validator says why.</p>}
       {row.state === 'applied' && row.reading === 'paper' && <p className="entry-say">Read as ENTRY.md has it. No test in the game has shown it.</p>}
+      {row.state === 'applied' && row.reading === 'own' && (
+        <p className="entry-say">
+          The nation has more clubs than the row takes, and no file says which come first. These are the dry run&apos;s own pick: the clubs of the
+          competition&apos;s own list, then the other lists&apos;, in the order of the file.
+        </p>
+      )}
     </>
   );
 }
@@ -92,7 +98,7 @@ export function FillForm({ ctx, fill, leagues, self, onChange }: {
         {fill.backupLeague !== undefined && (
           <SelectField
             label="Fallback league" value={fill.backupLeague} choices={leagues}
-            hint="For a club that is in already: the cup's next club comes, and when the cup has nobody left, the best-placed club of this league that is not in."
+            hint="For a club that is in already: the best-placed club of this league that is not in comes."
             onChange={(backupLeague) => onChange({ ...fill, backupLeague })}
           />
         )}

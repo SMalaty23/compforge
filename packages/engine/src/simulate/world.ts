@@ -3,9 +3,9 @@
  * how strong each club is, and how every competition ended last season.
  */
 import { columnIndex, type Db, type Table } from '../db.ts';
-import { indexes, type Model } from '../model.ts';
+import { indexes, setting, type Model } from '../model.ts';
 import { toInt } from '../util.ts';
-import type { NationBook, SeasonStart } from './types.ts';
+import type { NationBook, PoolRow, SeasonStart } from './types.ts';
 
 /** The loaded tables by lower-case name: a database, or the part of one the validator is given. */
 export interface Tables {
@@ -92,28 +92,61 @@ export function readNations(db: Tables): NationBook | undefined {
   const idAt = columnIndex(leagues, 'leagueid');
   const countryAt = columnIndex(leagues, 'countryid');
   if (idAt === -1 || countryAt === -1) return undefined;
+  const womenAt = columnIndex(leagues, 'iswomencompetition');
+  const internationalAt = columnIndex(leagues, 'isinternationalleague');
   const byLeague = new Map<number, number>();
+  const lists = new Map<number, { women: boolean; international: boolean }>();
   for (const row of leagues.rows) {
     const league = toInt(row[idAt]);
     const country = toInt(row[countryAt]);
     if (!Number.isNaN(league) && !Number.isNaN(country)) byLeague.set(league, country);
+    if (!Number.isNaN(league)) lists.set(league, { women: womenAt !== -1 && row[womenAt] === '1', international: internationalAt !== -1 && row[internationalAt] === '1' });
   }
   const special = new Map<number, { list: number; nation: number }>();
+  let pool: PoolRow[] | null = null;
   const links = db.tables.get('teamnationlinks');
   if (links) {
     const listAt = columnIndex(links, 'leagueid');
     const teamAt = columnIndex(links, 'teamid');
     const nationAt = columnIndex(links, 'nationid');
     if (listAt !== -1 && teamAt !== -1 && nationAt !== -1) {
+      pool = [];
       for (const row of links.rows) {
         const list = toInt(row[listAt]);
         const team = toInt(row[teamAt]);
         const nation = toInt(row[nationAt]);
-        if (!Number.isNaN(list) && !Number.isNaN(team) && !Number.isNaN(nation) && !special.has(team)) special.set(team, { list, nation });
+        if (Number.isNaN(list) || Number.isNaN(team) || Number.isNaN(nation) || special.has(team)) continue;
+        special.set(team, { list, nation });
+        pool.push({ list, team, nation });
       }
     }
   }
-  return { leagues: byLeague, special };
+  return { leagues: byLeague, special, pool, lists };
+}
+
+/**
+ * The clubs of a nation that a competition can take with `FillFromSpecialTeamsWithNation`
+ * (ENTRY.md §2.10), in the order the dry run takes them.
+ *
+ * Which clubs: CONFIRMED (Samer, 5 Dec 2026), every list of the competition's kind. A men's
+ * competition searches the men's club lists (in stock 76, 1003 and 1014), a women's one the
+ * women's (2226); a list of national teams (78, 2136) is never searched. What a list is comes
+ * from its row in leagues.txt, so a list that is no league there is not searched either.
+ *
+ * In which order is in no file. The dry run's own reading, which Samer allowed the same day:
+ * the clubs of the competition's own list first, the list whose id is the competition's asset
+ * id (1003 for the Libertadores), then the clubs of the other lists, each in the order of the
+ * file.
+ */
+export function nationPool(model: Model, book: NationBook, comp: number, nation: number): PoolRow[] {
+  const women = setting(model, comp, 'is_women_competition') === 'true';
+  const own = toInt(setting(model, comp, 'asset_id'));
+  const rows = (book.pool ?? []).filter((row) => {
+    if (row.nation !== nation) return false;
+    const kind = book.lists.get(row.list);
+    return kind !== undefined && !kind.international && kind.women === women;
+  });
+  return [...rows.filter((row) => row.list === own), ...rows.filter((row) => row.list !== own)];
 }
 
 /** What the first season starts from, as the files have it. */

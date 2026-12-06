@@ -84,10 +84,11 @@ export class World {
 
   /**
    * A league of leagues.txt and the country it is in. The database has a leagues table only
-   * when a test adds one, and then it has to name every league the test fills from.
+   * when a test adds one, and then it has to name every league the test fills from. `kind`
+   * says what a list of teamnationlinks.txt it is: a women's one, one of national teams.
    */
-  country(league: number, nation: number): this {
-    this.leagueRows.push(`${league}\t${nation}\tLeague ${league}`);
+  country(league: number, nation: number, kind: { women?: boolean; international?: boolean } = {}): this {
+    this.leagueRows.push(`${league}\t${nation}\tLeague ${league}\t${kind.women === true ? 1 : 0}\t${kind.international === true ? 1 : 0}`);
     return this;
   }
 
@@ -178,7 +179,7 @@ export class World {
     return {
       teams: text('teamid\tteamname\toverallrating', this.teams),
       leagueteamlinks: text('teamid\tleagueid\tcurrenttableposition', this.links),
-      ...(this.leagueRows.length > 0 ? { leagues: text('leagueid\tcountryid\tleaguename', this.leagueRows) } : {}),
+      ...(this.leagueRows.length > 0 ? { leagues: text('leagueid\tcountryid\tleaguename\tiswomencompetition\tisinternationalleague', this.leagueRows) } : {}),
       ...(this.nationLinks.length > 0 ? { teamnationlinks: text('leagueid\tteamid\tnationid', this.nationLinks) } : {}),
       ...(this.nationRows.length > 0 ? { nations: text('nationid\tnationname', this.nationRows) } : {}),
     };

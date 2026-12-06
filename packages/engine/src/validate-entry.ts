@@ -14,7 +14,10 @@
  *
  * With the database:
  *  - [E] `entry.nation`: `FillFromSpecialTeamsWithNation` names a nation nations.txt does not have.
- *  - [W] `entry.pool-short`: that nation has fewer clubs in teamnationlinks.txt than the row asks for.
+ *  - [W] `entry.pool-short`: that nation has fewer clubs than the row asks for in the lists of
+ *    teamnationlinks.txt that the competition searches (`nationPool`: the men's club lists for
+ *    a men's competition, the women's for a women's; CONFIRMED, Samer, 5 Dec 2026). It takes
+ *    leagues.txt, which says what a list is.
  *  - [W] `entry.fixed-mover`: a club that `FillWithTeam` names plays in a league clubs go up
  *    or down from, so next season it may be in another division while the row still names it.
  *
@@ -32,18 +35,17 @@
  * a club with two games on one day, and Samer said on 30 Nov 2026 that this is a note. And
  * "coefficient rows edited" needs the rows they were copied from, which the Builder has.
  *
- * What is Samer's and what is Claude's: the rules are the paper's. Two things are Claude's.
- * A row is called dead only when it can be shown from the rows (the paper says "can never
- * fill anything"; stock has no such row, so its "info if stock has the same row" never
- * comes up). And a nation's pool is counted over every row of teamnationlinks.txt with that
- * nation, because which of them a competition may take is not known (ENTRY.md question 2).
+ * What is Samer's and what is Claude's: the rules are the paper's, and which lists a nation's
+ * pool is counted over is Samer's answer to the paper's question 2. One thing is Claude's. A
+ * row is called dead only when it can be shown from the rows (the paper says "can never fill
+ * anything"; stock has no such row, so its "info if stock has the same row" never comes up).
  */
 import type { Table } from './db.ts';
 import { entriesOf, entryCells, type Entry } from './entry.ts';
 import { compOf, indexes, nodeLabel, setting, slotCount, type Model } from './model.ts';
 import { LEVEL, TASK_COL } from './schema.ts';
 import { seatSeasonStart, type EntryOutcome } from './simulate/seating.ts';
-import { stockStart } from './simulate/world.ts';
+import { nationPool, readNations, stockStart } from './simulate/world.ts';
 import { fmt, plural, toInt } from './util.ts';
 import type { DbLookup } from './validate-db.ts';
 import type { AddIssue } from './validate.ts';
@@ -158,23 +160,28 @@ export function validateEntry(model: Model, db: DbLookup | undefined, add: AddIs
   const tables = db?.tables;
   if (!tables) return;
 
-  // --- [E] a nation that nations.txt does not have; [W] a nation with fewer clubs in teamnationlinks.txt than asked for ---
+  // --- [E] a nation that nations.txt does not have; [W] a nation with fewer clubs in the lists than asked for ---
   const nations = tables.get('nations');
   const nationAt = column(nations, 'nationid');
   const known = nations && nationAt !== -1 ? new Set(nations.rows.map((row) => toInt(row[nationAt]))) : null;
-  const links = tables.get('teamnationlinks');
-  const linkNationAt = column(links, 'nationid');
-  const pool = new Map<number, number>();
-  if (links && linkNationAt !== -1) for (const row of links.rows) pool.set(toInt(row[linkNationAt]), (pool.get(toInt(row[linkNationAt])) ?? 0) + 1);
+  // What a list of teamnationlinks.txt is, a men's or a women's or one of national teams, is
+  // in leagues.txt. Without it nothing says which clubs a row can take, and the pool is not judged.
+  const book = readNations({ tables });
   for (const entry of entries) {
     if (entry.rule.kind !== 'nation' || !groups.has(entry.target)) continue;
     const { nation, count } = entry.rule;
     if (known && !known.has(nation)) {
       add('error', 'entry.nation', 'tasks', entry.target,
         `FillFromSpecialTeamsWithNation on ${nodeLabel(model, entry.target)} asks for clubs of nation ${nation}, which is not in nations.txt`, line(entry));
-    } else if (links && linkNationAt !== -1 && (pool.get(nation) ?? 0) < count) {
+      continue;
+    }
+    if (!book || book.pool === null) continue;
+    const comp = compId(entry);
+    const has = nationPool(model, book, comp, nation).length;
+    if (has < count) {
+      const lists = setting(model, comp, 'is_women_competition') === 'true' ? "women's" : "men's";
       add('warn', 'entry.pool-short', 'tasks', entry.target,
-        `FillFromSpecialTeamsWithNation on ${nodeLabel(model, entry.target)} asks for ${plural(count, 'club')} of nation ${nation}, and teamnationlinks.txt has ${fmt(pool.get(nation) ?? 0)} of that nation`, line(entry));
+        `FillFromSpecialTeamsWithNation on ${nodeLabel(model, entry.target)} asks for ${plural(count, 'club')} of nation ${nation}, and the ${lists} club lists of teamnationlinks.txt have ${fmt(has)} of that nation`, line(entry));
     }
   }
 
