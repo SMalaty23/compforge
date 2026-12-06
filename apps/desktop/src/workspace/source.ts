@@ -5,9 +5,12 @@
  * writes a file of an export into a new folder (src-tauri/src/lib.rs). The UI makes no
  * network calls (CLAUDE.md section 2). The `fetch` calls below exist only in development
  * builds, where `npm run dev` in a plain browser tab asks the local Vite server for the
- * same things (dev/reference-data.ts, dev/world-data.ts). They are compiled out of the real app.
+ * same things (dev/reference-data.ts, dev/world-data.ts, dev/kits-data.ts). They are compiled
+ * out of the real app.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import type { KitDesign } from '@compforge/engine';
+import { pngAddress, type KitPicture, type KitPreviewAnswer } from './kits.ts';
 import type { Decision, WorldLoad } from './world.ts';
 
 export type DataKind = 'compdata' | 'db';
@@ -36,10 +39,23 @@ export interface DataSource {
   world(): Promise<WorldLoad>;
   /** Write Samer's word on one real club into the world database, and hand back the world afterwards. */
   decideClub(clubId: string, decision: Decision): Promise<WorldLoad>;
+  /**
+   * Pictures of kit designs, in their order, as the kit maker paints them (CLAUDE.md section 10):
+   * the app does not paint. Only the shirt of a design is read; its shorts and numbers are not painted.
+   */
+  previewKits(designs: readonly KitDesign[]): Promise<KitPicture[]>;
+  /**
+   * Have the kit maker paint the kits an export lists (its kits.json) into its `kits` folder, a
+   * folder for each team. `folder` is the export's folder under `exports/`. Returns the kit
+   * maker's own report. Nothing is painted over.
+   */
+  paintKits(folder: string): Promise<string>;
 }
 
 /** The desktop window has no command that reads the world database yet (it would be a fifth Rust command). */
 const NO_WORLD_IN_THE_WINDOW = 'The desktop window cannot read the world database yet. Start CompForge with CompForge.cmd (or "npm run ui") to use this screen.';
+/** Nor one that starts the kit maker, which is a Python tool. */
+const NO_KITS_IN_THE_WINDOW = 'The desktop window cannot run the kit maker yet. Start CompForge with CompForge.cmd (or "npm run ui"), or paint an export from the command line: npm run kits -- paint <the export\'s folder>';
 
 const tauriSource: DataSource = {
   label: 'desktop app',
@@ -50,6 +66,12 @@ const tauriSource: DataSource = {
   world: async () => ({ state: 'none', file: null, message: NO_WORLD_IN_THE_WINDOW }),
   decideClub: async () => {
     throw new Error(NO_WORLD_IN_THE_WINDOW);
+  },
+  previewKits: async () => {
+    throw new Error(NO_KITS_IN_THE_WINDOW);
+  },
+  paintKits: async () => {
+    throw new Error(NO_KITS_IN_THE_WINDOW);
   },
 };
 
@@ -82,6 +104,18 @@ const devServerSource: DataSource = {
   world: async () => worldReply(await fetch('/__world')),
   decideClub: async (club, decision) =>
     worldReply(await fetch('/__world/decide', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ club, decision }) })),
+  previewKits: async (designs) => {
+    const res = await fetch('/__kits/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ designs }) });
+    if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
+    const answer = (await res.json()) as KitPreviewAnswer;
+    return answer.pictures.map((p) => ({ flat: pngAddress(p.flat), shirt: pngAddress(p.shirt) }));
+  },
+  paintKits: async (folder) => {
+    const res = await fetch(`/__kits/paint/${encodeURIComponent(folder)}`, { method: 'POST' });
+    const text = await res.text();
+    if (!res.ok) throw new Error(text || `dev server: ${res.status} ${res.statusText}`);
+    return text;
+  },
 };
 
 /**

@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { kitsData } from './dev/kits-data.ts';
 import { referenceData } from './dev/reference-data.ts';
 import { worldData } from './dev/world-data.ts';
 
@@ -8,7 +9,7 @@ import { worldData } from './dev/world-data.ts';
 const PORT = 1420;
 
 export default defineConfig({
-  plugins: [react(), referenceData(), worldData()],
+  plugins: [react(), referenceData(), worldData(), kitsData()],
   clearScreen: false,
   server: {
     port: PORT,
