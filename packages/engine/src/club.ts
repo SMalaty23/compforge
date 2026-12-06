@@ -21,7 +21,9 @@
  *    order. The like-club's row goes where the new id belongs. So the club plays in the
  *    like-club's stadium.
  *  - `teamkits`: the like-club's rows (one per kit) with new `teamkitid`s and the new team in
- *    `teamtechid`. Stock keeps the table by team and kit type.
+ *    `teamtechid`. Stock keeps the table by team and kit type. A club with painted kits
+ *    (`ClubSpec.kits`, CLAUDE.md §10) has a row for each of those and no other: each is the
+ *    sample kit's row with the colours of its design (`paintedKitRows` in kits.ts).
  *  - `formations`, `default_mentalities`: the like-club's row with the next `formationid` /
  *    `mentalityid`, at the end (both files are in the order of that id).
  *  - `players`: every player of the squad is a copy of a player of the like-club, with a new
@@ -42,6 +44,7 @@
  * row that was not touched with the one passed in (CLAUDE.md §0.2).
  */
 import { columnIndex, replaceTables, type Db, type Table } from './db.ts';
+import { paintedKitRows, type ClubKits } from './kits.ts';
 import type { Model } from './model.ts';
 import { SETTING_KINDS, TASK_COL, TASKS } from './schema.ts';
 import { toInt } from './util.ts';
@@ -213,6 +216,12 @@ export interface ClubSpec {
   founded?: number;
   /** `teamid` of its rival. Left out, the like-club's rival. */
   rival?: number;
+  /**
+   * Its painted kits (CLAUDE.md §10). Left out, it has the like-club's kit rows under ids of its
+   * own. With them it has a row for each painted kit and no other, each made from the sample
+   * kit's row; the kit maker (tools/kits) paints the textures that go with them.
+   */
+  kits?: ClubKits;
   /**
    * Its players. Each is a copy of a player of the like-club. The first copy of a like-player
    * takes his place on the team sheet and in the tactics; a further copy is a reserve. Every
@@ -469,13 +478,22 @@ function plan(db: Db, spec: ClubSpec): Table[] {
   // ---- kits ----
   const kitKey = column(kits, 'teamkitid');
   const firstKit = highest(kits, kitKey) + 1;
-  const newKits = likeKits.map((r, i) => {
-    const kit = [...r];
-    kit[kitKey] = String(firstKit + i);
-    kit[kitTeam] = String(spec.teamId);
-    return kit;
-  });
-  // Stock keeps the kits by team and, within a team, as the like-club's are: the block goes in front of the first team with a higher id.
+  let newKits: string[][];
+  if (spec.kits === undefined) {
+    newKits = likeKits.map((r, i) => {
+      const kit = [...r];
+      kit[kitKey] = String(firstKit + i);
+      kit[kitTeam] = String(spec.teamId);
+      return kit;
+    });
+  } else {
+    try {
+      newKits = paintedKitRows(kits, { teamId: spec.teamId, like: spec.like, kits: spec.kits }, firstKit);
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e));
+    }
+  }
+  // Stock keeps the kits by team and, within a team, by kit slot: the block goes in front of the first team with a higher id.
   const kitRows = [...kits.rows];
   const kitsAt = kitRows.findIndex((r) => toInt(r[kitTeam]) > spec.teamId);
   kitRows.splice(kitsAt === -1 ? kitRows.length : kitsAt, 0, ...newKits);
