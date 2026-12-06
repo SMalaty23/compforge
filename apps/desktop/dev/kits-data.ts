@@ -49,7 +49,7 @@ export const MAX_DESIGNS = 96;
 /** The pictures kept in data/kits/preview before the oldest go. */
 const MAX_PICTURES = 1200;
 const PREVIEW_TIMEOUT = 2 * 60 * 1000;
-/** A kit at full size takes about a second. A league's kits are painted in a minute or two. */
+/** A kit at full size takes about a quarter of a second (Egypt's 60 in 16 seconds). The time allowed is for many leagues at once on a slow machine. */
 const PAINT_TIMEOUT = 30 * 60 * 1000;
 /** A few dozen designs of a few lines each. */
 const MAX_BODY = 256 * 1024;
