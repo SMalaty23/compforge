@@ -13,10 +13,10 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFil
 import path from 'node:path';
 import {
   changedTables, checkFormat, countIssues, countMatches, dbNames, DEFAULT_LIMITS, describeFormatCheck, diffFiles, EXPORT_DIRS, exportCompdataFile, exportTableFile,
-  fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, isClubTable, LEVEL,
+  fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, isClubTable, KITS_DIR, KITS_FILE, LEVEL,
   nodePath, parse, parseLimits, plural, prepareExport,
   renderText, resolvePath, setting,
-  simulate, totalLinesChanged, validate, type Db, type FcIndex, type Issue, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
+  simulate, totalLinesChanged, validate, type Db, type FcIndex, type Issue, type KitManifest, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
   type WorldClub, type WorldData,
 } from './index.ts';
 import {
@@ -24,7 +24,7 @@ import {
   writeTablesDir, type TextEncoding,
 } from './node.ts';
 import {
-  applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, stringsToAdd, type AppliedOperation, type Project,
+  applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, projectKits, stringsToAdd, type AppliedOperation, type Project,
 } from './project.ts';
 
 export const VERSION = '0.1.0';
@@ -52,6 +52,9 @@ Usage
              it, and write the result to <out-dir>: the compdata files into its
              "${EXPORT_DIRS.compdata}" folder, the database tables the project changed into its
              "${EXPORT_DIRS.tables}" folder. The source files are never changed.
+             When the project's clubs have painted kits, ${KITS_FILE} lists them for the
+             kit maker (npm run kits -- paint <out-dir>), which paints their textures
+             into the export's "${KITS_DIR}" folder.
              <project> is a project .json file, or just a compdata folder.
   simulate   Dry-run whole seasons of what an export would write: every competition
              played, clubs moved up and down, and a list of what that caught.
@@ -297,15 +300,20 @@ function cmdExport(args: Args, io: CliIo): number {
   // (CLAUDE.md §4B). The export is checked against it, and the tables it changed go out too.
   let db = dbChoice.db;
   let applied: AppliedOperation[];
+  /** The kits the project's clubs have painted: the kit maker paints their textures from this list (CLAUDE.md §10). */
+  let kits: KitManifest | null;
   try {
     const dbSide = applyDbOperations(db, project.operations);
     db = dbSide.db;
     const done = new Map([...dbSide.applied, ...applyOperations(model, project.operations)].map((a) => [a.op, a]));
     // One list, in the project's order.
     applied = project.operations.flatMap((op) => done.get(op) ?? []);
+    // Their rows are in teamkits.txt by now: `addClub` wrote them from the same designs.
+    kits = projectKits(project.operations);
   } catch (e) {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
+  const kitTeams = kits === null ? 0 : new Set(kits.kits.map((k) => k.team)).size;
   const tables = dbChoice.db && db ? changedTables(dbChoice.db, db) : [];
   const tableFiles = tables.map((t) => `${t.name}.txt`);
 
@@ -324,7 +332,8 @@ function cmdExport(args: Args, io: CliIo): number {
   let exit: number = EXIT.OK;
   let outcome: string;
   let written: string[] = [];
-  const existing = [...FILES.map(exportCompdataFile), ...tables.map((t) => exportTableFile(t.name)), STRINGS_TO_ADD].filter((name) => existsSync(path.join(outDir, name)));
+  const existing = [...FILES.map(exportCompdataFile), ...tables.map((t) => exportTableFile(t.name)), STRINGS_TO_ADD, ...(kits === null ? [] : [KITS_FILE])]
+    .filter((name) => existsSync(path.join(outDir, name)));
 
   if (!result.ok || result.files === null) {
     exit = EXIT.ERRORS;
@@ -353,6 +362,12 @@ function cmdExport(args: Args, io: CliIo): number {
       written.push(target);
       sorted.push(STRINGS_TO_ADD);
     }
+    if (kits !== null) {
+      const target = path.join(outDir, KITS_FILE);
+      writeFileSync(target, encodeText(formatKitManifest(kits), 'utf8'));
+      written.push(target);
+      sorted.push(KITS_FILE);
+    }
     outcome = `Wrote ${plural(written.length, 'file')} to ${show(io, outDir)}: ${sorted.join(', ')}`;
   }
 
@@ -364,7 +379,8 @@ function cmdExport(args: Args, io: CliIo): number {
       linesAdded, linesRemoved, filesChanged: changedFiles,
       errors: result.errors, warnings: result.warnings, infos: result.infos, issues: result.issues,
       dryRun: dryRun === null ? null : { seasons: DRY_RUN_SEASONS, problems: dryRun.problems, warnings: dryRun.warnings, findings: dryRun.lines },
-      stringsToAdd: strings.map(([id, text]) => ({ id, text })), tables: tableFiles, written, outcome, exit,
+      stringsToAdd: strings.map(([id, text]) => ({ id, text })), tables: tableFiles,
+      kitsToPaint: kits === null ? 0 : kits.kits.length, written, outcome, exit,
     }, null, 2));
     return exit;
   }
@@ -404,6 +420,11 @@ function cmdExport(args: Args, io: CliIo): number {
   if (tableFiles.length > 0) {
     io.out('');
     io.out(`  ${plural(tableFiles.length, 'database table')} to import in FET (folder ${EXPORT_DIRS.tables}), with the project's rows in ${tableFiles.length === 1 ? 'it' : 'them'}: ${tableFiles.join(', ')}`);
+  }
+  if (kits !== null) {
+    io.out('');
+    io.out(`  ${plural(kits.kits.length, 'kit')} of ${plural(kitTeams, 'club')} to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint ${show(io, outDir)}`);
+    io.out(`  The kit maker paints their textures into the export's ${KITS_DIR} folder, a folder for each team.`);
   }
   io.out('');
   io.out(`  ${outcome}`);

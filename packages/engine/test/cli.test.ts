@@ -9,8 +9,8 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EXIT, runCli, STRINGS_TO_ADD, VERSION } from '../src/cli.ts';
 import {
-  clubNames, clubSquad, columnIndex, cupFromOptions, EXPORT_DIRS, FILES, FIRST_NEW_PLAYER_ID, layOverSquad, leagueFromOptions, NO_ZONES, parse, resolvePath, SEASON,
-  subtreeIds, teamNameStrings, validate, type ClubSpec, type CupSpec, type ListedPlayer,
+  clubNames, clubSquad, columnIndex, cupFromOptions, EXPORT_DIRS, FILES, FIRST_NEW_PLAYER_ID, KITS_FILE, layOverSquad, leagueFromOptions, NO_ZONES, parse, resolvePath,
+  SAMPLE_KIT, SEASON, subtreeIds, teamNameStrings, validate, type ClubSpec, type CupSpec, type ListedPlayer,
 } from '../src/index.ts';
 import { loadCompdataDir } from '../src/node.ts';
 import { beyondStock, crlf, DB_DIR, loadClubDb, loadStockDb, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
@@ -360,6 +360,79 @@ describe('compforge export', () => {
     const blind = run('export', project([{ op: 'addClub', spec: first }]), freshDir(), '--no-db');
     expect(blind.code).toBe(EXIT.USAGE);
     expect(blind.err).toContain('operation 2 (addLeague): it writes the leagues table, and no database tables are loaded');
+  });
+
+  it('lists the painted kits of a made club for the kit maker: kits.json, with their rows in teamkits.txt', () => {
+    const db = loadClubDb();
+    const links = db.tables.get('leagueteamlinks')!;
+    const restOfWorld = links.rows.filter((r) => r[columnIndex(links, 'leagueid')] === '76').map((r) => Number(r[columnIndex(links, 'teamid')]));
+    let nextPlayer = FIRST_NEW_PLAYER_ID;
+    const laid = layOverSquad(clubSquad(db, 605), [], { nextPlayerId: () => nextPlayer++ });
+    // A made-up club with two painted kits, written the way a project file may have them: away first, capitals in a colour.
+    const club: ClubSpec = {
+      teamId: 20000, like: 605, name: 'Nile City', leagueId: 9001, tablePosition: 18, squad: laid.players.map((p) => p.spec),
+      kits: {
+        like: SAMPLE_KIT,
+        kits: [
+          { slot: 1, pattern: 'plain', colors: { body: '#FFFFFF', trim: '#cc0000' } },
+          { slot: 0, pattern: 'stripes', colors: { body: '#cc0000', second: '#ffffff', shorts: '#ffffff' } },
+        ],
+      },
+    };
+    const project = writeProject({
+      version: 2,
+      compdata: STOCK_DIR,
+      db: DB_DIR,
+      nameOverrides: { TrophyName_Abbr15_9001: 'Egyptian Premier League', ...Object.fromEntries(teamNameStrings(club.teamId, clubNames(club.name, null))) },
+      operations: [
+        { op: 'addNation', parent: 'CAF', spec: { code: 'EGYP', nationId: 111, like: 'AFC/SARB' } },
+        { op: 'addLeague', spec: { leagueId: 9001, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 17) } },
+        { op: 'addClub', spec: club },
+        { op: 'addCompetition', parent: 'CAF/EGYP', spec: leagueFromOptions({ assetId: 9001, teams: 18, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 }) },
+      ],
+    });
+
+    const out = freshDir();
+    const r = run('export', project, out, '--accept-warnings');
+    expect(r.err).toBe('');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain(`2 kits of 1 club to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint `);
+    expect(r.out).toContain("The kit maker paints their textures into the export's kits folder, a folder for each team.");
+    // Eleven tables: every player keeps a name the game has, so playernames.txt is as it was.
+    expect(r.out).toContain(`: 11 compdata files in compdata, 11 database tables in squadfiles, ${STRINGS_TO_ADD}, ${KITS_FILE}`);
+    // The list is at the top of the export. The textures are the kit maker's to paint: no folder for them yet.
+    expect(readdirSync(out).sort()).toEqual(['compdata', KITS_FILE, 'squadfiles', STRINGS_TO_ADD]);
+    const text = readFileSync(path.join(out, KITS_FILE), 'utf8');
+    expect(text.endsWith('}\n')).toBe(true);
+    expect(text).not.toContain('\r');
+    expect(JSON.parse(text)).toEqual({
+      format: 'compforge-kits/1',
+      sample: { team: 111130, slot: 1, year: 0 },
+      // In slot order, with everything spelled out: a colour that was left out is the body colour, numbers are dark on a light shirt.
+      kits: [
+        {
+          team: 20000, slot: 0, year: 0, name: 'Nile City', pattern: 'stripes',
+          colors: { body: '#cc0000', second: '#ffffff', trim: '#cc0000', shorts: '#ffffff', number: '#0c0c0c' }, sleeves: 'body', panels: 'body', mirror: false,
+        },
+        {
+          team: 20000, slot: 1, year: 0, name: 'Nile City', pattern: 'plain',
+          colors: { body: '#ffffff', second: '#ffffff', trim: '#cc0000', shorts: '#ffffff', number: '#0c0c0c' }, sleeves: 'body', panels: 'body', mirror: false,
+        },
+      ],
+    });
+
+    // The rows that go with the textures are in the table that goes out with the list: these two kits and no other.
+    const [header, ...rows] = readFileSync(path.join(tablesOf(out), 'teamkits.txt'), 'utf8').split('\r\n').map((line) => line.split('\t'));
+    const cell = (row: string[], name: string): string => row[header!.indexOf(name)]!;
+    const mine = rows.filter((row) => cell(row, 'teamtechid') === '20000');
+    expect(mine.map((row) => cell(row, 'teamkittypetechid'))).toEqual(['0', '1']);
+    expect(mine.map((row) => ['r', 'g', 'b'].map((c) => cell(row, `teamcolorprim${c}`)).join(','))).toEqual(['204,0,0', '255,255,255']);
+    expect(mine.map((row) => ['r', 'g', 'b'].map((c) => cell(row, `teamcolorsec${c}`)).join(','))).toEqual(['255,255,255', '204,0,0']);
+
+    // A second run into the same folder is stopped by the list too.
+    const stopped = run('export', project, out, '--accept-warnings');
+    expect(stopped.code).toBe(EXIT.USAGE);
+    expect(stopped.out).toContain(`, ${STRINGS_TO_ADD}, ${KITS_FILE}. Pick an empty folder or pass --overwrite. Nothing was written.`);
   });
 
   it('refuses to export while there are errors, and writes nothing', () => {

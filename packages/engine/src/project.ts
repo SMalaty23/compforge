@@ -9,6 +9,7 @@
 import { addClub, type ClubSpec } from './club.ts';
 import type { Db } from './db.ts';
 import { removeNode } from './edit.ts';
+import { kitManifest, type KitManifest } from './kits.ts';
 import { addLeague, type LeagueRowSpec } from './league.ts';
 import { addNation, type NationSpec } from './nation.ts';
 import { addPool, type PoolSpec } from './pool.ts';
@@ -248,6 +249,17 @@ export function applyDbOperations(db: Db | undefined, operations: readonly Opera
     }
   });
   return { db: next, applied };
+}
+
+/**
+ * The kits a project has painted (CLAUDE.md §10): the kits of every club it makes that has
+ * painted kits, as the list an export hands the kit maker (kits.json). Null when no club has
+ * any. `addClub` writes the rows of these kits into teamkits.txt from the same designs, so
+ * the textures the kit maker paints from this list agree with the rows. Throws when the
+ * clubs' kits are made from different sample kits, or a kit's design does not work.
+ */
+export function projectKits(operations: readonly Operation[]): KitManifest | null {
+  return kitManifest(operations.flatMap((op) => (op.op === 'addClub' ? [op.spec] : [])));
 }
 
 /**
