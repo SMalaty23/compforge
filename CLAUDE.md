@@ -323,7 +323,7 @@ Format (CONFIRMED): tab-separated, **header row**, UTF-8 with no BOM, CRLF. The 
 | `nations` | `nationid` | `confederation`, `isocountrycode`, name (Egypt = 111, CAF) |
 | `teamstadiumlinks` | `teamid` | team → `stadiumid` (generic stadiums are shared across many clubs) |
 | `stadiums` | `stadiumid` | 181 stadiums, 88 columns |
-| `teamkits` | `teamkitid` | 72 columns per kit; `teamtechid` = team, `teamkittypetechid` = kit slot (**CONFIRMED: 0 = home, 1 = away, 2 = GK**; 3+ seen in stock, meaning unconfirmed), `year`, colours (`teamcolorprim/sec/ter r,g,b`), templates, fonts, badges. Kit ids are shared with textures (§10) |
+| `teamkits` | `teamkitid` | 72 columns per kit; `teamtechid` = team, `teamkittypetechid` = kit slot (**CONFIRMED: 0 = home, 1 = away, 2 = GK; 3 = third kit, 4 = fourth kit (Samer, 6 Dec 2026)**; 5 to 9 are only on teams that are not in `teams`, meaning not known), `year`, colours (`teamcolorprim/sec/ter r,g,b`), templates, fonts, badges. Kit ids are shared with textures (§10) |
 | `formations`, `default_mentalities`, `default_teamsheets`, `defaultteamdata` | `teamid` | **one row per team**: tactics, line-up, set-piece takers (player ids) |
 | `teamplayerlinks` | `artificialkey` | squad: team ↔ player, `jerseynumber`, `position` |
 | `players` | `playerid` | 152 columns (attributes, appearance, contract…); names via `firstnameid`/`lastnameid`/`commonnameid`/`playerjerseynameid` → `playernames` |
@@ -676,7 +676,7 @@ Generator plan:
 3. Write the matching `teamkits` row (clone the template kit's row, set colours, `teamtechid`, `teamkittypetechid`, `year`).
 4. Preview in the app as a flat UV view plus a simple shirt mock. Batch everything, then let Samer touch up the big clubs by hand.
 
-Still open (§12): whether shorts/socks have their own texture sets, whether FET imports PNG directly or needs DDS, and which `jerseytemplateindex`/`renderingmaterialtype` a generated kit should use. Personal use only.
+Answered on 6 Dec 2026 (§12): shorts and socks have texture sets of their own (one sample set of each is still to come from Samer), FET takes PNG, and a painted kit's row is the sample kit's row. Personal use only.
 
 ## 11. Milestones
 
@@ -780,11 +780,21 @@ Asked in the chat on 5 Dec 2026, with choices to pick from (the words in quotes 
 - his paper's question 1: has a test season of a Copa del Rey clone been played in the game yet: "Not yet" (item 30 stays open).
 - is what was built from his entry paper what he wanted: "Yes, that's it" (§5 to §8). The other choice was "Change it". Pools were not built when he said it. He has not said that he tried any of it in his own window.
 
+Asked in the chat on 6 Dec 2026, with choices to pick from, before anything of the kit maker (M6, §10) was designed. Four of the questions said which choice Claude recommended; he picked that one in three of them and another in one (where the textures go).
+- do shorts and socks have texture sets of their own in FET, next to the jersey's (the sample set has jersey, crest, brand and weave files only): "Yes, their own sets". So one exported sample set of each is needed from him, like the jersey's, and until then only jerseys are painted (§10; part of item 4). The other choices were "No, jersey set only" and "Not sure".
+- does FET take kit textures back as PNG, the form it exported the samples in: "Yes, PNG" (§10; part of item 4). The other choices were "No, it needs DDS" and "Not tried yet".
+- by which id does the game find a kit's textures (a made club's kit rows carry its own id, 20000 and up, while its `assetid` is the like-club's): "The club's own team id". So the file names and `teamtechid` carry the club's own id (§10). The other choices were "The assetid" and "Not sure".
+- what are kit slots 3 and 4 in `teamkits` (stock: 91 teams have a slot 3, 10 a slot 4): "Third and fourth kit" (§4B, §10; part of item 4). The other choice was "Not sure".
+- which `teamkits` row is a painted kit cloned from (it reuses the Egypt away kit's seam and fabric maps): "The sample kit's row". So template 0, collar 0 and no league badges, with the ids, colours and number colours the kit's own (§10; part of item 4). The other choice was "The like-club's row".
+- where does an export put the painted kit textures: "kits/, a folder per team", so `kits/20000/`, `kits/20001/` and so on inside each export (§7, §10). The other choices were "kits/ in each export", one flat folder, which is the one Claude recommended, and "Outside the exports".
+- may the kit tool use Pillow, the Python image library (the scraper uses the standard library only): "Yes, use Pillow" (§10). The other choice was "No, standard library only".
+- a kit also has a crest and a maker's-logo texture, which are his to supply; what should a painted kit carry until he does: "Blank ones", a fully transparent crest and logo (§10). The other choices were "The sample's" and "Leave the files out".
+
 **Still OPEN — ask, don't guess** (an answered item keeps its number, because code and messages point at the numbers):
 1. **Hard limits** other than 64 teams per league: unknown. Keep them in `limits.json` (known: `maxTeamsPerLeague: 64`; everything else `null`). When testing hits one, record it and tell Samer.
 2. **weather.txt:** order of p2/p3/p5 (Samer's notes list one fewer field than the files have).
 3. **Bulk strings:** can FET import a list of new strings at once (and hash them), or must each be added by hand? This decides how `strings_to_add.txt` is delivered (§4.9).
-4. **Kits:** shorts/socks textures? PNG vs DDS import? Template/material index for generated kits? Kit slots 3+?
+4. **Kits.** Answered 6 Dec 2026: shorts and socks have texture sets of their own, FET takes PNG, a painted kit's row is the sample kit's row, and slots 3 and 4 are the third and fourth kit (§10). Still open: one exported sample set of shorts and one of socks, which Samer supplies before those can be painted; and kit slots 5 to 9 (63 rows of slot 5, one row each of 6 to 9), which only teams that are not in `teams` have.
 5. **European places on a league table:** where do they come from? Compdata hands them out by country coefficient rank (`FillFromTopCoefficientCountry`), and the rank is in none of the files we have. objectives.txt is not a source (§4.7). Until this is known the app leaves those places uncoloured.
 6. **Comp-table fills, the cases beyond "first n"** (§4.5). Answered 30 Nov 2026: a double winner's place goes to the cup's runner-up, and to the backup league's next club when the cup has nobody left. Two of its points have ENTRY.md's readings since 5 Dec 2026, which the paper marks INFERRED: several groups of one competition that each ask the same table for n each take the next n (the four EURO pots), and `FillFromCompTablePosBackupSameLeague` backs up from the named club's own league. Answered 5 Dec 2026 for a row that names a backup league: that league's next club (item 35). That settled stock's own case, the Libertadores, where both Argentine tournaments name Rosario Central first. Still open, for a plain row (`FillFromCompTable`): who comes in when neither table that names the club is a cup's, or the cup has nobody left and its fill names no backup league? And for any row: which club is "the league's next" where a league has no competition of its own? For Argentina's league (353) the dry run takes Vélez Sarsfield, the first club of the league's table as the season starts; the Apertura's own table would name Boca Juniors (§4.5).
 7. **`FillFromLeague` p2** (MLS: `1` and `2`): what decides which clubs go to which conference group (§4.5)? The database keeps a table place per conference (1 to 15 twice) but no column that names the conference.
