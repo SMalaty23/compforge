@@ -12,11 +12,13 @@
   },
   "scripts": {
     "start": "node apps/desktop/scripts/launch.ts",
-    "test": "npm test --workspaces --if-present && npm run test:scraper",
+    "test": "npm test --workspaces --if-present && npm run test:scraper && npm run test:kits",
     "test:scraper": "python -m unittest discover -s tools/scraper/tests -t tools/scraper",
+    "test:kits": "python -m unittest discover -s tools/kits/tests -t tools/kits",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "compforge": "node packages/engine/bin/compforge.mjs",
     "scraper": "python tools/scraper/world.py",
+    "kits": "python tools/kits/kits.py",
     "app": "npm run app --workspace @compforge/desktop",
     "ui": "npm run dev --workspace @compforge/desktop"
   },
