@@ -106,7 +106,11 @@ def classify(taa: Image.Image, layout: Layout) -> Image.Image:
     # A palette has 256 places; the spare ones repeat the cloth's colour and are read as cloth below.
     palette.putpalette([band for color in colors for band in color] + list(colors[0]) * (256 - len(colors)))
     nearest = taa.convert("RGB").quantize(palette=palette, dither=Image.Dither.NONE)
-    return _raw(nearest).point([index if index < len(colors) else 0 for index in range(256)])
+    kinds = _raw(nearest).point([index if index < len(colors) else 0 for index in range(256)])
+    # taa also draws dotted outlines, and where two colours meet the pixel between them is a mix
+    # that can come out nearest to a third. A surface is an area: what is a pixel or two wide takes
+    # the kind of what lies around it.
+    return kinds.filter(ImageFilter.ModeFilter(5))
 
 
 def seam_mask(normal: Image.Image, threshold: int) -> Image.Image:
