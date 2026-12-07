@@ -174,8 +174,8 @@ describe('board layout', () => {
 
   it('draws a line to an earlier stage backwards, and dashes it', () => {
     // Stock has none, so the shape is checked on a board made by hand.
-    const card = (id: number) => ({ id, key: `S/G${id}`, short: `G${id}`, name: '', kind: 'tie' as const, slots: 2, detail: [], arrives: [], leaves: [], dots: [] });
-    const col = (id: number, cards: ReturnType<typeof card>[]) => ({ id, key: `S${id}`, short: `S${id}`, name: '', kind: 'knockout' as const, tags: [], cards });
+    const card = (id: number) => ({ id, key: `S/G${id}`, short: `G${id}`, name: '', kind: 'tie' as const, slots: 2, detail: [], arrives: [], leaves: [], dots: [], jobs: [], why: '' });
+    const col = (id: number, cards: ReturnType<typeof card>[]) => ({ id, key: `S${id}`, short: `S${id}`, name: '', kind: 'knockout' as const, tags: [], jobs: [], why: '', cards });
     const layout = layoutBoard({
       columns: [col(1, [card(10), card(11)]), col(2, [card(20)])],
       edges: [{ from: 20, to: 10, count: 1, drawn: false }, { from: 10, to: 11, count: 1, drawn: false }],

@@ -1359,3 +1359,12 @@
   border-color: var(--pitch);
   color: #fff;
 }
+
+/* What the stage or table behind a block is for (SMART.md §1). */
+.fblock-jobs {
+  display: flex;
+  gap: 4px;
+  height: 18px;
+  margin-top: 4px;
+  overflow: hidden;
+}

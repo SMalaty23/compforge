@@ -15,8 +15,8 @@ export const BOARD = {
   wide: 288,
   empty: 104,
   gapX: 64,
-  /** Room above the cards for the stage's name and tags. */
-  head: 62,
+  /** Room above the cards for the stage's name, its tags and its jobs. */
+  head: 84,
   /** Card: border, padding, the name line, the detail line, the gap between two cards. */
   border: 1,
   pad: 9,
@@ -76,8 +76,10 @@ export interface BoardLayout {
 }
 
 /** The height of a full card: two lines of text, then dots and chips when it has them. */
-export function cardHeight(card: Pick<BoardCard, 'dots' | 'arrives' | 'leaves'>): number {
+export function cardHeight(card: Pick<BoardCard, 'dots' | 'arrives' | 'leaves'> & { jobs?: readonly unknown[] }): number {
   let height = 2 * (BOARD.border + BOARD.pad) + BOARD.title + BOARD.detail;
+  // The line of job chips (SMART.md §1).
+  if ((card.jobs?.length ?? 0) > 0) height += BOARD.extraGap + BOARD.chip;
   if (card.dots.length > 0) {
     const rows = Math.ceil(card.dots.length / DOTS_PER_ROW);
     height += BOARD.extraGap + rows * (BOARD.dot + BOARD.dotGap) - BOARD.dotGap;

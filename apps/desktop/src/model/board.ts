@@ -16,6 +16,7 @@ import { competitionView, type Crumb } from './competition.ts';
 import type { Ctx } from './context.ts';
 import { cached } from './context.ts';
 import { ordinal, plural } from './format.ts';
+import { compJobs, type JobChip } from './jobs.ts';
 import { fillLabel, groupTitle, isKnockout, sourceLabel, sourceName } from './members.ts';
 import { compName, objectName } from './names.ts';
 import { zoneTone, type Tone } from './routes.ts';
@@ -43,6 +44,9 @@ export interface BoardCard {
   leaves: string[];
   /** One colour per slot for a table, by its zones. Empty for anything else and for very large tables. */
   dots: Tone[];
+  /** What it is for (SMART.md §1): its jobs, the one that says most first, and the sentence. */
+  jobs: JobChip[];
+  why: string;
 }
 
 export interface BoardColumn {
@@ -55,6 +59,9 @@ export interface BoardColumn {
   kind: StageKind;
   /** Its own `match_stagetype` and `match_matchsituation`, as written. */
   tags: string[];
+  /** What the stage is for: its jobs and the sentence. */
+  jobs: JobChip[];
+  why: string;
   cards: BoardCard[];
 }
 
@@ -75,6 +82,8 @@ export interface BoardVM {
   edges: BoardEdge[];
   /** "16 stages · 106 groups · 123 lines of advancement". */
   summary: string[];
+  /** "5 setup stages · 12 pass-throughs · nothing dead". */
+  smart: string[];
 }
 
 /** A table shows a dot per slot up to this many. */
@@ -97,6 +106,7 @@ function countLabels(counts: ReadonlyMap<string, number>): string[] {
 
 function cardOf(ctx: Ctx, comp: CompNode, group: CompNode, column: CompNode, columnKind: StageKind): BoardCard {
   const idx = indexes(ctx.model);
+  const note = compJobs(ctx, nodePath(ctx.model, comp.id))?.byId.get(group.id);
   const slots = slotCount(ctx.model, group.id);
   const kind = cardKind(ctx, group, columnKind);
 
@@ -148,6 +158,8 @@ function cardOf(ctx: Ctx, comp: CompNode, group: CompNode, column: CompNode, col
     arrives,
     leaves: countLabels(toOutside),
     dots: kind === 'table' && slots <= MAX_DOTS ? groupZones(ctx, group).map(zoneTone) : [],
+    jobs: note?.chips ?? [],
+    why: note?.why ?? '',
   };
 }
 
@@ -159,6 +171,7 @@ function columnOf(ctx: Ctx, comp: CompNode, stage: CompNode): BoardColumn {
     : [];
   // A pre-season tournament's groups hang off the competition itself; only its direct groups are its cards.
   const groups = teamGroups(ctx, stage.id);
+  const note = compJobs(ctx, nodePath(ctx.model, comp.id))?.byId.get(stage.id);
   return {
     id: stage.id,
     key: keyOf(ctx, comp, stage),
@@ -166,8 +179,21 @@ function columnOf(ctx: Ctx, comp: CompNode, stage: CompNode): BoardColumn {
     name: isStage ? objectName(ctx, stage) : '',
     kind,
     tags,
+    jobs: note?.chips ?? [],
+    why: note?.why ?? '',
     cards: groups.map((g) => cardOf(ctx, comp, g, stage, kind)),
   };
+}
+
+/** The analyzer's counts for a competition, in words. */
+function smartSummary(ctx: Ctx, path: string): string[] {
+  const jobs = compJobs(ctx, path);
+  if (!jobs) return [];
+  return [
+    jobs.setupStages === 0 ? 'no setup stage' : plural(jobs.setupStages, 'setup stage'),
+    jobs.passThroughs === 0 ? 'no pass-through' : plural(jobs.passThroughs, 'pass-through'),
+    jobs.dead === 0 ? 'nothing dead' : `${jobs.dead} dead`,
+  ];
 }
 
 export function boardView(ctx: Ctx, path: string): BoardVM | null {
@@ -207,6 +233,7 @@ export function boardView(ctx: Ctx, path: string): BoardVM | null {
         plural(onBoard.size, 'group'),
         `${plural(rows, 'line')} of advancement`,
       ],
+      smart: smartSummary(ctx, path),
     };
   });
 }
@@ -236,6 +263,9 @@ export interface InspectorVM {
   code: string;
   name: string;
   facts: string[];
+  /** What it is for: its jobs and the sentence. */
+  jobs: JobChip[];
+  why: string;
   arrives: FlowLine[];
   leaves: FlowLine[];
   /** Flow lines left out of the two lists because there are too many to read. */
@@ -347,6 +377,8 @@ export function inspectorView(ctx: Ctx, path: string, focus: string | null): Ins
     code,
     name: stage ? objectName(ctx, stage) : groupTitle(ctx, node),
     facts,
+    jobs: compJobs(ctx, path)?.byId.get(node.id)?.chips ?? [],
+    why: compJobs(ctx, path)?.byId.get(node.id)?.why ?? '',
     arrives: arrives.slice(0, FLOW_LINES),
     leaves: leaves.slice(0, FLOW_LINES),
     moreArrives: Math.max(0, arrives.length - FLOW_LINES),

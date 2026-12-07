@@ -10,6 +10,7 @@
 import { compOf, indexes, LEVEL, resolvePath, slotCount, TASK_COL, toInt, type CompNode } from '@compforge/engine';
 import type { Ctx } from './context.ts';
 import { monthSpan, ordinalRanges, plural } from './format.ts';
+import { compJobs, type JobChip } from './jobs.ts';
 import { fillLabel, groupTitle, sourceName } from './members.ts';
 import { objectName } from './names.ts';
 import { slotRoute, zoneTone, type Tone } from './routes.ts';
@@ -36,6 +37,9 @@ export interface FlowBlock {
   focus: string | null;
   /** A board that is being put together by hand: what is still wrong with this block, in a few words. */
   problem?: string | null;
+  /** What the stage or table behind it is for (SMART.md §1): its jobs and the sentence. */
+  jobs?: JobChip[];
+  why?: string;
 }
 
 export interface FlowWire {
@@ -74,6 +78,7 @@ export function flowView(ctx: Ctx, path: string): FlowVM | null {
   const comp = id === undefined ? undefined : ctx.model.nodes.get(id);
   if (!comp || !isCompetition(comp)) return null;
   const idx = indexes(ctx.model);
+  const jobs = compJobs(ctx, path);
   const keyIn = (node: CompNode): string => {
     const parts: string[] = [];
     for (let n: CompNode | undefined = node; n && n.id !== comp.id; n = ctx.model.nodes.get(n.parent)) parts.unshift(n.short);
@@ -96,8 +101,9 @@ export function flowView(ctx: Ctx, path: string): FlowVM | null {
     const schedule = stageSchedule(ctx, stage);
     const months = schedule.firstDay !== null && schedule.lastDay !== null ? monthSpan(schedule.firstDay, schedule.lastDay) : '';
     const clubs = groups.reduce((n, g) => n + slotCount(ctx.model, g.id), 0);
-    const add = (block: Omit<FlowBlock, 'column' | 'band' | 'tone'> & { tone?: Tone | null }, members: readonly CompNode[]): void => {
-      blocks.push({ tone: null, ...block, column, band: 'stage' });
+    const add = (block: Omit<FlowBlock, 'column' | 'band' | 'tone'> & { tone?: Tone | null }, members: readonly CompNode[], about: CompNode): void => {
+      const note = jobs?.byId.get(about.id);
+      blocks.push({ tone: null, ...block, jobs: note?.chips, why: note?.why, column, band: 'stage' });
       columnOf.set(block.key, column);
       for (const g of members) blockOf.set(g.id, block.key);
     };
@@ -108,14 +114,14 @@ export function flowView(ctx: Ctx, path: string): FlowVM | null {
         key: `pots:${keyIn(stage)}`, kind: 'pots', label: 'Draw / pots', title: name || (drawn ? 'Draw' : 'Pot'),
         sub: [plural(clubs, 'club'), groups.length > 1 && plural(groups.length, 'pot'), drawn && 'drawn'].filter(Boolean).join(' · '),
         dots: [], focus: keyIn(stage),
-      }, groups);
+      }, groups, stage);
     } else if (kind === 'knockout') {
       const legs = knockoutLegs(ctx, stage);
       add({
         key: `ko:${keyIn(stage)}`, kind: legs === 2 ? 'two-leg' : 'knockout', label: legs === 2 ? 'Two-leg tie' : 'Knockout round', title: name,
         sub: [plural(groups.length, 'tie'), legs === 2 && 'two legs', months].filter(Boolean).join(' · '),
         dots: [], focus: keyIn(stage),
-      }, groups);
+      }, groups, stage);
     } else if (groups.length <= TABLES_SHOWN) {
       for (const group of groups) {
         const title = objectName(ctx, group) || name || 'Table';
@@ -123,7 +129,7 @@ export function flowView(ctx: Ctx, path: string): FlowVM | null {
           key: `table:${keyIn(group)}`, kind: 'table', label: 'League table', title,
           sub: [plural(slotCount(ctx.model, group.id), 'club'), schedule.rounds > 0 && plural(schedule.rounds, 'matchday'), months].filter(Boolean).join(' · '),
           dots: groupZones(ctx, group).map(zoneTone), focus: keyIn(group),
-        }, [group]);
+        }, [group], group);
       }
     } else {
       const sizes = new Set(groups.map((g) => slotCount(ctx.model, g.id)));
@@ -131,7 +137,7 @@ export function flowView(ctx: Ctx, path: string): FlowVM | null {
         key: `groups:${keyIn(stage)}`, kind: 'groups', label: 'Groups', title: name || 'Groups',
         sub: [sizes.size === 1 ? `${groups.length} groups of ${[...sizes][0]}` : `${groups.length} groups, ${plural(clubs, 'club')}`, months].filter(Boolean).join(' · '),
         dots: [], focus: keyIn(stage),
-      }, groups);
+      }, groups, stage);
     }
   });
 

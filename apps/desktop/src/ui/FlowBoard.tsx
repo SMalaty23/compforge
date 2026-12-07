@@ -11,6 +11,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { FlowBlock, FlowVM } from '../model/flow.ts';
 import { columnLeft, columnUnder, fitScale, FLOW, insertColumnAt, layoutFlow } from '../model/flow-layout.ts';
+import { JobChips } from './bits.tsx';
 
 /** What is picked on a board that is being put together: a block, or the wires between two blocks. */
 export type Picked = { kind: 'block'; id: string } | { kind: 'link'; from: string; to: string } | null;
@@ -57,6 +58,7 @@ function Block({ block, x, y, width, height, state, onPointerDown, onPick }: {
       <div className="fblock-body">
         <div className="fblock-title" title={block.title}>{block.title}</div>
         <div className="fblock-sub" title={block.sub}>{block.sub}</div>
+        {block.jobs && block.jobs.length > 0 && <div className="fblock-jobs" title={block.why}><JobChips chips={block.jobs} /></div>}
         {block.problem && <div className="fblock-problem" title={block.problem}>{block.problem}</div>}
         {block.dots.length > 0 && (
           <div className="fblock-dots" aria-hidden="true">{block.dots.map((tone, i) => <span key={i} className={`fdot tone-${tone}`} />)}</div>

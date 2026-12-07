@@ -4,6 +4,9 @@
  * group focuses it: its lines light up and the inspector shows what the files say about it.
  *
  * The focus is part of the address, so every state of the board is a plain link.
+ *
+ * Every stage and every card says what it is for (SMART.md §1, Samer's paper): its jobs as
+ * chips, and a sentence in its tooltip, in the inspector and in the list under the board.
  */
 import { useEffect, useRef, type ReactNode } from 'react';
 import {
@@ -13,6 +16,7 @@ import { BOARD, layoutBoard, type BoardLayout, type CardBox } from '../model/boa
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import { competitionHref } from '../router.ts';
+import { JobChips } from './bits.tsx';
 import { FileCard } from './FileCard.tsx';
 
 const KIND_WORDS: Readonly<Record<BoardCard['kind'], string>> = { table: 'Table', tie: 'Tie', pot: 'Pot', group: 'Group' };
@@ -38,7 +42,8 @@ function lit(vm: BoardVM, focus: InspectorVM | null): { picked: Set<number>; lin
 function cardTip(column: BoardColumn, card: BoardCard): string {
   const where = [column.name || column.short, card.short, card.name].filter((s) => s !== '').join(' / ');
   const flows = [...card.arrives.map((a) => `from ${a}`), ...card.leaves.map((l) => `to ${l}`)];
-  return [where, ...card.detail, ...flows].join(' · ');
+  const facts = [where, ...card.detail, ...flows].join(' · ');
+  return card.why === '' ? facts : `${card.jobs.map((j) => j.label).join(' + ')}. ${card.why}\n${facts}`;
 }
 
 function Card({ card, column, box, href, state, index }: {
@@ -57,8 +62,10 @@ function Card({ card, column, box, href, state, index }: {
         <span className="bcard-code">{card.short}</span>
         {card.name !== '' && <span className="bcard-name">{card.name}</span>}
         {box.mini && card.name === '' && <span className="bcard-name is-quiet">{plural(card.slots, 'slot')}</span>}
+        {box.mini && <JobChips chips={card.jobs} small />}
       </span>
       {!box.mini && <span className="bcard-detail">{KIND_WORDS[card.kind]} · {card.detail.join(' · ')}</span>}
+      {!box.mini && card.jobs.length > 0 && <span className="bcard-jobs"><JobChips chips={card.jobs} /></span>}
       {!box.mini && card.dots.length > 0 && (
         <span className="bcard-dots" aria-hidden="true">
           {card.dots.map((tone, i) => <span key={i} className={`bdot tone-${tone}`} />)}
@@ -126,12 +133,14 @@ function Board({ vm, layout, path, focus }: { vm: BoardVM; layout: BoardLayout; 
               <span className="bcol-tags">
                 {[column.name !== '' ? column.short : '', ...column.tags].filter((t) => t !== '').map((tag) => <span key={tag} className="btag">{tag}</span>)}
               </span>
+              <span className="bcol-jobs"><JobChips chips={column.jobs} /></span>
             </>
           );
           const style = { left: box.x, width: box.width, height: BOARD.head - 8, ['--i' as string]: i };
+          const tip = column.why === '' ? undefined : column.why;
           return column.key === ''
-            ? <div key={column.id} className="bcol-head" style={style}>{body}</div>
-            : <a key={column.id} href={hrefFor(column.key)} className={`bcol-head${focus?.key === column.key ? ' is-picked' : ''}`} style={style} aria-current={focus?.key === column.key ? 'true' : undefined}>{body}</a>;
+            ? <div key={column.id} className="bcol-head" style={style} title={tip}>{body}</div>
+            : <a key={column.id} href={hrefFor(column.key)} className={`bcol-head${focus?.key === column.key ? ' is-picked' : ''}`} style={style} title={tip} aria-current={focus?.key === column.key ? 'true' : undefined}>{body}</a>;
         })}
         {vm.columns.flatMap((column, i) => column.cards.map((card) => {
           const state = picked.has(card.id) ? 'picked' : linked.has(card.id) ? 'linked' : focus ? 'faded' : 'plain';
@@ -168,6 +177,13 @@ function Inspector({ focus, path }: { focus: InspectorVM; path: string }): React
       </div>
       <h2>{focus.name || (focus.level === 'stage' ? 'Stage' : 'Group')}</h2>
       <p className="muted">{focus.facts.join(' · ')}</p>
+      {focus.why !== '' && (
+        <section className="insp-block insp-why">
+          <h3>What it is for</h3>
+          <p className="insp-jobs"><JobChips chips={focus.jobs} /></p>
+          <p>{focus.why}</p>
+        </section>
+      )}
       <Flow title="Teams arrive from" lines={focus.arrives} more={focus.moreArrives} path={path} empty={focus.level === 'group' ? 'Nothing fills this group.' : 'No advancement into this stage.'} />
       <Flow title="Teams go to" lines={focus.leaves} more={focus.moreLeaves} path={path} empty={focus.level === 'group' ? 'No advancement out of this group.' : 'No advancement out of this stage.'} />
       <section className="insp-block">
@@ -193,6 +209,37 @@ function Inspector({ focus, path }: { focus: InspectorVM; path: string }): React
   );
 }
 
+/** Every stage with its jobs and its sentence, in order: the board's own columns as a list to read. */
+function StageList({ vm, path, focus }: { vm: BoardVM; path: string; focus: InspectorVM | null }): ReactNode {
+  const stages = vm.columns.filter((column) => column.why !== '');
+  if (stages.length === 0) return null;
+  return (
+    <section className="stage-why" aria-label="What every stage is for">
+      <h3>What every stage is for</h3>
+      <ol>
+        {stages.map((column) => {
+          const code = column.short || 'Groups';
+          const head = (
+            <>
+              <span className="stage-why-code">{code}</span>
+              {column.name !== '' && <span className="stage-why-name">{column.name}</span>}
+            </>
+          );
+          return (
+            <li key={column.id} className={focus?.key === column.key && column.key !== '' ? 'is-picked' : undefined}>
+              <span className="stage-why-head">
+                {column.key === '' ? head : <a href={competitionHref(path, 'structure', column.key)}>{head}</a>}
+                <JobChips chips={column.jobs} />
+              </span>
+              <span className="stage-why-text">{column.why}</span>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
 export function StructureView({ ctx, path, focus }: { ctx: Ctx; path: string; focus: string | null }): ReactNode {
   const vm = boardView(ctx, path);
   if (!vm) return null;
@@ -203,8 +250,9 @@ export function StructureView({ ctx, path, focus }: { ctx: Ctx; path: string; fo
       <div className="structure-main">
         <p className="hint">
           The shape of this competition in the files: {vm.summary.join(' · ')}. Stages run left to right and each card is a group.
-          Click a stage or a group to see what arrives, what leaves, its settings and its exact lines.
+          Click a stage or a group to see what it is for, what arrives, what leaves, its settings and its exact lines.
         </p>
+        {vm.smart.length > 0 && <p className="hint smart-line">What the stages are for: {vm.smart.join(' · ')}. Every stage and card carries its job; the sentences are under the board.</p>}
         <p className="board-legend">
           <span><i className="bedge-key" /> advancement</span>
           <span><i className="bedge-key is-drawn" /> a draw</span>
@@ -215,6 +263,7 @@ export function StructureView({ ctx, path, focus }: { ctx: Ctx; path: string; fo
         </p>
         {focus !== null && inspector === null && <p className="insp-missing">Nothing at "{focus}" in this competition.</p>}
         <Board vm={vm} layout={layout} path={path} focus={inspector} />
+        <StageList vm={vm} path={path} focus={inspector} />
       </div>
       {inspector && <Inspector focus={inspector} path={path} />}
     </div>

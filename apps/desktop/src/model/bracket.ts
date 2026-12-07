@@ -17,6 +17,7 @@ import { competitionView, type Crumb } from './competition.ts';
 import type { Ctx } from './context.ts';
 import { cached } from './context.ts';
 import { monthSpan, ordinalRanges, plural } from './format.ts';
+import { jobsOf, type JobChip } from './jobs.ts';
 import { fillLabel, groupMembers, groupTitle, isKnockout, sourceLabel, sourceName, type Club, type Member } from './members.ts';
 import { compName, objectName } from './names.ts';
 import { slotRoute } from './routes.ts';
@@ -99,6 +100,9 @@ export interface BracketRound {
   /** Slots of this round with no source, and slots that advancement fills twice. */
   open: number;
   doubled: number;
+  /** What the round is for (SMART.md §1): its jobs and the sentence. */
+  jobs: JobChip[];
+  why: string;
 }
 
 export interface BracketVM {
@@ -452,6 +456,8 @@ function roundsOf(ctx: Ctx, comp: CompNode): BracketRound[] {
       out,
       open,
       doubled,
+      jobs: jobsOf(ctx, stage.id)?.chips ?? [],
+      why: jobsOf(ctx, stage.id)?.why ?? '',
     };
   });
   nameFeeders(rounds);
