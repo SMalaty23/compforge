@@ -210,6 +210,13 @@ export interface ClubSpec {
   lastPosition?: number;
   /** True when it won its league last season (`champion`). */
   champion?: boolean;
+  /**
+   * The league it finished last season in (`prevleagueid`), when that is another league than the
+   * one it plays in: it came up or went down. Left out, its own league. Stock has it so for every
+   * club that changed league (57 of its 870 teams): the three that came up to the Premier League
+   * have the Championship there, with their places in it.
+   */
+  lastLeagueId?: number;
   /** Up to three colours as `#rrggbb`, the main one first (`teamcolor1` to `teamcolor3`). A colour that is left out stays the like-club's. */
   colors?: readonly string[];
   /** The year it was founded. Left out, the like-club's. */
@@ -303,6 +310,10 @@ function plan(db: Db, spec: ClubSpec): Table[] {
   if (db.leagueIds && !db.leagueIds.has(spec.leagueId)) fail(`league ${spec.leagueId} is not in leagues.txt. Write the league first`);
   if (!isInt(spec.tablePosition) || spec.tablePosition < 1) fail(`the place in the table must be 1 or more, got ${JSON.stringify(spec.tablePosition)}`);
   if (spec.lastPosition !== undefined && (!isInt(spec.lastPosition) || spec.lastPosition < 1)) fail(`last season's place must be 1 or more, got ${JSON.stringify(spec.lastPosition)}`);
+  if (spec.lastLeagueId !== undefined) {
+    if (!isInt(spec.lastLeagueId) || spec.lastLeagueId < 1) fail(`last season's league must be a league id, got ${JSON.stringify(spec.lastLeagueId)}`);
+    if (db.leagueIds && !db.leagueIds.has(spec.lastLeagueId)) fail(`league ${spec.lastLeagueId}, where it finished last season, is not in leagues.txt. Write the league first`);
+  }
   if (spec.founded !== undefined && (!isInt(spec.founded) || spec.founded < 1)) fail(`the founding year must be a year, got ${JSON.stringify(spec.founded)}`);
   if (spec.rival !== undefined && (!isInt(spec.rival) || spec.rival < 1)) fail(`the rival must be a team id, got ${JSON.stringify(spec.rival)}`);
   const colors: readonly unknown[] = spec.colors === undefined ? [] : Array.isArray(spec.colors) ? spec.colors : fail('"colors" must be a list of colours');
@@ -449,7 +460,7 @@ function plan(db: Db, spec: ClubSpec): Table[] {
   link[linkKey] = String(highest(links, linkKey) + 1);
   link[column(links, 'teamid')] = String(spec.teamId);
   link[column(links, 'leagueid')] = String(spec.leagueId);
-  link[column(links, 'prevleagueid')] = String(spec.leagueId);
+  link[column(links, 'prevleagueid')] = String(spec.lastLeagueId ?? spec.leagueId);
   link[column(links, 'currenttableposition')] = String(spec.tablePosition);
   if (spec.lastPosition !== undefined) link[column(links, 'previousyeartableposition')] = String(spec.lastPosition);
   link[column(links, 'champion')] = spec.champion === true ? '1' : '0';

@@ -325,6 +325,17 @@ describe('addClub: a club of its own', () => {
     expect(['leagueid', 'prevleagueid', 'currenttableposition', 'previousyeartableposition', 'champion'].map((c) => cell(links, link, c))).toEqual(['350', '350', '19', '2', '1']);
   });
 
+  it('has the league it finished last season in, when it came up or went down', () => {
+    // Stock has it so: a club that changed league keeps the league it came from and its place there.
+    const promoted = addClub(db, { ...spec, lastLeagueId: 14, lastPosition: 1, champion: true });
+    const links = table('leagueteamlinks');
+    const link = rowsOf(promoted, 'leagueteamlinks', 'teamid', NEW_TEAM)[0]!;
+    expect(['leagueid', 'prevleagueid', 'previousyeartableposition', 'champion'].map((c) => cell(links, link, c))).toEqual(['350', '14', '1', '1']);
+    // Nothing else of the club is another: the two files differ in that one cell.
+    const own = rowsOf(made, 'leagueteamlinks', 'teamid', NEW_TEAM)[0]!;
+    expect(differing(links, own, link).sort()).toEqual(['previousyeartableposition', 'prevleagueid']);
+  });
+
   it('uses a name the table has and gives a new name the next id', () => {
     const names = table('playernames', made);
     const added = names.rows.slice(table('playernames').rows.length).map((r) => r.join('|'));
@@ -401,6 +412,8 @@ describe('addClub: what it refuses', () => {
     refuse({ leagueId: 9001 }, /league 9001 is not in leagues\.txt\. Write the league first/);
     refuse({ tablePosition: 0 }, /the place in the table must be 1 or more/);
     refuse({ lastPosition: 0 }, /last season's place must be 1 or more/);
+    refuse({ lastLeagueId: 0 }, /last season's league must be a league id/);
+    refuse({ lastLeagueId: 9001 }, /league 9001, where it finished last season, is not in leagues\.txt\. Write the league first/);
     refuse({ colors: ['red'] }, /"red" is not a colour; write it as #rrggbb/);
     refuse({ colors: ['#111111', '#222222', '#333333', '#444444'] }, /a club has three colours, got 4/);
     // An id that teams.txt does not have can still be in use: teamkits names 1,633 teams.
