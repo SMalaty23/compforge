@@ -134,7 +134,7 @@ describe('compforge simulate', () => {
     expect(help).not.toContain('--stand-ins');
     // The stand-in switch is gone: both rules are known now.
     expect(run('simulate', 'reference/stock', '--stand-ins').code).toBe(EXIT.USAGE);
-    expect(run('dance').err).toContain('unknown command "dance" (known: validate, export, simulate, world)');
+    expect(run('dance').err).toContain('unknown command "dance" (known: validate, export, simulate, simplify, world)');
   });
 });
 

@@ -4,6 +4,7 @@
  *   compforge validate <compdata-dir>
  *   compforge export <project> <out-dir>
  *   compforge simulate <project>
+ *   compforge simplify <project> [<competition>]
  *   compforge world show | match | decide <club> <team>
  *
  * `runCli` takes the arguments and returns the exit code, so the tests can call it
@@ -12,12 +13,13 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  changedTables, checkFormat, countIssues, countMatches, dbNames, DEFAULT_LIMITS, describeFormatCheck, diffFiles, EXPORT_DIRS, exportCompdataFile, exportTableFile,
+  changedTables, checkFormat, countIssues, countMatches, dbNames, DEFAULT_LIMITS, describeFormatCheck, diffFiles, EQUIVALENCE_LABEL, EXPORT_DIRS, exportCompdataFile,
+  exportTableFile,
   fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, isClubTable, KITS_DIR, KITS_FILE, LEVEL,
-  nodePath, parse, parseLimits, plural, prepareExport,
-  renderText, resolvePath, setting,
+  nodePath, parse, parseLimits, plainNames, plural, prepareExport,
+  renderText, resolvePath, setting, SIMPLIFY_REPLAYS, SIMPLIFY_RULE_LABEL, simplifyPlan,
   simulate, totalLinesChanged, validate, type Db, type FcIndex, type Issue, type KitManifest, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
-  type WorldClub, type WorldData,
+  type SimplifyPlan, type WorldClub, type WorldData,
 } from './index.ts';
 import {
   decideClub, encodeText, isEntryTable, isValidatorTable, isWorldTable, loadCompdataDir, loadDbDir, matchWorldFile, readWorld, WorldDbError, writeCompdataDir,
@@ -45,6 +47,7 @@ Usage
   compforge validate <compdata-dir> [options]
   compforge export <project> <out-dir> [options]
   compforge simulate <project> [options]
+  compforge simplify <project> [<competition>] [options]
   compforge world show | match | decide <club> <team-id|none|auto> [options]
 
   validate   Check a folder with the 11 compdata files against every rule.
@@ -59,6 +62,13 @@ Usage
   simulate   Dry-run whole seasons of what an export would write: every competition
              played, clubs moved up and down, and a list of what that caught.
              Approximate: it is not FC's engine. Nothing is written. Needs the database.
+  simplify   What could be taken out of a competition with nothing changing: a pot
+             that only copies its clubs 1:1 into another group, and the setup stage
+             such pots leave empty. Without <competition>: every competition that has
+             a finding. With one (its place in the tree: C1991, UEFA/C223): each
+             finding, why it is or is not taken out, and the check of before against
+             after, part by part. Nothing is written: the app's Simplify button puts
+             a "simplify" operation into the project.
   world      The real world next to the game: data/world.db, which the scraper fills
              (npm run scraper).
                show    what is in it, and which of its clubs are in the game
@@ -87,6 +97,9 @@ Options
                       place stays empty. <path> is the competition's place in the tree,
                       as in the app's address: UEFA/ENGL/C203, C1991.
   --runs <n>          simulate --format: how many times, 1 to 5,000. Default ${FORMAT_RUNS}.
+  --replays <n>       simplify <competition>: the check also plays the competition this
+                      many times before and after with the same seeds, 0 to 200.
+                      Default ${SIMPLIFY_REPLAYS}. It needs the database.
   --world <file>      world: the world database. Default: data/world.db in the current
                       folder. Its --db default is reference/db in the current folder.
 
@@ -97,7 +110,7 @@ Exit codes
 
 class UsageError extends Error {}
 
-const VALUE_FLAGS = new Set(['--db', '--limits', '--seed', '--seasons', '--world', '--format', '--runs']);
+const VALUE_FLAGS = new Set(['--db', '--limits', '--seed', '--seasons', '--world', '--format', '--runs', '--replays']);
 const BOOL_FLAGS = new Set(['--no-db', '--clubs', '--all', '--json', '--accept-warnings', '--overwrite', '--help', '-h', '--version']);
 
 interface Args {
@@ -305,7 +318,7 @@ function cmdExport(args: Args, io: CliIo): number {
   try {
     const dbSide = applyDbOperations(db, project.operations);
     db = dbSide.db;
-    const done = new Map([...dbSide.applied, ...applyOperations(model, project.operations)].map((a) => [a.op, a]));
+    const done = new Map([...dbSide.applied, ...applyOperations(model, project.operations, { db })].map((a) => [a.op, a]));
     // One list, in the project's order.
     applied = project.operations.flatMap((op) => done.get(op) ?? []);
     // Their rows are in teamkits.txt by now: `addClub` wrote them from the same designs.
@@ -497,7 +510,7 @@ function cmdSimulate(args: Args, io: CliIo): number {
   try {
     const dbSide = applyDbOperations(db, project.operations);
     db = dbSide.db ?? db;
-    const done = new Map([...dbSide.applied, ...applyOperations(model, project.operations)].map((a) => [a.op, a]));
+    const done = new Map([...dbSide.applied, ...applyOperations(model, project.operations, { db })].map((a) => [a.op, a]));
     applied = project.operations.flatMap((op) => done.get(op) ?? []);
   } catch (e) {
     throw new UsageError(e instanceof Error ? e.message : String(e));
@@ -609,6 +622,138 @@ function cmdSimulate(args: Args, io: CliIo): number {
   io.out('');
   io.out(`  ${plural(count('error'), 'error')}, ${plural(count('warn'), 'warning')}, ${plural(count('info'), 'note')} over ${plural(seasons, 'season')}`);
   return exit;
+}
+
+/** A message template with the tree address of every object it names put in: the command line names an object by where it is. */
+const withPaths = (model: Model, template: string): string => template.replace(/\{obj:(-?\d+)\}/g, (_, id: string) => nodePath(model, Number(id)));
+
+const CHECK_MARK = { ok: 'ok  ', skipped: '--  ', failed: 'FAIL' } as const;
+
+/**
+ * `compforge simplify` (SMART.md §2): what could be taken out of a competition with nothing
+ * changing, why a finding is not offered, and the check part by part. It writes nothing: a
+ * simplification is made by a `simplify` operation in the project, which the app writes.
+ */
+function cmdSimplify(args: Args, io: CliIo): number {
+  const [, projectArg, compArg] = args.positional;
+  if (projectArg === undefined || args.positional.length > 3) throw new UsageError('usage: compforge simplify <project> [<competition>]');
+  const { project, baseDir } = loadProject(path.resolve(io.cwd, projectArg));
+  const srcDir = path.resolve(baseDir, project.compdata);
+  if (!isDir(srcDir)) throw new UsageError(`compdata folder not found: ${srcDir}`);
+  const replays = wholeNumber(args, '--replays', SIMPLIFY_REPLAYS, 0, 200);
+  if (compArg === undefined && args.values.has('--replays')) throw new UsageError('--replays goes with a competition: compforge simplify <project> <competition>');
+
+  const dbChoice = chooseDb(args, srcDir, project.db === undefined ? undefined : path.resolve(baseDir, project.db), io, makesClubs(project));
+  const { limits } = chooseLimits(args, io);
+  const model = parse(loadCompdataDir(srcDir).files);
+  let db = dbChoice.db;
+  let applied: AppliedOperation[];
+  try {
+    const dbSide = applyDbOperations(db, project.operations);
+    db = dbSide.db;
+    const done = new Map([...dbSide.applied, ...applyOperations(model, project.operations, { db })].map((a) => [a.op, a]));
+    applied = project.operations.flatMap((op) => done.get(op) ?? []);
+  } catch (e) {
+    throw new UsageError(e instanceof Error ? e.message : String(e));
+  }
+  // Looked at as an export would write it: an address names the same object there as in the app.
+  const prepared = prepareExport(model, { db, limits, nameOverrides: project.nameOverrides });
+  const m = prepared.model;
+  const names = db ? dbNames(m, db) : plainNames(m);
+  const say = (template: string): string => renderText(withPaths(m, template), names);
+  const title = (compId: number): string => {
+    const nameKey = `TrophyName_Abbr15_${setting(m, compId, 'asset_id') ?? ''}`;
+    const called = (project.nameOverrides[nameKey] ?? db?.strings?.get(nameKey) ?? '').trim();
+    const where = nodePath(m, compId);
+    return called === '' ? where : `${called} (${where})`;
+  };
+  const shown = (plan: SimplifyPlan): Record<string, unknown> => ({
+    competition: plan.competition,
+    candidates: plan.candidates.map((c) => ({ ...c, text: say(c.text), proof: c.proof.map(say), reasons: c.reasons.map(say) })),
+    effect: plan.effect,
+    check: plan.check && { equivalent: plan.check.equivalent, checks: plan.check.checks.map((k) => ({ ...k, text: say(k.text), differences: k.differences.map(say) })) },
+    operation: plan.effect ? { op: 'simplify', competition: plan.competition, removes: plan.effect.objects } : null,
+  });
+  const head = (): void => {
+    io.out(`CompForge simplify: ${show(io, path.resolve(io.cwd, projectArg))}`);
+    io.out(`  Source: ${show(io, srcDir)} (read only, never changed): ${describeModel(model)}`);
+    io.out(`  Database: ${dbChoice.note}`);
+    if (applied.length > 0) {
+      io.out(`  Changes: ${plural(applied.length, 'operation')}`);
+      for (const a of applied) io.out(`    - ${a.text}`);
+    }
+    io.out('  Nothing is written. "Nothing changes" is by the dry run\'s reading of the files, not by a test in the game.');
+    io.out('');
+  };
+  const effectWords = (plan: SimplifyPlan): string => {
+    const e = plan.effect!;
+    const files = FILES.flatMap((f) => (e.lines[f] ? [`${f} ${fmt(e.lines[f]!)}`] : []));
+    return `${plural(e.objects.length, 'object')} and ${plural(e.total, 'line')} fewer (${files.join(', ')}), ${plural(e.retargeted, 'row')} of advancement.txt pointed at another group, `
+      + `${plural(e.setupStages.before, 'setup stage')} before and ${fmt(e.setupStages.after)} after`;
+  };
+
+  if (compArg === undefined) {
+    // Every competition that has a finding, a line each. The check is made without replays here.
+    const plans = m.nodeList
+      .filter((node) => m.nodes.get(node.id) === node && (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL))
+      .map((node) => ({ id: node.id, plan: simplifyPlan(m, node.id, db ? { db } : {}) }))
+      .filter(({ plan }) => plan.candidates.length > 0);
+    if (args.flags.has('--json')) {
+      io.out(JSON.stringify({ command: 'simplify', compdata: srcDir, db: dbChoice.dir ?? null, operations: applied.map((a) => a.text), competitions: plans.map(({ plan }) => shown(plan)) }, null, 2));
+      return EXIT.OK;
+    }
+    head();
+    if (plans.length === 0) io.out('  No competition has a pot that only copies its clubs on, a dead group or stage, or two sorters in a row.');
+    for (const { id, plan } of plans) {
+      const kinds = plan.candidates.map((c) => `${SIMPLIFY_RULE_LABEL[c.rule].toLowerCase()} in ${c.stage}`).join(', ');
+      io.out(plan.effect
+        ? `  ${title(id)}: could be simplified, ${effectWords(plan)}. Found: ${kinds}.`
+        : `  ${title(id)}: ${plural(plan.candidates.length, 'finding')}, shown only (${kinds}).`);
+    }
+    if (plans.length > 0) {
+      io.out('');
+      io.out('  For the reasons and the check: compforge simplify <project> <competition>');
+    }
+    return EXIT.OK;
+  }
+
+  const compId = resolvePath(m, compArg);
+  const comp = compId === undefined ? undefined : m.nodes.get(compId);
+  if (!comp || (comp.level !== LEVEL.COMP && comp.level !== LEVEL.SPECIAL)) {
+    throw new UsageError(`there is no competition at "${compArg}". Give its place in the tree, as in the app's address: UEFA/ENGL/C203, C1991`);
+  }
+  const plan = simplifyPlan(m, comp.id, { ...(db ? { db } : {}), replays });
+  if (args.flags.has('--json')) {
+    io.out(JSON.stringify({ command: 'simplify', compdata: srcDir, db: dbChoice.dir ?? null, operations: applied.map((a) => a.text), name: title(comp.id), ...shown(plan) }, null, 2));
+    return EXIT.OK;
+  }
+  head();
+  io.out(`  ${title(comp.id)}`);
+  if (plan.candidates.length === 0) {
+    io.out('    Nothing to take out: no pot only copies its clubs on, nothing is dead, and no two sorters follow each other.');
+    return EXIT.OK;
+  }
+  for (const c of plan.candidates) {
+    io.out(`    ${SIMPLIFY_RULE_LABEL[c.rule]} in ${c.stage}: ${c.offered ? 'can be taken out' : 'shown only'}`);
+    io.out(`      ${say(c.text)}`);
+    for (const line of c.proof) io.out(`      ${say(line)}`);
+    for (const line of c.reasons) io.out(`      Not taken out: ${say(line)}`);
+  }
+  if (plan.check) {
+    io.out('');
+    io.out(`    The check, before against after: ${plan.check.equivalent ? 'nothing changes' : 'REFUSED'}`);
+    for (const k of plan.check.checks) {
+      io.out(`      ${CHECK_MARK[k.skipped ? 'skipped' : k.ok ? 'ok' : 'failed']}  ${EQUIVALENCE_LABEL[k.what]}: ${say(k.text)}`);
+      for (const difference of k.differences) io.out(`              - ${say(difference)}`);
+    }
+  }
+  if (plan.effect) {
+    io.out('');
+    io.out(`    Taking it out: ${effectWords(plan)}.`);
+    io.out('    As an operation of a project file (the app\'s Simplify button writes it):');
+    io.out(`      ${JSON.stringify({ op: 'simplify', competition: plan.competition, removes: plan.effect.objects })}`);
+  }
+  return EXIT.OK;
 }
 
 /** The game's tables for the world commands: --db, else reference/db in the current folder. */
@@ -759,8 +904,9 @@ export function runCli(argv: readonly string[], io: Partial<CliIo> = {}): number
     if (command === 'validate') return cmdValidate(args, full);
     if (command === 'export') return cmdExport(args, full);
     if (command === 'simulate') return cmdSimulate(args, full);
+    if (command === 'simplify') return cmdSimplify(args, full);
     if (command === 'world') return cmdWorld(args, full);
-    throw new UsageError(`unknown command "${command}" (known: validate, export, simulate, world)`);
+    throw new UsageError(`unknown command "${command}" (known: validate, export, simulate, simplify, world)`);
   } catch (e) {
     if (e instanceof UsageError) {
       full.err(`compforge: ${e.message}`);
