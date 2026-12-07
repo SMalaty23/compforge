@@ -6,7 +6,7 @@
  */
 import {
   blockOutputs, blockSlots, isEntryBlock, isStageBlock, OWN_TABLE,
-  type Block, type BlockId, type BlocksOptions, type BlockWire, type ExitKind, type FillSpec, type StageBlock,
+  type Block, type BlockId, type BlocksOptions, type BlockWire, type ExitKind, type FillSpec, type GroupsBlock, type StageBlock,
 } from '@compforge/engine';
 
 /**
@@ -16,7 +16,7 @@ import {
 export type EntryRuleKind = 'entryTable' | 'entryCupWinner' | 'entryOwnLeague' | 'entryCapped' | 'entryNation';
 
 /** What the palette offers. A two-leg tie is a knockout round with two legs; the three exits are one kind of block. */
-export type PaletteKind = 'entryLeague' | 'entryClubs' | EntryRuleKind | 'table' | 'groups' | 'knockout' | 'twoLeg' | 'pot' | 'champion' | 'promotion' | 'relegation';
+export type PaletteKind = 'entryLeague' | 'entryClubs' | EntryRuleKind | 'table' | 'groups' | 'knockout' | 'twoLeg' | 'pot' | 'collector' | 'champion' | 'promotion' | 'relegation';
 
 export interface PaletteItem {
   kind: PaletteKind;
@@ -41,6 +41,10 @@ export const BLOCK_PALETTE: readonly PaletteItem[] = [
   { kind: 'knockout', label: 'Knockout round', swatch: 'knockout', about: 'Ties of two, one game each.' },
   { kind: 'twoLeg', label: 'Two-leg tie', swatch: 'two-leg', about: 'Ties of two, home and away.' },
   { kind: 'pot', label: 'Draw / pots', swatch: 'pots', about: 'A pot nobody plays in: clubs wait here, or are shuffled for a draw.' },
+  {
+    kind: 'collector', label: 'Collector · best third-placed', swatch: 'pots', only: 'CUP',
+    about: 'A pot that ranks one place of every group against each other, such as the third-placed clubs, and sends the best of them on.',
+  },
   { kind: 'champion', label: 'Exit · title', swatch: 'exit', about: 'The place (or the winner) that is champion.' },
   { kind: 'promotion', label: 'Exit · promotion', swatch: 'exit', about: 'Places that go up. Can be changed to the promotion play-off.' },
   { kind: 'relegation', label: 'Exit · relegation', swatch: 'exit', about: 'Places that go down. Can be changed to "may go down".' },
@@ -91,9 +95,15 @@ export function roomIn(o: BlocksOptions, id: BlockId): number {
   return Math.max(0, blockSlots(block) - filled);
 }
 
+/** The last group stage of a board: the one a new collector ranks the clubs of. */
+function lastGroups(o: BlocksOptions): GroupsBlock | undefined {
+  return stagesOf(o).filter((b): b is GroupsBlock => b.type === 'groups').pop();
+}
+
 /**
  * A new block of a palette kind, sized from what is on the board: a knockout round takes
- * what the last stage still has to give, a pot what the entries bring.
+ * what the last stage still has to give, a pot what the entries bring, a collector one club
+ * of every group.
  */
 export function makeBlock(o: BlocksOptions, kind: PaletteKind, defaults: { league: number; clubs: number; comp?: string; nation?: number }): Block {
   const id = nextBlockId(o);
@@ -125,19 +135,26 @@ export function makeBlock(o: BlocksOptions, kind: PaletteKind, defaults: { leagu
       const waiting = o.blocks.filter((b) => isEntryBlock(b) && !o.wires.some((w) => w.from === b.id)).reduce((n, b) => n + blockOutputs(b), 0);
       return { id, type: 'pot', clubs: waiting > 0 ? waiting : 16, drawn: false };
     }
+    case 'collector': {
+      // One club of every group: as many places as the last group stage has groups.
+      const groups = lastGroups(o);
+      return { id, type: 'collector', clubs: groups ? Math.max(2, groups.groups) : 4 };
+    }
     default: return { id, type: 'exit', exit: kind };
   }
 }
 
 /**
  * Put a block on the board. A stage block goes to `column` among the stages (default:
- * last). The next round of a bracket comes wired: its ties take the winners of the round
- * before it.
+ * last; a collector: straight after the last group stage, whose clubs it ranks). The next
+ * round of a bracket comes wired: its ties take the winners of the round before it.
  */
 export function addBlock(o: BlocksOptions, block: Block, column?: number): BlocksOptions {
   if (!isStageBlock(block)) return { ...o, blocks: [...o.blocks, block] };
   const stages = stagesOf(o);
-  const at = column === undefined ? stages.length : Math.max(0, Math.min(stages.length, column));
+  const groups = block.type === 'collector' ? lastGroups(o) : undefined;
+  const last = groups ? stages.indexOf(groups) + 1 : stages.length;
+  const at = column === undefined ? last : Math.max(0, Math.min(stages.length, column));
   const before = stages[at];
   const blocks = [...o.blocks];
   blocks.splice(before ? blocks.indexOf(before) : blocks.length, 0, block);
@@ -267,6 +284,14 @@ export function connect(o: BlocksOptions, fromId: BlockId, toId: BlockId): Conne
 
   if (stagesOf(o).indexOf(from as StageBlock) >= stagesOf(o).indexOf(to as StageBlock)) return no('clubs move from left to right: wire an earlier block to a later one');
   if (to.type === 'groups' && from.type !== 'pot' && from.type !== 'knockout' && from.type !== 'groups') return no('groups are filled from a pot or from an earlier round');
+  if (to.type === 'collector') {
+    if (from.type !== 'groups') return no('a collector ranks one place of every group: wire a group stage into it');
+    // One whole rank: the first place of every group that nothing takes yet (the third, when the top two play on).
+    const free = taken(o, from.id, false);
+    const rank = Array.from({ length: from.size }, (_, r) => r).find((r) => !free.slice(r * from.groups, (r + 1) * from.groups).some(Boolean));
+    if (rank === undefined) return no('every place of its groups is already wired on');
+    return { options: { ...o, wires: [...o.wires, { id, from: from.id, to: to.id, first: rank * from.groups + 1, count: from.groups }] }, wire: id, why: null };
+  }
   // The first run of clubs nothing takes yet. A knockout round gives its winners first, and a wire does not run on from winners into losers.
   const used = taken(o, from.id, false);
   const start = used.indexOf(false);

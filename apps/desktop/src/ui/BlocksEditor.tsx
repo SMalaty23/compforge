@@ -10,7 +10,7 @@
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   blockOutputs, DEFAULT_SORT, isEntryBlock, isStageBlock,
-  type Block, type BlocksOptions, type BlockWire, type ExitKind, type KnockoutPairing,
+  type Block, type BlocksOptions, type BlockWire, type CollectorKeep, type ExitKind, type KnockoutPairing,
 } from '@compforge/engine';
 import { rowOrder, rowsOfBlock, type BlockRowsVM, type BoardRowsVM, type RowFileVM, type RowLineVM, type RowSourceVM } from '../model/block-rows.ts';
 import { EXIT_WORDS, ROUND_CHOICES, takeWords, type BlocksFlow, type FlowLink } from '../model/blocks-flow.ts';
@@ -32,7 +32,7 @@ import { TeamPicker } from './TeamPicker.tsx';
 // the palette
 // ---------------------------------------------------------------------------
 
-const STAGE_KINDS: ReadonlySet<PaletteKind> = new Set(['table', 'groups', 'knockout', 'twoLeg', 'pot']);
+const STAGE_KINDS: ReadonlySet<PaletteKind> = new Set(['table', 'groups', 'knockout', 'twoLeg', 'pot', 'collector']);
 
 /**
  * The blocks that can be put on the board. Click one to add it at the end, or drag it
@@ -135,6 +135,28 @@ const PAIRINGS: readonly Choice[] = [
   { value: 'inOrder', label: 'As they come: 1 v 2, 3 v 4...' },
 ];
 const LEGS: readonly Choice<number>[] = [{ value: 1, label: 'One game' }, { value: 2, label: 'Two legs' }];
+/** What the clubs of a collector are ranked by: the key its pot carries (the EURO's, the World Cup's). */
+const KEEPS: readonly Choice[] = [
+  { value: 'points', label: 'Their points in the groups (advance_pointskeep, as the EURO)' },
+  { value: 'record', label: 'Their whole record in the groups (advance_standingskeep, as the World Cup)' },
+];
+
+/**
+ * What the size of a collector means for the export: stock has two sizes, and any other is a
+ * warning of the validator (Samer, 7 Dec 2026: "Any size"). `on` is how many of its clubs go on.
+ */
+export function collectorSizeWords(clubs: number, on: number): string {
+  const stock = 'the best 4 of 6 (the EURO) and the best 8 of 12 (the World Cup)';
+  if (on <= 0) return `Stock ranks clubs across groups in two sizes: ${stock}. Any other size can be built; the validator then warns at export, because nobody has seen the game play it.`;
+  if (on >= clubs) return 'All of its clubs go on: it only puts them in order.';
+  if (clubs === 6 && on === 4) return 'The best 4 of 6 is the size the EURO has.';
+  if (clubs === 12 && on === 8) {
+    return "The best 8 of 12 is the World Cup's size. There they go on through a stage of their own with a key that a board does not write "
+      + '(advance_2026_wc_third_place_setup), so the validator warns at export. The format "Groups, then knockout" copies the World Cup whole.';
+  }
+  return `The best ${on} of ${clubs} is a size stock does not have (stock: ${stock}). It can be built; the validator warns at export, because nobody has seen the game play it. Try it in the game.`;
+}
+
 const EXITS: readonly Choice[] = (['champion', 'promotion', 'promotionPlayoff', 'relegationPlayoff', 'relegation'] as const).map((value) => ({ value, label: EXIT_WORDS[value].label.replace('Exit · ', '') }));
 
 /** Named clubs: the ones chosen, and a search over the database to add more. */
@@ -282,6 +304,29 @@ function BlockForm(props: EditProps & { block: Block }): ReactNode {
           <CheckField label="Shuffled before its places are read: a draw" checked={block.drawn} onChange={(drawn) => set({ drawn })} />
         </>
       );
+    case 'collector':
+      return (
+        <>
+          <p className="bnote">
+            A pot nobody plays in. It takes one place of every group (wire the third place of the groups into it), ranks those clubs against each other and
+            hands them on best first: its place 1 is the best of them. The clubs in the places that no wire takes on are out.
+          </p>
+          <NumberField label="Clubs it ranks" value={block.clubs} min={2} hint="One from every group: as many as the group stage has groups." onChange={(clubs) => set({ clubs })} />
+          <SelectField
+            label="Ranked by" value={block.keep ?? 'points'} choices={KEEPS}
+            hint="Then by goal difference, goals scored and wins, as both such pots of stock. The dry run reads the first choice as the points alone; what the game makes of the two keys is not known."
+            onChange={(keep) => setOptions(setBlock(options, block.id, (b) => {
+              const { keep: _old, ...rest } = b as Extract<Block, { type: 'collector' }>;
+              return keep === 'points' ? rest : { ...rest, keep: keep as CollectorKeep };
+            }))}
+          />
+          <p className="bnote">{collectorSizeWords(block.clubs, props.flow.report.blocks[block.id]?.taken ?? 0)}</p>
+          <p className="bnote">
+            A club that comes in by its rank can be of any group, so it can meet a club of its own group again straight after the groups, as in the EURO.
+            &quot;Play it 200 times&quot; under the board says how often.
+          </p>
+        </>
+      );
     case 'entryLeague':
       return (
         <>
@@ -333,8 +378,8 @@ function BlockForm(props: EditProps & { block: Block }): ReactNode {
 }
 
 const BLOCK_TITLES: Readonly<Record<Block['type'], string>> = {
-  table: 'League table', groups: 'Groups', knockout: 'Knockout round', pot: 'Draw / pots', entryLeague: 'Entry from a league', entryClubs: 'Entry of picked teams',
-  entryRule: 'Entry', exit: 'Exit',
+  table: 'League table', groups: 'Groups', knockout: 'Knockout round', pot: 'Draw / pots', collector: 'Collector', entryLeague: 'Entry from a league',
+  entryClubs: 'Entry of picked teams', entryRule: 'Entry', exit: 'Exit',
 };
 
 /** The heading of a picked block: a rule entry is named by its way in. */
@@ -580,6 +625,7 @@ function countingHint(source: Block): string {
     case 'knockout': return `A round gives its ${plural(source.ties, 'winner')} first (1 to ${source.ties}), then its losers (${source.ties + 1} to ${2 * source.ties}).`;
     case 'groups': return `Groups give the winners of all ${source.groups} groups first, then the runners-up, and so on.`;
     case 'pot': return source.drawn ? 'The pot is shuffled first, so its places are a draw.' : 'The places of the pot, in the order it was filled.';
+    case 'collector': return 'The places of a collector are a ranking: 1 is the best of its clubs. The places that go on are 1 to n, with no gap.';
     default: return 'The places of the table, from the top.';
   }
 }

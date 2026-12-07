@@ -92,12 +92,33 @@ export function takeWords(source: Block, first: number, count: number): string {
       }
       return `${plural(count, 'club')} from number ${first} of the groups`;
     }
+    case 'collector':
+      // Its places are a ranking: place 1 is the best of the clubs it holds.
+      if (count <= 0) return '';
+      return first === 1 ? (count === 1 ? 'the best' : `the best ${count}`) : `the ${ordinalRanges(numbers)} best`;
     default:
       return ordinalRanges(numbers);
   }
 }
 
-function stageWords(block: Block, situation: string | null, number: number): { kind: FlowBlock['kind']; label: string; title: string; sub: string } {
+const RANK_WORDS: readonly string[] = ['Group winners', 'Runners-up', 'Third-placed clubs', 'Fourth-placed clubs'];
+
+/**
+ * What a collector ranks, as its name on the board: "Third-placed clubs" when the third
+ * place of every group is wired into it. "Collector" while nothing is, or while what is
+ * wired in is not one place of every group.
+ */
+export function collectorTitle(o: BlocksOptions, id: BlockId): string {
+  const into = o.wires.filter((w) => w.to === id);
+  const source = into.length === 1 ? o.blocks.find((b) => b.id === into[0]!.from) : undefined;
+  if (source?.type !== 'groups' || !(source.groups >= 1)) return 'Collector';
+  const first = into[0]!.first ?? 1;
+  if ((first - 1) % source.groups !== 0 || (into[0]!.count ?? blockOutputs(source) - first + 1) !== source.groups) return 'Collector';
+  const rank = (first - 1) / source.groups;
+  return RANK_WORDS[rank] ?? `Clubs placed ${ordinalRanges([rank + 1])}`;
+}
+
+function stageWords(block: Block, situation: string | null, number: number, collector: { title: string; on: number }): { kind: FlowBlock['kind']; label: string; title: string; sub: string } {
   switch (block.type) {
     case 'table':
       return { kind: 'table', label: 'League table', title: 'League', sub: `${plural(block.clubs, 'club')} · ${plural(leagueRounds(block.clubs, block.games), 'matchday')}` };
@@ -110,6 +131,11 @@ function stageWords(block: Block, situation: string | null, number: number): { k
       };
     case 'pot':
       return { kind: 'pots', label: 'Draw / pots', title: block.drawn ? 'Draw' : 'Pot', sub: [plural(block.clubs, 'club'), block.drawn && 'shuffled'].filter(Boolean).join(' · ') };
+    case 'collector':
+      return {
+        kind: 'pots', label: 'Collector', title: collector.title,
+        sub: [plural(block.clubs, 'club'), collector.on > 0 && (collector.on >= block.clubs ? 'all go on' : `the best ${collector.on} go on`)].filter(Boolean).join(' · '),
+      };
     default:
       return { kind: 'entry', label: '', title: '', sub: '' };
   }
@@ -160,7 +186,10 @@ export function blocksFlow(ctx: Ctx, o: BlocksOptions): BlocksFlow {
     const status = report.blocks[block.id];
     const problem = status?.problems[0] ?? null;
     if (isStageBlock(block)) {
-      const words = stageWords(block, status?.situation ?? null, stages.filter((b) => b.type === 'knockout').indexOf(block as never) + 1);
+      const words = stageWords(
+        block, status?.situation ?? null, stages.filter((b) => b.type === 'knockout').indexOf(block as never) + 1,
+        { title: block.type === 'collector' ? collectorTitle(o, block.id) : '', on: status?.taken ?? 0 },
+      );
       blocks.push({ key: block.id, ...words, tone: null, dots: dots(block), column: stageIndex.get(block.id)!, band: 'stage', focus: null, problem });
     } else if (isEntryBlock(block)) {
       const target = o.wires.find((w) => w.from === block.id)?.to;
