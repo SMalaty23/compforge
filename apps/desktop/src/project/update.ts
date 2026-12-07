@@ -47,6 +47,7 @@ import { STRINGS_TO_ADD } from './export.ts';
 import { planImport, type ImportDraft } from './import.ts';
 import { sourceColors, withSourceColors } from './kits.ts';
 import { leagueIdOf } from './league.ts';
+import type { Snapshots } from '../workspace/world.ts';
 import type { Working } from './working.ts';
 
 /** A kind of change in the list: one of the reading's, or what was decided about clubs since. */
@@ -841,6 +842,23 @@ function patchOf(before: ProjectState, after: ProjectState): { patch: DesignPatc
 /** How many of the newest batches keep what undo needs. A club that was taken out is kept whole in it. */
 export const UNDO_KEPT = 5;
 
+/** The ticked changes of a plan carried out, in the plan's order, and what follows from them. Nothing is noted in the project. */
+function carriedOut(env: UpdateEnv, state: ProjectState, plan: UpdatePlan, ticked: ReadonlySet<string>): { state: ProjectState; chosen: UpdateItem[]; notes: string[] } {
+  const notes: ApplyNotes = { notes: [], tables: new Set(), moved: new Map() };
+  const chosen = plan.items.filter((item) => ticked.has(item.key));
+  let next = state;
+  for (const item of chosen) next = item.apply(next, notes);
+  return { state: settle(env, next, notes), chosen, notes: notes.notes };
+}
+
+/**
+ * The project as some changes of a plan would leave it, with no batch and no line in the log:
+ * for showing the rows a change touches before anything is applied (`rowsChanged`).
+ */
+export function previewUpdate(env: UpdateEnv, state: ProjectState, plan: UpdatePlan, ticked: ReadonlySet<string>): ProjectState {
+  return carriedOut(env, state, plan, ticked).state;
+}
+
 export interface Applied {
   state: ProjectState;
   /** Null when the ticked changes changed nothing. */
@@ -856,13 +874,9 @@ export interface Applied {
  * so what is left is listed again.
  */
 export function applyUpdate(env: UpdateEnv, state: ProjectState, base: WorldData | null, plan: UpdatePlan, ticked: ReadonlySet<string>, at: string): Applied {
-  const notes: ApplyNotes = { notes: [], tables: new Set(), moved: new Map() };
-  const chosen = plan.items.filter((item) => ticked.has(item.key));
-  let next = state;
-  for (const item of chosen) next = item.apply(next, notes);
-  next = settle(env, next, notes);
+  const { state: next, chosen, notes } = carriedOut(env, state, plan, ticked);
   const { patch, removed } = patchOf(state, next);
-  if (patch.length === 0) return { state, batch: null, notes: notes.notes };
+  if (patch.length === 0) return { state, batch: null, notes };
 
   const from = state.world?.snapshot ?? null;
   const left = planUpdate(env, next, base, plan).items.length;
@@ -877,7 +891,7 @@ export function applyUpdate(env: UpdateEnv, state: ProjectState, base: WorldData
   const older = (state.updates ?? []).map((b, i) => (i + 1 >= UNDO_KEPT && (b.patch.length > 0 || b.removed.length > 0) ? { ...b, patch: [], removed: [] } : b));
   const { world: _world, ...rest } = next;
   return {
-    notes: notes.notes, batch,
+    notes, batch,
     state: {
       ...rest, ...(to !== null ? { world: { snapshot: to } } : {}),
       updates: [batch, ...older].slice(0, UPDATES_KEPT),
@@ -997,6 +1011,85 @@ export function undoUpdate(state: ProjectState, at: string): ProjectState {
 /** The project built from that reading: said once, when the project agrees with it. */
 export function withReading(state: ProjectState, snapshot: string): ProjectState {
   return state.world?.snapshot === snapshot ? state : { ...state, world: { snapshot } };
+}
+
+// ---------------------------------------------------------------------------------------
+// the reading a project is set against
+
+/** How many of the kept snapshots are tried for a project that names none. */
+export const READINGS_TRIED = 3;
+
+/**
+ * The reading a project is set against, and how it was found:
+ *   named    the project names it (`ProjectState.world`), and it is kept;
+ *   agrees   the project names none that is kept, and is as this one has the world: the
+ *            file as it is, or else the newest of the last few snapshots;
+ *   reading  it is not read yet;
+ *   gone     the project names one that is not kept any more, and agrees with none that is;
+ *   none     the project names none, and agrees with none that is kept.
+ * Without one (`gone`, `none`) the list is the project set against the file alone.
+ */
+export interface BaseReading {
+  how: 'named' | 'agrees' | 'reading' | 'gone' | 'none';
+  /** The snapshot. Null where there is none to compare with. */
+  id: string | null;
+  world: WorldData | null;
+  /** Why the snapshot the project names could not be read, when it could not. */
+  error?: string;
+}
+
+type Readings = ReadonlyMap<string, WorldData | { error: string }>;
+
+const imports = (state: ProjectState): boolean => state.designs.some((d) => d.imported !== undefined);
+const unread = (reading: WorldData | { error: string } | undefined): reading is { error: string } => reading !== undefined && 'error' in reading;
+/** The snapshot a project names, when it is kept. */
+const namedIn = (state: ProjectState, snapshots: Snapshots | null): string | undefined => {
+  const named = state.world?.snapshot;
+  return named !== undefined && snapshots?.kept.some((s) => s.id === named) ? named : undefined;
+};
+/** The last few snapshots that are kept, the newest first, without the one the file is equal to and the one the project names. */
+const lastFew = (state: ProjectState, snapshots: Snapshots): string[] =>
+  snapshots.kept.map((s) => s.id).filter((id) => id !== snapshots.current && id !== state.world?.snapshot).reverse().slice(0, READINGS_TRIED);
+
+/**
+ * The earlier readings a project needs read to find the one it is set against: the one it
+ * names, and the last few that are kept when it names none or the one it names cannot be
+ * read. The file as it is needs no reading of its own. `readings` are the ones read so far.
+ */
+export function readingsWanted(state: ProjectState, snapshots: Snapshots | null, readings: Readings = new Map()): string[] {
+  if (!snapshots || !imports(state)) return [];
+  const named = namedIn(state, snapshots);
+  if (named === snapshots.current && named !== undefined) return [];
+  if (named !== undefined && !unread(readings.get(named))) return [named];
+  return [...(named !== undefined ? [named] : []), ...lastFew(state, snapshots)];
+}
+
+/**
+ * `readings` are the earlier readings that are read already, by snapshot id, each with
+ * today's decisions about clubs laid over it; a text stands for one that could not be read.
+ */
+export function baseReading(env: UpdateEnv, state: ProjectState, snapshots: Snapshots | null, readings: Readings): BaseReading {
+  const current = snapshots?.current ?? null;
+  const worldOf = (id: string): WorldData | { error: string } | undefined => (id === current ? env.world : readings.get(id));
+  const named = namedIn(state, snapshots);
+  let error: string | undefined;
+  if (named !== undefined) {
+    const world = worldOf(named);
+    if (world === undefined) return { how: 'reading', id: named, world: null };
+    if (!unread(world)) return { how: 'named', id: named, world };
+    error = world.error;
+  }
+  // No reading the project names can be read: the newest one it agrees with is taken.
+  const agrees = (world: WorldData): boolean => {
+    const plan = planUpdate({ ...env, world }, state, null);
+    return plan.items.length === 0 && plan.skipped.length === 0;
+  };
+  for (const id of [...(current !== null ? [current] : []), ...(snapshots && imports(state) ? lastFew(state, snapshots) : [])]) {
+    const world = worldOf(id);
+    if (world === undefined) return { how: 'reading', id, world: null };
+    if (!unread(world) && agrees(world)) return { how: 'agrees', id, world };
+  }
+  return { how: state.world !== undefined ? 'gone' : 'none', id: null, world: null, ...(error !== undefined ? { error } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------

@@ -9,9 +9,9 @@
  * out of the real app.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { KitDesign } from '@compforge/engine';
+import type { KitDesign, WorldData } from '@compforge/engine';
 import { pngAddress, type KitPicture, type KitPreviewAnswer } from './kits.ts';
-import type { Decision, WorldLoad } from './world.ts';
+import { NO_REFRESH, type Decision, type RefreshState, type WorldLoad } from './world.ts';
 
 export type DataKind = 'compdata' | 'db';
 
@@ -40,6 +40,19 @@ export interface DataSource {
   /** Write Samer's word on one real club into the world database, and hand back the world afterwards. */
   decideClub(clubId: string, decision: Decision): Promise<WorldLoad>;
   /**
+   * The world as a snapshot of the world database has it (CLAUDE.md section 9), with what is
+   * decided about clubs today laid over it: a snapshot holds the real world and nothing of the game.
+   */
+  snapshot(id: string): Promise<WorldData>;
+  /**
+   * Have the scraper read the real world again ("Check for updates"). It is the one thing that
+   * reaches the network, and only when Samer presses the button: the scraper asks one page at a
+   * time and keeps a snapshot when something changed. Answers at once with where the reading stands.
+   */
+  refreshWorld(): Promise<RefreshState>;
+  /** Where that reading stands now. */
+  refreshState(): Promise<RefreshState>;
+  /**
    * Pictures of kit designs, in their order, as the kit maker paints them (CLAUDE.md section 10):
    * the app does not paint. Only the shirt of a design is read; its shorts and numbers are not painted.
    */
@@ -54,6 +67,8 @@ export interface DataSource {
 
 /** The desktop window has no command that reads the world database yet (it would be a fifth Rust command). */
 const NO_WORLD_IN_THE_WINDOW = 'The desktop window cannot read the world database yet. Start CompForge with CompForge.cmd (or "npm run ui") to use this screen.';
+/** Nor one that starts the scraper, which is a Python tool. */
+export const NO_REFRESH_IN_THE_WINDOW = 'The desktop window cannot start the scraper yet. Start CompForge with CompForge.cmd (or "npm run ui"), or read the real world again from the command line: npm run scraper -- crawl EG --refresh';
 /** Nor one that starts the kit maker, which is a Python tool. */
 const NO_KITS_IN_THE_WINDOW = 'The desktop window cannot run the kit maker yet. Start CompForge with CompForge.cmd (or "npm run ui"), or paint an export from the command line: npm run kits -- paint <the export\'s folder>';
 
@@ -67,6 +82,13 @@ const tauriSource: DataSource = {
   decideClub: async () => {
     throw new Error(NO_WORLD_IN_THE_WINDOW);
   },
+  snapshot: async () => {
+    throw new Error(NO_WORLD_IN_THE_WINDOW);
+  },
+  refreshWorld: async () => {
+    throw new Error(NO_REFRESH_IN_THE_WINDOW);
+  },
+  refreshState: async () => NO_REFRESH,
   previewKits: async () => {
     throw new Error(NO_KITS_IN_THE_WINDOW);
   },
@@ -79,6 +101,11 @@ const tauriSource: DataSource = {
 async function worldReply(res: Response): Promise<WorldLoad> {
   if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
   return (await res.json()) as WorldLoad;
+}
+
+async function refreshReply(res: Response): Promise<RefreshState> {
+  if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
+  return (await res.json()) as RefreshState;
 }
 
 const devServerSource: DataSource = {
@@ -104,6 +131,13 @@ const devServerSource: DataSource = {
   world: async () => worldReply(await fetch('/__world')),
   decideClub: async (club, decision) =>
     worldReply(await fetch('/__world/decide', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ club, decision }) })),
+  snapshot: async (id) => {
+    const res = await fetch(`/__world/snapshot/${encodeURIComponent(id)}`);
+    if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
+    return ((await res.json()) as { world: WorldData }).world;
+  },
+  refreshWorld: async () => refreshReply(await fetch('/__world/refresh', { method: 'POST' })),
+  refreshState: async () => refreshReply(await fetch('/__world/refresh')),
   previewKits: async (designs) => {
     const res = await fetch('/__kits/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ designs }) });
     if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
