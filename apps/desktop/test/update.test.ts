@@ -5,12 +5,16 @@
  * dry run of two seasons, and undo to exactly what was there.
  */
 import { describe, expect, it } from 'vitest';
-import { columnIndex, toInt, type Table } from '@compforge/engine';
+import { columnIndex, toInt, type Table, type WorldData } from '@compforge/engine';
 import { checkProject } from '../src/project/check.ts';
 import { setRival } from '../src/project/clubs.ts';
-import { parseProjectState, updateDesign, type Design, type ProjectState } from '../src/project/design.ts';
+import { EMPTY_PROJECT, parseProjectState, updateDesign, type Design, type ProjectState } from '../src/project/design.ts';
 import { paintClub, setKit, withPattern } from '../src/project/kits.ts';
-import { applyUpdate, planUpdate, rowsChanged, tickedByDefault, undoable, undoUpdate, withCheck, type UpdatePlan } from '../src/project/update.ts';
+import {
+  applyUpdate, baseReading, planUpdate, previewUpdate, READINGS_TRIED, readingsWanted, rowsChanged, tickedByDefault, undoable, undoUpdate, withCheck, withReading,
+  type UpdatePlan,
+} from '../src/project/update.ts';
+import type { Snapshots } from '../src/workspace/world.ts';
 import { clubWorkspace } from './helpers.ts';
 import { at, D1, D2, envOf, madeIn, readingAfter, readingBefore, teamOf, twoLeagues } from './update-helpers.ts';
 
@@ -175,14 +179,37 @@ describe('applying a refresh as one batch', () => {
 
   it('shows the rows it touches', () => {
     const rows = rowsChanged(at(before).working, at(after).working);
-    expect(rows.compdata).toBe(true);
+    expect([rows.compdata, rows.held]).toEqual([true, undefined]);
     const files = new Map(rows.files.map((f) => [f.file, f]));
     expect([...files.keys()].sort()).toEqual(expect.arrayContaining(['compdata/initteams.txt', 'squadfiles/leagueteamlinks.txt', 'squadfiles/teams.txt', 'strings_to_add.txt']));
+
+    // A name that changes is one row of the names to add, with the cell that differs.
     const strings = files.get('strings_to_add.txt')!;
-    expect(strings.in).toContain(`TeamName_${teamOf(after, 'lotus')}\tLotus Quay United`);
-    expect(strings.out).toContain(`TeamName_${teamOf(before, 'lotus')}\tLotus Quay`);
-    // Six clubs changed league, one came and one went: eight rows of leagueteamlinks.txt each way at least.
-    expect(files.get('squadfiles/leagueteamlinks.txt')!.in.length).toBeGreaterThanOrEqual(8);
+    expect(strings.changed).toContainEqual({ row: `stringid TeamName_${teamOf(after, 'lotus')}`, cells: [{ column: 'sourcetext', before: 'Lotus Quay', after: 'Lotus Quay United' }] });
+    // The four names of the club that went go, and the four of the new club come.
+    expect(strings.out.map((r) => r.line)).toContain(`TeamName_${teamOf(before, 'pearl')}\tPearl Divers`);
+    expect(strings.in).toContainEqual({ row: `stringid TeamName_${teamOf(after, 'quartz')}`, line: `TeamName_${teamOf(after, 'quartz')}\tQuartz Mill` });
+    expect([strings.out.length, strings.in.length]).toEqual([4, 4]);
+
+    // A club that changed league keeps its row of leagueteamlinks.txt: the row is named by its team, and its cells say what changes.
+    const links = files.get('squadfiles/leagueteamlinks.txt')!;
+    const iron = links.changed.find((r) => r.row === `teamid ${teamOf(after, 'iron')}`)!;
+    expect(iron.cells).toContainEqual({ column: 'leagueid', before: '9003', after: '1336' });
+    expect(iron.cells).toContainEqual({ column: 'currenttableposition', before: '1', after: '6' });
+    const falcon = links.changed.find((r) => r.row === `teamid ${teamOf(after, 'falcon')}`)!;
+    expect(falcon.cells).toContainEqual({ column: 'leagueid', before: '1336', after: '9003' });
+    expect(links.changed.filter((r) => r.cells.some((c) => c.column === 'leagueid'))).toHaveLength(6);
+    // The club that went has its row out, and the new club has a row in. No row is followed by its row key.
+    expect(links.out.map((r) => r.row)).toEqual([`teamid ${teamOf(before, 'pearl')}`]);
+    expect(links.in.map((r) => r.row)).toEqual([`teamid ${teamOf(after, 'quartz')}`]);
+    expect(links.changed.flatMap((r) => r.cells).some((c) => c.column === 'artificialkey')).toBe(false);
+    expect(links.rekeyed?.column).toBe('artificialkey');
+
+    // The first places of last season, as initteams.txt keeps them: lines, with nothing to name them.
+    const kept = files.get('compdata/initteams.txt')!;
+    expect(kept.changed).toEqual([]);
+    expect(kept.in.map((r) => r.line.split(',').slice(1).join(','))).toContain(`0,${teamOf(after, 'blue')}`);
+    expect(kept.in.every((r) => r.row === '')).toBe(true);
   });
 
   it('undoes to exactly what was there', () => {
@@ -303,5 +330,111 @@ describe('a project that does not say which reading it was built from', () => {
     expect(item(plan, 'moved:test:iron').text).toBe('Iron Bridge went up from Second Division (tier 2) to First Division (tier 1).');
     expect(item(plan, 'decided:d2').text).toBe('Second Division: Quartz Mill is in the league in the file and is not in the game: it is noted on the league.');
     expect(item(plan, 'renamed:test:lotus').text).toBe('Lotus Quay is called Lotus Quay United in the file.');
+  });
+});
+
+describe('the reading a project is set against', () => {
+  const [A, B] = [READINGS.from, READINGS.to];
+  const OLDER = '20261101T100000Z-cccccccc';
+  const kept = (ids: readonly string[], current: string | null): Snapshots => ({ current, kept: ids.map((id) => ({ id, taken: '', what: '' })) });
+  const state = twoLeagues();
+  type Read = Map<string, WorldData | { error: string }>;
+
+  it('is the one the project names, once it is read', () => {
+    const named = withReading(state, A);
+    const env = envOf(named, readingAfter());
+    expect(readingsWanted(named, kept([A, B], B))).toEqual([A]);
+    expect(baseReading(env, named, kept([A, B], B), new Map())).toEqual({ how: 'reading', id: A, world: null });
+    const before = readingBefore();
+    const found = baseReading(env, named, kept([A, B], B), new Map([[A, before]]));
+    expect([found.how, found.id, found.world === before]).toEqual(['named', A, true]);
+    // It stays the one that is wanted: the app asks for a reading once, and keeps it.
+    expect(readingsWanted(named, kept([A, B], B), new Map([[A, before]]))).toEqual([A]);
+  });
+
+  it('is the file itself when the project names the reading the file is equal to', () => {
+    const named = withReading(state, B);
+    const env = envOf(named, readingBefore());
+    expect(readingsWanted(named, kept([A, B], B))).toEqual([]);
+    const found = baseReading(env, named, kept([A, B], B), new Map());
+    expect([found.how, found.id, found.world === env.world]).toEqual(['named', B, true]);
+  });
+
+  it('asks for the last few kept readings when the project names none, the newest first', () => {
+    const ids = [1, 2, 3, 4, 5].map((n) => `2026120${n}T100000Z-aaaaaaaa`);
+    expect(READINGS_TRIED).toBe(3);
+    // The file as it is needs no reading of its own.
+    expect(readingsWanted(state, kept(ids, ids[4]!))).toEqual([ids[3], ids[2], ids[1]]);
+    expect(readingsWanted(state, kept(ids, null))).toEqual([ids[4], ids[3], ids[2]]);
+    // Nothing is asked for a project an update could not change, or where no snapshots are kept.
+    expect(readingsWanted(EMPTY_PROJECT, kept(ids, null))).toEqual([]);
+    expect(readingsWanted(state, null)).toEqual([]);
+    expect(readingsWanted(state, kept([], null))).toEqual([]);
+  });
+
+  it('takes the newest kept reading the project is as, when it names none', () => {
+    const env = envOf(state, readingAfter());
+    // The project is not as the file has the world, so the earlier reading is wanted first.
+    expect(baseReading(env, state, kept([A, B], B), new Map())).toEqual({ how: 'reading', id: A, world: null });
+    const before = readingBefore();
+    const found = baseReading(env, state, kept([A, B], B), new Map([[A, before]]));
+    expect([found.how, found.id, found.world === before]).toEqual(['agrees', A, true]);
+  });
+
+  it('is the file when the project is as the file has the world', () => {
+    const env = envOf(state, readingBefore());
+    const found = baseReading(env, state, kept([A], A), new Map());
+    expect([found.how, found.id, found.world === env.world]).toEqual(['agrees', A, true]);
+    expect(readingsWanted(state, kept([A], A))).toEqual([]);
+  });
+
+  it('has none when the project is as no kept reading has the world', () => {
+    const env = envOf(state, readingAfter());
+    // The one earlier reading is read, and the project is not as it has the world either.
+    const read: Read = new Map([[A, readingAfter()]]);
+    expect(baseReading(env, state, kept([A, B], B), read)).toEqual({ how: 'none', id: null, world: null });
+    // No snapshot at all: the world database was filled before any was kept.
+    expect(baseReading(env, state, kept([], null), new Map())).toEqual({ how: 'none', id: null, world: null });
+    expect(baseReading(env, state, null, new Map())).toEqual({ how: 'none', id: null, world: null });
+  });
+
+  it('says that the reading a project names is gone, and why when it cannot be read', () => {
+    const env = envOf(state, readingAfter());
+    // It names a reading that is not kept any more, and is as none of the kept ones.
+    const lost = withReading(state, OLDER);
+    expect(readingsWanted(lost, kept([A, B], B))).toEqual([A]);
+    expect(baseReading(env, lost, kept([A, B], B), new Map([[A, readingAfter()]]) as Read)).toEqual({ how: 'gone', id: null, world: null });
+    // It names one that is kept and cannot be read.
+    const named = withReading(state, A);
+    const unread: Read = new Map([[A, { error: 'the file is damaged' }]]);
+    expect(baseReading(env, named, kept([A, B], B), unread)).toEqual({ how: 'gone', id: null, world: null, error: 'the file is damaged' });
+  });
+
+  it('falls back on another kept reading the project is as, when the one it names cannot be read', () => {
+    const named = withReading(state, OLDER);
+    const env = envOf(named, readingAfter());
+    const unread: Read = new Map([[OLDER, { error: 'the file is damaged' }]]);
+    // The one it names is asked for first; when that fails, the last few others.
+    expect(readingsWanted(named, kept([OLDER, A, B], B))).toEqual([OLDER]);
+    expect(readingsWanted(named, kept([OLDER, A, B], B), unread)).toEqual([OLDER, A]);
+    expect(baseReading(env, named, kept([OLDER, A, B], B), unread)).toEqual({ how: 'reading', id: A, world: null });
+    const before = readingBefore();
+    const found = baseReading(env, named, kept([OLDER, A, B], B), new Map([...unread, [A, before]]));
+    expect([found.how, found.id, found.world === before, found.error]).toEqual(['agrees', A, true, undefined]);
+  });
+});
+
+describe('looking at what some changes would do', () => {
+  it('leaves no batch, no line in the log and no other reading in the project', () => {
+    const state = twoLeagues();
+    const { env, plan } = refresh(state);
+    const preview = previewUpdate(env, state, plan, new Set(['renamed:test:lotus']));
+    expect(preview.updates).toBeUndefined();
+    expect(preview.log).toEqual(state.log);
+    expect(preview.world).toEqual(state.world);
+    // It is the project as the batch would leave it: the same designs as applying the same changes.
+    expect(preview.designs).toEqual(applyUpdate(env, state, readingBefore(), plan, new Set(['renamed:test:lotus']), AT).state.designs);
+    // Nothing ticked is the project as it is.
+    expect(previewUpdate(env, state, plan, new Set())).toBe(state);
   });
 });

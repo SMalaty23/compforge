@@ -30,7 +30,7 @@
  * context may be the one of before a batch: nothing here reads what a batch itself changes.
  */
 import {
-  clubNames, describeWorldChange, diffWorld, exportCompdataFile, exportTableFile, latestSeason, mappedTeam, missingClubTables, serializeTable,
+  clubNames, describeWorldChange, diffWorld, exportCompdataFile, exportTableFile, latestSeason, mappedTeam, missingClubTables,
   type FileName, type WorldChange, type WorldChangeKind, type WorldClub, type WorldCompetition, type WorldData, type WorldSeason,
 } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
@@ -1095,45 +1095,123 @@ export function baseReading(env: UpdateEnv, state: ProjectState, snapshots: Snap
 // ---------------------------------------------------------------------------------------
 // the rows a change touches
 
-/** The lines of one file that a change takes out and puts in. */
+/** A row that goes or comes: what names it (`teamid 20016`; nothing for a line of a compdata file), and the line as it is written. */
+export interface RowLine {
+  row: string;
+  line: string;
+}
+
+/** A row of a table that stays and changes: what names it, and the cells that differ. */
+export interface RowChanged {
+  row: string;
+  cells: { column: string; before: string; after: string }[];
+}
+
+/** What a change does to one file of an export. */
 export interface RowsChanged {
   /** `compdata/initteams.txt`, `squadfiles/teams.txt`, `strings_to_add.txt`. */
   file: string;
-  out: string[];
-  in: string[];
+  /** Rows that go, and rows that come. */
+  out: RowLine[];
+  in: RowLine[];
+  /** Rows that are there before and after, cell by cell. They are not in `out` and `in`, and a row key is not among their cells. */
+  changed: RowChanged[];
+  /** Rows that are there before and after under another row key, and the column that holds it. */
+  rekeyed?: { column: string; rows: number };
 }
 
 /**
- * The lines of the export that differ between two states of the project, file by file: the
- * rows a change touches (SMART.md §3.3: "nothing changes without a visible diff"). Compdata is
- * only there while the validator has no error, so `compdata` says whether it was compared.
+ * What names a row of a table for the eye: the team, the player or the kit slot it belongs
+ * to. It is not the row key (`key`), which is the next free number whenever the clubs
+ * CompForge makes are written: after a change the same number can be another club's row, so
+ * a row is never followed by its key.
  */
-export function rowsChanged(before: Working, after: Working): { files: RowsChanged[]; compdata: boolean } {
-  const files: RowsChanged[] = [];
-  const compare = (file: string, a: string | undefined, b: string | undefined): void => {
-    if (a === b) return;
-    const [la, lb] = [(a ?? '').split(/\r?\n/), (b ?? '').split(/\r?\n/)];
-    const [sa, sb] = [new Set(la), new Set(lb)];
-    const out = la.filter((line) => line !== '' && !sb.has(line));
-    const into = lb.filter((line) => line !== '' && !sa.has(line));
-    if (out.length > 0 || into.length > 0) files.push({ file, out, in: into });
+const ROW_NAMES: Readonly<Record<string, { names: readonly string[]; key?: string }>> = {
+  teams: { names: ['teamid'] },
+  leagueteamlinks: { names: ['teamid'], key: 'artificialkey' },
+  teamstadiumlinks: { names: ['teamid'] },
+  default_mentalities: { names: ['teamid'], key: 'mentalityid' },
+  default_teamsheets: { names: ['teamid'] },
+  defaultteamdata: { names: ['teamid'] },
+  formations: { names: ['teamid'], key: 'formationid' },
+  teamkits: { names: ['teamtechid', 'teamkittypetechid', 'year'], key: 'teamkitid' },
+  teamplayerlinks: { names: ['teamid', 'playerid'], key: 'artificialkey' },
+  players: { names: ['playerid'] },
+  playernames: { names: ['nameid'] },
+  leagues: { names: ['leagueid'] },
+  teamnationlinks: { names: ['teamid'] },
+};
+const STRING_COLUMNS = ['stringid', 'sourcetext'] as const;
+
+type Row = readonly string[];
+
+/**
+ * The rows of a table that differ. A row that is there before and after under one name is one
+ * row that changes; a name that two rows of a side share pairs nothing (29 formations of stock
+ * belong to no team), and neither does a table whose rows nothing names.
+ */
+function tableRows(file: string, columns: readonly string[], before: readonly Row[], after: readonly Row[], spec: { names: readonly string[]; key?: string } | undefined): RowsChanged | null {
+  const line = (row: Row): string => row.join('\t');
+  const [linesBefore, linesAfter] = [new Set(before.map(line)), new Set(after.map(line))];
+  const gone = before.filter((row) => !linesAfter.has(line(row)));
+  const come = after.filter((row) => !linesBefore.has(line(row)));
+  if (gone.length === 0 && come.length === 0) return null;
+  const at = (spec?.names ?? []).map((name) => columns.indexOf(name));
+  const named = spec !== undefined && at.every((i) => i !== -1);
+  const nameOf = (row: Row): string => (named ? at.map((i) => `${columns[i]} ${row[i] ?? ''}`).join(', ') : '');
+  const byName = (rows: readonly Row[]): Map<string, Row | null> => {
+    const map = new Map<string, Row | null>();
+    for (const row of named ? rows : []) map.set(nameOf(row), map.has(nameOf(row)) ? null : row);
+    return map;
   };
+  const [a, b] = [byName(gone), byName(come)];
+  const keyAt = spec?.key === undefined ? -1 : columns.indexOf(spec.key);
+  const paired = new Set<Row>();
+  const changed: RowChanged[] = [];
+  let rekeyed = 0;
+  for (const [name, row] of a) {
+    const other = b.get(name);
+    if (!row || !other) continue;
+    paired.add(row).add(other);
+    if (keyAt !== -1 && (row[keyAt] ?? '') !== (other[keyAt] ?? '')) rekeyed++;
+    const cells = columns.flatMap((column, i) => (i === keyAt || (row[i] ?? '') === (other[i] ?? '') ? [] : [{ column, before: row[i] ?? '', after: other[i] ?? '' }]));
+    if (cells.length > 0) changed.push({ row: name, cells });
+  }
+  const lines = (rows: readonly Row[]): RowLine[] => rows.filter((row) => !paired.has(row)).map((row) => ({ row: nameOf(row), line: line(row) }));
+  return { file, out: lines(gone), in: lines(come), changed, ...(rekeyed > 0 ? { rekeyed: { column: spec!.key!, rows: rekeyed } } : {}) };
+}
+
+/**
+ * What differs between two states of the project in what an export writes, file by file: the
+ * rows a change touches (SMART.md section 3.3: "nothing changes without a visible diff"). A
+ * compdata file is set line against line. A table and the names to add are set row by row, so
+ * a row that stays says which of its cells change. Compdata is only there while the validator
+ * has no error, so `compdata` says whether it was compared, and `held` which side had the error.
+ */
+export function rowsChanged(before: Working, after: Working): { files: RowsChanged[]; compdata: boolean; held?: 'before' | 'after' | 'both' } {
+  const files: RowsChanged[] = [];
   const compdata = before.files !== null && after.files !== null;
+  const held = compdata ? undefined : before.files !== null ? 'after' : after.files !== null ? 'before' : 'both';
   if (before.files && after.files) {
-    for (const f of Object.keys({ ...before.files, ...after.files }) as FileName[]) compare(exportCompdataFile(f), before.files[f], after.files[f]);
+    for (const f of Object.keys({ ...before.files, ...after.files }) as FileName[]) {
+      const [a, b] = [before.files[f], after.files[f]];
+      if (a === b) continue;
+      const [la, lb] = [(a ?? '').split(/\r?\n/), (b ?? '').split(/\r?\n/)];
+      const [sa, sb] = [new Set(la), new Set(lb)];
+      const lines = (from: readonly string[], other: ReadonlySet<string>): RowLine[] => from.filter((l) => l !== '' && !other.has(l)).map((l) => ({ row: '', line: l }));
+      const [out, into] = [lines(la, sb), lines(lb, sa)];
+      if (out.length > 0 || into.length > 0) files.push({ file: exportCompdataFile(f), out, in: into, changed: [] });
+    }
   }
-  const tables = new Map<string, [string | undefined, string | undefined]>();
-  for (const t of before.tables) tables.set(t.name, [serializeTable(t), undefined]);
-  for (const t of after.tables) tables.set(t.name, [tables.get(t.name)?.[0], serializeTable(t)]);
-  // A table only one side wrote is set against the table as it was loaded, which the other side still has.
-  for (const [name, [a, b]] of tables) {
-    const loaded = (w: Working): string | undefined => {
-      const table = w.db.tables.get(name.toLowerCase()) ?? w.db.tables.get(name);
-      return table ? serializeTable(table) : undefined;
-    };
-    compare(exportTableFile(name), a ?? loaded(before), b ?? loaded(after));
+  // A table only one side writes is set against the table as it was loaded, which the other side still has.
+  const tableOf = (w: Working, name: string) => w.tables.find((t) => t.name === name) ?? w.db.tables.get(name.toLowerCase()) ?? w.db.tables.get(name);
+  for (const name of new Set([...before.tables, ...after.tables].map((t) => t.name))) {
+    const [a, b] = [tableOf(before, name), tableOf(after, name)];
+    if (a === b) continue;
+    const rows = tableRows(exportTableFile(name), (b ?? a)!.header, a?.rows ?? [], b?.rows ?? [], ROW_NAMES[name.toLowerCase()]);
+    if (rows) files.push(rows);
   }
-  const strings = (w: Working): string => w.strings.map(([id, textOf]) => `${id}\t${textOf}`).join('\n');
-  compare(STRINGS_TO_ADD, strings(before), strings(after));
-  return { files, compdata };
+  const strings = tableRows(STRINGS_TO_ADD, STRING_COLUMNS, before.strings, after.strings, { names: ['stringid'] });
+  if (strings) files.push(strings);
+  return { files, compdata, ...(held ? { held } : {}) };
 }
