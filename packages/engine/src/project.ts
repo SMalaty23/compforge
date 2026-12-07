@@ -6,6 +6,7 @@
  * Version 2 holds template specs (src/templates). Version 1 held the prototype's
  * shapes and is no longer read.
  */
+import { applySimplify } from './analyze/simplify.ts';
 import { addClub, type ClubSpec } from './club.ts';
 import type { Db } from './db.ts';
 import { removeNode } from './edit.ts';
@@ -45,7 +46,15 @@ export type Operation =
   /** Add a competition from a template under `parent`, a path such as "UEFA/ENGL" ("" is the root). */
   | { op: 'addCompetition'; parent: string; spec: CompetitionSpec }
   /** Remove an object and its whole branch. `node` is a path such as "UEFA/ENGL/C202". */
-  | { op: 'removeNode'; node: string };
+  | { op: 'removeNode'; node: string }
+  /**
+   * Take out of a competition what the simplifier offers (SMART.md §2): pots that only copy
+   * their clubs 1:1 into another group, and a setup stage they leave empty. `removes` is what
+   * went when the simplification was made, as paths in tree order. Nothing is taken on trust:
+   * every time the operation is applied the simplifier looks again and its check is made again,
+   * and it fails when the competition would now lose anything else or the check refuses.
+   */
+  | { op: 'simplify'; competition: string; removes: string[] };
 
 export interface Project {
   version: typeof PROJECT_VERSION;
@@ -115,8 +124,14 @@ export function parseProject(json: unknown): Project {
       } else if (raw.op === 'removeNode') {
         if (typeof raw.node !== 'string' || raw.node === '') fail(`${at}: "node" must be a path such as "UEFA/ENGL/C202"`);
         operations.push({ op: 'removeNode', node: raw.node as string });
+      } else if (raw.op === 'simplify') {
+        if (typeof raw.competition !== 'string' || raw.competition === '') fail(`${at}: "competition" must be a path such as "C1991" or "UEFA/ENGL/C202"`);
+        if (!Array.isArray(raw.removes) || raw.removes.length === 0 || raw.removes.some((item: unknown) => typeof item !== 'string' || item === '')) {
+          fail(`${at}: "removes" must be the list of paths the simplification takes out, such as ["C1991/S3", "C1991/S3/G1"]`);
+        }
+        operations.push({ op: 'simplify', competition: raw.competition as string, removes: [...(raw.removes as string[])] });
       } else {
-        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addClub, addPool, addCompetition, removeNode)`);
+        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addClub, addPool, addCompetition, removeNode, simplify)`);
       }
       return undefined;
     });
@@ -147,13 +162,26 @@ export function isDbOperation(op: Operation): op is Extract<Operation, { op: 'ad
  * Apply the compdata operations to a model, in place and in order. Throws on the first one
  * that cannot be applied. An operation that writes the database (`addLeague`, `addClub`,
  * `addPool`) is not compdata's and is skipped: `applyDbOperations` applies those.
+ *
+ * `db` is the project's own database (what `applyDbOperations` gives back). Only `simplify`
+ * reads it: with it, its check also has the resolver seat every competition before and after.
  */
-export function applyOperations(model: Model, operations: readonly Operation[]): AppliedOperation[] {
+export function applyOperations(model: Model, operations: readonly Operation[], options: { db?: Db | undefined } = {}): AppliedOperation[] {
   const log: AppliedOperation[] = [];
   operations.forEach((op, i) => {
     try {
       if (isDbOperation(op)) return;
-      if (op.op === 'addCompetition') {
+      if (op.op === 'simplify') {
+        const comp = resolvePath(model, op.competition);
+        if (comp === undefined) throw new Error(`there is no object at "${op.competition}"`);
+        const effect = applySimplify(model, comp, { expect: op.removes, ...(options.db ? { db: options.db } : {}) });
+        log.push({
+          op,
+          objects: effect.objects.length,
+          collateral: [],
+          text: `simplified ${op.competition}: took out ${plural(effect.objects.length, 'object')} and ${plural(effect.total, 'line')}, and pointed ${plural(effect.retargeted, 'row')} of advancement.txt at another group`,
+        });
+      } else if (op.op === 'addCompetition') {
         const parent = resolvePath(model, op.parent);
         if (parent === undefined) throw new Error(`there is no object at "${op.parent}"`);
         const before = model.nodes.size;
@@ -183,7 +211,7 @@ export function applyOperations(model: Model, operations: readonly Operation[]):
         });
       }
     } catch (e) {
-      throw new Error(`operation ${i + 1} (${op.op}): ${e instanceof Error ? e.message.replace(/^(addCompetition|addNation|removeNode): /, '') : String(e)}`);
+      throw new Error(`operation ${i + 1} (${op.op}): ${e instanceof Error ? e.message.replace(/^(addCompetition|addNation|removeNode|simplify): /, '') : String(e)}`);
     }
   });
   return log;

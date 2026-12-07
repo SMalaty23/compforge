@@ -358,7 +358,7 @@ const POT_ORDER: readonly Job[] = ['dead', 'passThrough', 'collector', 'special'
 const PLAYED_ORDER: readonly Job[] = ['played', 'invited', 'entry', 'drawTarget', 'special', 'dead'];
 
 /** `club` or `team`: a competition of national teams has teams. */
-function nounOf(model: Model, comp: CompNode | undefined): string {
+export function nounOf(model: Model, comp: CompNode | undefined): string {
   return comp && (setting(model, comp.id, 'comp_type') ?? '').startsWith('INTER') ? 'team' : 'club';
 }
 

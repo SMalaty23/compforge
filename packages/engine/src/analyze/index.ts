@@ -10,3 +10,8 @@ export {
   describeOrigin, flowOf, matrixKey, meetMatrix, originKey,
   type Flow, type MeetMatrix, type MeetStage, type Origin,
 } from './flow.ts';
+export {
+  applySimplify, checkEquivalence, EQUIVALENCE_LABEL, simplified, SIMPLIFY_REPLAYS, SIMPLIFY_RULE_LABEL, simplifyPlan,
+  type Equivalence, type EquivalenceCheck, type EquivalenceOptions, type EquivalenceWhat,
+  type SimplifyCandidate, type SimplifyEffect, type SimplifyPlan, type SimplifyRule,
+} from './simplify.ts';
