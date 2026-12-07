@@ -194,6 +194,64 @@ describe('the Champions League (UEFA/C223)', () => {
     expect(say(stock, group(ucl, 'S13/G1').sentence)).toBe(
       'Takes places 9 and 10 of UEFA/C223/S12/G1, which holds 36. A draw is made from it: its 2 clubs are drawn into 2 groups of UEFA/C223/S14.');
   });
+
+  it('after the round of 16 a draw only settles which of the two has which slot', () => {
+    expect(say(stock, stage(ucl, 'S17').sentence)).toBe(
+      '4 pots of 2, 8 places. A draw is made from each (advance_randomdraw), but each gives both its clubs to one tie of UEFA/C223/S18: '
+      + 'the draw only settles which of the two has which slot there.');
+    expect(say(stock, group(ucl, 'S17/G1').sentence)).toBe(
+      'Takes the winners of 2 ties of UEFA/C223/S16. A draw is made from it, but both clubs go into UEFA/C223/S18/G1: '
+      + 'the draw only settles which of the two has which slot there.');
+    expect(say(stock, stage(ucl, 'S18').sentence)).toBe(
+      '4 ties, two legs each. Each tie takes the clubs of one pot of UEFA/C223/S17: who meets whom is fixed, and the draw only settles which of the two has which slot.');
+    expect(say(stock, group(ucl, 'S18/G1').sentence)).toBe(
+      'A tie of two, over two legs. Both its clubs come out of UEFA/C223/S17/G1, whose draw is for this tie alone: '
+      + 'who meets whom is fixed, and the draw only settles which of the two has which slot.');
+    // The jobs stay the paper's: a pot a draw is made from, a tie clubs are drawn into.
+    expect(group(ucl, 'S17/G1').jobs).toEqual(['drawPot']);
+    expect(group(ucl, 'S18/G1').jobs).toEqual(['played', 'drawTarget']);
+    // The round of 16 is a draw between pots: each tie takes one club out of each of two.
+    expect(say(stock, stage(ucl, 'S16').sentence)).toBe('8 ties, two legs each. Its clubs are drawn into it.');
+    expect(say(stock, group(ucl, 'S16/G1').sentence)).toBe(
+      'A tie of two, over two legs. 2 clubs are drawn into it: 1 from UEFA/C223/S15/G5 and 1 from UEFA/C223/S15/G1.');
+  });
+});
+
+describe('a draw that only settles an order', () => {
+  const groups = all.flatMap((c) => c.stages.flatMap((s) => s.groups.map((g) => ({ comp: c.path, ...g }))));
+  const tally = (list: readonly { comp: string }[]): Record<string, number> => {
+    const out: Record<string, number> = {};
+    for (const g of list) out[g.comp] = (out[g.comp] ?? 0) + 1;
+    return out;
+  };
+
+  it('stock has it for ties in the three UEFA cups with a league phase: six pots and six ties each', () => {
+    const said = groups.filter((g) => g.sentence.includes('the draw only settles which of the two has which slot'));
+    expect(tally(said.filter((g) => g.kind === 'pot'))).toEqual({ 'UEFA/C223': 6, 'UEFA/C224': 6, 'UEFA/C226': 6 });
+    expect(tally(said.filter((g) => g.kind === 'tie'))).toEqual({ 'UEFA/C223': 6, 'UEFA/C224': 6, 'UEFA/C226': 6 });
+  });
+
+  it('a pot that is drawn whole into another pot has its order drawn there, which can still pair the clubs', () => {
+    const cup = comp('CCAF/UNIT/C234');
+    expect(say(stock, group(cup, 'S1/G1').sentence)).toContain(
+      'A draw is made from it, but all 27 clubs go into CCAF/UNIT/C234/S2/G1: the draw settles their order there, not who is there.');
+    expect(say(stock, group(cup, 'S2/G1').sentence)).toMatch(
+      /^All 27 of its clubs come out of CCAF\/UNIT\/C234\/S1\/G1, whose draw is for this group alone: the draw settles their order, not who is in it\. Places 1 to 22 go to 11 ties of /);
+    // Some of a pot's clubs: the rest come in by place.
+    expect(say(stock, group(comp('UEFA/C227'), 'S3/G1').sentence)).toBe(
+      '14 of its 18 clubs come out of UEFA/C227/S1/G1, whose draw is for this group alone: the draw settles their order, not who is in it. '
+      + 'Takes the winners of 4 ties of UEFA/C227/S2. Puts its 18 clubs in order by TEAMRATING (read as overallrating of teams.txt). Places 1 to 18 go to UEFA/C227/S4/G1.');
+    const said = groups.filter((g) => g.sentence.includes('the draw settles their order'));
+    expect(tally(said)).toEqual({ 'UEFA/C981': 2, 'UEFA/C223': 2, 'UEFA/C227': 2, 'CCAF/UNIT/C234': 2, 'CNBL/C1003': 1, 'CNBL/C1014': 1 });
+  });
+
+  it('a draw that leaves a club over, or deals a pot out to several groups, is a draw of who goes where', () => {
+    for (const g of groups) {
+      if (!g.sentence.includes('A draw is made from it:')) continue;
+      expect(g.sentence, g.path).not.toMatch(/settles/);
+    }
+    expect(groups.filter((g) => g.sentence.includes('A draw is made from it:')).length).toBeGreaterThan(100);
+  });
 });
 
 describe('what the nine jobs do not cover', () => {

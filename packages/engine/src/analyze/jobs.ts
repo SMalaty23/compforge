@@ -301,6 +301,55 @@ function splitSource(ctx: Context, f: Facts): number | null {
   return targets.size >= 2 ? source : null;
 }
 
+/**
+ * A draw that settles an order and nothing else: every club the pot has to give away by draw
+ * goes into the same group. Who is in that group is fixed then, and the draw only says which of
+ * them takes which place there. Stock has it after the round of 16 of the UEFA cups: a pot of
+ * two for each tie.
+ */
+function orderDrawInto(f: Facts): number | null {
+  if (f.kind !== 'pot' || f.drawsOut.length < 2) return null;
+  const pool = f.places - new Set(f.placeOut.map((row) => toInt(row[1]))).size;
+  const target = toInt(f.drawsOut[0]![2]);
+  return f.drawsOut.length === pool && f.drawsOut.every((row) => toInt(row[2]) === target) ? target : null;
+}
+
+/** The pot a group has all its drawn clubs from, when that pot's draw settles only their order (`orderDrawInto`). */
+function orderDrawFrom(ctx: Context, f: Facts): number | null {
+  if (f.drawsIn.length < 2) return null;
+  const source = toInt(f.drawsIn[0]![0]);
+  if (f.drawsIn.some((row) => toInt(row[0]) !== source)) return null;
+  const pot = ctx.model.nodes.get(source);
+  return pot && orderDrawInto(factsOf(ctx, pot)) === f.node.id ? source : null;
+}
+
+/** `both`, `all 4`. */
+const bothOrAll = (n: number): string => (n === 2 ? 'both' : `all ${n}`);
+
+/** `both its clubs`, `all 16 of its clubs`. */
+const allOfIts = (n: number, noun: string): string => (n === 2 ? `both its ${noun}s` : `all ${n} of its ${noun}s`);
+
+/**
+ * What a draw of order settles. In a tie that is which of the two has which slot. In a pot or
+ * a table it is the order the clubs stand in, which can still decide who meets whom later on.
+ */
+const orderSettles = (tie: boolean, there: boolean): string =>
+  tie
+    ? `the draw only settles which of the two has which slot${there ? ' there' : ''}`
+    : `the draw settles their order${there ? ' there' : ''}, not who is ${there ? 'there' : 'in it'}`;
+
+/** A group has clubs drawn into it: out of which pots, or that the draw is only about their order. */
+function drawnInWords(ctx: Context, f: Facts, noun: string): string {
+  const order = orderDrawFrom(ctx, f);
+  const n = f.drawsIn.length;
+  if (order !== null) {
+    const tie = f.kind === 'tie';
+    const whose = n === f.places ? capital(allOfIts(n, noun)) : `${n} of its ${plural(f.places, noun)}`;
+    return `${whose} come out of {obj:${order}}, whose draw is for this ${tie ? 'tie' : 'group'} alone: ${tie ? 'who meets whom is fixed, and ' : ''}${orderSettles(tie, false)}.`;
+  }
+  return `${plural(n, noun)} ${n === 1 ? 'is' : 'are'} drawn into it: ${drawnFromWords(f.drawsIn)}.`;
+}
+
 // ---------------------------------------------------------------------------
 // sentences about a group
 // ---------------------------------------------------------------------------
@@ -411,7 +460,7 @@ function describePot(ctx: Context, f: Facts, jobs: readonly Job[], target: numbe
     const spare = f.fills.every((r) => r.kind !== 'league' && r.kind !== 'unknown') && asked > f.places;
     say.push(`Receives ${fillWords(f.fills, noun, f.comp?.id)} when the season starts${spare ? `: the rows ask for ${asked} and it has ${plural(f.places, 'place')}, so the later rows are spares` : ''}.`);
   }
-  if (has('drawTarget')) say.push(`${plural(f.drawsIn.length, noun)} ${f.drawsIn.length === 1 ? 'is' : 'are'} drawn into it: ${drawnFromWords(f.drawsIn)}.`);
+  if (has('drawTarget')) say.push(drawnInWords(ctx, f, noun));
   const split = has('splitter') ? splitSource(ctx, f) : null;
   if (split !== null) say.push(`Takes ${placesOf(f.inRows.map((row) => toInt(row[1])))} of {obj:${split}}, which holds ${slotCount(model, split)}.`);
   else if (placeIn.length > 0) say.push(`Takes ${sourceWords(ctx, placeIn, noun)}.`);
@@ -438,7 +487,13 @@ function describePot(ctx: Context, f: Facts, jobs: readonly Job[], target: numbe
     const targets = new Set(f.drawsOut.map((row) => toInt(row[2])));
     const stages = new Set([...targets].map((id) => stageOfGroup(model, id)?.id ?? -1));
     const where = stages.size === 1 && !stages.has(-1) ? ` of {obj:${[...stages][0]}}` : '';
-    say.push(`A draw is made from it: ${f.drawsOut.length === pool ? `its ${plural(pool, noun)} are` : `${f.drawsOut.length} of its ${plural(pool, noun)} are`} drawn into ${targets.size === 1 ? `{obj:${[...targets][0]}}` : `${plural(targets.size, 'group')}${where}`}.${left > 0 ? ` ${left === 1 ? 'One is' : `${left} are`} never drawn: nothing takes ${left === 1 ? 'it' : 'them'} on.` : ''}`);
+    const order = orderDrawInto(f);
+    if (order !== null) {
+      const into = model.nodes.get(order);
+      say.push(`A draw is made from it, but ${bothOrAll(pool)} ${noun}s go into {obj:${order}}: ${orderSettles(into !== undefined && factsOf(ctx, into).kind === 'tie', true)}.`);
+    } else {
+      say.push(`A draw is made from it: ${f.drawsOut.length === pool ? `its ${plural(pool, noun)} are` : `${f.drawsOut.length} of its ${plural(pool, noun)} are`} drawn into ${targets.size === 1 ? `{obj:${[...targets][0]}}` : `${plural(targets.size, 'group')}${where}`}.${left > 0 ? ` ${left === 1 ? 'One is' : `${left} are`} never drawn: nothing takes ${left === 1 ? 'it' : 'them'} on.` : ''}`);
+    }
     if (f.placeOut.length > 0) say.push(`${capital(targetWords(ctx, f.placeOut))}.`);
   } else if (f.placeOut.length > 0) {
     const where = targetWords(ctx, f.placeOut);
@@ -473,7 +528,7 @@ function describePlayed(ctx: Context, f: Facts, jobs: readonly Job[]): string {
   const placeIn = f.inRows.filter((row) => toInt(row[1]) >= 1);
   if (placeIn.length > 0) say.push(`Takes ${sourceWords(ctx, placeIn, noun)}.`);
   if (jobs.includes('entry')) say.push(`Receives ${fillWords(f.fills, noun, f.comp?.id)} when the season starts.`);
-  if (jobs.includes('drawTarget')) say.push(`${plural(f.drawsIn.length, noun)} ${f.drawsIn.length === 1 ? 'is' : 'are'} drawn into it: ${drawnFromWords(f.drawsIn)}.`);
+  if (jobs.includes('drawTarget')) say.push(drawnInWords(ctx, f, noun));
   if (jobs.includes('special')) say.push(...ruleSentences(model, f.node.id));
   if (jobs.includes('dead')) say.push('Nothing enters it.');
   return say.join(' ');
@@ -588,7 +643,21 @@ function describeSetupStage(ctx: Context, stage: CompNode, groups: readonly Grou
     say.push(`${howMany(n('sorter'), all, 'is', 'are')} put in order by ${keys.size === 1 ? sortWords(sorts[0]!) : [...keys].join(' or ')}.`);
   }
   if (n('drawTarget') > 0) say.push(`${howMany(n('drawTarget'), all, 'has', 'have')} ${noun}s drawn into ${n('drawTarget') === 1 || n('drawTarget') === all ? 'it' : 'them'}.`);
-  if (n('drawPot') > 0) say.push(`A draw is made from ${n('drawPot') === all ? 'each' : n('drawPot') === 1 ? 'one of them' : `${n('drawPot')} of them`}${setting(model, stage.id, 'advance_randomdraw') === '1' ? ' (advance_randomdraw)' : ''}.`);
+  if (n('drawPot') > 0) {
+    const made = `A draw is made from ${n('drawPot') === all ? 'each' : n('drawPot') === 1 ? 'one of them' : `${n('drawPot')} of them`}${setting(model, stage.id, 'advance_randomdraw') === '1' ? ' (advance_randomdraw)' : ''}`;
+    // A draw of order only: the pot gives all its clubs to one group.
+    const orders = of('drawPot').map((g) => orderDrawInto(factsOf(ctx, model.nodes.get(g.id)!))).filter((id): id is number => id !== null);
+    if (orders.length === n('drawPot')) {
+      const kinds = new Set(orders.map((id) => { const node = model.nodes.get(id); return node ? factsOf(ctx, node).kind : 'unknown'; }));
+      const stages = new Set(orders.map((id) => stageOfGroup(model, id)?.id ?? -1));
+      const sizes = new Set(of('drawPot').map((g) => factsOf(ctx, model.nodes.get(g.id)!).drawsOut.length));
+      const ties = kinds.size === 1 && kinds.has('tie');
+      const one = `one ${ties ? 'tie' : 'group'}${stages.size === 1 && !stages.has(-1) ? ` of {obj:${[...stages][0]}}` : ''}`;
+      say.push(`${made}, but ${n('drawPot') === 1 ? 'it' : 'each'} gives ${sizes.size === 1 ? allOfIts([...sizes][0]!, noun) : `all its ${noun}s`} to ${one}: ${orderSettles(ties, true)}.`);
+    } else {
+      say.push(`${made}.${orders.length > 0 ? ` ${orders.length === 1 ? 'One of those draws only settles' : `${orders.length} of those draws only settle`} places in one group.` : ''}`);
+    }
+  }
   if (n('passThrough') > 0) say.push(`${howMany(n('passThrough'), all, 'only copies its', 'only copy their')} ${noun}s 1:1 into one group.`);
   if (n('relay') > 0) say.push(`${howMany(n('relay'), all, 'deals its', 'deal their')} ${noun}s on by place.`);
   if (n('dead') > 0) say.push(`Nothing enters or nothing leaves ${n('dead') === all ? 'them' : plural(n('dead'), 'pot')}.`);
@@ -622,8 +691,19 @@ function describePlayedStage(ctx: Context, stage: CompNode, type: string, groups
   if (sections > 0) say.push(`They sit in ${plural(sections, 'section')}.`);
   const filled = held.filter((g) => g.jobs.includes('entry'));
   if (filled.length > 0) say.push(`Receives ${fillWords(filled.flatMap((g) => factsOf(ctx, model.nodes.get(g.id)!).fills), noun, compOf(model, stage.id)?.id)} when the season starts.`);
-  const drawn = held.filter((g) => g.jobs.includes('drawTarget')).length;
-  if (drawn > 0) say.push(drawn === held.length ? `Its ${noun}s are drawn into it.` : `${plural(drawn, word)} ${drawn === 1 ? 'has' : 'have'} ${noun}s drawn into ${drawn === 1 ? 'it' : 'them'}.`);
+  const targets = held.filter((g) => g.jobs.includes('drawTarget'));
+  const drawn = targets.length;
+  // A draw of order only: each group has all its drawn clubs from a pot that gives it nobody else.
+  const orders = targets.map((g) => orderDrawFrom(ctx, factsOf(ctx, model.nodes.get(g.id)!))).filter((id): id is number => id !== null);
+  if (drawn > 0 && orders.length === drawn && drawn === held.length) {
+    const stages = new Set(orders.map((id) => stageOfGroup(model, id)?.id ?? -1));
+    const where = stages.size === 1 && !stages.has(-1) ? ` of {obj:${[...stages][0]}}` : '';
+    const each = held.length === 1 ? 'It takes' : `Each ${word} takes`;
+    say.push(`${each} the ${noun}s of one pot${where}: ${word === 'tie' ? 'who meets whom is fixed, and ' : ''}${orderSettles(word === 'tie', false)}.`);
+  } else if (drawn > 0) {
+    say.push(drawn === held.length ? `Its ${noun}s are drawn into it.` : `${plural(drawn, word)} ${drawn === 1 ? 'has' : 'have'} ${noun}s drawn into ${drawn === 1 ? 'it' : 'them'}.`);
+    if (orders.length > 0) say.push(`In ${orders.length === 1 ? 'one of them' : `${orders.length} of them`} the draw only settles the order.`);
+  }
   if (held.some((g) => g.jobs.includes('invited'))) say.push('Nothing in the files fills it: the game picks who plays.');
   say.push(...ruleSentences(model, stage.id));
   for (const section of groups.filter((g) => g.kind === 'section' && g.jobs.includes('special')).slice(0, 1)) say.push(...ruleSentences(model, section.id));
