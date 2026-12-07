@@ -298,7 +298,7 @@ Noted here and put to Samer. Until he says otherwise, the earlier answer stands.
 
 Written by Claude, not by Samer: what CompForge does with §1 and §2 of the paper (milestone M5c). The rules are in CLAUDE.md: §6 has the engine, §7 the screens, §8 the dry run, §12 what Samer answered and what is open. The paper's competition numbers are object ids; this part uses the addresses of the table under "What holds".
 
-**Not built:** §3, the sync engine (M5d). Of §4 to §6 Samer picked on 6 Dec 2026 what is to be closed (CLAUDE.md §12): nothing of the simulator's for now; cups, sponsor and kit maker and crest pictures for the scraper; the rows each block writes, a collector block and an exit to a continental cup for the Builder. None of those is built yet.
+**§3, the sync engine (M5d), was built on 7 Dec 2026:** the part "As built: §3" at the end of this file. Of §4 to §6 Samer picked on 6 Dec 2026 what is to be closed (CLAUDE.md §12): nothing of the simulator's for now; cups, sponsor and kit maker and crest pictures for the scraper; the rows each block writes, a collector block and an exit to a continental cup for the Builder. Of those, sponsor and kit maker are read since 7 Dec 2026; the others are not built yet.
 
 ## §1, the analyzer
 
@@ -345,3 +345,87 @@ Written by Claude, not by Samer: what CompForge does with §1 and §2 of the pap
   - Added: a project records what went, and every time it is built the check is made again. A simplification that can no longer be made is not applied, says why, and holds the export until it is taken off.
 - **"Equivalent" is by the dry run's reading of the files:** the same club in every place of every group that stays, whatever the draws and the results are. It is not a test in the game. Whether the game plays the World Cup without `S3` as it plays stock's, only a test there can say (CLAUDE.md §12 item 43).
 - **Command line:** `compforge simplify <project> [<competition>]` lists what the simplifier finds and, for one competition, the check part by part. It writes nothing.
+
+---
+
+# As built: §3, the sync engine (Claude, 7 Dec 2026)
+
+Written by Claude, not by Samer: what CompForge does with §3 of the paper (milestone M5d). The rules are in CLAUDE.md: §4B has what a club that changes league gets, §6 the engine, §7 the update list on the Import screen, §9 the snapshots and the scraper, §12 what Samer answered and what is open.
+
+**What Samer decided besides the paper** (CLAUDE.md §12): the real world is read again "Only on a button" (6 Dec 2026). On 7 Dec 2026: an update moves a club between "Imported leagues only"; what counts as set by hand is "My picks and hand changes"; the league badge on a kit's sleeve: "Leave it alone"; snapshots are "Files in data/snapshots". Everything else below is Claude's.
+
+## The done-when
+
+**It holds.** One refresh is made from two bundles written by hand, the two leagues of a made-up country a year apart (`apps/desktop/test/bundles/reading-1.json` and `reading-2.json`; no club in them is real). A test takes it through everything a real one goes through (`apps/desktop/test/update-bundles.test.ts`): the scraper's own loader fills a database of its own and keeps a snapshot after each reading, the dev server hands the world over, and the list is planned, applied, checked and undone.
+
+- **The refresh:** three clubs go up and three go down, one club is renamed, one is new, one is gone, and the name on one shirt is another. A year has gone by, so both leagues also have a new final table and a new season.
+- **The change list** has 14 changes: 6 clubs that changed league, 1 new club, 1 new name, 2 final tables, 1 sponsor, 1 club that is gone, 2 new seasons. 11 are automatic, 1 needs Samer (the club that is gone) and 2 are on the queue (the new club and the sponsor).
+- **It applies cleanly** as one batch, and the validator has no error. **The dry run of two seasons** finds nothing to fix.
+- Undone, the project is as it was, built from the first reading again.
+
+The paper's refresh is "promote 3 clubs, rename 1, add 1 new club, change one sponsor". Three clubs cannot go up without three coming down while both leagues keep their size, and the new club takes the place of one that is gone. So the test's refresh has those too.
+
+## §3.1, the flow
+
+| the paper | the app |
+|---|---|
+| 1. Refresh: the scraper updates world.db (manually, or "check for updates" on launch). A snapshot is kept per refresh. | "Check for updates" on the Import screen, and nothing on launch: Samer picked "Only on a button". The app makes no network call, so its dev server starts the scraper. A snapshot is kept after every reading that changed the database, as a file in `data/snapshots/`; a reading that changes nothing keeps none. |
+| 2. Diff: compare the new snapshot with what the project was built from. | A project records the snapshot it was built from. `diffWorld` compares that reading with the database as it is. A project that names no reading is set against the newest one it agrees with, and where there is none, against the database alone: the list then says what differs and cannot say what changed. |
+| 3. Change list: grouped by type, each change showing what it touches, auto-fix or needs Samer, and a preview. | The panel "Updates": the paper's types as groups, a pill on each change (Automatic, Needs you, Queue), "What it does" in sentences that name the file, and "Show the rows it touches". |
+| 4. Apply the selected changes → regenerate the affected rows → validate → simulate 2 seasons → done. Undo is per batch. | "Apply N changes" applies the ticked ones as one batch. The project is built again from its designs, then the validator and a dry run of two seasons look at it, and the batch's card says what they found. "Undo" takes the newest batch back. |
+
+- **The list is the project set against the file.** What an update can do is worked out from where the project and the world database differ today, league by league. The change of the reading that explains a difference gives it its words and its group. It is what "Bring it up to date" did for one league, taken apart change by change and across leagues, so that a club can go from one imported league to another. That button is gone.
+- **A check that finds something does not take the batch back.** The card says what was found, an error holds the export as it always does, and "Undo" is one click.
+- **Undo leaves alone what was changed since.** A batch records what it did, part by part. A part goes back only while it is still as the batch left it, and the card names what stayed.
+- **The project moves on to the newest reading when nothing of the list is left.** Until then what was left unticked is listed again.
+
+## §3.2, the change types
+
+| the paper's change | how it stands | what the app does |
+|---|---|---|
+| Club promoted / relegated | automatic, as in the paper | Between two leagues that are both imported (Samer). A club CompForge makes keeps its team id, its players and its names, and `leagueteamlinks` gets its new league, the league it came from and its place there, as stock has it for a club that changed league. A club of the game only changes league. |
+| League size changed | needs Samer, as in the paper | The league's table gets the file's number of places, and the league is built again from it. |
+| New club appears | queue, as in the paper | A club that is in the game goes into the league. A club that is not is made when the change is ticked, like the club the rule gives it and with its squad list. |
+| Club renamed / new short name | automatic, as in the paper | A club CompForge makes gets its `teamname` and its names to add in FET again. |
+| New season final tables | automatic, as in the paper | The places an imported league keeps (initteams), and where the clubs CompForge makes finished last season. |
+| Cup winners / continental winners | | Not read: the scraper reads leagues only, and no cup is in the world database. |
+| Kit / sponsor / kit-maker change | queue, as in the paper | Other colours go to `teams`, and the club's kits that are still as the rule painted them are painted by the rule again. Kit maker and sponsor are read and noted with the club. |
+| Crest changed | | Not read: no crest picture is read. |
+| National-team entrants | | Not read (CLAUDE.md §12 item 40). |
+| Club removed / dissolved | needs Samer, as in the paper | A club CompForge makes is taken out of the project whole. A club of the game goes out of the league and is where FET has it again. |
+
+**Where a row of the table is not what the app does:**
+
+- **Promoted / relegated.**
+  - *"FillWithTeam rows that name it"* are not written again. A competition that names the club by hand keeps it, and the change says where ("It is named by hand in ...: it stays there."). Whether the club belongs there after it changed league is for Samer to say.
+  - *The sleeve badge* is left alone: Samer picked "Leave it alone". In stock the badge goes with the club: the 57 clubs that changed league carry their new league's id on 161 of their 183 kits. A league CompForge writes has no badge picture in the game.
+  - *"cup entry round (InOrder tier)"* follows by itself: a cup that takes whole leagues takes the club with its new league.
+  - *initteams* is the final table's change, a change of its own in the same list.
+  - A club that comes from or goes to a league that is not imported is listed as new or as gone.
+- **League size.** The paper lists schedule rounds and dates, promotion and relegation counts, zones, play-off feeds and the 64-club cap. The app sets the table's places. The calendar's rounds come out of the size when the league is built again. Zones and play-offs are whatever the design has, and an imported league has none (CLAUDE.md §7). The validator holds the export while a league has another number of clubs than places, or more than 64.
+- **New club.** There is no queue to FET: CompForge writes the club into the tables itself (CLAUDE.md §4B). To make it like another club than the rule's, the change is left unticked and the club is made on its league's panel. A new club has its like-club's kit rows until it is painted on the Kits screen: there is no kit "create" queue of its own.
+- **Renamed.** The names go to `strings_to_add.txt`, as every new name does. A club of the game keeps its own name: the change is listed as one an update does not apply.
+- **Kit / sponsor / kit maker.** KITS.md is not in the repo. Nothing in an export is made from a kit maker or a sponsor yet: a painted kit has a blank maker's logo and no sponsor on the shirt (CLAUDE.md §10). So such a change is noted in the project and changes no row. Both are read from two places. The first is the one Samer picked, a season page's "Personnel and kits" table. The second, a club's own page, is Claude's addition, because the season pages of Egypt's league have no such table.
+- **Removed.** The paper: "the validator blocks export until it's replaced". It does: a league that lost a club has more places than clubs until another club comes or its size is changed, and a competition that names the club by hand names a team no table has.
+
+**Five kinds the paper's table does not have.** Three are groups of the list: a new season (automatic), a founding year (automatic), and what was decided about clubs since the project was built (automatic). Two are changes of the reading that an update does not apply, said under the list: a league the source has now and had not, and a squad list that changed. A club CompForge makes keeps the players it was made with (CLAUDE.md §12 item 44).
+
+## §3.3, the rules
+
+- **"Nothing changes without a visible diff."** Every change has "Show the rows it touches", and the list has "Show the rows of the N ticked changes". The project is built as the change would leave it, and what an export would write is set against what it writes now: a compdata file line by line, a table row by row with the cells that change, and the names to add. The rows are in the panel and not in Compdata view, as the paper has it: Compdata view shows the lines of one competition as they are, and most rows an update touches are rows of the tables.
+- **"Updates never overwrite Samer's manual edits without asking."** A project has no hand-edited rows, so Samer was asked what counts: his picks and hand changes. How each is kept:
+  - a rival he picked stays when a club changes league, on both sides;
+  - the place of last season he picked for a club is left alone by a new final table, and a change of its own, which needs him, offers the file's place;
+  - a kit he changed or added by hand stays when a club's colours change, and that change then needs him;
+  - a club he put into a league by hand is not among the clubs the import brought, and no update touches it;
+  - a league's size always needs him, and says what he set.
+- **"Every applied batch is versioned (project history)."** The project keeps its newest 20 batches, each with when it was applied, the two readings, its changes in words and what the checks said, and its log gets a line for every batch that is applied or undone. Both are written into `project.json`. "What changed since last week" is the panel's "History".
+
+## Not built, or not tried
+
+- Cup winners, crests and national-team entrants: no reading brings them.
+- A club between an imported league and a league of the game: Samer picked "Imported leagues only".
+- A made club's players following its squad list, and refusing a change for good so that it is not listed again (CLAUDE.md §12 items 44 and 45).
+- Taking an older batch back once the newest one was undone. The batches keep what that takes; the panel has no button for it.
+- The Tauri window: it cannot read the world database.
+- Samer has not tried the panel in his own window, and nothing an update writes has been imported in FET or seen in the game (CLAUDE.md §12 items 46 to 48).
