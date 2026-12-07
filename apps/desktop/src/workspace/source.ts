@@ -165,6 +165,11 @@ export async function startRoute(): Promise<string | null> {
   }
 }
 
+/** Why this window cannot have the real world read again, or null where it can. */
+export function refreshBlocker(): string | null {
+  return isTauri() ? NO_REFRESH_IN_THE_WINDOW : null;
+}
+
 export function currentSource(): DataSource {
   if (isTauri()) return tauriSource;
   if (import.meta.env.DEV) return devServerSource;

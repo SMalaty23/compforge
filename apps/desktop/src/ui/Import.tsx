@@ -22,6 +22,7 @@ import type { Decision, WorldLoad } from '../workspace/world.ts';
 import { Dotted } from './bits.tsx';
 import { MakeClubsPanel } from './MakeClubs.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
+import { NO_UPDATES, UpdatesPanel, type UpdatesUi } from './Updates.tsx';
 
 /** Where reading the world database stands. */
 export type WorldState =
@@ -39,6 +40,8 @@ export interface WorldUi {
   error: string | null;
   onReload: () => void;
   onDecide: (clubId: string, decision: Decision) => void;
+  /** Reading the real world again, and the earlier readings a project is set against. Left out: the list is there, and nothing can be read or applied. */
+  updates?: UpdatesUi;
 }
 
 /** A screen with no world to show. */
@@ -264,13 +267,11 @@ function ImportPanel({ plan, onImport }: { plan: ImportPlan; onImport: (() => vo
             <ul className="imp-plan-lines">
               {existing.changes.map((line) => <li key={line}>{line}</li>)}
             </ul>
-            <div className="imp-plan-foot">
-              <button type="button" className="imp-btn is-primary" disabled={onImport === null} onClick={onImport ?? undefined}>Bring it up to date</button>
-              <span className="muted">
-                What you changed in the Builder stays: a club you put in by hand, the format, the name.
-                {draft.made > 0 ? ' A club that CompForge makes keeps its ids, its players, its names and its rival.' : ''}
-              </span>
-            </div>
+            <p className="muted">
+              The update list at the top of this screen brings it up to date, change by change.
+              {' '}What you changed in the Builder stays: a club you put in by hand, the format, the name.
+              {draft.made > 0 ? ' A club that CompForge makes keeps its ids, its players, its names and its rival.' : ''}
+            </p>
           </>
         )}
       </>
@@ -456,12 +457,15 @@ function OpenCompetition({ ctx, open, world, plan, onImport, clubs: makeClubs }:
   );
 }
 
-function CountryPage({ ctx, page, world, plan, onImport, clubs }: {
+function CountryPage({ ctx, page, world, plan, onImport, clubs, updates }: {
   ctx: Ctx; page: ImportPage; world: WorldUi; plan: ImportPlan | null; onImport: (() => void) | null; clubs: ReactNode;
+  /** The update list of the whole project, above the country. */
+  updates: ReactNode;
 }): ReactNode {
   const { country } = page;
   return (
     <main className="world-main">
+      {updates}
       <header className="page-head">
         <h1>{country.name}</h1>
         <p className="page-sub">
@@ -527,11 +531,12 @@ export function ImportScreen({ ctx, world, country, competition, project }: {
     () => (projectState && data && openId !== null ? planImport(ctx, projectState, data, openId) : null),
     [ctx, projectState, data, openId],
   );
-  const onImport = project && data && plan && plan.blocker === null && plan.draft !== null
+  // A league that is in the project already is brought up to date by the update list, change by change.
+  const onImport = project && data && plan && plan.blocker === null && plan.draft !== null && !plan.existing
     ? (): void => {
       const done = applyImport(project.state, data, plan);
-      // A new design opens in the Builder; one that is brought up to date stays here, where the clubs are.
-      if (done) project.onChange(done.state, ...(plan.existing ? [] : [done.id]));
+      // A new design opens in the Builder.
+      if (done) project.onChange(done.state, done.id);
     }
     : null;
 
@@ -556,16 +561,21 @@ export function ImportScreen({ ctx, world, country, competition, project }: {
       </Notice>
     );
   }
+  // The update list is about the whole project, so it is above whichever country is open.
+  const updates = project && data
+    ? <UpdatesPanel ctx={ctx} world={data} snapshots={state.load.snapshots ?? null} project={project} updates={world.updates ?? NO_UPDATES} />
+    : null;
   return (
     <div className="world">
       <Sidebar vm={vm} selected={vm.page?.country.id ?? null} file={state.load.file} onReload={world.onReload} />
       {vm.page ? (
         <CountryPage
-          ctx={ctx} page={vm.page} world={world} plan={plan} onImport={onImport}
+          ctx={ctx} page={vm.page} world={world} plan={plan} onImport={onImport} updates={updates}
           clubs={project && data && plan?.existing ? <MakeClubsPanel ctx={ctx} world={data} project={project} design={plan.existing.id} /> : null}
         />
       ) : (
         <main className="world-main">
+          {updates}
           <div className="empty-state">
             <p className="empty-title">Nothing at "{country}".</p>
             <p>The world database has no country with that code. Choose one on the left.</p>

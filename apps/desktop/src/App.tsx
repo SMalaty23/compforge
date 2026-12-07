@@ -1,18 +1,20 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { missingClubTables, type KitDesign, type PaintedKit } from '@compforge/engine';
+import { missingClubTables, type KitDesign, type PaintedKit, type WorldData } from '@compforge/engine';
 import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
-import { currentSource, startRoute } from './workspace/source.ts';
+import { currentSource, refreshBlocker, startRoute } from './workspace/source.ts';
 import type { KitPicture } from './workspace/kits.ts';
-import type { Decision } from './workspace/world.ts';
+import { NO_REFRESH, type Decision, type RefreshState } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
 import { simplifyOverview } from './model/simplify.ts';
 import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
+import { checkProject } from './project/check.ts';
 import { EMPTY_PROJECT, madeClubsOf, parseProjectState, withoutSimplified, type ProjectState } from './project/design.ts';
 import { exportBlocker, exportDirOf, exportFileCount, kitsToPaint, planExport, tableFile } from './project/export.ts';
 import { pictureDesign, pictureKey } from './project/kits.ts';
+import { readingsWanted } from './project/update.ts';
 import { buildWorking, type Working } from './project/working.ts';
 import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
@@ -23,6 +25,7 @@ import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Impo
 import { KitsScreen, NO_KIT_PICTURES, type KitsUi } from './ui/Kits.tsx';
 import { Shell, type ExportPhase, type ExportUi, type KitsOutcome, type SimplifierUi } from './ui/Shell.tsx';
 import { SimulateScreen } from './ui/Simulate.tsx';
+import type { UpdatesUi, UpdateTools } from './ui/Updates.tsx';
 import { WorldScreen } from './ui/World.tsx';
 
 /** What the World and Competition tabs go back to. Remembered across launches. */
@@ -71,6 +74,8 @@ const PAINT_AFTER_MS = 250;
 /** The most designs the kit maker is asked for at once, and the most pictures that are kept. */
 const PAINT_AT_ONCE = 24;
 const PICTURES_KEPT = 400;
+/** How often a reading of the real world that is running is asked how far it is. */
+const REFRESH_POLL = 2000;
 
 /** The country a new competition goes to by default: the one open in World, when it is in the compdata tree. */
 function builderHome(world: string | null): string {
@@ -275,9 +280,21 @@ export function App(): ReactNode {
     });
   }, [route]);
 
+  // The earlier readings a project is set against (SMART.md section 3), by snapshot id. They carry what is known about
+  // their clubs today, so they are forgotten whenever the file is read again or a club is decided.
+  const [readings, setReadings] = useState<ReadonlyMap<string, WorldData | { error: string }>>(() => new Map());
+  const readingsAsked = useRef(new Set<string>());
+  const readingsRound = useRef(0);
+  const forgetReadings = useCallback((): void => {
+    readingsRound.current += 1;
+    readingsAsked.current = new Set();
+    setReadings(new Map());
+  }, []);
+
   const readWorld = useCallback((): void => {
     setWorldDb({ step: 'loading' });
     setDecideError(null);
+    forgetReadings();
     void (async () => {
       try {
         setWorldDb({ step: 'done', load: await currentSource().world() });
@@ -285,7 +302,12 @@ export function App(): ReactNode {
         setWorldDb({ step: 'failed', message: e instanceof Error ? e.message : String(e) });
       }
     })();
-  }, []);
+  }, [forgetReadings]);
+
+  // "Check for updates": the scraper reads the real world again, and only when the button is pressed (Samer: "Only on a
+  // button"). The data source starts it and says how far it is; the app asks again every two seconds while it runs.
+  const [refresh, setRefresh] = useState<RefreshState>(NO_REFRESH);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
 
   // The world database is read when the Import screen is first opened, not when the app starts.
   const worldAsked = useRef(false);
@@ -293,25 +315,44 @@ export function App(): ReactNode {
     if (route.screen !== 'import' || worldAsked.current) return;
     worldAsked.current = true;
     readWorld();
+    // A reading that was started before the page was opened again is followed from where it is.
+    void currentSource().refreshState().then(setRefresh, () => {});
   }, [route.screen, readWorld]);
+
+  const onCheck = useCallback((): void => {
+    setRefreshError(null);
+    void currentSource().refreshWorld().then(setRefresh, (e: unknown) => setRefreshError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  useEffect(() => {
+    if (refresh.step !== 'running') return undefined;
+    const timer = window.setTimeout(() => {
+      void currentSource().refreshState().then((next) => {
+        setRefresh(next);
+        // The file has changed under the screen: it is read again, and the earlier readings with it.
+        if (next.step !== 'running') readWorld();
+      }, (e: unknown) => {
+        setRefresh(NO_REFRESH);
+        setRefreshError(`The reading could not be followed (${e instanceof Error ? e.message : String(e)}). It may still be running: "Read it again" on the left shows what the file holds.`);
+      });
+    }, REFRESH_POLL);
+    return () => window.clearTimeout(timer);
+  }, [refresh, readWorld]);
 
   const onDecide = useCallback((clubId: string, decision: Decision): void => {
     setDeciding(clubId);
     setDecideError(null);
     void (async () => {
       try {
-        setWorldDb({ step: 'done', load: await currentSource().decideClub(clubId, decision) });
+        const load = await currentSource().decideClub(clubId, decision);
+        forgetReadings();
+        setWorldDb({ step: 'done', load });
       } catch (e) {
         setDecideError(e instanceof Error ? e.message : String(e));
       } finally {
         setDeciding(null);
       }
     })();
-  }, []);
-  const worldUi = useMemo<WorldUi>(
-    () => ({ state: worldDb, busy: deciding, error: decideError, onReload: readWorld, onDecide }),
-    [worldDb, deciding, decideError, readWorld, onDecide],
-  );
+  }, [forgetReadings]);
 
   // The kit maker's pictures (CLAUDE.md section 10). The Kits screen says which kits are on screen; the ones with no
   // picture yet are painted a moment later, a few at a time, and kept for as long as the app is open.
@@ -392,6 +433,35 @@ export function App(): ReactNode {
   );
   // The screens read the database with the project's leagues written in, as an export would hand it to FET.
   const ctx = useMemo(() => (base && working ? createCtx(working.model, working.db, working.nameOverrides) : null), [base, working]);
+
+  // The earlier readings the project on screen needs are asked for one by one, each once.
+  const snapshots = worldDb.step === 'done' && worldDb.load.state === 'ready' ? worldDb.load.snapshots ?? null : null;
+  useEffect(() => {
+    if (route.screen !== 'import' || snapshots === null) return;
+    const round = readingsRound.current;
+    for (const id of readingsWanted(project, snapshots, readings)) {
+      if (readings.has(id) || readingsAsked.current.has(id)) continue;
+      readingsAsked.current.add(id);
+      const keep = (reading: WorldData | { error: string }): void => {
+        if (round === readingsRound.current) setReadings((had) => new Map(had).set(id, reading));
+      };
+      void currentSource().snapshot(id).then(keep, (e: unknown) => keep({ error: e instanceof Error ? e.message : String(e) }));
+    }
+  }, [route.screen, project, snapshots, readings]);
+
+  // What the update list needs worked out for a project that is not on screen: one a change would make.
+  const updateTools = useMemo<UpdateTools | null>(
+    () => (base ? { build: (state) => buildWorking(base, state), check: (state) => checkProject(base, state).check } : null),
+    [base],
+  );
+  const updatesUi = useMemo<UpdatesUi>(() => {
+    const cannot = refreshBlocker();
+    return { refresh, onCheck: cannot === null ? onCheck : null, cannot, error: refreshError, readings, tools: updateTools };
+  }, [refresh, onCheck, refreshError, readings, updateTools]);
+  const worldUi = useMemo<WorldUi>(
+    () => ({ state: worldDb, busy: deciding, error: decideError, onReload: readWorld, onDecide, updates: updatesUi }),
+    [worldDb, deciding, decideError, readWorld, onDecide, updatesUi],
+  );
 
   // A project that came to make clubs some other way (a project file that was opened) reads the squads too.
   const makesClubs = useMemo(() => madeClubsOf(project).length > 0, [project]);

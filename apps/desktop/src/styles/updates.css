@@ -1,0 +1,338 @@
+/*
+ * The update list on the Import screen (SMART.md section 3): reading the real world again,
+ * what changed, the batch that was applied.
+ */
+
+.upd {
+  max-width: 980px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.upd p {
+  margin: 0;
+}
+
+.upd code {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.upd-head {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+}
+
+.upd-title {
+  margin: 0;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 24px;
+  letter-spacing: 0.2px;
+}
+
+/* ---------------------------------------------------------------- reading again */
+
+.upd-read {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.upd-read-row,
+.upd-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+}
+
+.upd-read-row .muted,
+.upd-foot .muted {
+  flex: 1 1 320px;
+  font-size: 13px;
+}
+
+.upd-read-state {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-soft);
+}
+
+.upd-lines {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  font: 12px/1.5 var(--font-mono);
+  color: #b9cbbf;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.upd-against {
+  max-width: 96ch;
+  color: var(--ink-soft);
+}
+
+.upd-sum {
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- the list */
+
+.upd-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.upd-group-title {
+  margin: 4px 0 0;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: 0.2px;
+}
+
+.upd-group-title .muted {
+  font-family: var(--font);
+  font-weight: 400;
+  font-size: 13px;
+}
+
+.upd-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.upd-item {
+  padding: 8px 12px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--pitch);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.upd-item.is-needs {
+  border-left-color: var(--coral);
+}
+
+.upd-item.is-queue {
+  border-left-color: var(--amber);
+}
+
+.upd-tick {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.upd-tick input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--pitch);
+  transform: translateY(2px);
+}
+
+.upd-tick .imp-pill {
+  flex: none;
+}
+
+.upd-text {
+  min-width: 0;
+}
+
+.upd-pinned,
+.upd-does,
+.upd-info,
+.upd-check-lines,
+.upd-said {
+  margin: 0;
+  padding-left: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.upd-pinned {
+  color: var(--amber);
+}
+
+.upd-aside {
+  padding-left: 26px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.upd-more {
+  padding-left: 26px;
+  font-size: 13px;
+}
+
+.upd-more > summary,
+.upd-fold > summary {
+  cursor: pointer;
+  color: var(--pitch-soft);
+}
+
+.upd-more[open] > summary,
+.upd-fold[open] > summary {
+  margin-bottom: 6px;
+}
+
+.upd-more .upd-does {
+  padding-left: 18px;
+}
+
+.upd-fold {
+  font-size: 13px;
+}
+
+.upd-info,
+.upd-fold .upd-does {
+  padding-left: 18px;
+}
+
+.upd-fold .upd-does {
+  list-style: none;
+  padding-left: 0;
+  gap: 5px;
+}
+
+.upd-busy {
+  color: var(--amber);
+}
+
+.upd-said {
+  padding: 9px 13px 9px 30px;
+  border-left: 3px solid var(--coral);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+}
+
+/* ---------------------------------------------------------------- the rows a change touches */
+
+.upd-rows {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.upd-file {
+  padding: 9px 12px;
+}
+
+.upd-file .file-lines {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.upd-file .file-lines b {
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.upd-file .file-lines del {
+  text-decoration: line-through;
+  text-decoration-color: rgb(229 72 77 / 70%);
+  color: #c79a9c;
+}
+
+.upd-file .file-lines ins {
+  text-decoration: none;
+  color: var(--pitch-soft);
+}
+
+.upd-row-out {
+  color: #c79a9c;
+}
+
+.upd-row-in {
+  color: var(--pitch-soft);
+}
+
+.upd-rekeyed {
+  margin-top: 4px !important;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- a batch, the history */
+
+.upd-batch {
+  padding: 9px 12px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--pitch);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.upd-batch.is-warn {
+  border-left-color: var(--amber);
+}
+
+.upd-batch.is-undone {
+  border-left-color: var(--line);
+  color: var(--muted);
+}
+
+.upd-batch-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+}
+
+.upd-check {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.upd-check.is-warn {
+  color: var(--amber);
+}
+
+.upd-check-lines {
+  padding-left: 18px;
+}
+
+.upd-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (max-width: 860px) {
+  .upd-pinned,
+  .upd-aside,
+  .upd-more {
+    padding-left: 0;
+  }
+}

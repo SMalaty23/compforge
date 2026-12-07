@@ -11,6 +11,7 @@ import { builtNationKey } from '../src/model/nation-build.ts';
 import { makeClubs, setLastAs, setRival } from '../src/project/clubs.ts';
 import type { NationDesign, ProjectState } from '../src/project/design.ts';
 import { applyImport, planImport } from '../src/project/import.ts';
+import { applyUpdate, planUpdate, tickedByDefault } from '../src/project/update.ts';
 import { buildWorking } from '../src/project/working.ts';
 import { builderHref, importHref, parseHash, worldHref } from '../src/router.ts';
 import { BuilderScreen } from '../src/ui/Builder.tsx';
@@ -212,7 +213,7 @@ describe('Import screen: a league into the Builder', () => {
     expect(visibleText(page(importHref('EG', 'test:E2'), state))).toContain('with asset id 9003, the number kept for it.');
   });
 
-  it('offers to bring a league up to date when the world database says something else today', () => {
+  it('says what is not as the world database has it today, and points at the update list', () => {
     const state = importedInto(NO_PROJECT, 'T2');
     const news: WorldData = {
       ...sample.world,
@@ -221,11 +222,16 @@ describe('Import screen: a league into the Builder', () => {
     const html = page(second, state, news);
     const words = visibleText(html);
     expect(words).toContain('It is in your project as Second league .');
-    // What bringing it up to date would change, line by line.
+    // What differs, line by line. The league's own panel has no button for it any more: the update list brings it up to date.
     expect(words).toContain('It is not as the world database has it today: When it was imported 2 of its clubs were in the game; now 3 of 4 are. '
-      + `Last season (2025/26): its first 4 places are an empty place, ${teamName(ctx, sample.first.teamId)}, ${teamName(ctx, sample.third.teamId)}, ${teamName(ctx, sample.second.teamId)}. Bring it up to date`);
-    expect(html).toMatch(/<button type="button" class="imp-btn is-primary">Bring it up to date<\/button>/);
-    expect(words).toContain('What you changed in the Builder stays: a club you put in by hand, the format, the name.');
+      + `Last season (2025/26): its first 4 places are an empty place, ${teamName(ctx, sample.first.teamId)}, ${teamName(ctx, sample.third.teamId)}, ${teamName(ctx, sample.second.teamId)}. `
+      + 'The update list at the top of this screen brings it up to date, change by change. What you changed in the Builder stays: a club you put in by hand, the format, the name.');
+    expect(words).not.toContain('Bring it up to date');
+    // The update list has the same two things as changes, both ticked.
+    expect(words).toContain('2 changes wait: 2 automatic. All are ticked.');
+    expect(words).toContain('New season final tables · 1 Automatic Second league: last season (2025/26) is not in your project as the file has it.');
+    expect(words).toContain(`Decided about clubs since · 1 Automatic Second league: FC Red Bull Salzburg II is in the game now, as ${teamName(ctx, sample.third.teamId)}: it goes into the league.`);
+    expect(words.indexOf('Updates')).toBeLessThan(words.indexOf('Import into the Builder'));
     // No club of it is made, so nothing is said about made clubs.
     expect(words).not.toContain('A club that CompForge makes keeps');
   });
@@ -442,27 +448,35 @@ describe('Import screen: making the clubs the game does not have', () => {
     expect(visibleText(html)).toContain('It is in your project as Nile league . Its clubs are as the world database has them today.');
   });
 
-  it('offers to bring made clubs up to date when last season is read differently', () => {
+  it('says so when last season is read differently, and the update list settles it', () => {
     const split = splitWorld();
     const words = visibleText(page(address, made, split, squads));
     // A made club says what the file has for it and what the project has, until it is brought up to date.
-    expect(words).toContain('Last season: the file has it 2nd, your project has it 1st. "Bring it up to date" above settles it.');
-    expect(words).toContain('Last season: the file has it 3rd, your project has the like-club\'s place. "Bring it up to date" above settles it.');
+    expect(words).toContain('Last season: the file has it 2nd, your project has it 1st. The update list at the top of this screen settles it.');
+    expect(words).toContain('Last season: the file has it 3rd, your project has the like-club\'s place. The update list at the top of this screen settles it.');
     expect(words).toContain('It is in your project as Nile league . It is not as the world database has it today: '
       + 'Last season (2025/26): its first 4 places are Canal Bank of Sinai, Nile City, Delta Port, Delta Stars. '
       + '4 clubs that CompForge makes have another place of last season in the file than in your project. '
       + '2025/26 ended in 2 groups, so its final order is read group after group: Championship play-offs, then Relegation play-offs. '
-      + 'Bring it up to date What you changed in the Builder stays: a club you put in by hand, the format, the name. '
+      + 'The update list at the top of this screen brings it up to date, change by change. What you changed in the Builder stays: a club you put in by hand, the format, the name. '
       + 'A club that CompForge makes keeps its ids, its players, its names and its rival.');
+    // The update list has it as one change, with the rows it writes in words.
+    expect(words).toContain('1 change waits: 1 automatic. It is ticked.');
+    expect(words).toContain('New season final tables · 1 Automatic Nile league: last season (2025/26) is not in your project as the file has it.');
+    expect(words).toContain("leagueteamlinks.txt: last season's place of 4 clubs CompForge makes (Delta Stars: 4th, Nile City: 2nd, Delta Port: 3rd, Canal Bank of Sinai: 1st).");
     // The list of the league's clubs has the places of that order already.
     expect(words).toContain('4 clubs 0 in the game · 4 not in the game · 4 of them made · places of 2025/26');
-    // Brought up to date, there is nothing left to say, and the made clubs have their places.
+    // Applied, there is nothing left to say, and the made clubs have their places.
     const working = buildWorking(squads, made);
-    const fresh = applyImport(made, split, planImport(workingCtx(working), made, split, 'test:N1')!)!.state;
+    const env = { ctx: workingCtx(working), world: split, working };
+    const plan = planUpdate(env, made, null);
+    const fresh = applyUpdate(env, made, null, plan, tickedByDefault(plan), '2026-12-07T10:00:00.000Z').state;
     const after = visibleText(page(address, fresh, split, squads));
     expect(after).toContain('It is in your project as Nile league . Its clubs are as the world database has them today.');
     expect(after).toContain('Last season: 4th.');
-    expect(after).not.toContain('Bring it up to date');
+    expect(after).not.toContain('settles it');
+    expect(after).toContain('Your imported league is as the world database has the real world today. Nothing to apply.');
+    expect(after).toContain('1 change applied');
     // A league whose clubs are still to be made says how last season is read.
     expect(visibleText(page(address, imported(squads), split, squads))).toContain(
       "Its place of last season is read from 2025/26, which ended in groups: Championship play-offs, then Relegation play-offs. A club that was not in it keeps the like-club's.");
