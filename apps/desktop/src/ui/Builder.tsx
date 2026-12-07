@@ -31,6 +31,7 @@ import { EntryList, type PoolEdit } from './EntryList.tsx';
 import { FlowBoard, type Picked } from './FlowBoard.tsx';
 import { ImportedNote } from './ImportedNote.tsx';
 import { LeagueRowForm } from './LeagueRow.tsx';
+import { Simplifier } from './Simplify.tsx';
 import { TeamPicker } from './TeamPicker.tsx';
 
 function ZoneFields({ zones, onChange }: { zones: ZoneCounts; onChange: (zones: ZoneCounts) => void }): ReactNode {
@@ -850,6 +851,10 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
             )}
             {open.flow && <Writes vm={vm} open={open} />}
             {open.flow && <FormatCheck ctx={ctx} parts={open.checkable} />}
+            {/* What is built is built like its stock original (Samer: "Stock shape, Simplify button"), so it gets the same note and button. */}
+            {open.flow && open.parts.map((part) => (
+              <Simplifier key={part.path} ctx={ctx} path={part.path} label={part.label} project={{ state, working, onChange }} />
+            ))}
             {open.issues.length > 0 && (
               <ul className="bissues" aria-label="What the validator says about this competition">
                 {open.issues.map((issue, i) => (
@@ -876,7 +881,7 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
             {vm.rows.length > 0 && (
               <p className="bproject">
                 <b>{plural(vm.rows.length, 'competition')} in this project.</b>{' '}
-                {vm.project.added.map((a) => `+${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}
+                {vm.project.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}
                 {vm.project.strings > 0 && ` · ${plural(vm.project.strings, 'name')} to add in FET`}
               </p>
             )}

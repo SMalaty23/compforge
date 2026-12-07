@@ -37,6 +37,11 @@ const WHY: Readonly<Partial<Record<FileName, string>>> = {
 /** Files whose rows hang off nations or nothing at all: never part of one competition. */
 const SKIP: ReadonlySet<DataFile> = new Set<DataFile>(['weather', 'activeteams']);
 
+/** An object's line of compobj.txt, as it is written. */
+export function nodeLine(node: CompNode): string {
+  return (node.raw ?? [String(node.id), String(node.level), node.short, node.long, String(node.parent), ...node.extra]).join(',');
+}
+
 export function compdataView(ctx: Ctx, comp: CompNode): CompdataFile[] {
   return linesAbout(ctx, new Set(subtreeIds(ctx.model, comp.id)));
 }
@@ -52,8 +57,7 @@ export function linesAbout(ctx: Ctx, ids: ReadonlySet<number>): CompdataFile[] {
   const tree: CompdataLine[] = [];
   model.nodeList.forEach((node, i) => {
     if (!isLiveNode(model, node) || !ids.has(node.id)) return;
-    const cells = node.raw ?? [String(node.id), String(node.level), node.short, node.long, String(node.parent), ...node.extra];
-    tree.push({ line: i + 1, text: cells.join(','), pointsHere: false });
+    tree.push({ line: i + 1, text: nodeLine(node), pointsHere: false });
   });
   out.push({ file: 'compobj', why: WHY.compobj!, lines: tree });
 

@@ -7,9 +7,10 @@ import type { Decision } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
+import { simplifyOverview } from './model/simplify.ts';
 import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
-import { EMPTY_PROJECT, madeClubsOf, parseProjectState, type ProjectState } from './project/design.ts';
+import { EMPTY_PROJECT, madeClubsOf, parseProjectState, withoutSimplified, type ProjectState } from './project/design.ts';
 import { exportBlocker, exportDirOf, exportFileCount, kitsToPaint, planExport, tableFile } from './project/export.ts';
 import { pictureDesign, pictureKey } from './project/kits.ts';
 import { buildWorking, type Working } from './project/working.ts';
@@ -20,7 +21,7 @@ import type { SquadsUi } from './ui/NationBuild.tsx';
 import { CompetitionScreen } from './ui/Competition.tsx';
 import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Import.tsx';
 import { KitsScreen, NO_KIT_PICTURES, type KitsUi } from './ui/Kits.tsx';
-import { Shell, type ExportPhase, type ExportUi, type KitsOutcome } from './ui/Shell.tsx';
+import { Shell, type ExportPhase, type ExportUi, type KitsOutcome, type SimplifierUi } from './ui/Shell.tsx';
 import { SimulateScreen } from './ui/Simulate.tsx';
 import { WorldScreen } from './ui/World.tsx';
 
@@ -118,6 +119,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     designs: state.designs.length,
     nations: (state.nations ?? []).length,
     clubs: working.clubs.length,
+    simplified: working.simplified.length,
     files: exportFileCount(working),
     added: working.added,
     strings: working.strings.length,
@@ -136,7 +138,12 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
       page = <WorldScreen ctx={ctx} selected={world} {...(project ? { project: { state, working, onChange: project.onChange } } : {})} />;
       break;
     case 'competition':
-      page = <CompetitionScreen ctx={ctx} path={competition} view={route.view} focus={route.focus} />;
+      page = (
+        <CompetitionScreen
+          ctx={ctx} path={competition} view={route.view} focus={route.focus}
+          project={project ? { state, working, onChange: project.onChange } : undefined}
+        />
+      );
       break;
     case 'bracket':
       page = <BracketScreen ctx={ctx} path={bracket} round={route.round} run={route.run ?? null} />;
@@ -159,7 +166,12 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
       page = <SimulateScreen ctx={ctx} route={route} world={world} />;
   }
   const nav = { world, competition, bracket, builder, kits: route.screen === 'kits' ? route.team : null };
-  return <Shell ws={ws} screen={route.screen} nav={nav} exportUi={exportUi}>{page}</Shell>;
+  // The simplifier's list in the validator's panel: made when the panel is opened, and a simplification can be taken off from it.
+  const simplifier: SimplifierUi = {
+    overview: () => simplifyOverview(ctx, working.simplified),
+    onUndo: project ? (path) => project.onChange(withoutSimplified(state, path, new Date().toISOString())) : undefined,
+  };
+  return <Shell ws={ws} screen={route.screen} nav={nav} exportUi={exportUi} simplifier={simplifier}>{page}</Shell>;
 }
 
 type Load = { state: 'loading'; step: string } | { state: 'ready'; ws: Workspace } | { state: 'failed'; message: string };

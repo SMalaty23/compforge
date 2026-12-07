@@ -70,7 +70,7 @@ export const chipOf = (job: Job): JobChip => ({ job, label: JOB_LABEL[job], shor
  * Names for a sentence about one competition: what is inside it goes by its address on the
  * board (`S2/G1`), with its name when the files give it one; anything else by its full name.
  */
-function namesIn(ctx: Ctx, comp: CompNode): SimNames {
+export function namesIn(ctx: Ctx, comp: CompNode): SimNames {
   const base = simNames(ctx, 0);
   const root = nodePath(ctx.model, comp.id);
   return {

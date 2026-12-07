@@ -15,6 +15,7 @@ import { ordinal, plural } from '../model/format.ts';
 import { bracketHref, competitionHref, worldHref, type CompetitionViewName } from '../router.ts';
 import { Dotted, KitBadge } from './bits.tsx';
 import { FileCard } from './FileCard.tsx';
+import { Simplifier, type SimplifyProject } from './Simplify.tsx';
 import { StructureView } from './Structure.tsx';
 
 // ---------------------------------------------------------------------------
@@ -313,7 +314,11 @@ const VIEWS: readonly { view: CompetitionViewName; label: string }[] = [
   { view: 'data', label: 'Compdata view' },
 ];
 
-export function CompetitionScreen({ ctx, path, view, focus = null }: { ctx: Ctx; path: string | null; view: CompetitionViewName; focus?: string | null }): ReactNode {
+export function CompetitionScreen({ ctx, path, view, focus = null, project }: {
+  ctx: Ctx; path: string | null; view: CompetitionViewName; focus?: string | null;
+  /** The project, for the simplifier: without it a simplification can be looked at and not made. */
+  project?: SimplifyProject | undefined;
+}): ReactNode {
   const vm = path === null ? null : competitionView(ctx, path);
   if (!vm || path === null) {
     return (
@@ -345,6 +350,7 @@ export function CompetitionScreen({ ctx, path, view, focus = null }: { ctx: Ctx;
           ))}
         </div>
       </header>
+      <Simplifier key={path} ctx={ctx} path={path} project={project} />
       {view === 'fan' && <FanView vm={vm} />}
       {view === 'structure' && <StructureView key={path} ctx={ctx} path={path} focus={focus} />}
       {view === 'data' && <DataView ctx={ctx} path={path} />}
