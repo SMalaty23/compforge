@@ -327,7 +327,15 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
 
   // The clubs the project makes: into the league of their design, whatever their own spec says.
   const clubs: BuiltClub[] = [];
-  const specs = toMake.flatMap((m) => (m.leagueId === null ? [] : [{ ...m.club.spec, leagueId: m.leagueId }]));
+  // A club that came up or went down between two leagues of the project finished last season in the other one (`MadeClub.lastIn`).
+  const leagueOfDesign = new Map(state.designs.map((d) => [d.id, leagueIdOf(d)]));
+  const specs = toMake.flatMap((m) => {
+    if (m.leagueId === null) return [];
+    const { lastLeagueId: _was, ...spec } = m.club.spec;
+    const last = m.club.lastIn === undefined ? null : leagueOfDesign.get(m.club.lastIn) ?? null;
+    const written = last !== null && last !== m.leagueId && db.leagueIds?.has(last) !== false;
+    return [{ ...spec, leagueId: m.leagueId, ...(written ? { lastLeagueId: last } : {}) }];
+  });
   const made = withClubs(base.db, db, specs, [...moved]);
   db = made.db;
   let at = 0;

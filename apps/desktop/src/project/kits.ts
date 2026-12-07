@@ -333,6 +333,36 @@ export function paintClub(ctx: Ctx, state: ProjectState, designId: string, sourc
 }
 
 /** Take a club's painted kits off: it has the kit rows of the club it is made like again. */
+/**
+ * A made club with other colours from the source (an update, SMART.md §3). Its kits that are
+ * still as the rule painted them are painted by the rule again, from the new colours. A kit
+ * that was changed or added by hand stays as it is (Samer, 7 Dec 2026: what he set by hand is
+ * not changed without asking); `kept` names those kits. A club with no painted kit only gets
+ * the colours.
+ */
+export function withSourceColors(ctx: Ctx, club: MadeClub, colors: readonly string[]): { club: MadeClub; kept: string[] } {
+  const { colors: _was, ...rest } = club.spec;
+  const next: MadeClub = { ...club, spec: colors.length > 0 ? { ...rest, colors: [...colors] } : rest };
+  const painted = club.spec.kits;
+  if (painted === undefined) return { club: next, kept: [] };
+  const was = defaultKits(ctx, club.spec);
+  const now = defaultKits(ctx, next.spec);
+  const kept: string[] = [];
+  const kits = painted.kits.map((kit) => {
+    let byRule = false;
+    try {
+      byRule = kitRow(kit, was).from !== null;
+    } catch {
+      // A kit that cannot be read as a design is not the rule's.
+    }
+    const again = now?.find((d) => d.kit.slot === kit.slot)?.kit;
+    if (byRule && again !== undefined) return again;
+    kept.push(kitSlotName(kit.slot));
+    return kit;
+  });
+  return { club: withKits(next, kits), kept };
+}
+
 export function unpaintClub(state: ProjectState, designId: string, source: string): ProjectState {
   return changeClub(state, designId, source, (club) => withKits(club, null));
 }

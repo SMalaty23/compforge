@@ -65,6 +65,11 @@ export interface ImportDraft {
   clubs: number[];
   /** Clubs of it that CompForge makes for the design it already is (CLAUDE.md section 4B). They are in its league too. */
   made: number;
+  /**
+   * Clubs of it that CompForge makes for another league of the project, by their ids in the world
+   * database: they went up or down. They are neither put in nor flagged: an update moves them (M5d).
+   */
+  elsewhere: string[];
   /** The clubs that are left out, with why. */
   flagged: FlaggedClub[];
   /** The leagues the clubs that go in play in now, by name: each club leaves its league. */
@@ -77,9 +82,11 @@ export interface ImportDraft {
   /**
    * Where each club the design makes finished last season, by its id in the world database:
    * its place in that final order, the place of the club it takes over from, or null when it
-   * has neither (the like-club's place stays). Only clubs the world database still has are listed.
+   * has neither (the like-club's place stays). `in` is the design of the league the place is in,
+   * when that is another league of the project: the club came up or went down. Only clubs the
+   * world database still has are listed.
    */
-  madeLast: { club: string; place: number | null }[];
+  madeLast: { club: string; place: number | null; in?: string }[];
   /** What the import takes without the source saying so, or leaves to the Builder. */
   notes: string[];
 }
@@ -178,13 +185,20 @@ export function planImport(
 
   // Its clubs: in the game, made for this design, or flagged with why.
   const made = new Map((mine?.clubs ?? []).map((c) => [c.source, c.spec.teamId]));
+  // A club CompForge makes for another league of the project is a club of the game wherever it is named.
+  const madeElsewhere = new Map(state.designs.filter((d) => d !== mine).flatMap((d) => (d.clubs ?? []).map((c) => [c.source, c.spec.teamId] as const)));
   const inGame: number[] = [];
   const flagged: FlaggedClub[] = [];
+  const elsewhere: string[] = [];
   let madeHere = 0;
   for (const club of clubs) {
     // A club that was made stays made, whatever is said about it afterwards: taking it out is done by hand.
     if (made.has(club.id)) {
       madeHere++;
+      continue;
+    }
+    if (madeElsewhere.has(club.id)) {
+      elsewhere.push(club.id);
       continue;
     }
     const team = mappedTeam(club);
@@ -207,13 +221,13 @@ export function planImport(
   // Last season: the first places of the final order, a club of the game or an empty place.
   // A made club has its own place, or the place of the club that has left the league it takes over from.
   const table = lastTable(comp);
-  const lastOf = lastOfMade(ctx, world, comp, mine?.clubs ?? []);
+  const lastOf = lastOfMade(ctx, world, comp, mine?.clubs ?? [], { state, design: mine?.id });
   const places: number[] = Array.from({ length: Math.min(KEPT_PLACES, clubs.length) }, () => -1);
   for (const row of table?.rows ?? []) {
     const at = row.position - 1;
     if (!Number.isInteger(at) || at < 0 || at >= places.length || places[at] !== -1) continue;
     const club = byId.get(row.clubId);
-    const own = club ? made.get(club.id) ?? lastOf.takers.get(club.id) : undefined;
+    const own = club ? made.get(club.id) ?? madeElsewhere.get(club.id) ?? lastOf.takers.get(club.id) : undefined;
     const team = own ?? (club ? mappedTeam(club) : null);
     if (team !== null && (own !== undefined || ctx.teams.has(team)) && !places.includes(team)) places[at] = team;
   }
@@ -238,12 +252,15 @@ export function planImport(
   notes.push('No place goes up or down: that takes a league above or below in the game that gives or takes as many clubs. It is set in the Builder.');
 
   // A made club's place of last season follows the same order: its own place, or the one it takes.
-  const madeLast = (mine?.clubs ?? []).filter((c) => byId.has(c.source)).map((c) => ({ club: c.source, place: lastOf.place.get(c.source) ?? null }));
+  const madeLast = (mine?.clubs ?? []).filter((c) => byId.has(c.source)).map((c) => {
+    const lastIn = lastOf.in.get(c.source);
+    return { club: c.source, place: lastOf.place.get(c.source) ?? null, ...(lastIn !== undefined ? { in: lastIn } : {}) };
+  });
 
   const draft: ImportDraft = {
     parent: nation.path, country: nation.name, assetId, reserved: kept === assetId, level,
     teams: clubs.length, games: games ?? DEFAULT_GAMES, season: season.label, window: seasonAt(ctx, nation.path), yearReal: year,
-    clubs: inGame, made: madeHere, flagged,
+    clubs: inGame, made: madeHere, elsewhere, flagged,
     leaves: [...leaving].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([league, n]) => ({ league: leagueName(ctx, league), clubs: n })),
     lastSeason: { season: table?.season.label ?? null, places },
     madeLast,
@@ -267,7 +284,7 @@ export function planImport(
     if (was.season !== season.label) changes.push(`Its clubs were those of ${was.season}; the newest season in the file is ${season.label}.`);
     else if (was.clubs !== clubs.length) changes.push(`The file lists ${plural(clubs.length, 'club')} for it now, and listed ${was.clubs} when it was imported.`);
 
-    const stale = (mine.clubs ?? []).filter((c) => madeLast.some((m) => m.club === c.source && !hasLastPlace(c, m.place))).length;
+    const stale = (mine.clubs ?? []).filter((c) => madeLast.some((m) => m.club === c.source && !hasLastPlace(c, m.place, m.in))).length;
     const placesMoved = !sameList(mine.options.lastSeason ?? [], places);
     if (placesMoved) {
       const first = places.length === 1 ? 'its first place is' : `its first ${places.length} places are`;
@@ -306,8 +323,11 @@ function refreshed(design: Design, draft: ImportDraft, imported: ImportedFrom): 
   // The table follows the source's club count for as long as nobody has changed it.
   const teams = design.options.teams === design.imported.clubs ? draft.teams : design.options.teams;
   // A made club keeps its ids, its players and its names. Its place of last season follows the source.
-  const last = new Map(draft.madeLast.map((m) => [m.club, m.place]));
-  const made = design.clubs?.map((club) => (last.has(club.source) && !hasLastPlace(club, last.get(club.source)!) ? withLastPlace(club, last.get(club.source)!) : club));
+  const last = new Map(draft.madeLast.map((m) => [m.club, m]));
+  const made = design.clubs?.map((club) => {
+    const now = last.get(club.source);
+    return now && !hasLastPlace(club, now.place, now.in) ? withLastPlace(club, now.place, now.in) : club;
+  });
   return {
     ...design,
     options: { ...design.options, teams, recordPlaces: Math.min(design.options.recordPlaces, teams), lastSeason: draft.lastSeason.places },

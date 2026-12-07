@@ -52,7 +52,7 @@ describe('a simplification in the project', () => {
   it('is made once for a competition: a second one takes the place of the first, and the log keeps both lines', () => {
     const again = withSimplified(wcSimplified(), { competition: WORLD_CUP, removes: [`${WORLD_CUP}/S3`] }, { ...WC_NOTED, at: LATER, objects: 1, lines: 2, retargeted: 0 });
     expect(again.simplified).toEqual([{ competition: WORLD_CUP, removes: [`${WORLD_CUP}/S3`] }]);
-    expect(again.log!.map((entry) => `${entry.what} ${entry.objects}`)).toEqual(['simplified 13', 'simplified 1']);
+    expect(again.log!.map((entry) => `${entry.what} ${'objects' in entry ? entry.objects : ''}`)).toEqual(['simplified 13', 'simplified 1']);
   });
 
   it('is taken off with one call, which the log notes with the numbers of the day it was made', () => {
@@ -107,7 +107,7 @@ describe('a simplification in the project', () => {
     let state = EMPTY_PROJECT;
     for (let i = 0; i < LOG_KEPT + 5; i++) state = withSimplified(state, { competition: WORLD_CUP, removes: WC_REMOVES }, { ...WC_NOTED, objects: i });
     expect(state.log).toHaveLength(LOG_KEPT);
-    expect(state.log![0]!.objects).toBe(5);
+    expect(state.log![0]).toMatchObject({ objects: 5 });
     expect(parseProjectState(JSON.parse(JSON.stringify({ ...state, log: [...state.log!, ...state.log!] }))).log).toHaveLength(LOG_KEPT);
   });
 

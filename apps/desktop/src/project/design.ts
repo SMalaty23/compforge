@@ -86,6 +86,19 @@ export interface MadeClub {
    * no place of its own for this club (`project/clubs.ts`).
    */
   lastAs?: string;
+  /**
+   * The design whose league it finished last season in, when that is another league of the
+   * project than its own: it came up or went down between two imported leagues (M5d). Its place
+   * of last season is then its place there, and the league is written as the one it came from.
+   */
+  lastIn?: string;
+  /**
+   * Who makes its kit and whose name is on its shirt, as the source had them when the project
+   * last took them over (M5d). `''`: the source says nobody. Left out: it never said. Nothing in
+   * an export is made from them yet; they are kept so that an update can say what changed.
+   */
+  kitMaker?: string;
+  sponsor?: string;
   /** The four names the game shows for a team. They go into `strings_to_add.txt`. */
   names: ClubNames;
   /** What is not as the source has it: who kept a like-player's name, what stayed the like-club's. */
@@ -206,8 +219,8 @@ export interface Simplification {
   removes: string[];
 }
 
-/** One line of the project's log (the paper's changes.log): a competition was simplified, or put back, and when. */
-export interface LogEntry {
+/** A line of the project's log about the simplifier: a competition was simplified, or put back, and when. */
+export interface SimplifyLogEntry {
   /** When, as an ISO time. */
   at: string;
   what: 'simplified' | 'undone';
@@ -220,6 +233,21 @@ export interface LogEntry {
   retargeted: number;
 }
 
+/** A line of the project's log about an update from the real world (SMART.md §3): a batch was applied, or undone. */
+export interface UpdateLogEntry {
+  at: string;
+  what: 'updated' | 'update-undone';
+  /** The batch (`UpdateBatch.id`), and how many changes it holds. */
+  batch: string;
+  changes: number;
+  /** The snapshots of the world database the project was built from before and after; null where it named none. */
+  from: string | null;
+  to: string | null;
+}
+
+/** One line of the project's log (the paper's changes.log). */
+export type LogEntry = SimplifyLogEntry | UpdateLogEntry;
+
 /** How many lines the log keeps: the newest. */
 export const LOG_KEPT = 200;
 
@@ -230,9 +258,73 @@ export interface ProjectState {
   nations?: NationDesign[];
   /** The competitions that are simplified, in the order they were. */
   simplified?: Simplification[];
-  /** What was simplified and put back, oldest first. It is in the project, so an export writes it into project.json. */
+  /** What was simplified and put back, and which updates were applied and undone, oldest first. It is in the project, so an export writes it into project.json. */
   log?: LogEntry[];
+  /**
+   * The reading of the world database the project was built from: the id of its snapshot
+   * (SMART.md §3; tools/scraper keeps one after every reading that changed the database).
+   * An update list is what changed between that reading and the newest one.
+   */
+  world?: { snapshot: string };
+  /** The batches of updates that were applied, newest first (`UPDATES_KEPT` of them). */
+  updates?: UpdateBatch[];
 }
+
+/** How a change of an update stands: applied unless unticked, waiting for a decision, or waiting to be approved. */
+export type UpdateStatus = 'auto' | 'needs' | 'queue';
+
+/** One made club as an update record keeps it: everything but its players, who no update changes. */
+export type MadeClubLight = Omit<MadeClub, 'spec'> & { spec: Omit<ClubSpec, 'squad'> };
+
+/**
+ * What a batch did to one design, each part as it was before and as the batch left it. Undo
+ * puts a part back when it is still as the batch left it.
+ */
+export interface DesignPatch {
+  design: string;
+  /** `options.teams`, `options.recordPlaces`, `options.lastSeason`, `league.clubs` and `imported`, where the batch changed them. */
+  fields: { path: PatchPath; before: unknown; after: unknown }[];
+  /** Its made clubs by their ids in the world database, in order, before and after, when the batch changed who they are. */
+  order?: { before: string[]; after: string[] };
+  /** The made clubs the batch changed, made (`before` null) or took out (`after` null), without their players. */
+  clubs: { source: string; before: MadeClubLight | null; after: MadeClubLight | null }[];
+}
+
+export const PATCH_PATHS = ['options.teams', 'options.recordPlaces', 'options.lastSeason', 'league.clubs', 'imported'] as const;
+export type PatchPath = typeof PATCH_PATHS[number];
+
+/** What the validator and the dry run of two seasons said about the project right after a batch. */
+export interface UpdateCheck {
+  errors: number;
+  warnings: number;
+  /** Null when the dry run was not played: the validator has errors, or the database is not loaded. */
+  dryRun: { problems: number; warnings: number } | null;
+  /** The first findings, as sentences. */
+  lines: string[];
+}
+
+/** One batch of an update: what was applied, what it did to the project, and what the checks said. */
+export interface UpdateBatch {
+  /** `u1`, `u2`... */
+  id: string;
+  /** When, as an ISO time. */
+  at: string;
+  /** The snapshot the project was built from before the batch, and after it. Null where it named none. */
+  from: string | null;
+  to: string | null;
+  /** The changes that were applied, in words. */
+  changes: { kind: string; status: UpdateStatus; text: string }[];
+  /** What the batch did, design by design. */
+  patch: DesignPatch[];
+  /** Made clubs the batch took out of the project, whole, so that undo can put them back. */
+  removed: MadeClub[];
+  check: UpdateCheck | null;
+  /** When it was undone, and what undo left as it was because it had been changed since. */
+  undone?: { at: string; left: string[] };
+}
+
+/** How many batches the project keeps: the newest. */
+export const UPDATES_KEPT = 20;
 
 export const EMPTY_PROJECT: ProjectState = { version: 1, designs: [] };
 
@@ -246,10 +338,11 @@ export function simplificationOf(state: ProjectState, path: string): Simplificat
   return (state.simplified ?? []).find((s) => s.competition === path);
 }
 
-const logged = (state: ProjectState, entry: LogEntry): LogEntry[] => [...(state.log ?? []), entry].slice(-LOG_KEPT);
+/** The log with one more line. */
+export const logged = (state: ProjectState, entry: LogEntry): LogEntry[] => [...(state.log ?? []), entry].slice(-LOG_KEPT);
 
 /** The project with a competition simplified, and a line in its log. A competition is simplified once: a second one replaces the first. */
-export function withSimplified(state: ProjectState, made: Simplification, noted: Omit<LogEntry, 'what' | 'competition'>): ProjectState {
+export function withSimplified(state: ProjectState, made: Simplification, noted: Omit<SimplifyLogEntry, 'what' | 'competition'>): ProjectState {
   const others = (state.simplified ?? []).filter((s) => s.competition !== made.competition);
   return {
     ...state,
@@ -262,7 +355,7 @@ export function withSimplified(state: ProjectState, made: Simplification, noted:
 export function withoutSimplified(state: ProjectState, path: string, at: string): ProjectState {
   const gone = simplificationOf(state, path);
   if (!gone) return state;
-  const made = (state.log ?? []).findLast((entry) => entry.what === 'simplified' && entry.competition === path);
+  const made = (state.log ?? []).findLast((entry): entry is SimplifyLogEntry => entry.what === 'simplified' && entry.competition === path);
   const { simplified: _old, ...rest } = state;
   const left = (state.simplified ?? []).filter((s) => s !== gone);
   return {
@@ -653,6 +746,9 @@ function readMadeClubs(raw: unknown): MadeClub[] {
       ...(isWhole(club.rival) && club.rival >= 1 && club.rival !== teamId ? { rival: club.rival } : {}),
       // Whose place of last season it takes: the id of another club of the world database.
       ...(typeof club.lastAs === 'string' && club.lastAs !== '' && club.lastAs !== club.source ? { lastAs: club.lastAs } : {}),
+      ...(typeof club.lastIn === 'string' && /^d\d+$/.test(club.lastIn) ? { lastIn: club.lastIn } : {}),
+      ...(typeof club.kitMaker === 'string' ? { kitMaker: club.kitMaker } : {}),
+      ...(typeof club.sponsor === 'string' ? { sponsor: club.sponsor } : {}),
       names: { full, abbr15, abbr10, abbr3 },
       notes: Array.isArray(club.notes) ? club.notes.filter((n): n is string => typeof n === 'string') : [],
     });
@@ -705,8 +801,11 @@ export function parseProjectState(json: unknown): ProjectState {
   }
   const simplified = readSimplified(json.simplified);
   const log = readLog(json.log);
+  const world = isRecord(json.world) && isText(json.world.snapshot) ? { snapshot: json.world.snapshot } : null;
+  const updates = readUpdates(json.updates);
   return {
     version: 1, designs, ...(nations.length > 0 ? { nations } : {}), ...(simplified.length > 0 ? { simplified } : {}), ...(log.length > 0 ? { log } : {}),
+    ...(world ? { world } : {}), ...(updates.length > 0 ? { updates } : {}),
   };
 }
 
@@ -727,13 +826,63 @@ function readSimplified(raw: unknown): Simplification[] {
 function readLog(raw: unknown): LogEntry[] {
   const out: LogEntry[] = [];
   const count = (v: unknown): number => (isWhole(v) && v >= 0 ? v : 0);
+  const snapshot = (v: unknown): string | null => (isText(v) ? v : null);
   for (const entry of Array.isArray(raw) ? (raw as unknown[]) : []) {
-    if (!isRecord(entry) || !isText(entry.at) || Number.isNaN(Date.parse(entry.at)) || !isText(entry.competition)) continue;
-    if (entry.what !== 'simplified' && entry.what !== 'undone') continue;
+    if (!isRecord(entry) || !isText(entry.at) || Number.isNaN(Date.parse(entry.at))) continue;
+    if ((entry.what === 'updated' || entry.what === 'update-undone') && isText(entry.batch)) {
+      out.push({ at: entry.at, what: entry.what, batch: entry.batch, changes: count(entry.changes), from: snapshot(entry.from), to: snapshot(entry.to) });
+      continue;
+    }
+    if (!isText(entry.competition) || (entry.what !== 'simplified' && entry.what !== 'undone')) continue;
     out.push({
       at: entry.at, what: entry.what, competition: entry.competition, name: isText(entry.name) ? entry.name : entry.competition,
       objects: count(entry.objects), lines: count(entry.lines), retargeted: count(entry.retargeted),
     });
   }
   return out.slice(-LOG_KEPT);
+}
+
+const STATUSES: readonly unknown[] = ['auto', 'needs', 'queue'];
+
+/**
+ * The batches of a saved project, keeping only what has the shape of one. What a batch did is
+ * only ever used to undo it, and undo looks at the project before it puts anything back, so a
+ * part that makes no sense puts nothing back.
+ */
+function readUpdates(raw: unknown): UpdateBatch[] {
+  const out: UpdateBatch[] = [];
+  const count = (v: unknown): number => (isWhole(v) && v >= 0 ? v : 0);
+  for (const entry of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(entry) || !isText(entry.id) || !/^u\d+$/.test(entry.id) || out.some((b) => b.id === entry.id)) continue;
+    if (!isText(entry.at) || Number.isNaN(Date.parse(entry.at)) || !Array.isArray(entry.changes) || !Array.isArray(entry.patch)) continue;
+    const changes: UpdateBatch['changes'] = [];
+    for (const c of entry.changes as unknown[]) {
+      if (isRecord(c) && isText(c.kind) && isText(c.text) && STATUSES.includes(c.status)) changes.push({ kind: c.kind, status: c.status as UpdateStatus, text: c.text });
+    }
+    const patch: DesignPatch[] = [];
+    for (const p of entry.patch as unknown[]) {
+      if (!isRecord(p) || !isText(p.design) || !Array.isArray(p.fields) || !Array.isArray(p.clubs)) continue;
+      const fields = (p.fields as unknown[]).filter((f): f is DesignPatch['fields'][number] => isRecord(f) && (PATCH_PATHS as readonly unknown[]).includes(f.path));
+      const clubs = (p.clubs as unknown[]).filter((c): c is DesignPatch['clubs'][number] => isRecord(c) && isText(c.source)
+        && (c.before === null || isRecord(c.before)) && (c.after === null || isRecord(c.after)));
+      const texts = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText);
+      const order = isRecord(p.order) && texts(p.order.before) && texts(p.order.after) ? { before: p.order.before, after: p.order.after } : null;
+      patch.push({ design: p.design, fields, ...(order ? { order } : {}), clubs });
+    }
+    const check = isRecord(entry.check)
+      ? {
+        errors: count(entry.check.errors), warnings: count(entry.check.warnings),
+        dryRun: isRecord(entry.check.dryRun) ? { problems: count(entry.check.dryRun.problems), warnings: count(entry.check.dryRun.warnings) } : null,
+        lines: Array.isArray(entry.check.lines) ? entry.check.lines.filter(isText) : [],
+      }
+      : null;
+    const undone = isRecord(entry.undone) && isText(entry.undone.at)
+      ? { at: entry.undone.at, left: Array.isArray(entry.undone.left) ? entry.undone.left.filter(isText) : [] }
+      : null;
+    out.push({
+      id: entry.id, at: entry.at, from: isText(entry.from) ? entry.from : null, to: isText(entry.to) ? entry.to : null,
+      changes, patch, removed: readMadeClubs(entry.removed), check, ...(undone ? { undone } : {}),
+    });
+  }
+  return out.slice(0, UPDATES_KEPT);
 }

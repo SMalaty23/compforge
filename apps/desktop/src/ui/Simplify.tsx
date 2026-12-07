@@ -14,7 +14,7 @@ import {
   effectFiles, effectWords, madeWords, simplifyNote, simplifyPanel,
   type CheckLine, type DiffFile, type DiffLine, type SimplifyFinding, type SimplifyNote, type SimplifyOverview, type SimplifyPanel,
 } from '../model/simplify.ts';
-import { simplificationOf, withoutSimplified, withSimplified, type LogEntry, type ProjectState } from '../project/design.ts';
+import { simplificationOf, withoutSimplified, withSimplified, type LogEntry, type ProjectState, type SimplifyLogEntry } from '../project/design.ts';
 import type { BuiltSimplification, Working } from '../project/working.ts';
 import { competitionHref } from '../router.ts';
 
@@ -164,7 +164,7 @@ export function SimplifyPanelView({ panel, onTake, onClose }: { panel: SimplifyP
   );
 }
 
-const LOG_WORD: Readonly<Record<LogEntry['what'], string>> = { simplified: 'Simplified', undone: 'Put back' };
+const LOG_WORD: Readonly<Record<SimplifyLogEntry['what'], string>> = { simplified: 'Simplified', undone: 'Put back' };
 
 /** The project's log (the paper's changes.log), newest first. */
 export function SimplifyLog({ log }: { log: readonly LogEntry[] }): ReactNode {
@@ -176,10 +176,18 @@ export function SimplifyLog({ log }: { log: readonly LogEntry[] }): ReactNode {
         {[...log].reverse().map((entry, i) => (
           <li key={i}>
             <span className="simp-log-when">{whenText(entry.at)}</span>
-            <span>
-              {LOG_WORD[entry.what]} <a href={competitionHref(entry.competition, 'structure')}>{entry.name}</a>: {plural(entry.objects, 'object')} and {plural(entry.lines, 'line')}
-              {entry.what === 'simplified' ? ' taken out' : ' back'}.
-            </span>
+            {'batch' in entry ? (
+              // An update from the real world (SMART.md §3): the batches themselves are on the Import screen.
+              <span>
+                {entry.what === 'updated' ? 'Updated from the world database' : 'Undid an update from the world database'}: {plural(entry.changes, 'change')}
+                {' '}(<a href="#/import">batch {entry.batch}</a>).
+              </span>
+            ) : (
+              <span>
+                {LOG_WORD[entry.what]} <a href={competitionHref(entry.competition, 'structure')}>{entry.name}</a>: {plural(entry.objects, 'object')} and {plural(entry.lines, 'line')}
+                {entry.what === 'simplified' ? ' taken out' : ' back'}.
+              </span>
+            )}
           </li>
         ))}
       </ol>
