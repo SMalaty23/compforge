@@ -12,6 +12,7 @@ import {
   blockOutputs, DEFAULT_SORT, isEntryBlock, isStageBlock,
   type Block, type BlocksOptions, type BlockWire, type ExitKind, type KnockoutPairing,
 } from '@compforge/engine';
+import { rowOrder, rowsOfBlock, type BlockRowsVM, type BoardRowsVM, type RowFileVM, type RowLineVM, type RowSourceVM } from '../model/block-rows.ts';
 import { EXIT_WORDS, ROUND_CHOICES, takeWords, type BlocksFlow, type FlowLink } from '../model/blocks-flow.ts';
 import type { BuilderVM, Choice } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
@@ -21,6 +22,7 @@ import { teamName } from '../model/names.ts';
 import {
   blockOf, BLOCK_PALETTE, connect, moveBlock, moveWire, removeBlock, removeWire, setBlock, setLeague, setWire, stagesOf, type PaletteKind,
 } from '../project/blocks.ts';
+import { Dotted } from './bits.tsx';
 import { EntryOutcomeView, FillForm, type PoolEdit } from './EntryList.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField } from './fields.tsx';
 import { boardColumnAt, type Picked } from './FlowBoard.tsx';
@@ -111,6 +113,8 @@ interface EditProps {
   self?: string | null;
   /** The clubs the competition adds to nations' pools: changed on a "clubs of a nation" entry. */
   pool?: PoolEdit | undefined;
+  /** The lines every block writes, once the board is built (SMART.md section 6). */
+  rows?: BoardRowsVM;
 }
 
 /** A block as the board names it: "League", "Semi-finals", "Draw". */
@@ -346,6 +350,191 @@ function Problems({ list }: { list: readonly string[] }): ReactNode {
   return <ul className="btodo" role="alert">{list.map((p, i) => <li key={i}>{p.charAt(0).toUpperCase() + p.slice(1)}.</li>)}</ul>;
 }
 
+// ---------------------------------------------------------------------------
+// the rows a block writes
+// ---------------------------------------------------------------------------
+
+/** Lines of one source that a file card shows before "Show all". */
+const ROWS_SHOWN = 4;
+
+/** Where the rows of a group are in the loaded files, in a sentence. */
+function RowsFrom({ source, count }: { source: RowSourceVM; count: number }): ReactNode {
+  if (source.kind === 'none') return <p className="brows-from">{count === 1 ? 'No row like it is' : 'No rows like these are'} in the loaded files.</p>;
+  const where = (
+    <>
+      <a href={source.href} title="Its lines in the files">{source.name}</a>
+      {source.otherKind && `, on another kind of ${source.otherKind}`}
+    </>
+  );
+  if (source.kind === 'same') return <p className="brows-from">{count === 1 ? 'The same row is' : `The same ${count.toLocaleString('en-GB')} rows are`} in {where}.</p>;
+  return <p className="brows-from">Like <code>{source.row}</code> in {where}: the value here is this board&apos;s own.</p>;
+}
+
+/** One line as it is written, with its number in the file and the block it names. */
+function RowLine({ line, width, flow, onPick, file }: { line: RowLineVM; width: number; flow: BlocksFlow; onPick: (picked: Picked) => void; file?: boolean }): ReactNode {
+  return (
+    <span className="file-line">
+      <span className="file-no">{file ? `${line.file} ` : ''}{String(line.line).padStart(width, ' ')}</span>
+      {line.text}
+      {line.also !== null && (
+        <>
+          {'  '}
+          <button type="button" className="brows-also" title="Open that block" onClick={() => onPick({ kind: 'block', id: line.also! })}>→ {blockName(flow, line.also)}</button>
+        </>
+      )}
+      {'\n'}
+    </span>
+  );
+}
+
+const widthOf = (lines: readonly RowLineVM[]): number => String(Math.max(0, ...lines.map((l) => l.line))).length;
+
+/** The lines a block writes into one file, by the stock competition rows like them are in. */
+function RowsCard({ file, flow, onPick }: { file: RowFileVM; flow: BlocksFlow; onPick: (picked: Picked) => void }): ReactNode {
+  const [all, setAll] = useState(false);
+  const folded = file.groups.some((g) => g.lines.length > ROWS_SHOWN);
+  const width = widthOf(file.groups.flatMap((g) => g.lines));
+  return (
+    <section className="file-card brows-file" aria-label={`${file.file}.txt`}>
+      <div className="file-head">
+        <span className="file-name">{file.file}.txt</span>
+        <span className="file-why"><Dotted parts={[file.why, plural(file.count, 'line')]} /></span>
+      </div>
+      {file.groups.map((group, i) => {
+        const shown = all ? group.lines : group.lines.slice(0, ROWS_SHOWN);
+        return (
+          <div className="brows-group" key={i}>
+            <RowsFrom source={group.source} count={group.lines.length} />
+            <pre className="file-lines">
+              {shown.map((line) => <RowLine key={line.line} line={line} width={width} flow={flow} onPick={onPick} />)}
+              {shown.length < group.lines.length && <span className="brows-rest">{' '.repeat(width)} and {plural(group.lines.length - shown.length, 'more line')}{'\n'}</span>}
+            </pre>
+          </div>
+        );
+      })}
+      {folded && (
+        <button type="button" className="more" onClick={() => setAll(!all)} aria-expanded={all}>
+          {all ? 'Show fewer lines' : `Show all ${file.count.toLocaleString('en-GB')} lines`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+/** The lines of a block, or of the competition itself: a count for each file, then the lines. */
+function RowsFiles({ of, flow, onPick, rows }: { of: string; flow: BlocksFlow; onPick: (picked: Picked) => void; rows: BlockRowsVM }): ReactNode {
+  return (
+    <>
+      <div className="bwrites" aria-label="Lines for each file">
+        {rows.files.map((f) => <span key={f.file} className="bwrite">+{f.count.toLocaleString('en-GB')} {f.file}</span>)}
+      </div>
+      {/* A card keeps "Show all" to itself: it starts folded again for another block. */}
+      <div className="insp-files">{rows.files.map((f) => <RowsCard key={`${of}:${f.file}`} file={f} flow={flow} onPick={onPick} />)}</div>
+    </>
+  );
+}
+
+/** Why a board's rows are not listed, in a sentence. Null when they are. */
+function rowsUnlisted(rows: BoardRowsVM | undefined): string | null {
+  if (rows === undefined || rows.state === 'unbuilt') return 'Listed once the board is finished and built.';
+  if (rows.state === 'changed') return `Not listed: ${rows.why}.`;
+  return null;
+}
+
+/** What a block that writes no line of its own says instead. */
+function noRowsWords(block: Block): string {
+  if (block.type === 'exit') {
+    return block.exit === 'champion'
+      ? 'No line of its own. That these places are the champion is written on the block they are places of.'
+      : 'No line of its own: it names no league, or another exit names the same one first. What its places mean is written on the block they are places of.';
+  }
+  return 'No line of its own.';
+}
+
+/**
+ * The exact lines a block writes, file by file, each with the stock competition its row is
+ * in (SMART.md section 6, Samer's paper), and after them the lines other blocks write about it.
+ */
+function BlockRows({ block, flow, onPick, rows }: EditProps & { block: Block }): ReactNode {
+  const unlisted = rowsUnlisted(rows);
+  if (unlisted !== null || rows === undefined) {
+    return (
+      <fieldset className="bgroup brows">
+        <legend>Rows it writes</legend>
+        <p className="bnote">{unlisted}</p>
+      </fieldset>
+    );
+  }
+  const mine = rowsOfBlock(rows, block.id);
+  return (
+    <>
+      <fieldset className="bgroup brows">
+        <legend>Rows it writes: {mine.count === 0 ? 'none' : plural(mine.count, 'line')}</legend>
+        {mine.count === 0 ? <p className="bnote">{noRowsWords(block)}</p> : <RowsFiles of={block.id} flow={flow} onPick={onPick} rows={mine} />}
+      </fieldset>
+      {mine.aboutCount > 0 && (
+        <details className="brows-about" open={mine.count === 0}>
+          <summary>Rows other blocks write about it: {plural(mine.aboutCount, 'line')}</summary>
+          {mine.about.map((said) => (
+            <div className="brows-group" key={said.by}>
+              <p className="brows-from">
+                Written by <button type="button" className="blink" onClick={() => onPick({ kind: 'block', id: said.by })}>{blockName(flow, said.by)}</button>:
+              </p>
+              <pre className="file-lines">
+                {said.lines.map((line) => <RowLine key={`${line.file}:${line.line}`} line={{ ...line, also: null }} width={widthOf(said.lines)} flow={flow} onPick={onPick} file />)}
+              </pre>
+            </div>
+          ))}
+        </details>
+      )}
+    </>
+  );
+}
+
+/**
+ * Every block of the board with its count of lines, and the lines that are the competition's
+ * own. Together they are the whole competition, which is what "Writes on export" counts.
+ */
+function BoardRows({ vm, options, flow, onPick, rows }: EditProps): ReactNode {
+  const unlisted = rowsUnlisted(rows);
+  if (unlisted !== null || rows === undefined || rows.state !== 'listed') {
+    return (
+      <fieldset className="bgroup brows">
+        <legend>Rows by block</legend>
+        <p className="bnote">{unlisted}</p>
+      </fieldset>
+    );
+  }
+  const counted = (vm.open?.writes ?? []).reduce((n, w) => n + w.lines, 0);
+  const pointing = Math.max(0, counted - rows.total);
+  return (
+    <fieldset className="bgroup brows">
+      <legend>Rows by block: {plural(rows.total, 'line')}</legend>
+      <ul className="brows-list">
+        {rowOrder(options).map((id) => {
+          const shown = flow.vm.blocks.find((b) => b.key === id);
+          const count = rowsOfBlock(rows, id).count;
+          return (
+            <li key={id}>
+              <button type="button" className="blink" title="Open the block and its rows" onClick={() => onPick({ kind: 'block', id })}>{shown?.title || id}</button>
+              <span className="brows-kind">{shown?.label ?? ''}</span>
+              <span className="brows-count">{count === 0 ? 'no line of its own' : plural(count, 'line')}</span>
+            </li>
+          );
+        })}
+      </ul>
+      <details className="brows-about">
+        <summary>The competition itself: {plural(rows.competition.count, 'line')}</summary>
+        <RowsFiles of="competition" flow={flow} onPick={onPick} rows={rows.competition} />
+      </details>
+      <p className="bnote">
+        Together they are every line of the competition, none twice. Pick a block to see its lines and where each is in the stock files.
+        {pointing > 0 && ` "Writes on export" also counts ${plural(pointing, 'line')} of other competitions that point at this one.`}
+      </p>
+    </fieldset>
+  );
+}
+
 function PickedBlock(props: EditProps & { block: Block }): ReactNode {
   const { options, flow, block, setOptions, onPick, entries } = props;
   const stages = stagesOf(options);
@@ -365,6 +554,7 @@ function PickedBlock(props: EditProps & { block: Block }): ReactNode {
         </fieldset>
       )}
       <ComesIn {...props} />
+      <BlockRows {...props} />
       {column !== -1 && stages.length > 1 && (
         <div className="bgrid">
           <button type="button" className="badd" disabled={column === 0} onClick={() => setOptions(moveBlock(options, block.id, column - 1))}>‹ Earlier</button>
@@ -484,7 +674,8 @@ const KINDS: readonly Choice[] = [
 ];
 
 /** The competition's own settings, shown while nothing is picked on the board. */
-export function BlocksForm({ vm, options, flow, setOptions, onPick }: EditProps): ReactNode {
+export function BlocksForm(props: EditProps): ReactNode {
+  const { vm, options, flow, setOptions, onPick } = props;
   const todo: { text: string; pick: Picked }[] = [
     ...flow.report.problems.map((text) => ({ text, pick: null })),
     ...options.blocks.flatMap((b) => (flow.report.blocks[b.id]?.problems ?? []).map((text) => ({ text: `${blockName(flow, b.id)}: ${text}`, pick: { kind: 'block', id: b.id } as Picked }))),
@@ -531,6 +722,7 @@ export function BlocksForm({ vm, options, flow, setOptions, onPick }: EditProps)
         }}
       />
       <SeasonField value={options.season} onChange={(season) => setOptions({ ...options, season })} />
+      <BoardRows {...props} />
       <p className="bnote">
         Drag a block from the left onto the board, or click it. Drag from the dot on a block to another block to wire them. Click a block or a wire
         to change it; drag a stage sideways to move it. Every round of every stage gets a date in order, on Saturdays across the season.

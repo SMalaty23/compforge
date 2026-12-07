@@ -9,6 +9,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DEFAULT_SORT, FORMAT_RUNS, HALF_SEASON_SORT, isStageBlock, LEAGUE_PHASE_SIZES, type BlocksOptions, type CupEntry, type ZoneCounts } from '@compforge/engine';
+import { boardRowsView, type BoardRowsVM } from '../model/block-rows.ts';
 import { blocksFlow, type BlocksFlow } from '../model/blocks-flow.ts';
 import {
   builderView, cupPairView, FORMATS, leaguePhaseView, nearestGroupCount, phaseSizeKey, THROUGH,
@@ -559,6 +560,7 @@ interface BoardEdit {
   onPick: (picked: Picked) => void;
   entries: BoardEntries;
   self: string | null;
+  rows: BoardRowsVM;
 }
 
 function Inspector({ ctx, vm, open, state, onChange, board }: {
@@ -595,7 +597,7 @@ function Inspector({ ctx, vm, open, state, onChange, board }: {
       {design.kind === 'superCup' && <SuperCupForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'preseason' && <PreseasonForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'blocks' && board && (
-        <BlocksForm ctx={board.ctx} vm={vm} options={design.options} flow={board.flow} setOptions={board.setOptions} onPick={board.onPick} entries={board.entries} self={board.self} />
+        <BlocksForm ctx={board.ctx} vm={vm} options={design.options} flow={board.flow} setOptions={board.setOptions} onPick={board.onPick} entries={board.entries} self={board.self} rows={board.rows} />
       )}
       <LastSeasonForm ctx={ctx} vm={vm} parts={open.lastSeason} onChange={(part, teams) => change((d) => withLastSeason(d, part, teams))} />
       {design.imported && <ImportedNote imported={design.imported} made={design.clubs ?? []} />}
@@ -762,7 +764,12 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
   // Who every entry of the board brings as the files stand: read from the competition it was built into.
   const builtPath = open?.built.path ?? null;
   const entries = useMemo(() => boardEntries(ctx, handOptions, builtPath), [ctx, handOptions, builtPath]);
-  const board: BoardEdit | null = flow ? { ctx, flow, setOptions, onPick: setPicked, entries, self: builtPath } : null;
+  // The lines every block writes: read from the same competition, with the stock competition each row is in.
+  const rows = useMemo(() => boardRowsView(ctx, handOptions, builtPath, {
+    own: working.designs.flatMap((d) => d.paths),
+    simplified: working.simplified.some((s) => s.competition === builtPath && s.error === null),
+  }), [ctx, handOptions, builtPath, working]);
+  const board: BoardEdit | null = flow ? { ctx, flow, setOptions, onPick: setPicked, entries, self: builtPath, rows } : null;
   const addFromPalette = (kind: PaletteKind, column?: number): void => {
     if (!hand) return;
     const top = vm.leagues[0];
@@ -790,7 +797,7 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
   // A board is one competition: the clubs it adds to nations' pools are changed on its "clubs of a nation" entries.
   const boardPool = open && hand ? poolEdit(open, 0, (next) => onChange(updateDesign(state, hand.id, next))) : undefined;
   const pickedInspector = hand && flow && picked !== null
-    ? <PickedInspector ctx={ctx} vm={vm} options={hand.options} flow={flow} setOptions={setOptions} onPick={setPicked} picked={picked} entries={entries} self={builtPath} pool={boardPool} />
+    ? <PickedInspector ctx={ctx} vm={vm} options={hand.options} flow={flow} setOptions={setOptions} onPick={setPicked} picked={picked} entries={entries} self={builtPath} pool={boardPool} rows={rows} />
     : null;
 
   return (

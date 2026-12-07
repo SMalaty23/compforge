@@ -22,7 +22,8 @@ export interface CompdataFile {
   lines: CompdataLine[];
 }
 
-const WHY: Readonly<Partial<Record<FileName, string>>> = {
+/** What each file is, in a few words. */
+export const FILE_WHY: Readonly<Partial<Record<FileName, string>>> = {
   compobj: 'the competition tree',
   settings: 'rules',
   standings: 'slots in each group',
@@ -59,7 +60,7 @@ export function linesAbout(ctx: Ctx, ids: ReadonlySet<number>): CompdataFile[] {
     if (!isLiveNode(model, node) || !ids.has(node.id)) return;
     tree.push({ line: i + 1, text: nodeLine(node), pointsHere: false });
   });
-  out.push({ file: 'compobj', why: WHY.compobj!, lines: tree });
+  out.push({ file: 'compobj', why: FILE_WHY.compobj!, lines: tree });
 
   for (const file of DATA_FILES) {
     if (SKIP.has(file)) continue;
@@ -71,7 +72,7 @@ export function linesAbout(ctx: Ctx, ids: ReadonlySet<number>): CompdataFile[] {
       const owner = refs[0] === undefined ? NaN : toInt(row[refs[0]]);
       lines.push({ line: i + 1, text: row.join(','), pointsHere: !ids.has(owner) });
     });
-    if (lines.length > 0) out.push({ file, why: WHY[file] ?? '', lines });
+    if (lines.length > 0) out.push({ file, why: FILE_WHY[file] ?? '', lines });
   }
   return out;
 }
