@@ -25,7 +25,7 @@ import { carryOf, groupKind, isShuffled, potOrder, potSort, stageOfGroup, unread
 import type { SimSeason } from '../simulate/types.ts';
 import { stockStart } from '../simulate/world.ts';
 import { fmt, plural, toInt } from '../util.ts';
-import { validate } from '../validate.ts';
+import { validate, type ValidateOptions } from '../validate.ts';
 import { flowOf, matrixKey, meetMatrix, originKey, type Flow } from './flow.ts';
 import { analyzeCompetition, nounOf, type CompetitionAnalysis, type GroupAnalysis } from './jobs.ts';
 
@@ -118,6 +118,11 @@ export interface Equivalence {
 export interface EquivalenceOptions {
   /** The database: with it the resolver seats every competition before and after, and replays can be played. */
   db?: Db;
+  /**
+   * Local names of a project (`ValidateOptions.nameOverrides`). With them the check's validator reads the files as the
+   * project's own does: a competition whose name is not in FET yet is a warning there, and an error without them.
+   */
+  nameOverrides?: ValidateOptions['nameOverrides'];
   /** How many times to play the competition before and after with the same seeds. Default 0. */
   replays?: number;
   /** The first seed of the replays. Default 1. */
@@ -422,8 +427,11 @@ function duplicateSorterCandidates(model: Model, comp: CompNode, analysis: Compe
 interface Counter {
   objects: string[];
   lines: Partial<Record<FileName, number>>;
-  retargeted: number;
+  /** Every row of advancement.txt that stays and names another group: the row as it is now, and the row of the file it was. */
+  moved: Map<Row, Row>;
 }
+
+const newCounter = (): Counter => ({ objects: [], lines: {}, moved: new Map() });
 
 /**
  * Take objects out of a model, in place: every row into a pot gets the place its club is
@@ -459,13 +467,18 @@ function takeOut(model: Model, objects: readonly string[], counter: Counter): vo
     for (const row of model.rows.advancement) {
       if (toInt(row[0]) === pot) {
         copies++;
+        // A copy row that was itself pointed here, out of a pot that copies into this one: it goes, so it did not move.
+        counter.moved.delete(row);
       } else if (toInt(row[2]) !== pot) {
         kept.push(row);
       } else {
         const next = to.get(toInt(row[3]));
         if (!next || toInt(next[0]) === pot) throw new Error(`a row sends a club into place ${row[3]} of ${nodePath(model, pot)}, which is copied nowhere`);
-        kept.push([row[0]!, row[1]!, next[0], next[1], ...row.slice(4)]);
-        counter.retargeted++;
+        const now: Row = [row[0]!, row[1]!, next[0], next[1], ...row.slice(4)];
+        kept.push(now);
+        // A row that was moved before (into a pot that copies into this one) is still the same row of the file.
+        counter.moved.set(now, counter.moved.get(row) ?? row);
+        counter.moved.delete(row);
       }
     }
     model.rows.advancement = kept;
@@ -483,7 +496,7 @@ function effectOf(model: Model, compId: number, counter: Counter, before: number
     objects: counter.objects,
     lines: counter.lines,
     total: Object.values(counter.lines).reduce((sum, n) => sum + (n ?? 0), 0),
-    retargeted: counter.retargeted,
+    retargeted: counter.moved.size,
     setupStages: { before, after: analyzeCompetition(model, compId).setupStages },
   };
 }
@@ -508,7 +521,7 @@ export function simplifyPlan(model: Model, compId: number, options: EquivalenceO
   const competition = analysis.path;
   const attempt = (list: readonly SimplifyCandidate[]): { effect: SimplifyEffect | null; check: Equivalence | null; error: string | null } => {
     const trial = cloneModel(model);
-    const counter: Counter = { objects: [], lines: {}, retargeted: 0 };
+    const counter = newCounter();
     try {
       for (const c of list) takeOut(trial, c.objects, counter);
     } catch (e) {
@@ -563,9 +576,34 @@ export function applySimplify(model: Model, compId: number, options: Equivalence
   if (options.expect && !sameList(options.expect, plan.effect.objects)) {
     throw new Error(`simplify: ${plan.competition} would now lose ${joinAnd(plan.effect.objects)}, and the project recorded ${joinAnd([...options.expect])}. Take the simplification off and make it again`);
   }
-  const counter: Counter = { objects: [], lines: {}, retargeted: 0 };
+  const counter = newCounter();
   for (const c of plan.candidates) if (c.offered) takeOut(model, c.objects, counter);
   return plan.effect;
+}
+
+/** A row of advancement.txt that stays and names another group: as the file has it, and as it would be. Ids are the model's own. */
+export interface Retarget {
+  before: Row;
+  after: Row;
+}
+
+/**
+ * A copy of a model with what a plan offers taken out of it, for looking at the before and
+ * the after side by side: the copy is not renumbered, so its ids are still the model's, and a
+ * row that was not touched is the very same row in both. `retargets` are the rows that name
+ * another group now, in the order of the file.
+ *
+ * The plan has to be this model's own (`simplifyPlan`). Nothing is checked here: what comes
+ * back is for showing, never for writing. `applySimplify` is what changes a model.
+ */
+export function simplifiedCopy(model: Model, plan: SimplifyPlan): { model: Model; retargets: Retarget[] } {
+  const copy = cloneModel(model);
+  const counter = newCounter();
+  for (const c of plan.candidates) if (c.offered) takeOut(copy, c.objects, counter);
+  const at = new Map(model.rows.advancement.map((row, i) => [row, i]));
+  const retargets = [...counter.moved].map(([after, before]) => ({ before, after }));
+  retargets.sort((x, y) => (at.get(x.before) ?? 0) - (at.get(y.before) ?? 0));
+  return { model: copy, retargets };
 }
 
 // ---------------------------------------------------------------------------
@@ -869,7 +907,7 @@ export function checkEquivalence(before: Model, after: Model, competition: strin
   // 7. The validator, on the compdata rules.
   {
     const issues = (model: Model, paths: ReadonlyMap<number, string>): { key: string; msg: string }[] =>
-      validate(model, db ? { db } : {}).map((issue) => ({ key: `${issue.sev} ${issue.code} ${issue.id === null ? '-' : paths.get(issue.id) ?? `#${issue.id}`}`, msg: issue.msg }));
+      validate(model, { ...(db ? { db } : {}), ...(options.nameOverrides ? { nameOverrides: options.nameOverrides } : {}) }).map((issue) => ({ key: `${issue.sev} ${issue.code} ${issue.id === null ? '-' : paths.get(issue.id) ?? `#${issue.id}`}`, msg: issue.msg }));
     const ia = issues(a, pa);
     const ib = issues(b, pb);
     const off = diffLines(ia.map((i) => i.key), ib.map((i) => i.key));

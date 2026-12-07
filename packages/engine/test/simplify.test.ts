@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeCompetition, applyOperations, applySimplify, checkEquivalence, cloneModel, EQUIVALENCE_LABEL, formatRun, formatSetup, indexes, LEVEL, nodePath, parse,
-  parseProject, prepareExport, removeNode, resolvePath, serialize, setting, simplified, SIMPLIFY_RULE_LABEL, simplifyPlan, slotCount, toInt, touch,
+  parseProject, prepareExport, removeNode, resolvePath, serialize, setting, simplified, simplifiedCopy, SIMPLIFY_RULE_LABEL, simplifyPlan, slotCount, toInt, touch,
   type CompdataFiles, type EquivalenceCheck, type EquivalenceWhat, type Model, type SimplifyCandidate, type SimplifyPlan,
 } from '../src/index.ts';
 import { crlf, loadEntryDb, stockFiles, stockModel } from './helpers.ts';
@@ -228,6 +228,33 @@ describe('the World Cup, simplified', () => {
     expect(result.effect.total).toBe(110);
     expect(prepareExport(result.model).files).toEqual(prepareExport(model).files);
   });
+
+  it('can be laid next to stock row by row: the copy keeps stock\'s ids, and says which rows name another group', () => {
+    const found = plan(stock, WORLD_CUP, { db });
+    const copy = simplifiedCopy(stock, found);
+    expect(serialize(stock)).toEqual(stockFiles());
+    // Not renumbered: what stays has the id it had.
+    expect(copy.model.nodes.has(idOf(stock, 'C1991/S3'))).toBe(false);
+    expect(idOf(copy.model, 'C1991/S4/G1')).toBe(idOf(stock, 'C1991/S4/G1'));
+    expect(prepareExport(copy.model).files).toEqual(prepareExport(model).files);
+    // The 48 draws, in the order of the file: each is a row of stock, and names the group its pot copied into.
+    expect(copy.retargets).toHaveLength(found.effect!.retargeted);
+    const at = new Map(stock.rows.advancement.map((row, i) => [row, i]));
+    expect(copy.retargets.map((r) => at.get(r.before))).toEqual([...copy.retargets.map((r) => at.get(r.before)!)].sort((a, b) => a - b));
+    const after = new Set(copy.model.rows.advancement);
+    for (const { before, after: now } of copy.retargets) {
+      expect(at.has(before)).toBe(true);
+      expect(after.has(now)).toBe(true);
+      expect(now.slice(0, 2)).toEqual(before.slice(0, 2));
+      const [pot, group] = [nodePath(stock, toInt(before[2])), nodePath(stock, toInt(now[2]))];
+      expect(pot).toMatch(/^C1991\/S3\/G\d+$/);
+      expect(group).toBe(pot.replace('/S3/', '/S4/'));
+    }
+    // Every other row of the copy is the very row stock has.
+    const moved = new Set(copy.retargets.map((r) => r.after));
+    expect(copy.model.rows.advancement.filter((row) => !moved.has(row) && !at.has(row))).toEqual([]);
+    expect(stock.rows.advancement.length - copy.model.rows.advancement.length).toBe(48);
+  });
 });
 
 describe('when a pass-through is not offered', () => {
@@ -382,6 +409,21 @@ describe('the check on its own', () => {
     expect(check(result, 'replay').ok).toBe(false);
   });
 
+  it('reads the files as a project does: with its local names, a competition FET has no name for yet is a warning and not an error', () => {
+    // The small cup is C9000, and the game has no TrophyName_Abbr15_9000.
+    const model = tiny();
+    const counts = (options: Parameters<typeof checkEquivalence>[3]): number[] => {
+      const text = check(checkEquivalence(model, cloneModel(model), 'C9000', options), 'validator').text;
+      const found = /: (no|\d+) errors?, (no|\d+) warnings? and /.exec(text);
+      expect(found, text).not.toBeNull();
+      return [found![1]!, found![2]!].map((n) => (n === 'no' ? 0 : Number(n)));
+    };
+    const [errors, warnings] = counts({ db }) as [number, number];
+    expect(errors).toBeGreaterThan(0);
+    expect(counts({ db, nameOverrides: { TrophyName_Abbr15_9000: 'Small Cup' } })).toEqual([errors - 1, warnings + 1]);
+    expect(counts({ db, nameOverrides: new Map([['TrophyName_Abbr15_9000', 'Small Cup']]) })).toEqual([errors - 1, warnings + 1]);
+  });
+
   it('would pass the two pots that are not offered: what holds them back is the rule about group names, or the order of a draw', () => {
     // The Champions League's pot of one: collapsed by hand, everything the check compares is the same.
     // The dry run cannot play the competition (CLAUDE.md §12 item 5), so no season is compared.
@@ -427,6 +469,38 @@ function tiny(overrides: Partial<Record<'compobj' | 'settings' | 'standings' | '
     activeteams: crlf('0', '1'),
   });
 }
+
+describe('a pot that copies into a pot that copies into a table', () => {
+  // S1/G1 is filled; S2/G1 and S3/G1 each copy their four clubs on; S4/G1 is the table.
+  const chain = (): Model => tiny({
+    compobj: [
+      '0,0,FIFA,FIFA,-1', '1,3,C9000,TrophyName_Abbr15_9000,0',
+      '2,4,S1, ,1', '3,5,G1, ,2', '4,4,S2, ,1', '5,5,G1, ,4', '6,4,S3, ,1', '7,5,G1, ,6', '8,4,S4, ,1', '9,5,G1, ,8',
+    ],
+    settings: ['1,asset_id,9000', '1,comp_type,CUP', '2,match_stagetype,SETUP', '4,match_stagetype,SETUP', '6,match_stagetype,SETUP', '8,match_matchsituation,LEAGUE', '9,num_games,1'],
+    standings: [3, 5, 7, 9].flatMap((group) => [0, 1, 2, 3].map((place) => `${group},${place}`)),
+    advancement: [[3, 5], [5, 7], [7, 9]].flatMap(([from, to]) => [1, 2, 3, 4].map((place) => `${from},${place},${to},${place}`)),
+  });
+  /** A plan written by hand: both pots and their stages go, the pots in the order given. */
+  const both = (pots: readonly string[]): SimplifyPlan => ({
+    competition: 'C9000', effect: null, check: null,
+    candidates: [{ rule: 'passThrough', stage: 'C9000/S2', objects: ['C9000/S2', 'C9000/S3', ...pots], offered: true, text: '', proof: [], reasons: [] }],
+  });
+
+  it.each([
+    ['the first pot first', ['C9000/S2/G1', 'C9000/S3/G1']],
+    ['the second pot first', ['C9000/S3/G1', 'C9000/S2/G1']],
+  ])('leaves one row for each club, straight into the table, whichever pot goes first: %s', (_, pots) => {
+    const model = chain();
+    const copy = simplifiedCopy(model, both(pots));
+    expect(copy.model.rows.advancement.map((row) => row.join(','))).toEqual(['3,1,9,1', '3,2,9,2', '3,3,9,3', '3,4,9,4']);
+    // Each is still the row that sent the club into the first pot, however often it was pointed on.
+    expect(copy.retargets.map((r) => `${r.before.join(',')} -> ${r.after.join(',')}`)).toEqual(['3,1,5,1 -> 3,1,9,1', '3,2,5,2 -> 3,2,9,2', '3,3,5,3 -> 3,3,9,3', '3,4,5,4 -> 3,4,9,4']);
+    expect(copy.retargets.every((r) => model.rows.advancement.includes(r.before))).toBe(true);
+    expect([...copy.model.nodes.keys()]).toEqual([0, 1, 2, 3, 8, 9]);
+    expect(model.rows.advancement).toHaveLength(12);
+  });
+});
 
 describe('two sorters in a row (SMART.md §2.2, rule S3): a suggestion only', () => {
   it('says so when the second pot puts the same clubs in order by the same keys, and takes nothing out', () => {

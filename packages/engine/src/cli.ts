@@ -696,7 +696,7 @@ function cmdSimplify(args: Args, io: CliIo): number {
     // Every competition that has a finding, a line each. The check is made without replays here.
     const plans = m.nodeList
       .filter((node) => m.nodes.get(node.id) === node && (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL))
-      .map((node) => ({ id: node.id, plan: simplifyPlan(m, node.id, db ? { db } : {}) }))
+      .map((node) => ({ id: node.id, plan: simplifyPlan(m, node.id, { ...(db ? { db } : {}), nameOverrides: project.nameOverrides }) }))
       .filter(({ plan }) => plan.candidates.length > 0);
     if (args.flags.has('--json')) {
       io.out(JSON.stringify({ command: 'simplify', compdata: srcDir, db: dbChoice.dir ?? null, operations: applied.map((a) => a.text), competitions: plans.map(({ plan }) => shown(plan)) }, null, 2));
@@ -722,7 +722,8 @@ function cmdSimplify(args: Args, io: CliIo): number {
   if (!comp || (comp.level !== LEVEL.COMP && comp.level !== LEVEL.SPECIAL)) {
     throw new UsageError(`there is no competition at "${compArg}". Give its place in the tree, as in the app's address: UEFA/ENGL/C203, C1991`);
   }
-  const plan = simplifyPlan(m, comp.id, { ...(db ? { db } : {}), replays });
+  // The project's local names go with it, so the check's validator says what the project's own says.
+  const plan = simplifyPlan(m, comp.id, { ...(db ? { db } : {}), nameOverrides: project.nameOverrides, replays });
   if (args.flags.has('--json')) {
     io.out(JSON.stringify({ command: 'simplify', compdata: srcDir, db: dbChoice.dir ?? null, operations: applied.map((a) => a.text), name: title(comp.id), ...shown(plan) }, null, 2));
     return EXIT.OK;
