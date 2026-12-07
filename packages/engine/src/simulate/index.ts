@@ -17,7 +17,9 @@ import { readRatings, stockStart, type Tables } from './world.ts';
 
 export * from './types.ts';
 export { createRng, type Rng } from './random.ts';
-export { checkFormat, describeFormatCheck, FORMAT_RUNS, formatCheckFound, type FormatCheck } from './format.ts';
+export {
+  checkFormat, describeFormatCheck, FORMAT_RUNS, formatCheckFound, formatRun, formatSetup, type FormatCheck, type FormatSetup,
+} from './format.ts';
 export { roundRobin, roundRobinRounds, type Pairing } from './fixtures.ts';
 export { DEFAULT_RATING, expectedGoals } from './match.ts';
 export { emptyStanding, rankTable, type Result, type Standing, type TableRules } from './standings.ts';

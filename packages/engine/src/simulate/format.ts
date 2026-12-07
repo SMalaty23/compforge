@@ -19,7 +19,7 @@ import { LEVEL } from '../schema.ts';
 import { fmt, plural, toInt } from '../util.ts';
 import { notAppliedIn, playSeason } from './season.ts';
 import { firstYear, playedIn, teamGroups } from './structure.ts';
-import type { SimCode } from './types.ts';
+import type { SeasonStart, SimCode, SimSeason } from './types.ts';
 import { readRatings, stockStart } from './world.ts';
 
 /** How many times a format is played unless told otherwise (the paper's number). */
@@ -62,18 +62,25 @@ export interface FormatCheck {
   notApplied: string[];
 }
 
-/** Play one competition `runs` times, each with another seed, and count what the dry run finds in it. */
-export function checkFormat(model: Model, db: Db, compId: number, options: { runs?: number; seed?: number } = {}): FormatCheck {
-  const runs = Math.max(1, Math.floor(options.runs ?? FORMAT_RUNS));
-  const seed = Math.floor(options.seed ?? 1);
+/** What a run of one format starts from. It is worked out once and is the same for every seed. */
+export interface FormatSetup {
+  comp: number;
+  /** The competition, and every competition its clubs come out of (a play-off's league). */
+  only: ReadonlySet<number>;
+  /** The competitions whose final tables those read: played in the years before, when there are any. */
+  earlier: ReadonlySet<number>;
+  ratings: ReadonlyMap<number, number>;
+  start: SeasonStart;
+  /** The first season the competition is played in, counted from 0, and its year. */
+  index: number;
+  year: number;
+}
+
+/** What the runs of one competition start from. Null when the object is not a competition. */
+export function formatSetup(model: Model, db: Db, compId: number): FormatSetup | null {
   const comp = model.nodes.get(compId);
   const base = firstYear(model);
-  const out: FormatCheck = {
-    runs, seed, year: base, firstSeason: true, played: 0, leftOut: null, rematchRuns: 0, rematches: 0, emptyRuns: 0, drawRuns: 0, otherRuns: 0,
-    firstRematch: null, firstEmpty: null, examples: [], notApplied: [],
-  };
-  if (!comp || (comp.level !== LEVEL.COMP && comp.level !== LEVEL.SPECIAL)) return { ...out, runs: 0, leftOut: 'There is no such competition.' };
-  out.notApplied = notAppliedIn(model, compId);
+  if (!comp || (comp.level !== LEVEL.COMP && comp.level !== LEVEL.SPECIAL)) return null;
 
   // The competition, and every competition its clubs come out of (a play-off's league).
   const idx = indexes(model);
@@ -109,15 +116,36 @@ export function checkFormat(model: Model, db: Db, compId: number, options: { run
     }
   }
 
-  const ratings = readRatings(db);
-  const start = stockStart(model, db);
   const index = Math.max(0, playedIn(model, comp, base).next - base);
-  out.year = base + index;
-  out.firstSeason = index === 0;
+  return { comp: compId, only, earlier, ratings: readRatings(db), start: stockStart(model, db), index, year: base + index };
+}
+
+/**
+ * One run of a format: the season its competition is first played in, with this seed. Before
+ * a later year, the competitions whose final tables it reads are played in the years they are
+ * due, so that its pots have clubs.
+ */
+export function formatRun(model: Model, setup: FormatSetup, seed: number): SimSeason {
+  let from = setup.start;
+  if (setup.earlier.size > 0) for (let before = 0; before < setup.index; before++) from = playSeason(model, setup.ratings, from, before, seed, setup.earlier).end;
+  return playSeason(model, setup.ratings, from, setup.index, seed, setup.only);
+}
+
+/** Play one competition `runs` times, each with another seed, and count what the dry run finds in it. */
+export function checkFormat(model: Model, db: Db, compId: number, options: { runs?: number; seed?: number } = {}): FormatCheck {
+  const runs = Math.max(1, Math.floor(options.runs ?? FORMAT_RUNS));
+  const seed = Math.floor(options.seed ?? 1);
+  const out: FormatCheck = {
+    runs, seed, year: firstYear(model), firstSeason: true, played: 0, leftOut: null, rematchRuns: 0, rematches: 0, emptyRuns: 0, drawRuns: 0, otherRuns: 0,
+    firstRematch: null, firstEmpty: null, examples: [], notApplied: [],
+  };
+  const setup = formatSetup(model, db, compId);
+  if (!setup) return { ...out, runs: 0, leftOut: 'There is no such competition.' };
+  out.notApplied = notAppliedIn(model, compId);
+  out.year = setup.year;
+  out.firstSeason = setup.index === 0;
   for (let k = 0; k < runs; k++) {
-    let from = start;
-    if (earlier.size > 0) for (let before = 0; before < index; before++) from = playSeason(model, ratings, from, before, seed + k, earlier).end;
-    const season = playSeason(model, ratings, from, index, seed + k, only);
+    const season = formatRun(model, setup, seed + k);
     const mine = season.comps.get(compId);
     const findings = season.findings.filter((f) => f.comp === compId);
     if (mine?.status !== 'played' && mine?.status !== 'unfinished') {
