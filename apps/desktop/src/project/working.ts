@@ -8,12 +8,13 @@
  * export would write. The source model is never changed (CLAUDE.md section 0.2).
  */
 import {
-  addClub, addCompetition, addLeague, addNation, addPool, changedTables, cloneModel, columnIndex, DATA_FILES, nodePath, prepareExport, replaceTables, resolvePath, serialize,
-  stringsToAdd, teamNameStrings, toInt, totalLinesChanged,
-  type ClubSpec, type CompdataFiles, type Db, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation, type PoolClub, type Table,
+  addClub, addCompetition, addLeague, addNation, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, nodePath, prepareExport, replaceTables,
+  resolvePath, serialize, stringsToAdd, teamNameStrings, toInt, totalLinesChanged,
+  type ClubSpec, type CompdataFiles, type Db, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation, type PoolClub,
+  type SimplifyEffect, type Table,
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
-import { extraNamesOf, partsOf, specOf, type MadeClub, type ProjectState } from './design.ts';
+import { changesNothing, extraNamesOf, partsOf, specOf, type MadeClub, type ProjectState, type Simplification } from './design.ts';
 import { leagueIdOf, leagueRowOf } from './league.ts';
 import { poolPlanOf } from './pool.ts';
 
@@ -77,6 +78,16 @@ export interface BuiltPool {
   error: string | null;
 }
 
+/** A simplification of the project (SMART.md §2), as it came out when the project was built. */
+export interface BuiltSimplification {
+  /** The competition's path, as the project has it. */
+  competition: string;
+  /** What went: the simplifier looked again and made its check again. Null when it could not be made. */
+  effect: SimplifyEffect | null;
+  /** Why it is not made, in the engine's words. The competition is then as it was, and nothing is exported until it is taken off. */
+  error: string | null;
+}
+
 export interface Working {
   model: Model;
   /** The database every screen reads and the export is checked against: the loaded one, with the project's leagues and clubs written in. */
@@ -94,11 +105,16 @@ export interface Working {
   clubs: BuiltClub[];
   /** The clubs the project adds to nations' pools, one entry for each competition that adds any. */
   pools: BuiltPool[];
+  /** The project's simplifications, in its own order. */
+  simplified: BuiltSimplification[];
   /** Local names of the designed competitions, by string id. */
   nameOverrides: ReadonlyMap<string, string>;
   /** What an export would write, or null while the validator has errors. */
   files: CompdataFiles | null;
-  /** Lines an export adds to each file. Lines that only change because ids move are counted in `renumbered`. */
+  /**
+   * Lines an export adds to each file; fewer than nothing where a simplification takes more out than the designs put in.
+   * Lines that only change because ids move are counted in `renumbered`.
+   */
   added: { file: FileName; lines: number }[];
   renumbered: { objects: number; lines: number };
   /** The project as engine operations, for the project file. */
@@ -107,7 +123,52 @@ export interface Working {
   strings: [stringId: string, text: string][];
 }
 
-const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^(addCompetition|addNation|addLeague|addClub|addPool): /, '');
+const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^(addCompetition|addNation|addLeague|addClub|addPool|simplify): /, '');
+
+/**
+ * One simplification made in a model, in place. The simplifier looks again and makes its check
+ * again (`applySimplify`): when the competition would now lose anything else than the project
+ * recorded, or the check refuses, the model is left as it was and the error says why.
+ */
+function simplifyIn(model: Model, wanted: Simplification, db: Db): { built: BuiltSimplification; operation: Operation | null } {
+  try {
+    const comp = resolvePath(model, wanted.competition);
+    if (comp === undefined) throw new Error(`there is no competition at "${wanted.competition}"`);
+    const effect = applySimplify(model, comp, { expect: wanted.removes, db });
+    return { built: { competition: wanted.competition, effect, error: null }, operation: { op: 'simplify', competition: wanted.competition, removes: [...wanted.removes] } };
+  } catch (e) {
+    return { built: { competition: wanted.competition, effect: null, error: clean(e) }, operation: null };
+  }
+}
+
+/** The loaded model with the simplifications of its own competitions made. */
+interface SimplifiedStep {
+  key: string;
+  model: Model;
+  built: BuiltSimplification[];
+  operations: Operation[];
+}
+
+/**
+ * The last such step per loaded model. The check of one simplification takes about a third of a
+ * second and the working model is built again on every change of a design, so the step is done
+ * again only when the simplifications themselves have changed.
+ */
+const simplifiedSteps = new WeakMap<Model, SimplifiedStep>();
+
+function simplifiedBase(base: Model, db: Db, wanted: readonly Simplification[]): SimplifiedStep {
+  const key = JSON.stringify(wanted);
+  const done = simplifiedSteps.get(base);
+  if (done?.key === key) return done;
+  const step: SimplifiedStep = { key, model: cloneModel(base), built: [], operations: [] };
+  for (const one of wanted) {
+    const made = simplifyIn(step.model, one, db);
+    step.built.push(made.built);
+    if (made.operation) step.operations.push(made.operation);
+  }
+  simplifiedSteps.set(base, step);
+  return step;
+}
 
 /** The clubs of a project written into a database: the tables that changed, and what went wrong, club by club. */
 interface ClubsStep {
@@ -163,12 +224,12 @@ function leagueOfTeam(db: Db): Map<number, number> {
 const untouched = new WeakMap<Model, Working>();
 
 export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | 'counts'>, state: ProjectState): Working {
-  if (state.designs.length === 0 && (state.nations ?? []).length === 0) {
+  if (changesNothing(state)) {
     let same = untouched.get(base.model);
     // The database of a workspace is another one once the squad tables are read (workspace/load.ts).
     if (!same || same.db !== base.db) {
       same = {
-        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], clubs: [], pools: [],
+        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], clubs: [], pools: [], simplified: [],
         nameOverrides: new Map(),
         files: base.counts.errors === 0 ? serialize(base.model) : null,
         added: [], renumbered: { objects: 0, lines: 0 }, operations: [], strings: [],
@@ -178,12 +239,19 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     return same;
   }
 
-  let model = cloneModel(base.model);
+  // Simplifications first, where the competition is one of the loaded files (SMART.md §2): the designs are built on what is
+  // left. One of a competition the project builds itself is made last, when that competition and the database are whole.
+  const wanted = state.simplified ?? [];
+  const early = wanted.filter((s) => resolvePath(base.model, s.competition) !== undefined);
+  const late = wanted.filter((s) => !early.includes(s));
+  const stock = early.length > 0 ? simplifiedBase(base.model, base.db, early) : null;
+
+  let model = cloneModel(stock?.model ?? base.model);
   let db = base.db;
   const designs: BuiltDesign[] = [];
   const nations: BuiltNation[] = [];
   const leagues: BuiltLeague[] = [];
-  const operations: Operation[] = [];
+  const operations: Operation[] = [...(stock?.operations ?? [])];
   const names = new Map<string, string>();
   /** Where each club that moves was put: a club plays in one league. */
   const moved = new Map<number, number>();
@@ -308,6 +376,14 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     });
   }
 
+  // The simplifications of competitions the project builds, in the project's own order with the others.
+  const madeLate = late.map((one) => {
+    const made = simplifyIn(model, one, db);
+    if (made.operation) operations.push(made.operation);
+    return made.built;
+  });
+  const simplified = wanted.map((one) => (early.includes(one) ? stock!.built[early.indexOf(one)]! : madeLate[late.indexOf(one)]!));
+
   const overrides = Object.fromEntries(names);
   const result = prepareExport(model, { db, nameOverrides: overrides });
   const added: Working['added'] = [];
@@ -328,6 +404,7 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     leagues,
     clubs,
     pools,
+    simplified,
     nameOverrides: names,
     files: result.files,
     added,

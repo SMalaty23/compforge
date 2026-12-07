@@ -93,6 +93,11 @@ export function exportBlocker(working: Working): string | null {
   if (unlisted > 0) return `The clubs ${unlisted === 1 ? 'one competition adds' : `${unlisted} competitions add`} to a nation's pool cannot be written into the database yet. Open ${unlisted === 1 ? 'it' : 'them'} in the Builder to see why.`;
   const kits = kitsToPaint(working);
   if (kits.error !== null) return `The painted kits cannot be listed for the kit maker: ${kits.error}. Open the Kits screen to change them.`;
+  // A simplification is looked at and checked again every time the project is built (SMART.md §2): one that no longer fits is not made.
+  const stale = working.simplified.filter((s) => s.error !== null).length;
+  if (stale > 0) {
+    return `${stale === 1 ? 'One simplification' : `${stale} simplifications`} of this project cannot be made any more. Open ${stale === 1 ? 'its competition' : 'their competitions'} to see why and to take ${stale === 1 ? 'it' : 'them'} off.`;
+  }
   if (working.counts.errors > 0 || working.files === null) {
     return `The validator has ${working.counts.errors === 1 ? 'an error' : `${working.counts.errors} errors`}. Nothing is exported until ${working.counts.errors === 1 ? 'it is' : 'they are'} fixed.`;
   }

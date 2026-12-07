@@ -194,14 +194,86 @@ export interface NationDesign {
   spec: NationSpec;
 }
 
+/**
+ * A simplification (SMART.md §2, Samer's paper): what was taken out of one competition because
+ * nothing changes without it. The project keeps what went, and every time it is built the
+ * simplifier looks again and makes its check again (`project/working.ts`): nothing is taken on trust.
+ */
+export interface Simplification {
+  /** Path of the competition: `C1991`. */
+  competition: string;
+  /** What went when it was made, as paths in tree order: `C1991/S3`, `C1991/S3/G1`... */
+  removes: string[];
+}
+
+/** One line of the project's log (the paper's changes.log): a competition was simplified, or put back, and when. */
+export interface LogEntry {
+  /** When, as an ISO time. */
+  at: string;
+  what: 'simplified' | 'undone';
+  /** The competition's path, and its name on the day. */
+  competition: string;
+  name: string;
+  /** What went, or came back: objects, lines of all files together, and rows of advancement.txt pointed at another group. */
+  objects: number;
+  lines: number;
+  retargeted: number;
+}
+
+/** How many lines the log keeps: the newest. */
+export const LOG_KEPT = 200;
+
 export interface ProjectState {
   version: 1;
   designs: Design[];
   /** Nations added to the tree. They are built first, so competitions can go under them. */
   nations?: NationDesign[];
+  /** The competitions that are simplified, in the order they were. */
+  simplified?: Simplification[];
+  /** What was simplified and put back, oldest first. It is in the project, so an export writes it into project.json. */
+  log?: LogEntry[];
 }
 
 export const EMPTY_PROJECT: ProjectState = { version: 1, designs: [] };
+
+/** True when the project changes nothing: no competition, no country, no simplification. A log alone changes nothing. */
+export function changesNothing(state: ProjectState): boolean {
+  return state.designs.length === 0 && (state.nations ?? []).length === 0 && (state.simplified ?? []).length === 0;
+}
+
+/** The simplification of the competition at `path`, when the project has one. */
+export function simplificationOf(state: ProjectState, path: string): Simplification | undefined {
+  return (state.simplified ?? []).find((s) => s.competition === path);
+}
+
+const logged = (state: ProjectState, entry: LogEntry): LogEntry[] => [...(state.log ?? []), entry].slice(-LOG_KEPT);
+
+/** The project with a competition simplified, and a line in its log. A competition is simplified once: a second one replaces the first. */
+export function withSimplified(state: ProjectState, made: Simplification, noted: Omit<LogEntry, 'what' | 'competition'>): ProjectState {
+  const others = (state.simplified ?? []).filter((s) => s.competition !== made.competition);
+  return {
+    ...state,
+    simplified: [...others, { competition: made.competition, removes: [...made.removes] }],
+    log: logged(state, { ...noted, what: 'simplified', competition: made.competition }),
+  };
+}
+
+/** The project with a simplification taken off again (undo), and a line in its log. The numbers are those of the day it was made. */
+export function withoutSimplified(state: ProjectState, path: string, at: string): ProjectState {
+  const gone = simplificationOf(state, path);
+  if (!gone) return state;
+  const made = (state.log ?? []).findLast((entry) => entry.what === 'simplified' && entry.competition === path);
+  const { simplified: _old, ...rest } = state;
+  const left = (state.simplified ?? []).filter((s) => s !== gone);
+  return {
+    ...rest,
+    ...(left.length > 0 ? { simplified: left } : {}),
+    log: logged(state, {
+      at, what: 'undone', competition: path, name: made?.name ?? path,
+      objects: made?.objects ?? gone.removes.length, lines: made?.lines ?? 0, retargeted: made?.retargeted ?? 0,
+    }),
+  };
+}
 
 /** Where an added nation sits in the tree: `CAF/EGYP`. */
 export function nationPath(nation: NationDesign): string {
@@ -265,7 +337,14 @@ export function updateNation(state: ProjectState, id: string, change: (nation: N
     ...state,
     nations: nations.map((n) => (n.id === id ? after : n)),
     designs: moves.length === 0 ? state.designs : state.designs.map((d) => withPaths(d, (p) => moved(p, moves))),
+    ...(moves.length === 0 ? {} : simplifiedWithPaths(state, (p) => moved(p, moves))),
   };
+}
+
+/** The simplifications with every path put through `follow`: one of a competition that moves goes with it. */
+function simplifiedWithPaths(state: ProjectState, follow: (path: string) => string): Pick<ProjectState, 'simplified'> {
+  if (!state.simplified) return {};
+  return { simplified: state.simplified.map((s) => ({ competition: follow(s.competition), removes: s.removes.map(follow) })) };
 }
 
 /** The designs that sit under an added nation. It cannot be taken out while there are any. */
@@ -479,11 +558,16 @@ export function updateDesign(state: ProjectState, id: string, change: (design: D
     const pointers = withPaths(d, (p) => moved(p, moves));
     return { ...pointers, parent: d.parent } as Design;
   });
-  return { ...state, designs };
+  // A simplification of a competition that moves goes with it.
+  return { ...state, designs, ...(moves.length === 0 ? {} : simplifiedWithPaths(state, (p) => moved(p, moves))) };
 }
 
+/** Take a design out. A simplification of one of its competitions goes with it; the log keeps its lines. */
 export function removeDesign(state: ProjectState, id: string): ProjectState {
-  return { ...state, designs: state.designs.filter((d) => d.id !== id) };
+  const gone = state.designs.filter((d) => d.id === id).flatMap(pathsOf);
+  const { simplified: _old, ...rest } = state;
+  const left = (state.simplified ?? []).filter((s) => !gone.includes(s.competition));
+  return { ...rest, designs: state.designs.filter((d) => d.id !== id), ...(left.length > 0 ? { simplified: left } : {}) };
 }
 
 /** The next free design id: `d1`, `d2`... */
@@ -619,5 +703,37 @@ export function parseProjectState(json: unknown): ProjectState {
     if (typeof code !== 'string' || typeof nationId !== 'number' || typeof like !== 'string') continue;
     nations.push(raw as unknown as NationDesign);
   }
-  return nations.length > 0 ? { version: 1, designs, nations } : { version: 1, designs };
+  const simplified = readSimplified(json.simplified);
+  const log = readLog(json.log);
+  return {
+    version: 1, designs, ...(nations.length > 0 ? { nations } : {}), ...(simplified.length > 0 ? { simplified } : {}), ...(log.length > 0 ? { log } : {}),
+  };
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
+
+/** The simplifications of a saved project: a competition once, each with the paths that went. Whether one still fits is seen when the project is built. */
+function readSimplified(raw: unknown): Simplification[] {
+  const out: Simplification[] = [];
+  for (const entry of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(entry) || !isText(entry.competition) || !Array.isArray(entry.removes) || entry.removes.length === 0 || !entry.removes.every(isText)) continue;
+    if (out.some((s) => s.competition === entry.competition)) continue;
+    out.push({ competition: entry.competition, removes: [...(entry.removes as string[])] });
+  }
+  return out;
+}
+
+/** The log of a saved project, keeping only lines that have the shape of one. */
+function readLog(raw: unknown): LogEntry[] {
+  const out: LogEntry[] = [];
+  const count = (v: unknown): number => (isWhole(v) && v >= 0 ? v : 0);
+  for (const entry of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(entry) || !isText(entry.at) || Number.isNaN(Date.parse(entry.at)) || !isText(entry.competition)) continue;
+    if (entry.what !== 'simplified' && entry.what !== 'undone') continue;
+    out.push({
+      at: entry.at, what: entry.what, competition: entry.competition, name: isText(entry.name) ? entry.name : entry.competition,
+      objects: count(entry.objects), lines: count(entry.lines), retargeted: count(entry.retargeted),
+    });
+  }
+  return out.slice(-LOG_KEPT);
 }
