@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from compforge_scraper import fetch
+from compforge_scraper import fetch, snapshot
 from compforge_scraper import wikipedia as wiki
 from compforge_scraper.bundle import parse_bundle
 from compforge_scraper.cli import SEEDS, main
@@ -539,6 +539,33 @@ class CrawlTest(unittest.TestCase):
         conn = sqlite3.connect(self.db)
         self.addCleanup(conn.close)
         self.assertEqual(conn.execute("SELECT kit_maker, sponsor FROM clubs WHERE name = 'Harbour City'").fetchone(), ("Anchor", "Quay Bank"))
+
+    # -- snapshots ---------------------------------------------------------------------
+
+    def test_a_crawl_that_changes_the_world_keeps_a_snapshot(self) -> None:
+        code, out, _err = self.crawl(self.seed)
+        self.assertEqual(code, 0)
+        (first,) = snapshot.listing(self.db)
+        self.assertEqual(first.what, "crawl ZZ")
+        self.assertIn(f"Snapshot {first.id}: the database as it is now", out)
+        self.assertEqual(first.file.parent, self.db.parent / "snapshots")
+
+        # The same pages again, from the cache and from the site: nothing changed, no snapshot.
+        for args in ((), ("--refresh",)):
+            code, out, _err = self.crawl(self.seed, *args)
+            self.assertEqual(code, 0)
+            self.assertIn(f"Nothing changed in what the database says about the world: it is as snapshot {first.id} has it.", out)
+        self.assertEqual(snapshot.listing(self.db), [first])
+
+        # The table has moved on: one more.
+        self.world.answer(NOW_URL, html(pages.season_now(extra_row=(5, pages.QUARRY, 2, 0, 0, 2, 0, 5, "0", None))))
+        self.assertEqual(self.crawl(self.seed, "--refresh")[0], 0)
+        self.assertEqual([kept.what for kept in snapshot.listing(self.db)], ["crawl ZZ", "crawl ZZ"])
+        self.assertEqual(snapshot.listing(self.db)[0], first)
+
+    def test_a_crawl_that_loads_nothing_keeps_nothing(self) -> None:
+        self.assertEqual(self.crawl(self.seed, "--no-load")[0], 0)
+        self.assertEqual(snapshot.listing(self.db), [])
 
     def test_a_season_page_the_wiki_does_not_have(self) -> None:
         del self.world.answers[NOW_URL]

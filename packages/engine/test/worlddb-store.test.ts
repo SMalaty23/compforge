@@ -2,12 +2,12 @@
  * world.db on disk: read as plain data, and written only where it is about the game.
  * Every database here is made from the scraper's own schema file (worlddb-helpers.ts).
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { countMatches, fcIndex, mappedTeam, matchWorld, type MatchRun, type WorldData, type WorldPlayer } from '../src/index.ts';
-import { decideClub, isWorldTable, matchWorldFile, readWorld, saveMatches, WORLD_SCHEMA_VERSION, WorldDbError } from '../src/node.ts';
+import { decideClub, isSnapshotId, isWorldTable, matchWorldFile, readSnapshot, readWorld, saveMatches, snapshotFile, WORLD_SCHEMA_VERSION, WorldDbError, worldSnapshots } from '../src/node.ts';
 import { club, competition, country, loadWorldDb, SCHEMA_FILE, season, tempDir, writeWorld } from './worlddb-helpers.ts';
 
 const dir = tempDir();
@@ -260,5 +260,81 @@ describe('world.db: what the game side writes', () => {
   it('names the tables of the export the matcher needs', () => {
     for (const name of ['teams', 'leagues', 'leagueteamlinks', 'nations', 'LanguageStrings1', 'languagestrings2']) expect(isWorldTable(name), name).toBe(true);
     for (const name of ['players', 'teamkits', 'stadiums', 'playernames']) expect(isWorldTable(name), name).toBe(false);
+  });
+});
+
+describe('world.db: snapshots', () => {
+  /** A snapshot file as the scraper keeps one: a world database that says in its meta table which snapshot it is. */
+  function keep(file: string, id: string, world: WorldData, said: Record<string, string> = {}): string {
+    const kept = path.join(path.dirname(file), 'snapshots', `${id}.db`);
+    mkdirSync(path.dirname(kept), { recursive: true });
+    writeWorld(kept, world);
+    const raw = new DatabaseSync(kept);
+    const set = raw.prepare('INSERT INTO meta (key, value) VALUES (?, ?)');
+    for (const [key, value] of Object.entries({ snapshot: id, 'snapshot.taken': '2026-12-07T12:00:00Z', 'snapshot.what': 'load testland.json', 'snapshot.digest': 'x', ...said })) set.run(key, value);
+    raw.close();
+    return kept;
+  }
+  const pointAt = (file: string, id: string): void => {
+    const raw = new DatabaseSync(file);
+    raw.prepare("INSERT INTO meta (key, value) VALUES ('snapshot', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(id);
+    raw.close();
+  };
+  const FIRST = '20261207T120000Z-1a2b3c4d';
+  const SECOND = '20261208T093000Z-9f8e7d6c';
+
+  it('lists the snapshots next to the file, the oldest first, and says which one the file is equal to', () => {
+    const file = path.join(tempDir(), 'world.db');
+    writeWorld(file, testland());
+    expect(worldSnapshots(file)).toEqual({ current: null, kept: [] });
+
+    keep(file, SECOND, testland(), { 'snapshot.taken': '2026-12-08T09:30:00Z', 'snapshot.what': 'crawl ZZ' });
+    keep(file, FIRST, testland());
+    expect(worldSnapshots(file)).toEqual({
+      current: null,
+      kept: [{ id: FIRST, taken: '2026-12-07T12:00:00Z', what: 'load testland.json' }, { id: SECOND, taken: '2026-12-08T09:30:00Z', what: 'crawl ZZ' }],
+    });
+    pointAt(file, SECOND);
+    expect(worldSnapshots(file).current).toBe(SECOND);
+    // A snapshot the file names and that is gone is not the one it is equal to.
+    pointAt(file, '20270101T000000Z-00000000');
+    expect(worldSnapshots(file).current).toBeNull();
+  });
+
+  it('passes over what is not a snapshot', () => {
+    const file = path.join(tempDir(), 'world.db');
+    writeWorld(file, testland());
+    const kept = keep(file, FIRST, testland());
+    const folder = path.dirname(kept);
+    writeFileSync(path.join(folder, 'notes.db'), 'not a database');
+    writeFileSync(path.join(folder, '20261209T120000Z-00000000.db'), 'not a database either');
+    // A copy under another name says it is another snapshot than its name does.
+    writeFileSync(path.join(folder, '20261210T120000Z-11111111.db'), readFileSync(kept));
+    writeFileSync(path.join(folder, `${SECOND}.part`), readFileSync(kept));
+    expect(worldSnapshots(file).kept.map((s) => s.id)).toEqual([FIRST]);
+    // No world database at all: nothing is listed as the one it is equal to, and nothing throws.
+    expect(worldSnapshots(path.join(folder, '..', 'nowhere.db')).current).toBeNull();
+  });
+
+  it('reads the world as a snapshot has it', () => {
+    const file = path.join(tempDir(), 'world.db');
+    const now = testland();
+    now.clubs[0]!.name = 'Harbour Town';
+    writeWorld(file, now);
+    keep(file, FIRST, testland());
+    expect(readSnapshot(file, FIRST).clubs.map((c) => c.name)).toEqual(['Harbour City', 'Mill Town', 'Northgate United']);
+    expect(readWorld(file).clubs.map((c) => c.name)).toEqual(['Harbour Town', 'Mill Town', 'Northgate United']);
+    expect(() => readSnapshot(file, SECOND)).toThrow(`Snapshot ${SECOND} is not there any more`);
+  });
+
+  it('never makes a path out of anything but a snapshot id', () => {
+    const file = path.join(tempDir(), 'world.db');
+    expect(isSnapshotId(FIRST)).toBe(true);
+    for (const bad of ['', 'world', '../world', `${FIRST}.db`, `../${FIRST}`, `${FIRST}/..`, '20261207T120000Z-1A2B3C4D', '20261207T120000Z-1a2b3c4']) {
+      expect(isSnapshotId(bad), bad).toBe(false);
+      expect(() => snapshotFile(file, bad), bad).toThrow(WorldDbError);
+      expect(() => readSnapshot(file, bad), bad).toThrow('is not the id of a snapshot');
+    }
+    expect(snapshotFile(file, FIRST)).toBe(path.join(path.dirname(file), 'snapshots', `${FIRST}.db`));
   });
 });

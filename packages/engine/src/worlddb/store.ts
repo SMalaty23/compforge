@@ -10,12 +10,13 @@
  * The tables are defined once, in `tools/scraper/compforge_scraper/schema.sql`. A test
  * builds a database from that file and runs every statement of this one against it.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Db } from '../db.ts';
 import { fcIndex } from './fc.ts';
 import { matchWorld, type MatchRun } from './match.ts';
-import type { ClubMatch, MatchCandidate, MatchStatus, WorldClub, WorldCompetition, WorldCountry, WorldData, WorldFormat, WorldKind, WorldPlayer, WorldPosition, WorldSeason, WorldTable } from './types.ts';
+import type { ClubMatch, MatchCandidate, MatchStatus, WorldClub, WorldCompetition, WorldCountry, WorldData, WorldFormat, WorldKind, WorldPlayer, WorldPosition, WorldSeason, WorldSnapshot, WorldTable } from './types.ts';
 
 /**
  * `PRAGMA user_version` of a world.db as the scraper makes it now: its `SCHEMA_VERSION`.
@@ -172,6 +173,76 @@ function read(db: DatabaseSync): WorldData {
 /** Everything in the file, as plain data. Nothing is written. */
 export function readWorld(file: string): WorldData {
   return using(file, true, read);
+}
+
+// -- snapshots ---------------------------------------------------------------------
+
+/** The folder next to a world database that holds its snapshots (the scraper's snapshot.py). */
+export const SNAPSHOT_FOLDER = 'snapshots';
+const SNAPSHOT_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
+
+/** Whether a text can be the id of a snapshot. Anything else is never made into a path. */
+export function isSnapshotId(id: string): boolean {
+  return SNAPSHOT_ID.test(id);
+}
+
+/** The file a snapshot of a world database is kept in. */
+export function snapshotFile(file: string, id: string): string {
+  if (!isSnapshotId(id)) throw new WorldDbError(`"${id}" is not the id of a snapshot`);
+  return path.join(path.dirname(file), SNAPSHOT_FOLDER, `${id}.db`);
+}
+
+function metaOf(db: DatabaseSync): Map<string, string> {
+  try {
+    return new Map(all(db, "SELECT key, value FROM meta WHERE key LIKE 'snapshot%'").map((r) => [String(r.key), String(r.value)]));
+  } catch {
+    return new Map();
+  }
+}
+
+export interface WorldSnapshots {
+  /** The snapshot the world database is equal to, by its own word; null when it names none, or one that is gone. */
+  current: string | null;
+  /** The snapshots that are kept, the oldest first. */
+  kept: WorldSnapshot[];
+}
+
+/**
+ * The snapshots next to a world database, and which of them it is equal to. Nothing is written.
+ * A file in the folder that is not a snapshot (another name, not a database, a copy that says it
+ * is another snapshot) is passed over.
+ */
+export function worldSnapshots(file: string): WorldSnapshots {
+  const folder = path.join(path.dirname(file), SNAPSHOT_FOLDER);
+  const kept: WorldSnapshot[] = [];
+  if (existsSync(folder)) {
+    for (const name of readdirSync(folder).sort()) {
+      const id = name.endsWith('.db') ? name.slice(0, -3) : '';
+      if (!isSnapshotId(id)) continue;
+      try {
+        const said = using(path.join(folder, name), true, metaOf);
+        if (said.get('snapshot') === id) kept.push({ id, taken: said.get('snapshot.taken') ?? '', what: said.get('snapshot.what') ?? '' });
+      } catch (e) {
+        if (!(e instanceof WorldDbError)) throw e;
+      }
+    }
+  }
+  let current: string | null = null;
+  if (existsSync(file)) {
+    const named = using(file, true, metaOf).get('snapshot');
+    if (named !== undefined && kept.some((s) => s.id === named)) current = named;
+  }
+  return { current, kept };
+}
+
+/**
+ * The world as a snapshot has it. A snapshot holds the real world and nothing of the game: no
+ * club in it is looked up, and a country's nation is as it was when the snapshot was taken.
+ */
+export function readSnapshot(file: string, id: string): WorldData {
+  const kept = snapshotFile(file, id);
+  if (!existsSync(kept)) throw new WorldDbError(`Snapshot ${id} is not there any more (${kept}).`);
+  return readWorld(kept);
 }
 
 const sameMatch = (a: ClubMatch | null, b: ClubMatch): boolean =>

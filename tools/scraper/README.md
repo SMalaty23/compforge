@@ -7,12 +7,34 @@ python tools/scraper/world.py crawl EG                read Egypt's leagues from 
 python tools/scraper/world.py crawl EG --offline      the same from the pages already on disk, with no network
 python tools/scraper/world.py load my-country.json    put a bundle written by hand into data/world.db
 python tools/scraper/world.py show                    say what is in data/world.db
+python tools/scraper/world.py snapshots               list the snapshots kept in data/snapshots
 npm run test:scraper                                  its tests (no network)
 ```
 
 `data/` is not in git. `world.db` can be deleted and built again: `crawl --offline` makes it from the pages in
 `data/cache/`, `load` from bundles. What was decided about a club on the game side (`fc_team_map`, section 9) is the
 one thing a rebuild does not bring back.
+
+## Snapshots
+
+A `load` or a `crawl` that changes what `world.db` says about the world keeps a snapshot of it afterwards: a copy
+of the database in a file of its own, `data/snapshots/<when>-<fingerprint>.db` (`20261207T101500Z-1a2b3c4d.db`,
+the time in UTC). A reading that changes nothing keeps none. The first time, the database as it was before the
+reading is kept too, so that there is something to compare with. The app compares two snapshots to list what
+changed in the real world, and a project says which snapshot it was built from (CLAUDE.md section 9).
+
+- A snapshot holds the real world and nothing of the game: the tables `fc_team_map` and `fc_team_candidates` are
+  empty in it. What was decided about a club is always read from `world.db` itself.
+- Two databases say the same about the world when they have the same fingerprint: a SHA-256 over every row of the
+  real-world tables. The day a season was read (`season_state.retrieved`) and a country's nation in the game
+  (`countries.fc_nation_id`) are not in it.
+- `world.db` remembers which snapshot it is equal to (its `meta` table). It forgets that when a reading starts
+  and says it again when the reading is done, so a reading that is cut off leaves a database that names no
+  snapshot. A database that is built again from its bundles finds the snapshot that holds the same and makes
+  no new file.
+- Nothing here deletes a snapshot. They can be thrown away by hand: the next reading then starts a new line of
+  them, and a project that was built from one that is gone is compared with the source as a whole.
+- Code: `compforge_scraper/snapshot.py`.
 
 ## A crawl
 

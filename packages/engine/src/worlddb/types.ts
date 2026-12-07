@@ -162,6 +162,19 @@ export interface WorldData {
   clubs: WorldClub[];
 }
 
+/**
+ * One snapshot of the world database: what it held after a reading that changed it
+ * (CLAUDE.md section 9). The scraper keeps them as files next to world.db.
+ */
+export interface WorldSnapshot {
+  /** `20261207T101500Z-1a2b3c4d`: when it was taken (UTC) and the start of its fingerprint. */
+  id: string;
+  /** `2026-12-07T10:15:00Z`. */
+  taken: string;
+  /** What was done: `crawl EG`, `load two-tiers.json`, or that it is the database as it was before a reading. */
+  what: string;
+}
+
 /** Only these count as "this club is in the game" (CLAUDE.md section 9): a guess that waits for review does not. */
 export function mappedTeam(club: Pick<WorldClub, 'match'>): number | null {
   const match = club.match;
