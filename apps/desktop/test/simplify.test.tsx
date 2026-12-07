@@ -6,6 +6,7 @@
  * (packages/engine/test/simplify.test.ts); the project's side is in simplify-project.test.ts.
  */
 import type { BlocksOptions } from '@compforge/engine';
+import { isValidElement, type ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Screens } from '../src/App.tsx';
@@ -35,7 +36,7 @@ const LATER = '2026-12-06T18:30:00';
 const WC_NOTED = { at: AT, name: "Men's Int. Cup", objects: 13, lines: 110, retargeted: 48 };
 
 const wcSimplified = (state: ProjectState = EMPTY_PROJECT): ProjectState => withSimplified(state, { competition: WORLD_CUP, removes: WC_REMOVES }, WC_NOTED);
-const text = (node: React.ReactNode): string => visibleText(renderToString(node));
+const text = (node: ReactNode): string => visibleText(renderToString(node));
 
 /** A league put together from blocks whose clubs pass through a pot that only copies them on: entry, pot, pot, table. */
 const BOARD: Pick<BlocksOptions, 'blocks' | 'wires'> = {
@@ -242,6 +243,18 @@ describe('the simplifier on the Competition screen', () => {
   it('is not there where it has nothing to say', () => {
     expect(page(PREMIER_LEAGUE)).not.toContain('class="simp"');
     expect(page(PREMIER_LEAGUE, 'structure')).not.toContain('Simplifier');
+  });
+
+  it('has a key of its own on the page, so the note of another competition never stays on screen', () => {
+    // Seen in the running app: the note and the Structure view shared the path as their key, and after a change of
+    // address the World Cup's note stood on the Premier League's page. A page that is only rendered once cannot show that.
+    for (const view of ['fan', 'structure', 'data'] as const) {
+      const main = CompetitionScreen({ ctx, path: WORLD_CUP, view });
+      if (!isValidElement<{ children: ReactNode[] }>(main)) throw new Error('the screen is one element');
+      const keys = main.props.children.flatMap((child) => (isValidElement(child) && child.key !== null ? [child.key] : []));
+      expect(keys.length, view).toBeGreaterThan(0);
+      expect(new Set(keys).size, `${view}: ${keys.join(', ')}`).toBe(keys.length);
+    }
   });
 
   it('says what was taken out, when, and offers to undo it', () => {

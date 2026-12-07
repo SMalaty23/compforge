@@ -350,7 +350,8 @@ export function CompetitionScreen({ ctx, path, view, focus = null, project }: {
           ))}
         </div>
       </header>
-      <Simplifier key={path} ctx={ctx} path={path} project={project} />
+      {/* A key of its own: the Structure view next to it is keyed by the path too, and two parts with one key leave a stale one on screen. */}
+      <Simplifier key={`simplifier:${path}`} ctx={ctx} path={path} project={project} />
       {view === 'fan' && <FanView vm={vm} />}
       {view === 'structure' && <StructureView key={path} ctx={ctx} path={path} focus={focus} />}
       {view === 'data' && <DataView ctx={ctx} path={path} />}
