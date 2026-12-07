@@ -550,5 +550,114 @@ class ClubPageTest(unittest.TestCase):
         self.assertEqual(wiki.read_club(long_page), wiki.read_club(pages.harbour_page()))
 
 
+class KitDealTest(unittest.TestCase):
+    """Who makes a club's kit and whose name is on its shirt: a season's table of it, and a club's own list."""
+
+    def deals(self, more: str) -> list[tuple[str, str | None, str | None]]:
+        page = wiki.read_season(pages.season_now(more=more))
+        return [(deal.name, deal.maker, deal.sponsor) for deal in page.kits]
+
+    def test_a_season_page_without_such_a_table_says_nothing(self) -> None:
+        self.assertEqual(wiki.read_season(pages.season_now()).kits, ())
+        self.assertEqual(wiki.read_season(pages.season_before()).kits, ())
+
+    def test_a_seasons_table_of_kits(self) -> None:
+        table = pages.kit_table(
+            [
+                [pages.HARBOUR, "A. Coach", "Adam Keeper", pages.link("Anchor Sportswear", "Anchor"), f"Bay Ferries{pages.note_mark(3)}", "Quay Bank"],
+                # Nobody on the shirt, said in words and said with a dash.
+                [pages.NORTHGATE, "B. Coach", "Gil Gloves", "Gatewear", "None", "—"],
+                [pages.PORT, "C. Coach", "D. Captain", "Anchor", "—", ""],
+                # Not known yet: nothing is said, which is not the same as nobody.
+                [pages.RIVERSIDE, "E. Coach", "F. Captain", "TBA", "", ""],
+            ]
+        )
+        page = wiki.read_season(pages.season_now(more=table))
+        self.assertEqual(
+            [(deal.name, deal.maker, deal.sponsor) for deal in page.kits],
+            # The sponsor is the one on the chest; the sleeve's is another column. Riverside's row says nothing, so it is not a row.
+            [("Harbour City", "Anchor", "Bay Ferries"), ("Northgate United", "Gatewear", ""), ("Port Vale Bay", "Anchor", "")],
+        )
+        self.assertEqual(page.kits[0].club, Link("Harbour City F.C.", "Harbour City"))
+        # The season's other tables are read as before.
+        self.assertEqual([c.name for c in page.clubs], ["Harbour City", "Northgate United", "Port Vale Bay", "Riverside Athletic"])
+        self.assertEqual(len(page.tables), 1)
+
+    def test_heads_the_wiki_also_uses(self) -> None:
+        row = [[pages.HARBOUR, "Anchor", "Bay Ferries"]]
+        for head in (["Team", "Kit maker", "Main shirt sponsor"], ["Club", "Kit supplier", "Shirt sponsor(s)"], ["Team", "Manufacturer", "Main sponsor"]):
+            self.assertEqual(self.deals(pages.kit_table(row, head)), [("Harbour City", "Anchor", "Bay Ferries")], head)
+        # One of the two columns is enough.
+        self.assertEqual(self.deals(pages.kit_table([[pages.HARBOUR, "Anchor"]], ["Team", "Kit manufacturer"])), [("Harbour City", "Anchor", None)])
+        self.assertEqual(self.deals(pages.kit_table([[pages.HARBOUR, "Bay Ferries"]], ["Team", "Shirt sponsor"])), [("Harbour City", None, "Bay Ferries")])
+        # A column that mixes the two cannot be read one by one, and a sponsor of the sleeve alone is not the shirt's.
+        self.assertEqual(self.deals(pages.kit_table([[pages.HARBOUR, "Anchor / Bay Ferries"]], ["Team", "Kit manufacturer and shirt sponsor"])), [])
+        self.assertEqual(self.deals(pages.kit_table([[pages.HARBOUR, "Quay Bank"]], ["Team", "Shirt sponsor (sleeve)"])), [])
+        # Several names in a cell are kept, one after the other; a long remark is not a name.
+        self.assertEqual(self.deals(pages.kit_table([[pages.HARBOUR, "Anchor", "Bay Ferries<br/>Quay Bank"]], ["Team", "Kit manufacturer", "Shirt sponsor"]))[0][2], "Bay Ferries, Quay Bank")
+        self.assertEqual(self.deals(pages.kit_table([[pages.HARBOUR, "Anchor", "word " * 30]], ["Team", "Kit manufacturer", "Shirt sponsor"])), [("Harbour City", "Anchor", None)])
+
+    def test_a_head_of_two_rows(self) -> None:
+        table = (
+            '<table class="wikitable"><tbody>'
+            '<tr><th rowspan="2">Team</th><th rowspan="2">Kit manufacturer</th><th colspan="2">Shirt sponsors</th></tr>'
+            "<tr><th>Front</th><th>Sleeve</th></tr>"
+            f"<tr><td>{pages.HARBOUR}</td><td>Anchor</td><td>Bay Ferries</td><td>Quay Bank</td></tr>"
+            f"<tr><td>{pages.PORT}</td><td>Tidewear</td><td>None</td><td>Quay Bank</td></tr>"
+            "</tbody></table>"
+        )
+        self.assertEqual(self.deals(pages.heading(3, "Personnel and kits") + table), [("Harbour City", "Anchor", "Bay Ferries"), ("Port Vale Bay", "Tidewear", "")])
+
+    def test_a_league_table_is_not_a_table_of_kits(self) -> None:
+        # The list of clubs and the league table have a club column too, and say nothing about kits.
+        self.assertEqual(wiki.kit_deals(wiki.tables(wiki.parse_html(pages.season_before()))), [])
+
+    def club(self, more: str) -> tuple[str | None, str | None]:
+        page = wiki.read_club(pages.club_page("Harbour City F.C.", "Q9000011", "Harbour City", [("Founded", "1899")], more=more))
+        return (page.kit_maker, page.sponsor)
+
+    def test_a_clubs_own_list_gives_the_period_that_is_still_on(self) -> None:
+        self.assertEqual(self.club(pages.kit_history([["1990–2019", "Oldwear", "Old Bank"], ["2019–2022", "Anchor", "None"], ["2022–", "Anchor", "Bay Ferries"]])), ("Anchor", "Bay Ferries"))
+        for period in ("2022–present", "2022–Present", "2022 – present", "2022-", "2022—", "Since 2022", "2022–0000", "2021–22–present"):
+            self.assertEqual(self.club(pages.kit_history([["2019–2022", "Oldwear", "Old Bank"], [period, "Anchor", "Bay Ferries"]])), ("Anchor", "Bay Ferries"), period)
+        # The newest period first.
+        self.assertEqual(self.club(pages.kit_history([["2022–", "Anchor", "Bay Ferries"], ["2019–2022", "Oldwear", "Old Bank"]])), ("Anchor", "Bay Ferries"))
+        # No sponsor is said, and a cell that is empty says nothing.
+        self.assertEqual(self.club(pages.kit_history([["2022–", "Anchor", "None"]])), ("Anchor", ""))
+        self.assertEqual(self.club(pages.kit_history([["2022–", "Anchor", ""]])), ("Anchor", None))
+
+    def test_a_period_with_an_end_is_not_read(self) -> None:
+        # The page does not say on which day it was written, so a season with an end may be over.
+        for period in ("2019–2022", "2025–26", "2025–2026", "2026", "present"):
+            self.assertEqual(self.club(pages.kit_history([[period, "Anchor", "Bay Ferries"]])), (None, None), period)
+        self.assertEqual(self.club(""), (None, None))
+
+    def test_other_shapes_of_a_clubs_list(self) -> None:
+        # The sponsor of the sleeve is another column; only the maker; a maker's cell that runs over several periods.
+        head = ["Period", "Kit manufacturer", "Shirt main sponsor", "Shirt sponsor (sleeve)"]
+        self.assertEqual(self.club(pages.kit_history([["2021–", "Anchor", "Bay Ferries", "None"]], head, "Kit manufacturers and shirt sponsors")), ("Anchor", "Bay Ferries"))
+        self.assertEqual(self.club(pages.kit_history([["2023–", "Anchor", ""]], ["Period", "Kit manufacturer", "Notes"], "Kit manufacturers")), ("Anchor", None))
+        spanned = (
+            pages.heading(2, "Kit")
+            + '<table class="wikitable"><tbody><tr><th>Years</th><th>Kit manufacturer</th><th>Shirt sponsor</th></tr>'
+            '<tr><td>2015–2020</td><td rowspan="2">Anchor</td><td>Old Bank</td></tr><tr><td>2020–present</td><td>Bay Ferries</td></tr></tbody></table>'
+        )
+        self.assertEqual(self.club(spanned), ("Anchor", "Bay Ferries"))
+        # A table that is not under a heading about kits is not looked at.
+        elsewhere = pages.heading(2, "Managers") + pages.wikitable(["Period", "Kit manufacturer", "Shirt sponsor"], [["2022–", "Anchor", "Bay Ferries"]])
+        self.assertEqual(self.club(elsewhere), (None, None))
+
+    def test_rows_that_are_on_and_disagree_say_nothing(self) -> None:
+        both = pages.kit_history([["2022–", "Anchor", "Bay Ferries"], ["2024–", "Anchor", "Quay Bank"]])
+        self.assertEqual(self.club(both), ("Anchor", None))
+
+    def test_the_list_is_found_in_a_long_page(self) -> None:
+        history = pages.kit_history([["2022–", "Anchor", "Bay Ferries"]])
+        long_page = pages.harbour_page().replace("</body>", history + pages.heading(2, "History") + "<p>" + "history " * 150_000 + "</p></body>")
+        self.assertGreater(len(long_page), 1_000_000)
+        page = wiki.read_club(long_page)
+        self.assertEqual((page.kit_maker, page.sponsor, page.squad), ("Anchor", "Bay Ferries", HARBOUR_SQUAD))
+
+
 if __name__ == "__main__":
     unittest.main()

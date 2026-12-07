@@ -68,6 +68,11 @@ CREATE TABLE IF NOT EXISTS clubs (
   source           TEXT NOT NULL,
   source_id        TEXT NOT NULL,
   source_url       TEXT,
+  -- Who makes the club's kit and whose name is on the front of its shirt, as the source has them now.
+  -- NULL: the source does not say. '': it says there is nobody. They are the last two columns because
+  -- a file of version 2 gets them added at its end (db.py).
+  kit_maker        TEXT,
+  sponsor          TEXT,
   UNIQUE (source, source_id)
 ) WITHOUT ROWID;
 

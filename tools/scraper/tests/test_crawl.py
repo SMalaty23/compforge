@@ -470,6 +470,76 @@ class CrawlTest(unittest.TestCase):
         # So the season before, which has a final table, is read as well.
         self.assertEqual(self.season(2025)["finished"], True)
 
+    # -- kit makers and sponsors -----------------------------------------------------
+
+    def kits_of(self) -> dict[str, tuple[Any, Any]]:
+        """What the written bundle says about each club's kit: (kit maker, sponsor), "no word" where a key is left out."""
+        return {club["name"]: (club.get("kitMaker", "no word"), club.get("sponsor", "no word")) for club in self.written()["clubs"]}
+
+    def test_who_makes_a_kit_and_who_is_on_the_shirt(self) -> None:
+        table = pages.kit_table(
+            [
+                [pages.HARBOUR, "A. Coach", "Adam Keeper", "Anchor", "Bay Ferries", "Quay Bank"],
+                [pages.NORTHGATE, "B. Coach", "Gil Gloves", "Gatewear", "None", ""],
+                # Only the maker is said for Port Vale Bay; Riverside's row says nothing at all.
+                [pages.PORT, "C. Coach", "D. Captain", "Tidewear", "TBA", ""],
+                [pages.RIVERSIDE, "E. Coach", "F. Captain", "", "", ""],
+                # Not a club of this season: no page is read for it.
+                [pages.link("Far Away F.C.", "Far Away"), "G. Coach", "H. Captain", "Anchor", "Nobody Ltd", ""],
+            ]
+        )
+        self.world.answer(NOW_URL, html(pages.season_now(more=table)))
+        # Last season's kits are last season's: the page of the season before is not asked about them.
+        self.world.answer(BEFORE_URL, html(pages.season_before(more=pages.kit_table([[pages.QUARRY, "I. Coach", "J. Captain", "Stonewear", "Old Bank", ""]]))))
+        # A club's own page says it too. The season's table comes first, and the page fills in what the table leaves open.
+        own = pages.kit_history([["2019–2022", "Oldwear", "Old Bank"], ["2022–", "Tidewear Classic", "Vale Shipping"]])
+        self.world.answer(PORT_URL, html(pages.club_page("Port Vale Bay A.F.C.", "Q9000012", "Port Vale Bay", [("Founded", "1907")], more=own)))
+
+        code, out, err = self.crawl(self.seed)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            self.kits_of(),
+            {
+                "Harbour City": ("Anchor", "Bay Ferries"),
+                # "" says there is nobody on the shirt.
+                "Northgate United": ("Gatewear", ""),
+                "Port Vale Bay": ("Tidewear", "Vale Shipping"),
+                "Riverside Athletic": ("no word", "no word"),
+                "Old Mill": ("no word", "no word"),
+                "Quarry Town": ("no word", "no word"),
+            },
+        )
+        self.assertIn("look at this: Testland First Division 2026/27: Far Away is in the table of kits and not among the season's clubs, so that row is left out.", out)
+        self.assertNotIn(wiki.url_for("Far Away F.C."), self.world.urls())
+        self.assertEqual(self.world.urls(), ASKED)
+
+        conn = sqlite3.connect(self.db)
+        self.addCleanup(conn.close)
+        self.assertEqual(
+            conn.execute("SELECT name, kit_maker, sponsor FROM clubs WHERE kit_maker IS NOT NULL OR sponsor IS NOT NULL ORDER BY name").fetchall(),
+            [("Harbour City", "Anchor", "Bay Ferries"), ("Northgate United", "Gatewear", ""), ("Port Vale Bay", "Tidewear", "Vale Shipping")],
+        )
+
+    def test_a_sponsor_that_changes_is_a_change_and_a_table_that_goes_is_not(self) -> None:
+        def table(sponsor: str) -> str:
+            return pages.kit_table([[pages.HARBOUR, "A. Coach", "Adam Keeper", "Anchor", sponsor, ""]])
+
+        self.world.answer(NOW_URL, html(pages.season_now(more=table("Bay Ferries"))))
+        self.assertEqual(self.crawl(self.seed)[0], 0)
+        self.assertEqual(self.kits_of()["Harbour City"], ("Anchor", "Bay Ferries"))
+
+        self.world.answer(NOW_URL, html(pages.season_now(more=table("Quay Bank"))))
+        self.assertEqual(self.crawl(self.seed, "--refresh")[0], 0)
+        self.assertEqual(self.kits_of()["Harbour City"], ("Anchor", "Quay Bank"))
+
+        # The page drops its table: the bundle says nothing, and the database keeps what it had.
+        self.world.answer(NOW_URL, html(pages.season_now()))
+        self.assertEqual(self.crawl(self.seed, "--refresh")[0], 0)
+        self.assertEqual(self.kits_of()["Harbour City"], ("no word", "no word"))
+        conn = sqlite3.connect(self.db)
+        self.addCleanup(conn.close)
+        self.assertEqual(conn.execute("SELECT kit_maker, sponsor FROM clubs WHERE name = 'Harbour City'").fetchone(), ("Anchor", "Quay Bank"))
+
     def test_a_season_page_the_wiki_does_not_have(self) -> None:
         del self.world.answers[NOW_URL]
         code, out, _err = self.crawl(self.seed)

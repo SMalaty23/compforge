@@ -96,7 +96,39 @@ describe('world.db: reading', () => {
     old.exec('PRAGMA user_version = 1');
     old.close();
     expect(() => readWorld(older)).toThrow(WorldDbError);
-    expect(() => readWorld(older)).toThrow('is version 1 of the world database, and this CompForge reads version 2. The scraper brings it up to date: npm run scraper -- show');
+    expect(() => readWorld(older)).toThrow('is version 1 of the world database, and this CompForge reads version 3. The scraper brings it up to date: npm run scraper -- show');
+  });
+
+  it('reads who makes a kit and who is on the shirt: a name, nobody, or not said', () => {
+    const file = newFile();
+    const world = testland();
+    Object.assign(world.clubs[0]!, { kitMaker: 'Anchor', sponsor: 'Bay Ferries' });
+    // '' says there is nobody on the shirt; null says the source does not say.
+    Object.assign(world.clubs[1]!, { kitMaker: 'Loomwear', sponsor: '' });
+    writeWorld(file, world);
+    const kit = new Map(readWorld(file).clubs.map((c) => [c.id, [c.kitMaker, c.sponsor]]));
+    expect(kit.get('test:harbour')).toEqual(['Anchor', 'Bay Ferries']);
+    expect(kit.get('test:mill')).toEqual(['Loomwear', '']);
+    expect(kit.get('test:north')).toEqual([null, null]);
+  });
+
+  it('reads a file of version 2 as it is: it says nothing about kit makers and sponsors', () => {
+    const file = newFile();
+    writeWorld(file, testland());
+    const raw = new DatabaseSync(file);
+    raw.exec('ALTER TABLE clubs DROP COLUMN kit_maker');
+    raw.exec('ALTER TABLE clubs DROP COLUMN sponsor');
+    raw.exec('PRAGMA user_version = 2');
+    raw.close();
+    const read = readWorld(file);
+    expect(read.clubs.map((c) => [c.name, c.kitMaker, c.sponsor])).toEqual([['Harbour City', null, null], ['Mill Town', null, null], ['Northgate United', null, null]]);
+    expect(read.competitions).toEqual(testland().competitions);
+    // What is about the game is written into it like into any other, and it stays version 2.
+    decideClub(file, 'test:north', null);
+    expect(readWorld(file).clubs.find((c) => c.id === 'test:north')!.match).toMatchObject({ status: 'rejected' });
+    const again = new DatabaseSync(file);
+    expect((again.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(2);
+    again.close();
   });
 
   it('gives a club its squad in the order the source lists it', () => {

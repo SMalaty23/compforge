@@ -9,6 +9,6 @@ __all__ = ["BUNDLE_FORMAT", "SCHEMA_VERSION"]
 #: The `format` of a bundle file this version reads and writes.
 BUNDLE_FORMAT = "compforge-world/1"
 
-#: `PRAGMA user_version` of a world.db made by this version. 2 added squad_players; a file of
-#: version 1 gets the table the next time it is opened.
-SCHEMA_VERSION = 2
+#: `PRAGMA user_version` of a world.db made by this version. 2 added squad_players; 3 added a club's
+#: kit maker and sponsor. An older file gets what it lacks the next time it is opened.
+SCHEMA_VERSION = 3

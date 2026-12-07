@@ -82,7 +82,7 @@ describe('the dev server and the world database', () => {
     db.exec('PRAGMA user_version = 99');
     db.close();
     const other = worldAnswer(older, game);
-    expect(other.state === 'none' && other.message).toContain('is version 99 of the world database, and this CompForge reads version 2');
+    expect(other.state === 'none' && other.message).toContain('is version 99 of the world database, and this CompForge reads version 3');
   });
 
   it('writes a decision, with what the matcher found, and takes it back', () => {

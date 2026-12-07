@@ -155,6 +155,13 @@ class _Clubs:
         self._named(key, link.text, in_table)
         return key
 
+    def known(self, link: wiki.Link | None, name: str) -> str | None:
+        """The id of a club that was met before, by its link or by its name. No page is read for it."""
+        if link is None or link.missing:
+            key = "name:" + (link.title if link is not None else name)
+            return key if key in self.clubs else None
+        return self._by_title.get(link.title)
+
     def _named(self, key: str, name: str, in_table: bool) -> None:
         names = self.clubs[key].table_names if in_table else self.clubs[key].list_names
         if name and name not in names:
@@ -218,9 +225,12 @@ def _games(rows: list[dict[str, Any]]) -> int | None:
     return games if rest == 0 and games >= 1 else None
 
 
-def _season(page: wiki.SeasonPage, clubs: _Clubs, report: Report, name: str, read_on: str) -> tuple[dict[str, Any], list[tuple[str, wiki.ListedClub]]]:
-    """A season as a bundle has it, and its own list of clubs with where each plays. `read_on` is the day
-    its page was read ("2026-12-03"): a season is over or not on a day."""
+def _season(
+    page: wiki.SeasonPage, clubs: _Clubs, report: Report, name: str, read_on: str
+) -> tuple[dict[str, Any], list[tuple[str, wiki.ListedClub]], dict[str, wiki.KitDeal]]:
+    """A season as a bundle has it, its own list of clubs with where each plays, and what its page says
+    about its clubs' kits. `read_on` is the day its page was read ("2026-12-03"): a season is over or not
+    on a day."""
     assert page.season is not None
     label = f"{name} {page.season.label}"
     listed: list[tuple[str, wiki.ListedClub]] = []
@@ -293,7 +303,17 @@ def _season(page: wiki.SeasonPage, clubs: _Clubs, report: Report, name: str, rea
         season["table"] = tables[0][1]
     elif tables:
         season["tables"] = [{"stage": stage, "rows": rows} for stage, rows in tables]
-    return season, listed
+
+    # The kit table speaks of the season's own clubs. A row about anybody else is said and left out:
+    # no page is read for a club only this table names.
+    wears: dict[str, wiki.KitDeal] = {}
+    for deal in page.kits:
+        key = clubs.known(deal.club, deal.name)
+        if key is None or key not in order:
+            report.notes.append(f"{label}: {deal.name} is in the table of kits and not among the season's clubs, so that row is left out.")
+        else:
+            wears.setdefault(key, deal)
+    return season, listed, wears
 
 
 # ---------------------------------------------------------------------------
@@ -309,6 +329,8 @@ def crawl(seed: Seed, fetcher: Fetcher) -> tuple[dict[str, Any], Report]:
     competitions: list[dict[str, Any]] = []
     #: club id -> what the newest season's list says about it
     where: dict[str, wiki.ListedClub] = {}
+    #: club id -> what the page of its league's newest season says about its kit
+    wears: dict[str, wiki.KitDeal] = {}
 
     def article(title: str) -> Page:
         page = fetcher.get(wiki.url_for(title))
@@ -348,7 +370,11 @@ def crawl(seed: Seed, fetcher: Fetcher) -> tuple[dict[str, Any], Report]:
                     continue
                 if any(s["season"] == page.season.year for s in seasons):
                     continue
-                season, listed = _season(page, clubs, report, league.name, got.fetched[:10])
+                season, listed, kits = _season(page, clubs, report, league.name, got.fetched[:10])
+                if not seasons:
+                    # Only the newest season says what a club wears now: the one before it is last year's kit.
+                    for key, deal in kits.items():
+                        wears.setdefault(key, deal)
                 seasons.append(season)
                 for key, entry in listed:
                     where.setdefault(key, entry)  # the newest season is read first, and it is the one that counts
@@ -395,6 +421,16 @@ def crawl(seed: Seed, fetcher: Fetcher) -> tuple[dict[str, Any], Report]:
         entry.update({k: v for k, v in values.items() if v is not None})
         if page is not None and page.colors:
             entry["colors"] = list(page.colors)
+        # Kit maker and sponsor: the season's table first, then the club's own page. "" says there is
+        # nobody; a key that is left out says nothing, and the loader then leaves what it has.
+        deal = wears.get(key)
+        for name, by_season, by_page in (
+            ("kitMaker", deal.maker if deal is not None else None, page.kit_maker if page is not None else None),
+            ("sponsor", deal.sponsor if deal is not None else None, page.sponsor if page is not None else None),
+        ):
+            said = by_season if by_season is not None else by_page
+            if said is not None:
+                entry[name] = said
         if page is not None and page.squad:
             entry["squad"] = [_player(player) for player in page.squad]
         elif key in newest:

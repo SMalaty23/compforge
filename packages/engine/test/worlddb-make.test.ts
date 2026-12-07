@@ -97,7 +97,7 @@ function squadList(): WorldPlayer[] {
 function worldClub(over: Partial<WorldClub> = {}): WorldClub {
   return {
     id: 'made-up:1', countryId: 'EG', name: 'Nile City', officialName: 'Nile City Sporting Club', shortName: 'NCY', city: 'Nile City', stadium: null, capacity: null,
-    founded: 1931, colors: ['#cc0000', '#ffffff'], source: 'made-up', url: null, squad: squadList(), match: null, candidates: [], ...over,
+    founded: 1931, colors: ['#cc0000', '#ffffff'], kitMaker: null, sponsor: null, source: 'made-up', url: null, squad: squadList(), match: null, candidates: [], ...over,
   };
 }
 

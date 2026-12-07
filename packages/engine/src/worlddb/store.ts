@@ -18,10 +18,15 @@ import { matchWorld, type MatchRun } from './match.ts';
 import type { ClubMatch, MatchCandidate, MatchStatus, WorldClub, WorldCompetition, WorldCountry, WorldData, WorldFormat, WorldKind, WorldPlayer, WorldPosition, WorldSeason, WorldTable } from './types.ts';
 
 /**
- * `PRAGMA user_version` of a world.db this code can read: `SCHEMA_VERSION` of the scraper.
- * Version 2 added the squads (`squad_players`).
+ * `PRAGMA user_version` of a world.db as the scraper makes it now: its `SCHEMA_VERSION`.
+ * Version 2 added the squads (`squad_players`), version 3 a club's kit maker and sponsor.
  */
-export const WORLD_SCHEMA_VERSION = 2;
+export const WORLD_SCHEMA_VERSION = 3;
+/**
+ * The oldest version this code still reads. A file of version 2 says nothing about kit makers
+ * and sponsors, and is read as that: it does not have to be brought up to date first.
+ */
+export const WORLD_SCHEMA_OLDEST = 2;
 
 /** Something about the file that the person at the keyboard can put right. */
 export class WorldDbError extends Error {}
@@ -38,9 +43,9 @@ function open(file: string, readOnly: boolean): DatabaseSync {
   }
   try {
     const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-    if (version !== WORLD_SCHEMA_VERSION) {
+    if (version < WORLD_SCHEMA_OLDEST || version > WORLD_SCHEMA_VERSION) {
       // The scraper brings an older file up to date whenever it opens it, and loses nothing doing so.
-      const how = version > 0 && version < WORLD_SCHEMA_VERSION ? '. The scraper brings it up to date: npm run scraper -- show' : '';
+      const how = version > 0 && version < WORLD_SCHEMA_OLDEST ? '. The scraper brings it up to date: npm run scraper -- show' : '';
       throw new WorldDbError(`${file} is version ${version} of the world database, and this CompForge reads version ${WORLD_SCHEMA_VERSION}${how}`);
     }
     db.exec('PRAGMA foreign_keys = ON');
@@ -149,11 +154,15 @@ function read(db: DatabaseSync): WorldData {
     list.push({ name: String(r.name), number: num(r.number), position: text(r.position) as WorldPosition | null, nation: text(r.nation), sourceId: text(r.source_id) });
     squads.set(String(r.club_id), list);
   }
-  const clubs: WorldClub[] = all(db, `SELECT club_id, country_id, name, official_name, short_name, city, stadium, stadium_capacity, founded, color1, color2, color3, source, source_url
+  // A file of version 2 has no kit maker and no sponsor: it says nothing about them.
+  const columns = new Set(all(db, 'PRAGMA table_info(clubs)').map((r) => String(r.name)));
+  const kit = columns.has('kit_maker') && columns.has('sponsor') ? 'kit_maker, sponsor' : 'NULL AS kit_maker, NULL AS sponsor';
+  const clubs: WorldClub[] = all(db, `SELECT club_id, country_id, name, official_name, short_name, city, stadium, stadium_capacity, founded, color1, color2, color3, ${kit}, source, source_url
     FROM clubs ORDER BY name, club_id`).map((r) => ({
     id: String(r.club_id), countryId: text(r.country_id), name: String(r.name), officialName: text(r.official_name), shortName: text(r.short_name),
     city: text(r.city), stadium: text(r.stadium), capacity: num(r.stadium_capacity), founded: num(r.founded),
     colors: [r.color1, r.color2, r.color3].flatMap((c) => (typeof c === 'string' && c !== '' ? [c] : [])),
+    kitMaker: text(r.kit_maker), sponsor: text(r.sponsor),
     source: String(r.source), url: text(r.source_url), squad: squads.get(String(r.club_id)) ?? [],
     match: matches.get(String(r.club_id)) ?? null, candidates: candidates.get(String(r.club_id)) ?? [],
   }));

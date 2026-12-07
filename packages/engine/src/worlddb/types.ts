@@ -139,6 +139,13 @@ export interface WorldClub {
   founded: number | null;
   /** `#rrggbb`, the main colour first. */
   colors: string[];
+  /**
+   * Who makes the club's kit, as the source has it now: a name, `''` when the source says nobody
+   * does, null when it does not say.
+   */
+  kitMaker: string | null;
+  /** The name on the front of its shirt, said the same way. */
+  sponsor: string | null;
   source: string;
   url: string | null;
   /** The first team in the source's order; empty when the source lists none. */

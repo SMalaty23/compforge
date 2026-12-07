@@ -9,7 +9,10 @@ What is read, and from where on the page:
   - the infobox: label and value rows, the "Current:" season of a league, the seasons before
     and after a season, the club's home kit;
   - a season's league tables (the tables with Pos, Team, Pld ... Pts) with the heading they
-    stand under, and its list of clubs (Team, Location, Stadium, Capacity).
+    stand under, and its list of clubs (Team, Location, Stadium, Capacity);
+  - who makes a club's kit and whose name is on its shirt: a season's table of it ("Personnel
+    and kits"), and a club's own list of them period by period, of which only a period that is
+    still on counts.
 
 It reads what the page says and adds nothing: a number it cannot read is left out.
 """
@@ -602,6 +605,92 @@ def club_list(found: list[Table]) -> list[ListedClub]:
     return []
 
 
+# -- who makes a club's kit, and whose name is on the shirt ---------------------------
+
+#: A cell that says there is nobody, and a cell that says nothing (both in lower case).
+_NO_ONE = frozenset(["none", "no sponsor", "no shirt sponsor", "no main sponsor", "unsponsored", "—", "–", "-", "−"])
+_NOT_SAID = frozenset(["", "tba", "tbd", "tbc", "to be announced", "to be confirmed", "to be determined", "?", "unknown", "n/a"])
+#: The longest text that is still taken as a name. A longer cell is a remark.
+_NAME_LENGTH = 80
+
+_MAKER_HEAD = re.compile(r"\b(kit|shirt|apparel)\s+(manufacturer|maker|supplier|brand|provider)s?\b|^\s*(manufacturer|supplier|outfitter)s?\s*$", re.IGNORECASE)
+_SPONSOR_HEAD = re.compile(r"sponsor", re.IGNORECASE)
+#: A sponsor's column that is not the front of the shirt.
+_OTHER_SPONSOR = re.compile(r"sleeve|back|rear|short|sock|other|secondary|additional|training", re.IGNORECASE)
+
+
+def _named_in(cell: Node | None) -> str | None:
+    """What a cell about a kit says: a name; "" when it says there is nobody; None when it says nothing."""
+    if cell is None:
+        return None
+    words = ", ".join(cell.text().split("\n")).strip()
+    low = words.lower()
+    if low in _NOT_SAID or len(words) > _NAME_LENGTH:
+        return None
+    return "" if low in _NO_ONE else words
+
+
+def _heads(table: Table) -> tuple[list[str], list[list[Node]]]:
+    """The column heads of a table and the rows under them, with a second row of heads folded into the first:
+    "Shirt sponsor" over "Chest" and "Sleeve" is "Shirt sponsor Chest" and "Shirt sponsor Sleeve"."""
+    heads = list(table.head)
+    rows = table.rows
+    if rows and len(rows[0]) == len(heads) and all(cell.tag == "th" for cell in rows[0]):
+        below = [cell.line() for cell in rows[0]]
+        if below != heads:
+            heads = [top if under in (top, "") else f"{top} {under}".strip() for top, under in zip(heads, below)]
+            rows = rows[1:]
+    return heads, rows
+
+
+def _kit_columns(heads: list[str]) -> tuple[int | None, int | None]:
+    """Which column names the kit's maker and which the sponsor on the front of the shirt."""
+    maker = next((i for i, h in enumerate(heads) if _MAKER_HEAD.search(h) and not _SPONSOR_HEAD.search(h)), None)
+    sponsor = next((i for i, h in enumerate(heads) if _SPONSOR_HEAD.search(h) and not _MAKER_HEAD.search(h) and not _OTHER_SPONSOR.search(h)), None)
+    return maker, sponsor
+
+
+@dataclass(frozen=True)
+class KitDeal:
+    club: Link | None
+    #: The words in the club's cell.
+    name: str
+    #: Who makes the kit: a name, "" when the page says nobody does, None when it does not say.
+    maker: str | None
+    #: The name on the front of the shirt, read the same way.
+    sponsor: str | None
+
+
+def kit_deals(found: list[Table]) -> list[KitDeal]:
+    """A season's own table of who makes each club's kit and whose name is on its shirt ("Personnel and kits"):
+    the first table with a club column and a column for the kit's maker or for the shirt's sponsor."""
+    for table in found:
+        heads, rows = _heads(table)
+        low = [h.strip().lower() for h in heads]
+        club = next((i for i, h in enumerate(low) if h in ("team", "club")), None)
+        maker, sponsor = _kit_columns(heads)
+        if club is None or (maker is None and sponsor is None) or "pts" in low or "pld" in low:
+            continue
+        out: list[KitDeal] = []
+        for cells in rows:
+            if len(cells) <= club:
+                continue
+            name = cells[club].line()
+            if name == "":
+                continue
+
+            def said(index: int | None) -> str | None:
+                return None if index is None or index >= len(cells) else _named_in(cells[index])
+
+            linked = links(cells[club])
+            deal = KitDeal(club=linked[0] if linked else None, name=name, maker=said(maker), sponsor=said(sponsor))
+            if deal.maker is not None or deal.sponsor is not None:
+                out.append(deal)
+        if out:
+            return out
+    return []
+
+
 # ---------------------------------------------------------------------------
 # what the three kinds of page say
 # ---------------------------------------------------------------------------
@@ -700,6 +789,8 @@ class SeasonPage:
     ends: str | None = None
     #: The dates stop at a dash: "21 August 2026 –".
     open_ended: bool = False
+    #: Who makes each club's kit and whose name is on its shirt, when the page has a table that says so.
+    kits: tuple[KitDeal, ...] = ()
 
     @property
     def names_champions(self) -> bool:
@@ -764,6 +855,7 @@ def read_season(text: str) -> SeasonPage | None:
         tables=tuple(league_tables(found)),
         ends=ends,
         open_ended=open_ended,
+        kits=tuple(kit_deals(found)),
     )
 
 
@@ -874,6 +966,81 @@ class ClubPage:
     colors: tuple[str, ...]
     #: Its first-team squad as the page lists it. Empty when the page has no such list.
     squad: tuple[SquadPlayer, ...] = ()
+    #: Who makes its kit now, by the page's own list of kit makers and sponsors period by period: a name,
+    #: "" when the page says nobody does, None when it does not say.
+    kit_maker: str | None = None
+    #: The name on the front of its shirt now, read the same way.
+    sponsor: str | None = None
+
+
+# -- a club's kit maker and sponsor, period by period ----------------------------------------
+
+_HEADING = re.compile(r"<h([2-5])\b[^>]*>(.*?)</h\1>", re.IGNORECASE | re.DOTALL)
+_TAG = re.compile(r"<[^>]+>")
+#: A heading such a list can stand under.
+_KIT_HEADING = re.compile(r"\bkits?\b|sponsor|manufactur|supplier", re.IGNORECASE)
+_PERIOD_HEADS = frozenset(["period", "periods", "years", "year", "season", "seasons", "dates"])
+_DASH = "–—−-"
+#: What a period that is still on has after its last dash. One page writes a missing end as "0000".
+_NO_END = frozenset(["", "present", "now", "current", "date", "today", "0000"])
+#: A part of a page that is longer than this is not read: such a list is a few thousand characters.
+_KIT_PART = 300_000
+
+
+def _kit_parts(text: str) -> list[str]:
+    """The parts of a page under a heading about kits or sponsors, each from its heading to the next heading
+    of its own level or above. A club's page can be over a megabyte; these parts are not."""
+    found = [(match.start(), int(match.group(1)), _TAG.sub("", match.group(2))) for match in _HEADING.finditer(text)]
+    parts: list[str] = []
+    for index, (start, level, words) in enumerate(found):
+        if not _KIT_HEADING.search(words):
+            continue
+        end = next((at for at, other, _words in found[index + 1 :] if other <= level), len(text))
+        if end - start <= _KIT_PART:
+            parts.append(text[start:end])
+    return parts
+
+
+def _running(period: str) -> bool:
+    """Whether a period is still on: it names a year, and after its last dash it names no end
+    ("2022–", "2025–present"), or it says "since 2022". "2024–25" is a season with an end."""
+    words = period.strip().lower()
+    if re.fullmatch(r"(since|from)\s+(1[89]\d\d|20\d\d)", words):
+        return True
+    match = re.search(rf"[{_DASH}]\s*([^{_DASH}]*)$", words)
+    if match is None:
+        return False
+    return _YEAR.search(words[: match.start()]) is not None and match.group(1).strip() in _NO_END
+
+
+def read_kit(text: str) -> tuple[str | None, str | None]:
+    """Who makes a club's kit and whose name is on the front of its shirt now, as the club's own page lists
+    them period by period: (maker, sponsor), each a name, "" when the page says there is nobody, None when
+    it does not say.
+
+    Only a period that is still on counts. A period with an end ("2019–2022", "2024–25") is the past, or
+    may be: the page does not say on which day it was written. When several rows are still on and do not
+    say the same, nothing is read for that column.
+    """
+    for part in _kit_parts(text):
+        for table in tables(parse_html(part)):
+            heads, rows = _heads(table)
+            period = next((i for i, h in enumerate(heads) if _label(h) in _PERIOD_HEADS), None)
+            maker, sponsor = _kit_columns(heads)
+            if period is None or (maker is None and sponsor is None):
+                continue
+            on = [cells for cells in rows if len(cells) > period and _running(cells[period].line())]
+
+            def said(index: int | None) -> str | None:
+                if index is None or not on:
+                    return None
+                values = {_named_in(cells[index]) if index < len(cells) else None for cells in on}
+                return next(iter(values)) if len(values) == 1 else None
+
+            result = (said(maker), said(sponsor))
+            if result != (None, None):
+                return result
+    return (None, None)
 
 
 def _infobox_part(text: str) -> str:
@@ -897,11 +1064,14 @@ def read_club(text: str) -> ClubPage | None:
     if facts is None:
         return None
     squad = read_squad(text)
+    kit_maker, sponsor = read_kit(text)
     box = infobox(parse_html(_infobox_part(text)))
     if box is None:
-        return ClubPage(facts, None, None, None, None, None, None, (), squad)
+        return ClubPage(facts, None, None, None, None, None, None, (), squad, kit_maker, sponsor)
     return ClubPage(
         squad=squad,
+        kit_maker=kit_maker,
+        sponsor=sponsor,
         facts=facts,
         name=box.title or None,
         official_name=box.first_line("full name"),
