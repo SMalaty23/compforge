@@ -33,7 +33,7 @@ export type WorldLoad =
  */
 export interface RefreshState {
   step: 'idle' | 'running' | 'done' | 'failed';
-  /** The countries that are read again, by their codes in the file (`EG`). */
+  /** The countries that are read again, by their codes in the file (`EG`). Before a reading: the ones one would read. */
   countries: string[];
   /** Countries of the file the scraper has no seed for: they are not read again. */
   without: string[];
@@ -44,6 +44,8 @@ export interface RefreshState {
   ended: string | null;
   /** Why it stopped, when it failed. */
   message: string | null;
+  /** True when the pages kept on this PC are read again and the network is asked for nothing (a switch for trying the button). */
+  offline?: boolean;
 }
 
 export const NO_REFRESH: RefreshState = { step: 'idle', countries: [], without: [], lines: [], started: null, ended: null, message: null };

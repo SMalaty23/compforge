@@ -219,14 +219,21 @@ export interface Refresher {
  * One reading at a time. The state is kept for as long as the dev server runs, so a page that
  * is opened again still says how the last reading went.
  */
-export function refresher(file: () => string, run: RunScraper = runScraper, options: { seeds?: string; now?: () => Date } = {}): Refresher {
+export function refresher(file: () => string, run: RunScraper = runScraper, options: { seeds?: string; now?: () => Date; offline?: boolean } = {}): Refresher {
   const now = options.now ?? ((): Date => new Date());
-  let state: RefreshState = NO_REFRESH;
+  const offline = options.offline ?? process.env.COMPFORGE_REFRESH_OFFLINE === '1';
+  const NONE: RefreshState = { ...NO_REFRESH, ...(offline ? { offline } : {}) };
+  let state: RefreshState = NONE;
   let running: Promise<void> = Promise.resolve();
   const failed = (message: string, from: Partial<RefreshState> = {}): RefreshState => (
-    { ...NO_REFRESH, ...from, step: 'failed', started: from.started ?? now().toISOString(), ended: now().toISOString(), message });
+    { ...NONE, ...from, step: 'failed', started: from.started ?? now().toISOString(), ended: now().toISOString(), message });
+  /** Before any reading: the countries one would read, so the screen can say so before the button is pressed. */
+  const idle = (): RefreshState => {
+    const plan = refreshPlan(file(), options.seeds);
+    return 'error' in plan ? NONE : { ...NONE, ...plan };
+  };
   return {
-    state: () => state,
+    state: () => (state.step === 'idle' ? idle() : state),
     settled: () => running,
     start() {
       if (state.step === 'running') return state;
@@ -240,11 +247,11 @@ export function refresher(file: () => string, run: RunScraper = runScraper, opti
           plan,
         ));
       }
-      const mine: RefreshState = { ...NO_REFRESH, ...plan, step: 'running', started: now().toISOString() };
+      const mine: RefreshState = { ...NONE, ...plan, step: 'running', started: now().toISOString() };
       state = mine;
       const said: string[] = [];
       const errors: string[] = [];
-      running = run(refreshArgs(target, plan.countries), (line) => {
+      running = run(refreshArgs(target, plan.countries, offline), (line) => {
         said.push(line);
         if (/^(Nothing was (read|loaded)|The crawl stopped)/.test(line)) errors.push(line);
         if (state === mine || state.started === mine.started) state = { ...state, lines: said.slice(-LINES_KEPT) };
