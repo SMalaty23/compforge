@@ -5,7 +5,8 @@ Samer's paper, as he pasted it into the chat of another session on 6 Dec 2026. T
 his. Only the Markdown was put back by Claude: headings, tables and lists (the numbers on the
 steps of §3.1 and on the questions of §7 are part of that; the paste had lost every list
 mark). What Claude found when checking the paper against the stock files and against what
-CompForge already does is in the last part, under its own heading.
+CompForge already does is in the part "Checked against the stock files", under its own
+heading. What was built from the paper is in the last part, "As built".
 
 Three names differ from this repo: the paper's TEAM_ENTRY.md is ENTRY.md here, its
 KNOCKOUT_QUALIFICATION.md is KNOCKOUT.md, and KITS.md is not in the repo (the kit maker, M6,
@@ -290,3 +291,57 @@ Noted here and put to Samer. Until he says otherwise, the earlier answer stands.
 - So CAF's "fixed 5" are all the African national teams the game has. The nine places CAF had in 2026 would take four national teams that are not in the game, and CONCACAF's six would take four more.
 - The game's World Cup is first played in 2030 (`schedule_year_start 2030`, every four years; CLAUDE.md §4.6). Who qualifies for that one is not known to anybody yet.
 - The pots are a list of rows, not a rule: UEFA's 27 are split 6, 6 and 15, and each of the twelve groups names the two pots its third and fourth club come from. CAF's pot feeds five groups. Another number of clubs in a list is another draw, and stock has one World Cup to copy.
+
+---
+
+# As built (Claude, 6 Dec 2026)
+
+Written by Claude, not by Samer: what CompForge does with §1 and §2 of the paper (milestone M5c). The rules are in CLAUDE.md: §6 has the engine, §7 the screens, §8 the dry run, §12 what Samer answered and what is open. The paper's competition numbers are object ids; this part uses the addresses of the table under "What holds".
+
+**Not built:** §3, the sync engine (M5d). Of §4 to §6 Samer picked on 6 Dec 2026 what is to be closed (CLAUDE.md §12): nothing of the simulator's for now; cups, sponsor and kit maker and crest pictures for the scraper; the rows each block writes, a collector block and an exit to a continental cup for the Builder. None of those is built yet.
+
+## §1, the analyzer
+
+- **The done-when holds.** Every stage and group of stock has a job, and none is unknown: 104 competitions, 440 stages, 1,357 groups. Samer was shown the sentences of every stage of the World Cup and of the Champions League on 6 Dec 2026 and said of both: "Yes, they read right".
+- **The nine jobs are the paper's. Four more are Claude's,** for what "What the nine jobs do not cover" lists: Draw pot (a draw is made from it), Relay (it takes clubs by place and deals them on by place; stock has none), Section, Filled by the game.
+- **Where a detector is not the paper's own words:**
+  - *Sorter:* `standings_sort` on a pot or on its SETUP stage, since the key is on 69 groups and 3 stages.
+  - *Special rule:* any of eight keys that change how clubs are placed, not the World Cup's alone.
+  - *Pass-through:* the paper's definition, and a key on the pot's stage counts for the pot. That gives the 14 of the table above.
+  - *Dead:* a pot nothing enters; a pot nothing leaves while no place of it is kept at season end and it has no rule key; a stage with no group that carries nothing but its type.
+- **The chips and the sentences are on all three boards,** as the paper asks: the Structure view, the Builder and the Bracket.
+- **The sentences are made from the files and say what is not known.** The paper's examples next to what the app says:
+
+| the paper | the app |
+|---|---|
+| "Receives the 51 entrants from 5 fixed lists" | "5 pots of 2 to 27, 51 places. Each is an entry pool: 51 named teams. Each is put in order by TEAMRATING (read as overallrating of teams.txt)." |
+| "Splits UEFA's 27: odd ranks 1–11 → pot A, even 2–12 → pot B, 13–27 → pot C" | on UEFA's list: "Places 1, 3, 5, 7, 9 and 11 go to S2/G1, places 2, 4, 6, 8, 10 and 12 go to S2/G2 and places 13 to 27 go to S2/G3." |
+| "Each group draws 1 from pot A/B, 1 from pot C, 2 from other confederations" | on the first pot of `S3`: "4 teams are drawn into it: 1 from S2/G1, 1 from S2/G3, 1 from S2/G4 and 1 from S2/G5." |
+| "Ranks the 12 third-placed teams across groups" | "Takes the teams placed 3rd in 12 groups of S4. Ranks its 12 teams by what they did in S4 (POINTS, GOALDIFF, GOALSFOR, WINS): the whole record comes along (advance_standingskeep). Places 1 to 8 go to S5B/G1. Nothing reads places 9 to 12: those teams are out." |
+| "Places the best 8 thirds into the R32 with the 2026 matrix" | "Carries advance_2026_wc_third_place_setup with S4: taken to seat the best third-placed teams by FIFA's table of combinations for 2026. That is KNOCKOUT.md's reading; no test in the game has shown it and the dry run does not apply it." |
+| "Copies its teams 1:1 into Group A. Does nothing else." | "Copies its 4 teams 1:1 into S4/G1 (Group A). Does nothing else." |
+| "Nothing enters / nothing leaves" | "Holds no group: nothing enters it and nothing leaves it. What an empty stage does in the game is not known." |
+| "12 groups of 4, single round" | "12 groups of 4, single round." |
+
+- **The pot the paper calls "knocked out by a random draw" says so:** "A draw is made from it: 12 of its 15 teams are drawn into 12 groups of S3. 3 are never drawn: nothing takes them on."
+- **Found while the sentences were written: a draw that only settles an order.** After the round of 16 the Champions League, the Europa League and the UECL each have a pot of two for every tie. A draw is made from it, but both clubs go into the one tie, so who meets whom is fixed. The sentence says so.
+- **Computed for each competition,** as the paper asks: its setup stages, its pass-throughs, what is dead, the lines that would go, and the who-can-meet-whom matrix (entry pool against entry pool for every played stage, with the stage a protected draw keeps apart). The matrix has no view of its own; it is one part of the check.
+
+## §2, the simplifier
+
+- **The done-when holds.** The World Cup simplifies to 4 setup stages and passes the check. The Champions League and the EC Qualifiers show their pass-throughs. The golden test passes on stock as it is: the simplifier only reads the loaded files, and a simplification is an operation of a project.
+- **§2.1, the World Cup, as the paper has it.** `S3` and its twelve pots go, the 48 draw rows name the twelve groups, the 48 copy rows and the 48 standings rows go, and so does the stage's one settings row. That is 13 objects and 110 lines. **The paper's "(−13 rows)" are the 13 lines of compobj.txt.** No stage is renamed.
+- **§2.2, the three rules.**
+  - *Pass-through collapse* is the only rule that ever takes anything out. Its proof pattern is looked up in the files each time: for the World Cup, the 72 rows that are a draw out of a pot straight into a table.
+  - *Dead removal* takes nothing out. Every dead thing of stock is the empty first stage of a play-off, and nobody knows what the game does with one. Samer was asked on 6 Dec 2026 and picked "Show only".
+  - *Duplicate sorter* is a suggestion only, as the paper says. Stock has none.
+- **"Never simplify"** is kept by what a pass-through is (a sorter, a collector, a pot with a rule key, a fill target and anything a settings key or `UpdateTable` names is none) and by the simplifier itself (a pot splitter stays).
+- **More stays than the paper's list asks for,** each with its reason on screen (CLAUDE.md §6 has all of them). Stock's two cases: the Champions League's `S11/G1` and the EC Qualifiers' `S2/G1` are pass-throughs by the paper's rule, and taking either out would leave a stage whose groups start at `G2`. Stock has no such stage, so CompForge shows them and takes neither out.
+- **§2.3, the policy.**
+  - *Stock competitions:* a note "Could be simplified: 13 objects and 110 lines fewer, and nothing changes." with a "Simplify..." button that opens the before and after. Nothing is ever taken out by itself. The note is the simplifier's own and no validator issue, so the validator's counts stay as they are.
+  - *New competitions* are **not** built lean. Samer picked "Stock shape, Simplify button" on 6 Dec 2026: they are built like their stock originals and get the same note and button. As it turned out, no format of the Builder has anything to take out: a format copies its original from the part that is played on, and the World Cup's pots lie before its group stage. A board put together by hand can have such a pot.
+  - *The equivalence check* is the paper's five (the entrants, the pots, who can meet whom, every team's path, the competition's table) and three around them: nothing else in the files changes, the validator says the same before and after, and the dry run plays the competition 20 times before and after with the same seeds and gets the same games. Anything that differs refuses the simplification, with the reason.
+  - *The log* is the project's own list, which an export writes into `project.json`; there is no file called changes.log. *Undo* is one click, on the competition and in the validator's panel.
+  - Added: a project records what went, and every time it is built the check is made again. A simplification that can no longer be made is not applied, says why, and holds the export until it is taken off.
+- **"Equivalent" is by the dry run's reading of the files:** the same club in every place of every group that stays, whatever the draws and the results are. It is not a test in the game. Whether the game plays the World Cup without `S3` as it plays stock's, only a test there can say (CLAUDE.md §12 item 43).
+- **Command line:** `compforge simplify <project> [<competition>]` lists what the simplifier finds and, for one competition, the check part by part. It writes nothing.
