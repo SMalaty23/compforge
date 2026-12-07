@@ -74,6 +74,12 @@ const ZONE_KEYS: readonly (readonly [zone: keyof Zones, slot: string, label: str
   ['relegationPlayoff', 'info_slot_releg_poss', 'info_label_slot_releg_playoff', 'relegation play-off'],
 ];
 
+/** The two settings keys a zone is written with: the place itself (`info_slot_*`) and its label (`info_label_slot_*`). */
+export function zoneKeys(zone: keyof Zones): readonly [slot: string, label: string] {
+  const [, slot, label] = ZONE_KEYS.find(([z]) => z === zone)!;
+  return [slot, label];
+}
+
 /** A place can be in one zone only (the champion's place may also be a promotion place, as in stock). */
 export function checkZones(zones: Zones | undefined, slots: number, what: string): void {
   if (!zones) return;

@@ -174,10 +174,12 @@ export interface BlocksReport {
 }
 
 /** What a wire's target gets: a place of an earlier group, or a club put in by a fill task. */
-type Incoming = { wire: BlockWire; source: Block; output: number };
+export type Incoming = { wire: BlockWire; source: Block; output: number };
 
-interface Resolved {
+/** A board worked out: what `blocksFromOptions` writes from, and what says whose every written row is (block-rows.ts). */
+export interface BoardPlan {
   report: BlocksReport;
+  /** The stage blocks in the order they are listed: stage 1, 2, 3... of the competition. */
   stages: StageBlock[];
   stageOf: Map<BlockId, number>;
   /** Per stage block: the wires that fill it, expanded club by club, entries first. */
@@ -189,7 +191,7 @@ interface Resolved {
 
 const ROUND_BY_TIES: Readonly<Record<number, string>> = { 2: 'SEMI', 4: 'QUARTER', 8: 'ROUND16', 16: 'ROUND32', 32: 'ROUND64' };
 
-function resolve(o: BlocksOptions): Resolved {
+export function planBoard(o: BlocksOptions): BoardPlan {
   const blocks: Record<BlockId, BlockReport> = {};
   const wires: Record<string, WireReport> = {};
   const problems: string[] = [];
@@ -259,7 +261,7 @@ function resolve(o: BlocksOptions): Resolved {
   // --- wires ---
   const incoming = new Map<BlockId, Incoming[]>(stages.map((b) => [b.id, []]));
   const fills = new Map<BlockId, Incoming[]>(stages.map((b) => [b.id, []]));
-  const exits: Resolved['exits'] = new Map();
+  const exits: BoardPlan['exits'] = new Map();
   /** Per source: how many stage wires and how many exit wires take each output. */
   const takenBy = new Map<BlockId, { stage: number[]; exit: ExitKind[][] }>();
   /** Entries that are wired to a table or a pot: a spare one gives no club, and is wired all the same. */
@@ -457,11 +459,11 @@ function resolve(o: BlocksOptions): Resolved {
 
 /** What is filled, what is taken and what is wrong, block by block and wire by wire. Never throws. */
 export function inspectBlocks(o: BlocksOptions): BlocksReport {
-  return resolve(o).report;
+  return planBoard(o).report;
 }
 
 /** The place of an earlier group that output number `k` (from 0) of a stage block stands for. */
-function sourceOf(block: StageBlock, stage: number, k: number): SlotSource {
+export function sourceOf(block: StageBlock, stage: number, k: number): SlotSource {
   switch (block.type) {
     case 'groups':
       // Winners of every group first, then the runners-up...
@@ -473,7 +475,34 @@ function sourceOf(block: StageBlock, stage: number, k: number): SlotSource {
   }
 }
 
-const ZONE_OF: Readonly<Record<ExitKind, keyof Zones>> = {
+/**
+ * The fill tasks of the entries wired into a table or a pot, in wire order (the order matters:
+ * ENTRY.md §1). A drawn pot is filled in order, as the FA Cup's pots are. A fallback row is
+ * written in its turn and takes no place.
+ */
+export function entryFills(o: BlocksOptions, b: StageBlock): { entry: EntryBlock; fill: FillSpec }[] {
+  const byId = new Map(o.blocks.map((block) => [block.id, block]));
+  const out: { entry: EntryBlock; fill: FillSpec }[] = [];
+  let slot = 1;
+  for (const wire of o.wires) {
+    const entry = wire.to === b.id ? byId.get(wire.from) : undefined;
+    if (!entry || !isEntryBlock(entry)) continue;
+    if (entry.type === 'entryLeague') out.push({ entry, fill: b.type === 'pot' && b.drawn ? { league: entry.league, inOrder: true } : { league: entry.league } });
+    else if (entry.type === 'entryClubs') out.push({ entry, fill: { teams: entry.teams, firstSlot: slot } });
+    else out.push({ entry, fill: entry.fill });
+    slot += blockOutputs(entry);
+  }
+  return out;
+}
+
+/** The exit that names the league clubs go up to (`up`) or down to: the first one wired that names one, as `blocksFromOptions` takes it. */
+export function leagueExit(plan: Pick<BoardPlan, 'exits'>, up: boolean): ExitBlock | undefined {
+  const kinds: readonly ExitKind[] = up ? ['promotion', 'promotionPlayoff'] : ['relegation', 'relegationPlayoff'];
+  return [...plan.exits.values()].flat().find((e) => kinds.includes(e.exit.exit) && e.exit.league !== undefined)?.exit;
+}
+
+/** The zone of a table or a tie that each kind of exit stands for. */
+export const ZONE_OF: Readonly<Record<ExitKind, keyof Zones>> = {
   champion: 'champion', promotion: 'promotion', promotionPlayoff: 'promotionPlayoff', relegationPlayoff: 'relegationPlayoff', relegation: 'relegation',
 };
 
@@ -483,7 +512,7 @@ const ZONE_OF: Readonly<Record<ExitKind, keyof Zones>> = {
  * when there are more rounds than Saturdays). Throws with the first thing that is wrong.
  */
 export function blocksFromOptions(o: BlocksOptions): CustomSpec {
-  const { report, stages, stageOf, incoming, exits, situations } = resolve(o);
+  const { report, stages, stageOf, incoming, exits, situations } = planBoard(o);
   if (!report.ok) {
     const first = report.problems[0]
       ?? o.blocks.map((b, i) => (report.blocks[b.id]!.problems[0] ? `block ${i + 1} (${b.type}): ${report.blocks[b.id]!.problems[0]}` : undefined)).find((p) => p !== undefined)
@@ -491,8 +520,6 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
       ?? 'something on the board is not finished';
     fail(first);
   }
-
-  const byId = new Map(o.blocks.map((b) => [b.id, b]));
 
   // --- the calendar: every round of every stage, in order ---
   const needs = stages.map((b): { rounds: number; games: number } => {
@@ -528,18 +555,7 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
     const all = incoming.get(b.id)!;
     const fillItems = all.filter((i) => isEntryBlock(i.source));
     const sources = all.filter((i) => !isEntryBlock(i.source)).map((i) => sourceOf(i.source as StageBlock, stageOf.get(i.source.id)!, i.output));
-    // The fill tasks of the entries, in wire order (the order matters: ENTRY.md §1); a drawn pot is filled in order,
-    // as the FA Cup's pots are. A fallback row is written in its turn and takes no place.
-    const fill: FillSpec[] = [];
-    let slot = 1;
-    for (const wire of o.wires) {
-      const entry = wire.to === b.id ? byId.get(wire.from) : undefined;
-      if (!entry || !isEntryBlock(entry)) continue;
-      if (entry.type === 'entryLeague') fill.push(b.type === 'pot' && b.drawn ? { league: entry.league, inOrder: true } : { league: entry.league });
-      else if (entry.type === 'entryClubs') fill.push({ teams: entry.teams, firstSlot: slot });
-      else fill.push(entry.fill);
-      slot += blockOutputs(entry);
-    }
+    const fill = entryFills(o, b).map((e) => e.fill);
     const oneGroup = (extra: Partial<CustomGroupSpec>): CustomGroupSpec => ({
       slots: blockSlots(b),
       ...(fill.length > 0 ? { fill } : {}),
@@ -611,10 +627,8 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
     record = { stage: firstTable, group: 0, places: Math.min(clubs, Math.max(0, o.recordPlaces ?? Math.min(4, clubs))) };
   }
 
-  const leagueOf = (kinds: readonly ExitKind[]): number | undefined =>
-    [...exits.values()].flat().find((e) => kinds.includes(e.exit.exit) && e.exit.league !== undefined)?.exit.league;
-  const promotesTo = leagueOf(['promotion', 'promotionPlayoff']);
-  const relegatesTo = leagueOf(['relegation', 'relegationPlayoff']);
+  const promotesTo = leagueExit({ exits }, true)?.league;
+  const relegatesTo = leagueExit({ exits }, false)?.league;
 
   return {
     kind: 'custom', assetId: o.assetId, compType: o.compType,
