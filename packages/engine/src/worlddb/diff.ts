@@ -8,9 +8,9 @@
  * side and are not compared.
  *
  * The kinds follow the paper's table of change types (its section 3.2), in its order. What the
- * table has and no source brings yet is in `NOT_READ_YET`. Three kinds are not in the table
+ * table has and no source brings yet is in `NOT_READ_YET`. Four kinds are not in the table
  * and are here because a reading can change them: a league the source has now and had not
- * before, a season that has started, and a club's squad list.
+ * before, a season that has started, a club's squad list, and the year a club was founded.
  *
  * What is compared, and what is not:
  *   - Only leagues, by their newest season: who is in which league, and how many clubs it has.
@@ -70,7 +70,7 @@ export type WorldChange =
 
 export type WorldChangeKind = WorldChange['kind'];
 
-/** The kinds in the order a list shows them: the paper's table first, in its order, then the three that are not in it. */
+/** The kinds in the order a list shows them: the paper's table first, in its order, then the four that are not in it. */
 export const WORLD_CHANGE_ORDER: readonly WorldChangeKind[] = ['moved', 'size', 'joined', 'renamed', 'final-table', 'kit', 'left', 'league', 'season', 'squad', 'founded'];
 
 /** A heading for each kind, in the paper's words where it has them. */

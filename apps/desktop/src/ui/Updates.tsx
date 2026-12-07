@@ -539,7 +539,8 @@ export function UpdatesPanel({ ctx, world, snapshots, project, updates }: {
               {said.map((line) => <li key={line}>{line}</li>)}
             </ul>
           )}
-          {newest && <Batch batch={newest} snapshots={snapshots} onUndo={canUndo?.id === newest.id ? undo : null} />}
+          {/* Keyed by its id: a newer batch is a card of its own, so an unfolded list of changes does not stay open on it. */}
+          {newest && <Batch key={newest.id} batch={newest} snapshots={snapshots} onUndo={canUndo?.id === newest.id ? undo : null} />}
 
           {(state.updates?.length ?? 0) > 1 && (
             <details className="upd-fold">

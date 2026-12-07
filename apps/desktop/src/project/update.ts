@@ -69,7 +69,7 @@ export const UPDATE_GROUPS: readonly { kind: UpdateKind; title: string }[] = [
   { kind: 'squad', title: 'Squad list changed' },
 ];
 
-/** How each kind stands unless something of it is pinned (SMART.md §3.2; the last four are Claude's). */
+/** How each kind stands unless something of it is pinned (SMART.md §3.2; the last five, which the paper's table does not have, are Claude's). */
 const STATUS: Readonly<Record<UpdateKind, UpdateStatus>> = {
   moved: 'auto', size: 'needs', joined: 'queue', renamed: 'auto', 'final-table': 'auto', kit: 'queue', left: 'needs',
   league: 'queue', season: 'auto', squad: 'queue', founded: 'auto', decided: 'auto',
