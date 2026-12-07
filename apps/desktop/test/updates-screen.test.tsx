@@ -282,11 +282,11 @@ describe('"Check for updates"', () => {
   it('says how a reading ended, in the scraper\'s own words', () => {
     const lines = [
       'Egypt: 31 pages, 0 asked for', 'Kept the database as it was before this reading: snapshot 20261201T100000Z-aaaaaaaa',
-      'Snapshot 20261207T100000Z-bbbbbbbb: the database as it is now (1 country, 2 competitions, 17 clubs)',
+      'Snapshot 20261207T100000Z-bbbbbbbb: the database as it is now (C:\\somewhere\\data\\snapshots)',
     ];
     const text = visibleText(idle({ onCheck: () => {}, refresh: refresh({ step: 'done', countries: ['EG'], started: '2026-12-07T10:15:00.000Z', ended: '2026-12-07T10:21:00.000Z', lines }) }));
     expect(text).toContain(`Read again ${whenText('2026-12-07T10:21:00.000Z')}: Egypt. Kept the database as it was before this reading: snapshot 20261201T100000Z-aaaaaaaa `
-      + 'Snapshot 20261207T100000Z-bbbbbbbb: the database as it is now (1 country, 2 competitions, 17 clubs)');
+      + 'Snapshot 20261207T100000Z-bbbbbbbb: the database as it is now (C:\\somewhere\\data\\snapshots)');
     expect(text).not.toContain('31 pages');
     // A reading that found nothing new says so the same way.
     const same = visibleText(idle({ onCheck: () => {}, refresh: refresh({ step: 'done', countries: ['EG'], ended: '2026-12-07T10:21:00.000Z', lines: ['a line', 'Nothing changed in what the database says about the world: it is as snapshot X has it.'] }) }));

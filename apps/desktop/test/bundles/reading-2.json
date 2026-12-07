@@ -1,0 +1,38 @@
+{
+  "format": "compforge-world/1",
+  "source": "test",
+  "retrieved": "2027-12-01",
+  "countries": [
+    { "id": "EG", "name": "Egypt", "confederation": "CAF" }
+  ],
+  "clubs": [
+    { "id": "blue", "country": "EG", "name": "Blue Harbour", "founded": 1951,
+      "colors": ["#1144aa", "#ffffff"], "kitMaker": "Corsa", "sponsor": "Blue Freight" },
+    { "id": "lotus", "country": "EG", "name": "Lotus Quay United", "founded": 1961 },
+    { "id": "quartz", "country": "EG", "name": "Quartz Mill", "founded": 1966 }
+  ],
+  "competitions": [
+    { "id": "F1", "country": "EG", "name": "First Division", "kind": "league", "tier": 1,
+      "seasons": [
+        { "season": 2026, "label": "2026/27", "finished": true,
+          "table": [
+            { "position": 1, "club": "blue" }, { "position": 2, "club": "amber" }, { "position": 3, "club": "cedar" },
+            { "position": 4, "club": "dune" }, { "position": 5, "club": "east" }, { "position": 6, "club": "falcon" },
+            { "position": 7, "club": "granite" }, { "position": 8, "club": "high" }
+          ] },
+        { "season": 2027, "label": "2027/28",
+          "clubs": ["amber", "blue", "cedar", "dune", "east", "iron", "juniper", "kite"] }
+      ] },
+    { "id": "F2", "country": "EG", "name": "Second Division", "kind": "league", "tier": 2,
+      "seasons": [
+        { "season": 2026, "label": "2026/27", "finished": true,
+          "table": [
+            { "position": 1, "club": "iron" }, { "position": 2, "club": "kite" }, { "position": 3, "club": "juniper" },
+            { "position": 4, "club": "lotus" }, { "position": 5, "club": "mango" }, { "position": 6, "club": "north" },
+            { "position": 7, "club": "olive" }, { "position": 8, "club": "pearl" }
+          ] },
+        { "season": 2027, "label": "2027/28",
+          "clubs": ["lotus", "mango", "north", "olive", "falcon", "granite", "high", "quartz"] }
+      ] }
+  ]
+}

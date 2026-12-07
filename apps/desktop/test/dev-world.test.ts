@@ -303,13 +303,13 @@ describe('"Check for updates" on the dev server', () => {
 
   it('follows a reading from the press of the button to its end', async () => {
     const { file, seeds } = seeded();
-    const scraper = fake(['EG: reading the league', 'Snapshot 20261207T101500Z-cccccccc: the database as it is now (3 countries)']);
+    const scraper = fake(['EG: reading the league', 'Snapshot 20261207T101500Z-cccccccc: the database as it is now (C:\\somewhere\\data\\snapshots)']);
     const reading = refresher(() => file, scraper.run, { seeds, now: clock(), offline: false });
 
     const started = reading.start();
     expect(started).toEqual({
       step: 'running', countries: ['EG', 'GB-ENG'], without: ['AA'], started: '2026-12-07T10:00:00.000Z', ended: null, message: null,
-      lines: ['EG: reading the league', 'Snapshot 20261207T101500Z-cccccccc: the database as it is now (3 countries)'],
+      lines: ['EG: reading the league', 'Snapshot 20261207T101500Z-cccccccc: the database as it is now (C:\\somewhere\\data\\snapshots)'],
     });
     expect(scraper.calls).toEqual([[path.join(REPO, 'tools', 'scraper', 'world.py'), '--db', file, 'crawl', 'EG', 'GB-ENG', '--refresh']]);
     expect(reading.state().step).toBe('running');

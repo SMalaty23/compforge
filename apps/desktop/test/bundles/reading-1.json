@@ -1,0 +1,51 @@
+{
+  "format": "compforge-world/1",
+  "source": "test",
+  "retrieved": "2026-12-01",
+  "countries": [
+    { "id": "EG", "name": "Egypt", "confederation": "CAF" }
+  ],
+  "clubs": [
+    { "id": "amber", "country": "EG", "name": "Amber Coast", "founded": 1950 },
+    { "id": "blue", "country": "EG", "name": "Blue Harbour", "founded": 1951,
+      "colors": ["#1144aa", "#ffffff"], "kitMaker": "Corsa", "sponsor": "Harbour Lines" },
+    { "id": "cedar", "country": "EG", "name": "Cedar Gate", "founded": 1952 },
+    { "id": "dune", "country": "EG", "name": "Dune Riders", "founded": 1953 },
+    { "id": "east", "country": "EG", "name": "East Lantern", "founded": 1954 },
+    { "id": "falcon", "country": "EG", "name": "Falcon Reach", "founded": 1955 },
+    { "id": "granite", "country": "EG", "name": "Granite Bay", "founded": 1956 },
+    { "id": "high", "country": "EG", "name": "High Meadow", "founded": 1957 },
+    { "id": "iron", "country": "EG", "name": "Iron Bridge", "founded": 1958 },
+    { "id": "juniper", "country": "EG", "name": "Juniper Hill", "founded": 1959 },
+    { "id": "kite", "country": "EG", "name": "Kite Valley", "founded": 1960 },
+    { "id": "lotus", "country": "EG", "name": "Lotus Quay", "founded": 1961 },
+    { "id": "mango", "country": "EG", "name": "Mango Grove", "founded": 1962 },
+    { "id": "north", "country": "EG", "name": "North Dune", "founded": 1963 },
+    { "id": "olive", "country": "EG", "name": "Olive Court", "founded": 1964 },
+    { "id": "pearl", "country": "EG", "name": "Pearl Divers", "founded": 1965 }
+  ],
+  "competitions": [
+    { "id": "F1", "country": "EG", "name": "First Division", "kind": "league", "tier": 1,
+      "seasons": [
+        { "season": 2025, "label": "2025/26", "finished": true,
+          "table": [
+            { "position": 1, "club": "amber" }, { "position": 2, "club": "blue" }, { "position": 3, "club": "cedar" },
+            { "position": 4, "club": "dune" }, { "position": 5, "club": "east" }, { "position": 6, "club": "falcon" },
+            { "position": 7, "club": "granite" }, { "position": 8, "club": "high" }
+          ] },
+        { "season": 2026, "label": "2026/27",
+          "clubs": ["amber", "blue", "cedar", "dune", "east", "falcon", "granite", "high"] }
+      ] },
+    { "id": "F2", "country": "EG", "name": "Second Division", "kind": "league", "tier": 2,
+      "seasons": [
+        { "season": 2025, "label": "2025/26", "finished": true,
+          "table": [
+            { "position": 1, "club": "iron" }, { "position": 2, "club": "juniper" }, { "position": 3, "club": "kite" },
+            { "position": 4, "club": "lotus" }, { "position": 5, "club": "mango" }, { "position": 6, "club": "north" },
+            { "position": 7, "club": "olive" }, { "position": 8, "club": "pearl" }
+          ] },
+        { "season": 2026, "label": "2026/27",
+          "clubs": ["iron", "juniper", "kite", "lotus", "mango", "north", "olive", "pearl"] }
+      ] }
+  ]
+}

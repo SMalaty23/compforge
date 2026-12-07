@@ -99,12 +99,11 @@ export function envOf(state: ProjectState, world: WorldData): UpdateEnv {
   return { ctx, world, working };
 }
 
-let project: ProjectState | undefined;
-
-/** The project built from the first reading. Built once; a test changes a copy, never this. */
-export function twoLeagues(): ProjectState {
-  if (project) return project;
-  const world = readingBefore();
+/**
+ * A project built from a reading the way Samer builds one: Egypt is built, the two leagues
+ * are imported (designs d1 and d2), and every club of theirs is made.
+ */
+export function projectFrom(world: WorldData): ProjectState {
   let state: ProjectState = { version: 1, designs: [], nations: [EGYPT] };
   for (const comp of [FIRST, SECOND]) {
     const plan = planImport(at(state).ctx, state, world, comp)!;
@@ -117,7 +116,14 @@ export function twoLeagues(): ProjectState {
     if (!done.ok || done.failed.length > 0) throw new Error(done.ok ? done.failed.map((f) => `${f.name}: ${f.why}`).join(' ') : done.why);
     state = done.state;
   }
-  project = state;
+  return state;
+}
+
+let project: ProjectState | undefined;
+
+/** The project built from the first reading. Built once; a test changes a copy, never this. */
+export function twoLeagues(): ProjectState {
+  project ??= projectFrom(readingBefore());
   return project;
 }
 
