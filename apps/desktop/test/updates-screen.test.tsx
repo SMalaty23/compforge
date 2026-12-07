@@ -15,7 +15,7 @@ import type { Working } from '../src/project/working.ts';
 import { importHref, parseHash } from '../src/router.ts';
 import { NO_WORLD } from '../src/ui/Import.tsx';
 import { whenText } from '../src/ui/Simplify.tsx';
-import { againstWords, checkWords, NO_UPDATES, planWords, RowsView, UpdatesPanel, type UpdatesUi } from '../src/ui/Updates.tsx';
+import { againstWords, checkWords, NO_UPDATES, planWords, RowsView, takenWords, UpdatesPanel, type UpdatesUi } from '../src/ui/Updates.tsx';
 import type { Ctx } from '../src/model/context.ts';
 import { NO_REFRESH, type RefreshState, type Snapshots } from '../src/workspace/world.ts';
 import { clubWorkspace } from './helpers.ts';
@@ -243,6 +243,25 @@ describe('which reading the list is set against', () => {
     expect(againstWords({ how: 'named', id: A, world: readingBefore() }, { current: null, kept: [KEPT.kept[0]!] }, state))
       .toContain('The world database is as a later reading has it');
   });
+
+  it('tells two readings of one minute apart by the second', () => {
+    // Two bundles loaded by hand, two seconds apart: to the minute the two are one time.
+    const first = '2026-12-07T10:00:00Z';
+    const second = '2026-12-07T10:00:02Z';
+    const close: Snapshots = { current: B, kept: [{ id: A, taken: first, what: 'load one.json' }, { id: B, taken: second, what: 'load two.json' }] };
+    expect(whenText(first)).toBe(whenText(second));
+    const when = takenWords(close, [A, B]);
+    expect(when(A)).toBe(`${whenText(first)}:00`);
+    expect(when(B)).toBe(`${whenText(first)}:02`);
+    expect(againstWords({ how: 'named', id: A, world: readingBefore() }, close, named))
+      .toBe(`Your project is built from the reading of ${when(A)}. The world database is as the reading of ${when(B)} has it: the list is what changed between the two, where it touches your project.`);
+    // One reading alone and two of different minutes keep the short time; a reading that is not kept has none.
+    expect(takenWords(close, [B, B])(B)).toBe(whenText(second));
+    expect(againstWords({ how: 'named', id: B, world: readingAfter() }, close, named)).toBe(`Your project is built from the newest reading (${whenText(second)}).`);
+    expect(takenWords(KEPT, [A, B])(A)).toBe(whenText(TAKEN_A));
+    expect(takenWords(KEPT, [A, 'gone'])('gone')).toBeNull();
+    expect(takenWords(null, [A])(A)).toBeNull();
+  });
 });
 
 describe('"Check for updates"', () => {
@@ -372,6 +391,9 @@ describe('a batch on the screen', () => {
     expect(text).toContain(`Your project is built from the newest reading (${whenText(TAKEN_B)}).`);
     expect(text).toContain('Your 2 imported leagues are as the world database has the real world today. Nothing to apply.');
     expect(text).toContain(`3 changes applied ${whenText(LATER)} · built from ${whenText(TAKEN_A)} before, from ${whenText(TAKEN_B)} after`);
+    // Two readings of one minute are told apart by the second there too.
+    const close: Snapshots = { current: B, kept: [{ ...KEPT.kept[0]!, taken: TAKEN_B }, { ...KEPT.kept[1]!, taken: '2026-12-07T10:00:41Z' }] };
+    expect(visibleText(panel(state, world, close, { readings, tools }))).toContain(`built from ${whenText(TAKEN_B)}:00 before, from ${whenText(TAKEN_B)}:41 after`);
     expect(text).toContain(`History · 2 batches 11 changes applied ${whenText(AT)}`);
     // Only the newest batch can be undone.
     expect(html.match(/>Undo<\/button>/g)).toHaveLength(1);

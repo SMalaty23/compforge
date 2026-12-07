@@ -24,6 +24,14 @@
   font-size: 13px;
 }
 
+/* A link-like button that cannot be pressed now looks it: nothing ticked, or a batch is at work. */
+.upd .more:disabled,
+.upd .more:disabled:hover {
+  color: var(--muted);
+  cursor: default;
+  text-decoration: none;
+}
+
 .upd-head {
   display: flex;
   align-items: baseline;

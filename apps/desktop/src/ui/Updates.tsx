@@ -129,13 +129,36 @@ function Reading({ updates, world }: { updates: UpdatesUi; world: WorldData }): 
 // which reading the project is set against
 // ---------------------------------------------------------------------------
 
+/** "7 Dec 2026, 11:39:46": a reading's time to the second. */
+function whenExact(at: string): string {
+  const when = new Date(at);
+  return Number.isNaN(when.getTime()) ? at : when.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+/**
+ * When each of the readings that are named side by side was taken, in words: to the minute,
+ * and to the second when two of them were taken in one minute (two bundles loaded by hand, a
+ * reading from the pages on disk), so that a sentence never names two readings by one time.
+ * Null for a reading that is not kept.
+ */
+export function takenWords(snapshots: Snapshots | null, ids: readonly (string | null)[]): (id: string | null) => string | null {
+  const taken = (id: string | null): string | null => snapshots?.kept.find((s) => s.id === id)?.taken ?? null;
+  const named = [...new Set(ids)].map(taken).filter((at): at is string => at !== null);
+  const words = new Set(named.map(whenText)).size < named.length ? whenExact : whenText;
+  return (id) => {
+    const at = taken(id);
+    return at === null ? null : words(at);
+  };
+}
+
 /** What the list is the difference to, in a sentence. */
 export function againstWords(base: BaseReading, snapshots: Snapshots | null, state: ProjectState): string {
   const kept = snapshots?.kept ?? [];
   const current = snapshots?.current ?? null;
+  const when = takenWords(snapshots, [base.id, current]);
   const label = (id: string | null): string => {
-    const snapshot = kept.find((s) => s.id === id);
-    return snapshot ? `the reading of ${whenText(snapshot.taken)}` : id === null ? 'a reading that is not kept' : `snapshot ${id}`;
+    const at = when(id);
+    return at !== null ? `the reading of ${at}` : id === null ? 'a reading that is not kept' : `snapshot ${id}`;
   };
   const alone = 'So the list is your project set against the world database as it is today: it says what differs, and cannot say what changed.';
   switch (base.how) {
@@ -303,10 +326,8 @@ export function checkWords(check: UpdateCheck | null): { ok: boolean; text: stri
 
 function Batch({ batch, snapshots, onUndo }: { batch: UpdateBatch; snapshots: Snapshots | null; onUndo: (() => void) | null }): ReactNode {
   const check = checkWords(batch.check);
-  const reading = (id: string | null): string => {
-    const snapshot = snapshots?.kept.find((s) => s.id === id);
-    return snapshot ? whenText(snapshot.taken) : id ?? 'no reading';
-  };
+  const when = takenWords(snapshots, [batch.from, batch.to]);
+  const reading = (id: string | null): string => when(id) ?? id ?? 'no reading';
   return (
     <div className={`upd-batch${batch.undone ? ' is-undone' : check.ok ? ' is-ok' : ' is-warn'}`}>
       <div className="upd-batch-head">
