@@ -8,10 +8,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, addLeague, blockOutputs, blocksFromOptions, blockSlots, cloneModel, columnIndex, inspectBlocks, pairOf, prepareExport, resolvePath, SEASON, WEEKDAY,
+  addCompetition, addLeague, blockOutputs, blocksFromOptions, blockSlots, cloneModel, columnIndex, inspectBlocks, pairOf, prepareExport, renumber, resolvePath, SEASON, validate, WEEKDAY,
   type Block, type BlocksOptions, type BlockWire, type CustomSpec, type Db, type KnockoutPairing, type Model,
 } from '../src/index.ts';
-import { ligaMxAperturaBoard, NEW_LEAGUE, randomCup, randomLeague, scottishCupBoard, wire } from './boards.ts';
+import { euroBoard, ligaMxAperturaBoard, NEW_LEAGUE, randomCup, randomLeague, scottishCupBoard, threeGroupsBoard, wire } from './boards.ts';
 import { loadStockDb, pick, randInt, rng, stockModel } from './helpers.ts';
 import { rebuildIn, signature } from './templates-helpers.ts';
 
@@ -83,6 +83,150 @@ describe('stock competitions laid out as blocks', () => {
     expect(pairs(made.advancement)).toEqual(['G1#1 v G4#2', 'G1#2 v G4#1', 'G2#1 v G3#2', 'G2#2 v G3#1']);
     // The two places of a group that play on are labelled on the stage, as stock does.
     expect(spec.stages[1]!.settings).toEqual([['info_label_slot_adv_group', 1], ['info_label_slot_adv_group', 2]]);
+  });
+});
+
+describe('a collector: the pot that ranks one place of every group (Samer, 7 Dec 2026: any size)', () => {
+  it('gives the EURO (C980) from its group stage on: the pot of third-placed clubs and every tie after it', () => {
+    const { path, options } = euroBoard();
+    expect(inspectBlocks(options).ok).toBe(true);
+    const spec = blocksFromOptions(options);
+    expect(kinds(spec)).toEqual(['setup', 'groups', 'setup', 'ROUND16', 'QUARTER', 'SEMI', 'FINAL']);
+    const made = signature(rebuildIn(stock, [path], [spec]), [path]);
+    const want = signature(stock, [path]);
+
+    // The pot and its stage: the same objects, the same settings, the same places.
+    for (const at of [`${path}/S3`, `${path}/S3/G1`]) {
+      expect(made.objects[at], at).toBe(want.objects[at]);
+      expect(made.settings[at], at).toEqual(want.settings[at]);
+      expect(made.standings[at], at).toBe(want.standings[at]);
+    }
+    expect(made.objects[`${path}/S3`]).toBe('4 S3 " "');
+    expect(made.settings[`${path}/S3/G1`]).toEqual([
+      `advance_pointskeep,@${path}/S2`, 'standings_sort,POINTS', 'standings_sort,GOALDIFF', 'standings_sort,GOALSFOR', 'standings_sort,WINS',
+    ]);
+    expect(made.standings[`${path}/S3/G1`]).toBe(6);
+
+    // Every club that moves from the groups on: into the pot, out of it, round by round to the final. Stock's 42 lines.
+    const fromGroupsOn = (rows: string[]): string[] => rows.filter((r) => !r.startsWith(`@${path}/S1/`));
+    expect(fromGroupsOn(made.advancement)).toEqual(fromGroupsOn(want.advancement));
+    expect(fromGroupsOn(made.advancement)).toHaveLength(6 + 16 + 8 + 4 + 2);
+    // The pot's best four go on, each against a group winner; nothing reads its places 5 and 6.
+    expect(made.advancement.filter((r) => r.startsWith(`@${path}/S3/G1,`))).toEqual([
+      `@${path}/S3/G1,1,@${path}/S4/G2,2`, `@${path}/S3/G1,2,@${path}/S4/G3,2`, `@${path}/S3/G1,3,@${path}/S4/G4,2`, `@${path}/S3/G1,4,@${path}/S4/G7,2`,
+    ]);
+
+    // The third place of a group is not labelled as one that plays on: only its best clubs do, and stock labels no such place.
+    expect(spec.stages[1]!.settings).toEqual([['info_label_slot_adv_group', 1], ['info_label_slot_adv_group', 2]]);
+  });
+
+  it('builds in a size stock does not have, which the validator then asks to be tried in the game', () => {
+    const options = threeGroupsBoard();
+    expect(inspectBlocks(options).ok).toBe(true);
+    const spec = blocksFromOptions(options);
+    expect(kinds(spec)).toEqual(['setup', 'groups', 'setup', 'QUARTER', 'SEMI', 'FINAL']);
+    const model = cloneModel(stock);
+    addCompetition(model, resolvePath(model, 'UEFA/SCOT')!, spec);
+    renumber(model);
+    const at = 'UEFA/SCOT/C9300';
+    const sig = signature(model, [at]);
+    expect(sig.settings[`${at}/S3/G1`]![0]).toBe(`advance_pointskeep,@${at}/S2`);
+    expect(sig.standings[`${at}/S3/G1`]).toBe(3);
+    expect(sig.advancement.filter((r) => r.includes('/S3/G1,'))).toEqual([
+      `@${at}/S2/G1,3,@${at}/S3/G1,1`, `@${at}/S2/G2,3,@${at}/S3/G1,2`, `@${at}/S2/G3,3,@${at}/S3/G1,3`,
+      `@${at}/S3/G1,1,@${at}/S4/G1,2`, `@${at}/S3/G1,2,@${at}/S4/G2,2`,
+    ]);
+
+    const stockNotes = new Set(validate(stock).map((i) => i.msg));
+    const issues = validate(model).filter((i) => !stockNotes.has(i.msg) && i.code.startsWith('ko.'));
+    expect(issues.map((i) => `${i.sev} ${i.code}`)).toEqual(['warn ko.collector-size', 'info ko.out', 'info ko.rematch']);
+    expect(issues[0]!.msg).toBe(
+      'C9300/S3/G1 hands on 2 of the 3 clubs it takes from the groups of C9300/S2. Stock picks the best clubs across groups in two sizes only: '
+      + 'the best 4 of 6 (the EURO) and the best 8 of 12 (the World Cup). Nobody has seen the game play it this way, so try it in the game');
+    expect(issues[1]!.msg).toBe('C9300/S3/G1: nothing reads place 3, so that club is out');
+    expect(issues[2]!.msg).toContain('C9300/S4: 2 ties take a club by its rank among clubs of several groups');
+  });
+
+  it('carries the points over, or the whole record when it is told to (the World Cup\'s pot)', () => {
+    const keyOf = (o: BlocksOptions): unknown => blocksFromOptions(o).stages[2]!.groups[0]!.settings![0];
+    expect(keyOf(threeGroupsBoard())).toEqual(['advance_pointskeep', { stage: 1 }]);
+    const record = threeGroupsBoard(9300, (o) => { o.blocks[3] = { id: 'thirds', type: 'collector', clubs: 3, keep: 'record' }; });
+    expect(keyOf(record)).toEqual(['advance_standingskeep', { stage: 1 }]);
+    expect(inspectBlocks(threeGroupsBoard(9300, (o) => { o.blocks[3] = { id: 'thirds', type: 'collector', clubs: 3, keep: 'goals' as never }; })).blocks.thirds!.problems)
+      .toEqual(['it ranks its clubs by their points or by their whole record']);
+  });
+
+  it('counts as a pot does: as many places as groups, and its places from the best down', () => {
+    const block: Block = { id: 'c', type: 'collector', clubs: 6 };
+    expect([blockSlots(block), blockOutputs(block)]).toEqual([6, 6]);
+    const report = inspectBlocks(threeGroupsBoard());
+    expect(report.blocks.thirds).toMatchObject({ stage: 2, slots: 3, filled: 3, outputs: 3, taken: 2, problems: [] });
+  });
+
+  it('says what is wrong with one: what comes in, and what goes on', () => {
+    const says = (change: Parameters<typeof threeGroupsBoard>[1], id = 'thirds'): string[] => inspectBlocks(threeGroupsBoard(9300, change)).blocks[id]!.problems;
+    const wireSays = (change: Parameters<typeof threeGroupsBoard>[1], id: string): string[] => inspectBlocks(threeGroupsBoard(9300, change)).wires[id]!.problems;
+    const rewire = (o: { wires: BlockWire[] }, from: string, to: string, next: BlockWire[]): void => {
+      const at = o.wires.findIndex((w) => w.from === from && w.to === to);
+      o.wires.splice(at, o.wires.filter((w) => w.from === from && w.to === to).length === 0 ? 0 : 1, ...next);
+    };
+
+    // Two places of the groups, or half a place.
+    expect(says((o) => rewire(o, 'groups', 'thirds', [{ id: 'x', from: 'groups', to: 'thirds', first: 6, count: 3 }]))).toEqual([
+      'it takes one place of every group, one club from each: wire one whole rank of the 3 groups into it, and nothing else',
+    ]);
+    expect(says((o) => rewire(o, 'groups', 'thirds', [{ id: 'x', from: 'groups', to: 'thirds', first: 7, count: 2 }]))).toEqual([
+      '2 of its 3 places are filled',
+      'it takes one place of every group, one club from each: wire one whole rank of the 3 groups into it, and nothing else',
+    ]);
+    // Only a group stage feeds it.
+    expect(wireSays((o) => { o.wires.push({ id: 'x', from: 'pot', to: 'thirds', first: 1, count: 1 }); }, 'x'))
+      .toEqual(['a collector ranks one place of every group: its clubs come from a group stage']);
+    expect(wireSays((o) => { o.wires.push({ id: 'x', from: 'league', to: 'thirds' }); }, 'x')).toEqual(['the clubs of an entry go into a league table or a pot (put a pot in between)']);
+    // Its best places go on: from the first, with no gap.
+    expect(says((o) => { o.wires = o.wires.filter((w) => w.from !== 'thirds'); })).toEqual(['none of its clubs goes on yet: wire its best places into a round']);
+    expect(says((o) => { o.wires = o.wires.map((w) => (w.from === 'thirds' && w.first === 1 ? { ...w, first: 3 } : w)); }))
+      .toEqual(['it hands on its best clubs: the places that go on are 1 to n, with no gap']);
+    // Every place may go on: then it only ranks them.
+    const all = threeGroupsBoard(9300, (o) => {
+      o.blocks.splice(4, 0, { id: 'extra', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' });
+      o.wires.push({ id: 'x1', from: 'thirds', to: 'extra', first: 3, count: 1 }, { id: 'x2', from: 'groups', to: 'extra', first: 10, count: 1 });
+    });
+    expect(inspectBlocks(all).blocks.thirds!.problems).toEqual([]);
+    // No exit takes its places, and a league has no group stage to rank.
+    expect(wireSays((o) => { o.wires.push({ id: 'x', from: 'thirds', to: 'title', first: 1, count: 1 }); }, 'x')).toEqual(['an exit takes places of a league table or of a knockout round']);
+    expect(inspectBlocks({ ...threeGroupsBoard(), compType: 'LEAGUE', leagueId: 50 }).blocks.thirds!.problems).toContain('it ranks clubs of a group stage, and a league has none');
+    expect(says((o) => { o.blocks[3] = { id: 'thirds', type: 'collector', clubs: 1 }; })[0]).toBe('it ranks one club of every group, so it needs at least 2 places');
+  });
+
+  it('lets a club that comes by its rank meet anybody, as the EURO does, and still holds a draw and a pot to the rules', () => {
+    const says = (change: Parameters<typeof threeGroupsBoard>[1], id: string): string[] => inspectBlocks(threeGroupsBoard(9300, change)).blocks[id]!.problems;
+    // A1 v the best third-placed club, which can be A's own: accepted (KNOCKOUT.md), and noted by the validator.
+    expect(says(() => {}, 'qf')).toEqual([]);
+    // The two best third-placed clubs against each other: two clubs of two groups, whatever their ranks.
+    const swap = (o: { wires: BlockWire[] }): void => {
+      const into = o.wires.filter((w) => w.to === 'qf');
+      const rest = o.wires.filter((w) => w.to !== 'qf');
+      // thirds 1 v thirds 2, A1 v B2, B1 v C2, C1 v A2
+      o.wires = [...rest, into[1]!, into[3]!, into[0]!, { id: 'y1', from: 'groups', to: 'qf', first: 5, count: 1 }, into[2]!, { id: 'y2', from: 'groups', to: 'qf', first: 6, count: 1 },
+        { id: 'y3', from: 'groups', to: 'qf', first: 3, count: 2 }];
+    };
+    expect(inspectBlocks(threeGroupsBoard(9300, swap)).ok).toBe(true);
+    // Two exact places of one group are still refused.
+    expect(says((o) => {
+      const into = o.wires.filter((w) => w.to === 'qf');
+      o.wires = [...o.wires.filter((w) => w.to !== 'qf'), into[0]!, { id: 'y1', from: 'groups', to: 'qf', first: 4, count: 1 }, into[2]!, into[1]!,
+        { id: 'y2', from: 'groups', to: 'qf', first: 3, count: 1 }, into[3]!, { id: 'y3', from: 'groups', to: 'qf', first: 5, count: 2 }];
+    }, 'qf')[0]).toMatch(/^tie 1 is between two clubs of one group \(place 1 of group A and place 2\)/);
+
+    // A pot that is not drawn does not hold what a collector ranked; a hat with them in it is a draw across groups.
+    const through = (drawn: boolean) => (o: { blocks: Block[]; wires: BlockWire[] }): void => {
+      o.blocks.splice(4, 0, { id: 'hat', type: 'pot', clubs: 2, drawn });
+      o.wires = o.wires.flatMap((w) => (w.from === 'thirds' ? (w.first === 1 ? [{ id: 'h1', from: 'thirds', to: 'hat', first: 1, count: 2 }, { ...w, from: 'hat' }] : [{ ...w, from: 'hat' }]) : [w]));
+    };
+    expect(says(through(false), 'hat')).toEqual(['a pot that is not drawn cannot hold clubs that a collector ranked: wire the collector straight into the round']);
+    expect(says(through(true), 'hat')).toEqual([]);
+    expect(says(through(true), 'qf')[0]).toMatch(/^its draw can put two clubs of one group together/);
   });
 });
 
@@ -287,7 +431,7 @@ describe('a board of blocks', () => {
       blocks: [{ id: 'hat', type: 'pot', clubs: 8, drawn: false }],
       wires: [{ id: 'k1', from: 'groups', to: 'hat', first: 1, count: 8 }, { id: 'k2', from: 'hat', to: 'qf' }],
     });
-    expect(says(seated, 'hat')).toEqual(['a pot that is not drawn cannot hold the clubs of several groups: wire the groups straight into the round']);
+    expect(says(seated, 'hat')).toEqual(['a pot that is not drawn cannot hold the clubs of several groups: wire the groups straight into the round, or rank one place of every group in a collector']);
     expect(inspectBlocks(seated).ok).toBe(false);
 
     // One group is a table of its own: its top two may meet again, as in a league's play-off.

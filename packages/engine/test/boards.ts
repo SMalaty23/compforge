@@ -3,6 +3,10 @@
  * its byes, and Liga MX's Apertura, with its play-in. Built from these a board gives stock's
  * slots, advancement and tasks line for line (templates-blocks.test.ts), so they are what the
  * other tests about boards start from.
+ *
+ * A third is laid out from its group stage on: the EURO, with the collector that ranks its
+ * third-placed clubs (Samer, 7 Dec 2026: a collector block, in any size). Its board gives
+ * stock's rows from the groups to the final; who enters is another matter (four drawn pots).
  */
 import { SEASON, type Block, type BlocksOptions, type BlockWire } from '../src/index.ts';
 import { pick, randInt } from './helpers.ts';
@@ -74,6 +78,75 @@ export function ligaMxAperturaBoard(): StockBoard {
       ],
     },
   };
+}
+
+/**
+ * The EURO (C980) from its group stage on: six groups of four, the pot that ranks the six
+ * third-placed clubs, and the round of 16 tie by tie as stock has it (four group winners meet
+ * the best four third-placed clubs). The 24 clubs of the Championship stand in for the teams.
+ */
+export function euroBoard(): StockBoard {
+  /** Place `place` of group A to F (0 to 5), as the groups block counts what it gives: the winners first, then the runners-up. */
+  const of = (group: number, place: 1 | 2): readonly ['groups', number] => ['groups', (place - 1) * 6 + group + 1];
+  const third = (rank: number): readonly ['thirds', number] => ['thirds', rank];
+  /** Stock's round of 16, tie by tie: slot 1, then slot 2. */
+  const ties = [
+    [of(0, 2), of(2, 2)], [of(1, 1), third(1)], [of(3, 1), third(2)], [of(0, 1), third(3)],
+    [of(1, 2), of(5, 1)], [of(5, 2), of(4, 2)], [of(2, 1), third(4)], [of(4, 1), of(3, 2)],
+  ];
+  return {
+    path: 'UEFA/C980',
+    options: {
+      assetId: 980, compType: 'CUP', season: SEASON.JUL, yearReal: 2028,
+      blocks: [
+        { id: 'league', type: 'entryLeague', league: 14, clubs: 24 },
+        { id: 'pot', type: 'pot', clubs: 24, drawn: false },
+        { id: 'groups', type: 'groups', groups: 6, size: 4, games: 1 },
+        { id: 'thirds', type: 'collector', clubs: 6 },
+        { id: 'r16', type: 'knockout', ties: 8, legs: 1, pairing: 'inOrder' },
+        { id: 'qf', type: 'knockout', ties: 4, legs: 1, pairing: 'inOrder' },
+        { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'inOrder' },
+        { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' },
+        { id: 'title', type: 'exit', exit: 'champion' },
+      ],
+      wires: [
+        wire('league', 'pot'), wire('pot', 'groups'),
+        // The third-placed club of every group: what the groups give from number 13 on.
+        wire('groups', 'thirds', 13, 6),
+        ...ties.flat().map(([from, number]) => wire(from, 'r16', number, 1)),
+        wire('r16', 'qf', 1, 8), wire('qf', 'sf', 1, 4), wire('sf', 'f', 1, 2), wire('f', 'title', 1, 1),
+      ],
+    },
+  };
+}
+
+/**
+ * A cup in a size stock does not have: three groups of four, the top two of each and the best
+ * two of the three third-placed clubs into the quarter-finals. Winners meet a runner-up of
+ * another group or a third-placed club; `change` can lay it out another way.
+ */
+export function threeGroupsBoard(assetId = 9300, change: (o: { blocks: Block[]; wires: BlockWire[] }) => void = () => {}): BlocksOptions {
+  const o: { blocks: Block[]; wires: BlockWire[] } = {
+    blocks: [
+      { id: 'league', type: 'entryLeague', league: 50, clubs: 12 },
+      { id: 'pot', type: 'pot', clubs: 12, drawn: true },
+      { id: 'groups', type: 'groups', groups: 3, size: 4, games: 1 },
+      { id: 'thirds', type: 'collector', clubs: 3 },
+      { id: 'qf', type: 'knockout', ties: 4, legs: 1, pairing: 'inOrder' },
+      { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'inOrder' },
+      { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' },
+      { id: 'title', type: 'exit', exit: 'champion' },
+    ],
+    wires: [
+      wire('league', 'pot'), wire('pot', 'groups'), wire('groups', 'thirds', 7, 3),
+      // A1 v the best third-placed club, B1 v the second best, C1 v A2, B2 v C2.
+      wire('groups', 'qf', 1, 1), wire('thirds', 'qf', 1, 1), wire('groups', 'qf', 2, 1), wire('thirds', 'qf', 2, 1),
+      wire('groups', 'qf', 3, 2), wire('groups', 'qf', 5, 2),
+      wire('qf', 'sf', 1, 4), wire('sf', 'f', 1, 2), wire('f', 'title', 1, 1),
+    ],
+  };
+  change(o);
+  return { assetId, compType: 'CUP', season: SEASON.JUL, yearReal: 2026, blocks: o.blocks, wires: o.wires };
 }
 
 // ---------------------------------------------------------------------------

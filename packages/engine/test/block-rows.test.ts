@@ -15,7 +15,7 @@ import {
   resolvePath, SEASON, setting, stockFinder, subtreeIds, toInt,
   type BlocksOptions, type BoardLine, type FileName, type Model, type StockLike,
 } from '../src/index.ts';
-import { ligaMxAperturaBoard, randomCup, randomLeague, scottishCupBoard, wire, type StockBoard } from './boards.ts';
+import { euroBoard, ligaMxAperturaBoard, randomCup, randomLeague, scottishCupBoard, threeGroupsBoard, wire, type StockBoard } from './boards.ts';
 import { rng, stockModel } from './helpers.ts';
 import { placeOf } from './templates-helpers.ts';
 
@@ -329,6 +329,48 @@ describe('the rows of other boards', () => {
     expect(kinds(lines, 'sf')).toEqual({ stage: 1, group: 2, setting: 4, place: 4, advance: 4, round: 2, objective: 2 });
   });
 
+  it('a collector: a stage with no name, its pot, the key that names the group stage and the four tie-breakers', () => {
+    const built = buildUnder(threeGroupsBoard(9303), 'UEFA/SCOT');
+    const lines = expectWhole(built, 'three groups');
+    const at = 'UEFA/SCOT/C9303';
+    expect(kinds(lines, 'thirds')).toEqual({ stage: 1, group: 1, setting: 6, place: 3, advance: 2 });
+    const mine = lines.filter((l) => l.block === 'thirds');
+    // No game is played in it: it has no line in schedule.txt and no objective.
+    expect(tally(lines).thirds).toEqual({ compobj: 2, settings: 6, standings: 3, advancement: 2 });
+    expect(mine.filter((l) => l.file === 'compobj').map((l) => `${l.kind} ${l.cells[2]} "${l.cells[3]}"`)).toEqual(['stage S3 " "', 'group G1 " "']);
+    expect(mine.filter((l) => l.file === 'settings').map((l) => said(built.model, l))).toEqual([
+      `thirds>- setting on S:SETUP settings: @${at}/S3,match_stagetype,SETUP`,
+      // "SETUP group with advance_pointskeep + standings_sort" (SMART.md section 6): the key names the group stage.
+      `thirds>- setting on G:SETUP settings: @${at}/S3/G1,advance_pointskeep,@${at}/S2`,
+      `thirds>- setting on G:SETUP settings: @${at}/S3/G1,standings_sort,POINTS`,
+      `thirds>- setting on G:SETUP settings: @${at}/S3/G1,standings_sort,GOALDIFF`,
+      `thirds>- setting on G:SETUP settings: @${at}/S3/G1,standings_sort,GOALSFOR`,
+      `thirds>- setting on G:SETUP settings: @${at}/S3/G1,standings_sort,WINS`,
+    ]);
+    // The third place of every group goes into it: those are the groups' lines, and they name it. Its best two go on: those are its own.
+    expect(lines.filter((l) => l.also === 'thirds' || (l.block === 'thirds' && l.also !== null)).map((l) => said(built.model, l))).toEqual([
+      `groups>thirds advance on G:LEAGUE/GROUP advancement: @${at}/S2/G1,3,@${at}/S3/G1,1`,
+      `groups>thirds advance on G:LEAGUE/GROUP advancement: @${at}/S2/G2,3,@${at}/S3/G1,2`,
+      `groups>thirds advance on G:LEAGUE/GROUP advancement: @${at}/S2/G3,3,@${at}/S3/G1,3`,
+      `thirds>qf advance on G:SETUP advancement: @${at}/S3/G1,1,@${at}/S4/G1,2`,
+      `thirds>qf advance on G:SETUP advancement: @${at}/S3/G1,2,@${at}/S4/G2,2`,
+    ]);
+    expect(naming(lines)).toEqual({ 'league>pot': 1, 'pot>groups': 12, 'groups>thirds': 3, 'groups>qf': 6, 'thirds>qf': 2, 'qf>sf': 4, 'sf>f': 2, 'f>title': 1 });
+    // The group stage says that places 1 and 2 go on. The third place is not said to: only some of them do.
+    expect(settingLines(lines, 'info_label_slot_adv_group').map((l) => `${l.block} ${l.cells[2]}`)).toEqual(['groups 1', 'groups 2']);
+
+    // Ranked by the whole record, it is the other key and nothing else is another line.
+    const record = buildUnder(threeGroupsBoard(9304, (o) => { o.blocks[3] = { id: 'thirds', type: 'collector', clubs: 3, keep: 'record' }; }), 'UEFA/SCOT');
+    const other = expectWhole(record, 'three groups, by record');
+    expect(other.map((l) => `${l.file} ${plain(l.file, l.cells)}`).filter((text, i) => text !== `${lines[i]!.file} ${plain(lines[i]!.file, lines[i]!.cells)}`))
+      .toEqual(['compobj TrophyName_Abbr15_9304', 'settings asset_id,9304', 'settings advance_standingskeep']);
+
+    // The EURO laid out as blocks: its pot of six, of which four go on.
+    const euro = expectWhole(rebuild(euroBoard()), 'EURO');
+    expect(kinds(euro, 'thirds')).toEqual({ stage: 1, group: 1, setting: 6, place: 6, advance: 4 });
+    expect(naming(euro)).toMatchObject({ 'groups>thirds': 6, 'groups>r16': 12, 'thirds>r16': 4 });
+  });
+
   it('a league table: the statistics, the kept places and what every place means are the table\'s; the leagues above and below are the exits\'', () => {
     const lines = expectWhole(buildUnder(zonedLeague(), 'UEFA/SCOT'), 'league');
     expect(tally(lines)).toEqual({
@@ -570,6 +612,36 @@ describe('where a row like a board\'s line is in the stock files', () => {
     expect(lines.filter((l) => l.kind === 'round').map((l) => findLeague(l)!.same)).toEqual(Array.from({ length: 22 }, () => false));
   });
 
+  it('finds a collector\'s lines in the EURO, and the other key in the World Cup', () => {
+    const built = buildUnder(threeGroupsBoard(9303), 'UEFA/SCOT');
+    const find = stockFinder(built.model, { compType: 'CUP', skip: new Set(subtreeIds(built.model, built.comp)) });
+    const lines = rowsOf(built);
+    const mine = lines.filter((l) => l.block === 'thirds');
+    const where = (l: BoardLine): string => {
+      const like = find(l)!;
+      return `${l.kind} ${plain(l.file, l.cells)} @ ${like.path}${like.same ? '' : ' (like it)'}${like.sameKind ? '' : ' (another kind)'}`;
+    };
+    expect(mine.map(where)).toEqual([
+      // The stage with no name is the EURO's third stage; a pot and its places are as any pot's.
+      'stage   @ UEFA/C980/S3', 'group   @ UEFA/SCOT/C219/S1/G1', 'setting match_stagetype,SETUP @ UEFA/SCOT/C219/S1',
+      'setting advance_pointskeep @ UEFA/C980/S3/G1',
+      'setting standings_sort,POINTS @ UEFA/C980/S3/G1', 'setting standings_sort,GOALDIFF @ UEFA/C980/S3/G1',
+      'setting standings_sort,GOALSFOR @ UEFA/C980/S3/G1', 'setting standings_sort,WINS @ UEFA/C980/S3/G1',
+      'place 0 @ UEFA/SCOT/C219/S1/G1', 'place 1 @ UEFA/SCOT/C219/S1/G1', 'place 2 @ UEFA/SCOT/C219/S1/G1',
+      // Its best club into the second place of a tie is the EURO's own row; the second best is a row any pot read by place has.
+      'advance 1,2 @ UEFA/C980/S3/G1', 'advance 2,2 @ UEFA/ENGL/C201/S1/G1',
+    ]);
+    // The third place of a group into the collector: the EURO's groups have that row, each for its own place of the pot.
+    expect(lines.filter((l) => l.also === 'thirds').map(where)).toEqual(['advance 3,1 @ UEFA/C980/S2/G1', 'advance 3,2 @ UEFA/C980/S2/G2', 'advance 3,3 @ UEFA/C980/S2/G3']);
+    // Every row that is found is the same but for the ids, on the same kind of object.
+    expect([...mine, ...lines.filter((l) => l.also === 'thirds')].map((l) => find(l)!).every((like) => like.same && like.sameKind)).toBe(true);
+
+    // The whole record is the World Cup's key: its pot of twelve has it.
+    const record = buildUnder(threeGroupsBoard(9304, (o) => { o.blocks[3] = { id: 'thirds', type: 'collector', clubs: 3, keep: 'record' }; }), 'UEFA/SCOT');
+    const findRecord = stockFinder(record.model, { compType: 'CUP', skip: new Set(subtreeIds(record.model, record.comp)) });
+    expect(findRecord(settingLines(rowsOf(record), 'advance_standingskeep')[0]!)).toMatchObject({ path: 'C1991/S5/G1', competition: 'C1991', same: true, sameKind: true });
+  });
+
   it('never names one of the project\'s own competitions', () => {
     const built = buildUnder(zonedLeague(), 'UEFA/SCOT');
     const asset = settingLines(rowsOf(built), 'asset_id')[0]!;
@@ -596,7 +668,7 @@ describe('where a row like a board\'s line is in the stock files', () => {
     expect(find(line(['0', 'info_slot_releg', '18'], 'S:/LEAGUE'))).toBeNull();
   });
 
-  it('holds against the files, line by line, for six boards', () => {
+  it('holds against the files, line by line, for seven boards', () => {
     const boards: [string, Built][] = [
       ['Scottish Cup', buildUnder({ ...scottishCupBoard().options, assetId: 9310 }, 'UEFA/SCOT')],
       ['Liga MX Apertura', buildUnder({ ...ligaMxAperturaBoard().options, assetId: 9311 }, 'CCAF/MEXI')],
@@ -604,6 +676,7 @@ describe('where a row like a board\'s line is in the stock files', () => {
       ['groups cup', buildUnder(groupsCup(), 'UEFA/SWED')],
       ['league', buildUnder(zonedLeague(), 'UEFA/SCOT')],
       ['entries cup', buildUnder(entriesCup(), 'AFC')],
+      ['three groups', buildUnder(threeGroupsBoard(9312), 'UEFA/SCOT')],
     ];
     for (const [name, built] of boards) {
       const skip = new Set(subtreeIds(built.model, built.comp));

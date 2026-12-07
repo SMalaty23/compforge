@@ -27,14 +27,23 @@
  *    winners go; a one-tie round fed by the losers of the semi-finals is the third-place
  *    game (World Cup).
  *
- * Out of a group stage a board makes a fixed bracket and nothing else (KNOCKOUT.md, Samer:
- * stock templates only, and "track who played who"). A round that would put two clubs of
- * one group together is refused; so is a draw out of a pot that holds the clubs of several
- * groups, and such a pot read by place. The draw and the best third-placed clubs are ways
- * of the format "Groups, then knockout" (groups.ts), each a copy of a stock competition.
+ * Out of a group stage a board makes a fixed bracket (KNOCKOUT.md, Samer: stock templates
+ * only, and "track who played who"). A round that would put two clubs of one group together
+ * is refused; so is a draw out of a pot that holds the clubs of several groups, and such a
+ * pot read by place. The draw is a way of the format "Groups, then knockout" (groups.ts), a
+ * copy of a stock competition.
+ *
+ * A collector is the one pot that holds the clubs of several groups and is read by place: it
+ * ranks one place of every group (the third-placed clubs) and hands the best on. Samer,
+ * 7 Dec 2026: on a board it may be any size ("Any size": any number of groups, any number
+ * of clubs going on), where KNOCKOUT.md kept it to the two sizes stock has. It is written as
+ * the EURO's pot is (SMART.md §6, his paper: "SETUP group with advance_pointskeep (default,
+ * Samer) + standings_sort"). A club that comes in by its rank can meet a club of its own
+ * group again, as in the EURO: KNOCKOUT.md accepts that, and the validator notes it.
  */
 import { fail, isInt, type SettingRow, type Zones } from './common.ts';
-import { fillCount, type CustomGroupSpec, type CustomSpec, type CustomStageSpec, type FillSpec, type SlotSource } from './custom.ts';
+import { fillCount, type CustomGroupSpec, type CustomSettingRow, type CustomSpec, type CustomStageSpec, type FillSpec, type SlotSource } from './custom.ts';
+import { COLLECTOR_SORT } from './groups.ts';
 import { DEFAULT_SORT, leagueDays, leagueObjectives, leagueRounds, ROUND_OBJECTIVES, wholeRound, type SeasonWindow } from './options.ts';
 
 export type BlockId = string;
@@ -64,6 +73,21 @@ export function pairOf(pairing: KnockoutPairing, ties: number, t: number): [numb
 }
 
 export interface PotBlock { id: BlockId; type: 'pot'; clubs: number; drawn: boolean }
+/**
+ * A pot that ranks the clubs of one place of every group of a group stage, one from each, and
+ * hands the best of them on by place: the best third-placed clubs. `clubs` is how many it
+ * holds, which is the number of groups. The places a wire takes on are its best ones, from 1;
+ * the clubs in the places nothing takes are out.
+ *
+ * `keep` is what the clubs bring along from their groups to be ranked by: their points
+ * (`advance_pointskeep`, the EURO's pot, and the default: KNOCKOUT.md) or their whole record
+ * (`advance_standingskeep`, the World Cup's pot of twelve).
+ */
+export interface CollectorBlock { id: BlockId; type: 'collector'; clubs: number; keep?: CollectorKeep }
+export type CollectorKeep = 'points' | 'record';
+export const COLLECTOR_KEEPS: readonly CollectorKeep[] = ['points', 'record'];
+/** The key a collector's pot carries, naming the group stage its clubs come from. */
+export const COLLECTOR_KEY: Readonly<Record<CollectorKeep, string>> = { points: 'advance_pointskeep', record: 'advance_standingskeep' };
 export interface EntryLeagueBlock { id: BlockId; type: 'entryLeague'; league: number; clubs: number }
 export interface EntryClubsBlock { id: BlockId; type: 'entryClubs'; teams: readonly number[] }
 /**
@@ -84,7 +108,7 @@ export interface ExitBlock {
   league?: number;
 }
 
-export type StageBlock = TableBlock | GroupsBlock | KnockoutBlock | PotBlock;
+export type StageBlock = TableBlock | GroupsBlock | KnockoutBlock | PotBlock | CollectorBlock;
 export type EntryBlock = EntryLeagueBlock | EntryClubsBlock | EntryRuleBlock;
 export type Block = StageBlock | EntryBlock | ExitBlock;
 
@@ -113,7 +137,7 @@ export interface BlocksOptions {
   yearReal: number;
 }
 
-export const isStageBlock = (b: Block): b is StageBlock => b.type === 'table' || b.type === 'groups' || b.type === 'knockout' || b.type === 'pot';
+export const isStageBlock = (b: Block): b is StageBlock => b.type === 'table' || b.type === 'groups' || b.type === 'knockout' || b.type === 'pot' || b.type === 'collector';
 export const isEntryBlock = (b: Block): b is EntryBlock => b.type === 'entryLeague' || b.type === 'entryClubs' || b.type === 'entryRule';
 /** An entry that counts for no place: a fallback row. */
 export const isSpareEntry = (b: Block): boolean => b.type === 'entryRule' && b.spare === true;
@@ -123,7 +147,7 @@ const whole = (n: unknown): number => (isInt(n) && n > 0 ? n : 0);
 /** Places a block has to fill. */
 export function blockSlots(b: Block): number {
   switch (b.type) {
-    case 'table': case 'pot': return whole(b.clubs);
+    case 'table': case 'pot': case 'collector': return whole(b.clubs);
     case 'groups': return whole(b.groups) * whole(b.size);
     case 'knockout': return 2 * whole(b.ties);
     default: return 0;
@@ -226,6 +250,11 @@ export function planBoard(o: BlocksOptions): BoardPlan {
         break;
       case 'pot':
         if (!isInt(b.clubs) || b.clubs < 1) say('a pot needs at least one club');
+        break;
+      case 'collector':
+        if (!isInt(b.clubs) || b.clubs < 2) say('it ranks one club of every group, so it needs at least 2 places');
+        if (b.keep !== undefined && !COLLECTOR_KEEPS.includes(b.keep)) say('it ranks its clubs by their points or by their whole record');
+        if (o.compType !== 'CUP') say('it ranks clubs of a group stage, and a league has none');
         break;
       case 'entryLeague':
         if (!isInt(b.league) || b.league <= 0) say('pick the league its clubs come from');
@@ -330,6 +359,10 @@ export function planBoard(o: BlocksOptions): BoardPlan {
       report.problems.push('clubs move from left to right: its source must come before its target');
       continue;
     }
+    if (to.type === 'collector' && from.type !== 'groups') {
+      report.problems.push('a collector ranks one place of every group: its clubs come from a group stage');
+      continue;
+    }
     for (let k = first - 1; k < first - 1 + count; k++) {
       taken.stage[k]!++;
       incoming.get(to.id)!.push({ wire: w, source: from, output: k });
@@ -354,25 +387,48 @@ export function planBoard(o: BlocksOptions): BoardPlan {
     if (all.length > report.slots) report.problems.push(`${all.length} clubs come in and it has room for ${report.slots}`);
     else if (all.length < report.slots) report.problems.push(all.length === 0 ? `nothing comes in yet: it has ${report.slots} places to fill` : `${all.length} of its ${report.slots} places are filled`);
   }
+  // --- a collector: one place of every group comes in, its best places go on ---
+  for (const b of stages) {
+    if (b.type !== 'collector') continue;
+    const report = blocks[b.id]!;
+    const held = incoming.get(b.id)!;
+    const source = held[0]?.source;
+    if (source !== undefined && source.type === 'groups' && isInt(source.groups) && source.groups >= 1) {
+      const rank = Math.floor(held[0]!.output / source.groups);
+      const oneRank = held.every((i) => i.source.id === source.id && Math.floor(i.output / source.groups) === rank);
+      const each = new Set(held.map((i) => i.output % source.groups));
+      if (!oneRank || each.size !== held.length || held.length !== source.groups) {
+        report.problems.push(`it takes one place of every group, one club from each: wire one whole rank of the ${source.groups} groups into it, and nothing else`);
+      }
+    }
+    const read = (takenBy.get(b.id)?.stage ?? []).flatMap((n, k) => (n > 0 ? [k] : []));
+    if (read.length === 0) report.problems.push('none of its clubs goes on yet: wire its best places into a round');
+    else if (read.some((k, i) => k !== i)) report.problems.push('it hands on its best clubs: the places that go on are 1 to n, with no gap');
+  }
   for (const b of o.blocks) {
     if (isEntryBlock(b) && !wired.has(b.id)) blocks[b.id]!.problems.push('it is not wired to a table or a pot yet');
     if (b.type === 'exit' && blocks[b.id]!.filled === 0) blocks[b.id]!.problems.push('nothing is wired into it yet');
   }
 
   // --- who played whom (KNOCKOUT.md): out of a group stage, only the ways stock has ---
-  /** The groups a club that comes in can have played in, through any pots. Empty when it comes from anywhere else. */
-  const cameFrom = (item: Incoming, depth: number): { groups: Map<string, string>; drawn: boolean } => {
+  /**
+   * The groups a club that comes in can have played in, through any pots. Empty when it comes
+   * from anywhere else. `ranked`: it comes by its rank in that collector, so it can be of any
+   * of the collector's groups, and two clubs of one collector are never of one group.
+   */
+  type CameFrom = { groups: Map<string, string>; drawn: boolean; ranked: BlockId | null };
+  const cameFrom = (item: Incoming, depth: number): CameFrom => {
     const source = item.source;
-    const none = { groups: new Map<string, string>(), drawn: false };
+    const none: CameFrom = { groups: new Map<string, string>(), drawn: false, ranked: null };
     if (source.type === 'groups') {
       if (!isInt(source.groups) || source.groups < 2) return none;
       const group = item.output % source.groups;
-      return { groups: new Map([[`${source.id}:${group}`, `place ${Math.floor(item.output / source.groups) + 1} of group ${String.fromCharCode(65 + group)}`]]), drawn: false };
+      return { groups: new Map([[`${source.id}:${group}`, `place ${Math.floor(item.output / source.groups) + 1} of group ${String.fromCharCode(65 + group)}`]]), drawn: false, ranked: null };
     }
-    if (source.type !== 'pot' || depth > 8) return none;
+    if ((source.type !== 'pot' && source.type !== 'collector') || depth > 8) return none;
     const held = incoming.get(source.id) ?? [];
-    if (!source.drawn) return held[item.output] ? cameFrom(held[item.output]!, depth + 1) : none;
-    const all = { groups: new Map<string, string>(), drawn: true };
+    if (source.type === 'pot' && !source.drawn) return held[item.output] ? cameFrom(held[item.output]!, depth + 1) : none;
+    const all: CameFrom = { groups: new Map<string, string>(), drawn: source.type === 'pot', ranked: source.type === 'collector' ? source.id : null };
     for (const seat of held) for (const [group, place] of cameFrom(seat, depth + 1).groups) all.groups.set(group, place);
     return all;
   };
@@ -380,8 +436,10 @@ export function planBoard(o: BlocksOptions): BoardPlan {
     const held = incoming.get(b.id)!;
     if (b.type === 'pot' && !b.drawn) {
       // A pot that is not drawn hands its clubs on by place. Stock has that with clubs of several groups only where the pot ranks them.
-      const groups = new Set(held.flatMap((seat) => [...cameFrom(seat, 0).groups.keys()]));
-      if (groups.size >= 2) blocks[b.id]!.problems.push('a pot that is not drawn cannot hold the clubs of several groups: wire the groups straight into the round');
+      const seats = held.map((seat) => cameFrom(seat, 0));
+      const groups = new Set(seats.flatMap((seat) => [...seat.groups.keys()]));
+      if (seats.some((seat) => seat.ranked !== null)) blocks[b.id]!.problems.push('a pot that is not drawn cannot hold clubs that a collector ranked: wire the collector straight into the round');
+      else if (groups.size >= 2) blocks[b.id]!.problems.push('a pot that is not drawn cannot hold the clubs of several groups: wire the groups straight into the round, or rank one place of every group in a collector');
     }
     if (b.type !== 'knockout' || !isInt(b.ties) || !KNOCKOUT_PAIRINGS.includes(b.pairing) || held.length !== 2 * b.ties) continue;
     for (let t = 0; t < b.ties; t++) {
@@ -389,6 +447,9 @@ export function planBoard(o: BlocksOptions): BoardPlan {
       const [first, second] = [cameFrom(held[one]!, 0), cameFrom(held[two]!, 0)];
       const shared = [...first.groups.keys()].find((group) => second.groups.has(group));
       if (shared === undefined) continue;
+      // A club that comes by its rank among the clubs of several groups can be of the other club's group: the EURO has
+      // that, KNOCKOUT.md accepts it, and the validator notes it (ko.rematch). A draw is still held to the rule below.
+      if (!first.drawn && !second.drawn && (first.ranked !== null || second.ranked !== null)) continue;
       blocks[b.id]!.problems.push(first.drawn || second.drawn
         ? 'its draw can put two clubs of one group together. Stock draws after a group stage in one way: the winners out of one pot against the runners-up out of another (the AFC Champions League). That is the format "Groups, then knockout" with a draw'
         : `tie ${t + 1} is between two clubs of one group (${first.groups.get(shared)} and ${second.groups.get(shared)!.replace(/ of group \w+$/, '')}): two clubs of a group do not meet again in the first knockout round. Pair the round another way`);
@@ -544,8 +605,10 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
     }
     return Object.keys(zones).length > 0 ? zones : undefined;
   };
-  /** Outputs of a block that a wire takes on to another stage, as numbers from 0. */
-  const movesOn = (b: StageBlock): Set<number> => new Set([...incoming.values()].flat().filter((i) => i.source.id === b.id).map((i) => i.output));
+  /** Outputs of a block that a wire takes on to another stage, as numbers from 0. `plays`: only into a stage that is not a collector. */
+  const movesOn = (b: StageBlock, plays = false): Set<number> => new Set(
+    [...incoming].flatMap(([target, list]) => (plays && stages[stageOf.get(target)!]!.type === 'collector' ? [] : list)).filter((i) => i.source.id === b.id).map((i) => i.output),
+  );
 
   const firstTable = stages.findIndex((b) => b.type === 'table');
   const specStages: CustomStageSpec[] = stages.map((b, s) => {
@@ -565,6 +628,15 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
     const advancing = [...movesOn(b)].sort((x, y) => x - y);
 
     if (b.type === 'pot') return { type: 'setup', ...(b.drawn ? { drawn: true } : {}), groups: [oneGroup({})] };
+
+    if (b.type === 'collector') {
+      // The EURO's pot of third-placed clubs: a setup stage with no name; the pot names the group stage its clubs are ranked by.
+      const ranks = stageOf.get(all[0]!.source.id)!;
+      return {
+        type: 'setup', name: ' ',
+        groups: [oneGroup({ settings: [[COLLECTOR_KEY[b.keep ?? 'points'], { stage: ranks }], ...COLLECTOR_SORT.map((rule): CustomSettingRow => ['standings_sort', rule])] })],
+      };
+    }
 
     if (b.type === 'table') {
       const zones = zonesOf(b, 0);
@@ -590,8 +662,9 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
     }
 
     if (b.type === 'groups') {
-      // A place of every group that plays on is labelled once, on the stage (Swedish cup).
-      const ranks = [...new Set(advancing.map((k) => Math.floor(k / b.groups) + 1))];
+      // A place of every group that plays on is labelled once, on the stage (Swedish cup). A place that only goes into a
+      // collector is not: of its clubs only the best play on, and stock labels no such place (the EURO, the World Cup).
+      const ranks = [...new Set([...movesOn(b, true)].sort((x, y) => x - y).map((k) => Math.floor(k / b.groups) + 1))];
       return {
         type: 'groups', sort: o.sort ?? DEFAULT_SORT, rounds,
         ...(ranks.length > 0 ? { settings: ranks.map((r): SettingRow => ['info_label_slot_adv_group', r]) } : {}),

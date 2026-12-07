@@ -7,10 +7,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, checkFormat, cloneModel, FORMAT_RUNS, groupsKnockoutFromOptions, groupStages, keptApart, LEVEL, nodePath, plainNames, prepareExport, renderText,
+  addCompetition, blocksFromOptions, checkFormat, cloneModel, FORMAT_RUNS, groupsKnockoutFromOptions, groupStages, keptApart, LEVEL, nodePath, plainNames, prepareExport, renderText,
   resolvePath, SEASON, setting, simFindings, simulate, slotCount, unreadPlaces, validate,
   type SimFinding, type SimSeason,
 } from '../src/index.ts';
+import { threeGroupsBoard } from './boards.ts';
 import { loadStockDb, stockModel } from './helpers.ts';
 import { drawnAfterGroups, groupStage, World } from './simulate-helpers.ts';
 
@@ -408,6 +409,57 @@ describe('stock: after a group stage', () => {
     expect(check).toMatchObject({ runs: 12, year: 2026, firstSeason: true, played: 12, leftOut: null, rematchRuns: withRematch, emptyRuns: 0, drawRuns: 0, otherRuns: 0, notApplied: [] });
     const shown = simulate(designed.model, db, { seed: check.firstRematch!, seasons: 1 }).seasons[0]!;
     expect(shown.findings.some((f) => f.comp === comp && f.code === 'rematch')).toBe(true);
+  });
+
+  it('plays a board with a collector in a size stock does not have: three groups, the best two third-placed clubs', () => {
+    // Samer, 7 Dec 2026: a collector on a board may be any size. Twelve Scottish clubs in three groups of four.
+    for (const keep of ['points', 'record'] as const) {
+      const working = cloneModel(model);
+      const board = threeGroupsBoard(9300, (o) => { o.blocks[3] = { id: 'thirds', type: 'collector', clubs: 3, keep }; });
+      addCompetition(working, resolvePath(working, 'UEFA/SCOT')!, blocksFromOptions(board));
+      const designed = prepareExport(working);
+      // The size is a warning of the validator, and nothing is an error.
+      expect(designed.errors, keep).toBe(0);
+      expect(designed.issues.filter((i) => i.sev !== 'info').map((i) => i.code), keep).toEqual(['ko.collector-size']);
+      const comp = resolvePath(designed.model, 'UEFA/SCOT/C9300')!;
+      const id = (path: string): number => resolvePath(designed.model, `UEFA/SCOT/C9300/${path}`)!;
+      let withRematch = 0;
+      for (let seed = 1; seed <= 12; seed++) {
+        const what = `${keep}, seed ${seed}`;
+        const season = simulate(designed.model, db, { seed, seasons: 1 }).seasons[0]!;
+        expect(season.comps.get(comp)!.status, what).toBe('played');
+        const mine = season.findings.filter((f) => f.comp === comp);
+        expect(mine.filter((f) => f.sev !== 'info'), what).toEqual([]);
+        if (mine.some((f) => f.code === 'rematch')) withRematch++;
+
+        // The pot holds the third-placed club of every group and hands them on best first.
+        const thirds = ['S2/G1', 'S2/G2', 'S2/G3'].map((g) => season.groups.get(id(g))!.table![2]!);
+        const pot = season.groups.get(id('S3/G1'))!;
+        expect([...pot.seats].sort(), what).toEqual(thirds.map((row) => row.team).sort());
+        const ranked = pot.order.map((team) => thirds.find((row) => row.team === team)!);
+        for (let k = 1; k < ranked.length; k++) {
+          const [a, b] = [ranked[k - 1]!, ranked[k]!];
+          // The dry run reads advance_pointskeep as the points alone and advance_standingskeep as the whole record (SIM_NOTES).
+          const by = keep === 'points'
+            ? [b.points - a.points]
+            : [b.points - a.points, (b.goalsFor - b.goalsAgainst) - (a.goalsFor - a.goalsAgainst), b.goalsFor - a.goalsFor, b.won - a.won];
+          expect(by.find((d) => d !== 0) ?? 0, `${what}: place ${k + 1} of the pot`).toBeLessThanOrEqual(0);
+        }
+        // Its best two play on, each in the second place of a quarter-final; the third is out.
+        expect(season.groups.get(id('S4/G1'))!.seats, what).toEqual([season.groups.get(id('S2/G1'))!.order[0], pot.order[0]]);
+        expect(season.groups.get(id('S4/G2'))!.seats, what).toEqual([season.groups.get(id('S2/G2'))!.order[0], pot.order[1]]);
+        const playsOn = new Set(['S4/G1', 'S4/G2', 'S4/G3', 'S4/G4'].flatMap((g) => season.groups.get(id(g))!.seats));
+        expect(playsOn.has(pot.order[2]!), what).toBe(false);
+        expect(playsOn.size, what).toBe(8);
+      }
+      // A third-placed club comes by its rank, so it can meet the winner of its own group: in some runs, not in all.
+      expect(withRematch, keep).toBeGreaterThan(0);
+      expect(withRematch, keep).toBeLessThan(12);
+      // "Play it 200 times" counts the same, and nothing else is ever wrong.
+      const check = checkFormat(designed.model, db, comp, { runs: 12 });
+      expect(check, keep).toMatchObject({ runs: 12, year: 2026, firstSeason: true, played: 12, leftOut: null, rematchRuns: withRematch, emptyRuns: 0, drawRuns: 0, otherRuns: 0, notApplied: [] });
+      expect(unreadPlaces(designed.model, id('S3/G1')), keep).toEqual([3]);
+    }
   });
 
   it('plays the World Cup in 2030, and says that its own key for the third-placed clubs is not applied', () => {

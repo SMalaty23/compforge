@@ -7,10 +7,12 @@
  * the lists add up to the whole competition: none twice and none missing.
  *
  * Whose a line is follows the paper's table where it has one:
- *  - a stage block (a table, groups, a knockout round, a pot): its stage and its groups in
- *    compobj.txt, their settings, places, fixtures and objectives, and the advancement rows
- *    that take its clubs on ("advancement winners -> next round", "#0 advancement"). A table
- *    also has the league's statistics and the places kept for next season; a final has those places.
+ *  - a stage block (a table, groups, a knockout round, a pot, a collector): its stage and its
+ *    groups in compobj.txt, their settings, places, fixtures and objectives, and the advancement
+ *    rows that take its clubs on ("advancement winners -> next round", "#0 advancement"). A table
+ *    also has the league's statistics and the places kept for next season; a final has those
+ *    places. A collector's settings are the key that names its group stage and its tie-breakers
+ *    ("SETUP group with advance_pointskeep + standings_sort").
  *  - an entry: its fill tasks.
  *  - an exit: `info_league_promo` or `info_league_releg`, when it is the one that names the
  *    league. What its places mean (`info_slot_*`) is written on the table or the tie and is
@@ -250,12 +252,15 @@ export function boardRows(model: Model, comp: number, o: BlocksOptions): BoardLi
  *    places), the Liga MX Apertura (a table whose places play on, rounds for the title) and
  *    the Championship (places that go up and down, the leagues above and below);
  *  - a cup: the Scottish Cup (a pot read by place, byes), the FA Cup (a draw before a
- *    round), the Swedish cup (groups dealt from a pot) and the World Cup (the game for third place).
- * The first two of each list are the ones a board rebuilds line for line in the tests.
+ *    round), the Swedish cup (groups dealt from a pot), the EURO (a collector: the pot that
+ *    ranks its third-placed clubs) and the World Cup (the game for third place).
+ * The first two of each list are the ones a board rebuilds line for line in the tests. The
+ * EURO comes before the World Cup, which has such a pot too, because a collector is written
+ * as the EURO's is: with `advance_pointskeep`.
  */
 export const BOARD_ORIGINALS: Readonly<Record<BlocksOptions['compType'], readonly string[]>> = {
   LEAGUE: ['UEFA/ENGL/C13', 'CCAF/MEXI/C85', 'UEFA/ENGL/C14'],
-  CUP: ['UEFA/SCOT/C219', 'UEFA/ENGL/C201', 'UEFA/SWED/C220', 'C1991'],
+  CUP: ['UEFA/SCOT/C219', 'UEFA/ENGL/C201', 'UEFA/SWED/C220', 'UEFA/C980', 'C1991'],
 };
 
 /** A row of the loaded files that is like a line a board writes. */
