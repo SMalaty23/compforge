@@ -11,7 +11,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { Screens } from '../src/App.tsx';
 import { effectFiles, effectWords, madeWords, simplifyNote, simplifyOverview, simplifyPanel } from '../src/model/simplify.ts';
-import { EMPTY_PROJECT, withSimplified, type LogEntry, type ProjectState } from '../src/project/design.ts';
+import { DESIGN_KINDS, EMPTY_PROJECT, withSimplified, type LogEntry, type ProjectState } from '../src/project/design.ts';
 import { exportBlocker, exportFileCount } from '../src/project/export.ts';
 import { buildWorking } from '../src/project/working.ts';
 import { competitionHref, parseHash } from '../src/router.ts';
@@ -20,7 +20,7 @@ import { CompetitionScreen } from '../src/ui/Competition.tsx';
 import { ExportPanel, yours, type ExportUi } from '../src/ui/Shell.tsx';
 import { SimplifierBox, SimplifierList, SimplifyLog, SimplifyPanelView, whenText } from '../src/ui/Simplify.tsx';
 import { stockCtx, stockWorkspace } from './helpers.ts';
-import { built, options, workingCtx } from './project-helpers.ts';
+import { built, options, workingCtx, type Step } from './project-helpers.ts';
 import { visibleText } from './render.ts';
 
 const ws = stockWorkspace();
@@ -69,6 +69,40 @@ describe('a competition the project builds', () => {
     const validator = simplifyPanel(made.ctx, BOARD_PATH)!.checks.find((c) => c.what === 'validator')!;
     expect([made.working.counts.errors, made.working.counts.warnings]).toEqual([0, 1]);
     expect(validator).toMatchObject({ state: 'ok', text: 'It says the same about the files before and after: no error, 1 warning and 7 notes.' });
+  });
+
+  it('has nothing to take out in any format as the Builder makes it: only a board put together by hand can', () => {
+    // SMART.md question 3 was whether new competitions should be built lean. They are built like their stock originals,
+    // and nothing would change if they were not: a format copies its original from the part that is played on, and the
+    // pots that only copy clubs on lie before that part (a copy of the World Cup starts at its group stage).
+    const euro = options({ enter: [{ league: 14, clubs: 24 }], groups: 6, groupSize: 4, through: 'bestThirds' });
+    const worldCup = options({ enter: [{ league: 14, clubs: 24 }, { league: 60, clubs: 24 }], groups: 12, groupSize: 4, through: 'bestThirds' });
+    const projects = [
+      built([
+        ...DESIGN_KINDS.filter((kind) => kind !== 'aperturaClausura').map((kind): Step => [kind, 'UEFA/ENGL']),
+        ['groupsKnockout', 'UEFA/ENGL', options({ through: 'paired' })], ['groupsKnockout', 'UEFA/ENGL', options({ through: 'draw' })],
+        ['groupsKnockout', 'UEFA/ENGL', euro], ['groupsKnockout', 'UEFA/ENGL', worldCup],
+      ]),
+      // An Apertura and a Clausura need a league with no competition of its own, so they are a project of their own.
+      built([['aperturaClausura', 'UEFA/ENGL']]),
+    ];
+    const found: string[] = [];
+    let competitions = 0;
+    for (const { state, working, ctx: made } of projects) {
+      expect(working.designs.map((d) => d.error)).toEqual(state.designs.map(() => null));
+      working.designs.forEach((design, i) => {
+        for (const path of design.paths) {
+          competitions++;
+          const note = simplifyNote(made, path)!;
+          expect(note.effect, path).toBeNull();
+          for (const f of note.findings) found.push(`${state.designs[i]!.kind}: ${f.label} in ${f.stage}, ${f.offered ? 'offered' : 'shown only'}`);
+        }
+      });
+    }
+    expect(competitions).toBe(18);
+    // The two play-off formats copy the empty first stage their stock originals open with. It is shown, and never taken out
+    // (Samer, 6 Dec 2026: "Show only").
+    expect(found).toEqual(['playoff: Dead in S1, shown only', 'relegationPlayoff: Dead in S1, shown only']);
   });
 
   it('is offered in the Builder, under the board', () => {
