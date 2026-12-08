@@ -222,3 +222,85 @@ Two questions the paper did not have, asked because the files or the repo raised
 - A maker's logo for every maker (Samer exports one `brand_jersey` set per maker from FET, or drops a PNG), and which maker and sponsors each club has.
 - Templates with another collar: there is one sample set, with collar `0`.
 - "Keep" and "Update" (§3) for clubs of the game: CompForge writes nothing for a club that is in the game, so its stock kit is kept by doing nothing. Updating one needs that kit's own texture set from FET.
+
+---
+
+# As built (Claude, 8 Dec 2026)
+
+What CompForge does with the paper now. CLAUDE.md §10 ("Real kits") and §7 have the same with the code's names. What is Samer's is the paper and his answers above; how each part is done is Claude's, and is said where it is a reading.
+
+## A kit is written only when it is whole
+
+A kit of a made club names its pieces: the picture of the real kit it was made from, the club's crest, the maker's logo (and its one colour, when it has one), its sponsors (an empty list says that it has none), and the colour of its numbers and names. With all of them it is **real**: its row is written into `teamkits.txt` and the kit maker paints its 18 files. Without one of them it is a **draft**: it is kept with the club and written nowhere, and the club wears the kit of the club it is made like in that slot (Samer: "Export it unpainted, say so"). The Kits screen, the Export panel and the command line say what each draft still needs.
+
+That a draft is a kit not yet written and not an error, and that the number colour is one of the pieces, is Claude's reading of the paper's "flags the kit" and "the real number and name colours".
+
+## The kit library
+
+`data/kits/library/`, under `data/`, which git leaves alone (§2: the pictures belong to their owners):
+
+```
+clubs/<team id> <club name>/crest.png     the club's crest, a PNG on a see-through background
+clubs/<team id> <club name>/home.jpg      a picture of each real kit: home, away, goalkeeper (keeper, gk), third, fourth; png, jpg or webp
+makers/<name>.png                         a maker's logo, on a see-through background
+sponsors/<name>.png                       a sponsor's logo, on a see-through background
+```
+
+The app makes a folder for each made club when it reads the library. Samer drops the pictures in (his answer to question 4).
+
+## How a kit is made
+
+1. **Start it from its picture.** "Start the home kit from home.jpg" makes a plain kit in the picture's two first colours that are not its background, with the picture and `crest.png` as its pieces. The colours are read by the kit maker (`npm run kits -- colors <picture>`): the most common colour with every pixel near it, then the next, and so on; a small colour between two larger ones is their edge and is left out; a colour like the picture's border is marked as maybe its background and comes last. No colour is made up (§4.2 of the paper): every colour of the kit can be picked among the ones read, and says "from the picture" when it is one of them. A colour read from a photo is close to the real one, not exact.
+2. **Set the rest against the picture**, which is shown beside our render: the pattern, the colours, the maker's logo, the sponsors, the colour of the numbers. Then the kit is real.
+3. **Export.** The real kits go into `kits.json` (format `compforge-kits/2`, with their pieces), their rows into `teamkits.txt`, and the kit maker paints them.
+
+The kits the rule painted on the morning of 6 Dec 2026 are drafts: they have no picture of the real kit. A draft whose slot has a picture in the folder can be started again from it.
+
+## Crest and maker's logo
+
+Each is three textures, made the way the sample's own are (read off its files; how is Claude's):
+
+- `color`, 256 × 256 RGBA: the picture fitted into the square with the sample crest's margin (12 of 256), scaled with its colours weighed by their alpha, so that its old background does not leak into its edge. Under every see-through pixel goes the colour of the nearest pixel that is not, as the sample keeps a colour there. A maker's logo can be one colour, as the sample's is (one colour, its shape drawn by its alpha).
+- `normal`, 256 × 256 RGBA: blue 0, alpha 255, flat where the sample's is flat, and tilted along the edge with the sample crest's signs and strength: red ±48 from side to side, green ±24 from top to bottom.
+- `coeff`: the sample's file, byte for byte.
+
+A picture is refused when it has no see-through background, has nothing in it, or is under 64 pixels on its longer side (the paper's check of alpha and size). A rim round it in a light or dark the rest of it does not have is said as "Look at this" (the paper's halo check, as a note: a crest can have a white rim of its own). The crest and logo are not in the shirt's texture; the app's pictures draw them on the chest, the crest on the wearer's left, the logo on the right, which is Claude's guess (CLAUDE.md §12 item 41).
+
+## Sponsors
+
+Painted into the shirt (Samer's answer to question 1), on the front, the back or a sleeve, as wide and as far down as the kit says. Left out: front 0.5 of the shirt's width at 0.4 of the way down, back 0.45 at 0.78, a sleeve 0.3 of its round at the middle (Claude's numbers). On the front a logo is upright; on the back it is turned half round, since the back lies upside down on the texture; on a sleeve it sits on the shoulder line, the outside of the arm, turned a quarter with its top to the shoulder. A logo can be put in one colour, and is cut to its part. It is painted before the sample's shading, so it has the cloth's seams and weave. How the game shows the back and the sleeves is not known until a kit is looked at in the game.
+
+## The row
+
+The sample kit's row with the kit's colours, the club's league on the right sleeve (Samer's answer to question 3: `jerseyrightsleevebadge 1336` for Egypt), and chest number and armband of the club it is made like. Left sleeve, chest badge, `isgeneric` and `hasadvertisingkit` stay the sample's `0` (what the last one marks is not known: CLAUDE.md §12 item 40). Its colours are still worked out from the design, not measured from the painted pixels, so a sponsor is not counted in them.
+
+## The paper's checks (§6)
+
+| check | as built |
+|---|---|
+| [E] no crest, maker's logo or reference | the kit is a draft and is not written; the screen, the Export panel and the command line say what it needs |
+| [E] advertising flag against sponsors | not built: the flag is not "has a sponsor" (above) |
+| [E] `teamcolor*` against the texture | not built: the row's colours come from the design, not from the pixels |
+| [E] crest or logo without alpha, wrong size, halo | the kit maker refuses no alpha, nothing visible and under 64 pixels; a rim is a note |
+| [E] one of the 18 files missing or misnamed | the kit maker writes all 18 under their names, or nothing |
+| [W] number colour too close to the shirt | not built |
+| [W] home and away alike, keeper like both | not built |
+| [W] sleeve badge not the club's league | cannot happen: the row is written with the club's league |
+| [I] stock kit kept unchanged | CompForge writes no kit for a club of the game |
+
+Also held: an export whose real kit names a picture that is not in the library (its row would have no textures). The command line does not look in the library; the kit maker then refuses to paint.
+
+## Not built yet
+
+- Crests read from the clubs' Wikipedia pages (Samer's answer). The picture host allows it (`upload.wikimedia.org/robots.txt` closes only `/wikipedia/commons/archive/`; Wikimedia's policy asks for the picture a page embeds, one request at a time).
+- The row's colours measured from the painted pixels.
+- Quarters, pinstripes, a printed pattern, shoulder stripes, the width and number of stripes, cuff widths.
+- Number fonts, collars and templates other than the sample's.
+- Keeping or updating the kits of clubs of the game (§3 of the paper).
+- A national team's federation badge (Samer's answer to question 2; nothing waits for it).
+- Shorts and socks: a sample set of each from Samer.
+- The Tauri window.
+
+## Checked
+
+By tests that draw their own pictures (no picture of the game, a club or a company is in the repo): engine 837, app 690, kit maker 91. By a run on the real sample set with made-up pictures (the files are as large and in the modes the sample's are). In a browser pane on a dev server of Claude's own, with the trial project of 6 Dec and made-up pictures in one club's folder: a kit started from its picture, made real and exported, its crest, logo and sponsor painted; the app and the command line gave the same 25 files byte for byte. **Nothing of it has been imported in FET or seen in the game.**
