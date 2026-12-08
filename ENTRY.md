@@ -551,7 +551,7 @@ That a pool is a new special league for the competition, with a teamnationlinks 
 
 The paper has the row a league or a cup needs in a continental competition (§2.5: "Egypt Cup winner → CAF Confederation Cup, or the next league team"; §2.7: "This is the CAF Champions League row for each league") and puts both on the cup's side, as entry blocks. Since 8 Dec 2026 they can also be asked for from the other side. Samer picked "Exit adds the way in" on 7 Dec 2026 (CLAUDE.md §12 item 42; its §7 has the screen).
 
-- A board has a block "Exit · continental" for the top places of a league table or the winner of the final. It names a continental competition of the project and writes nothing in its own.
+- A board has a block "Exit · continental" for the top places of a league table or the winner of the final. It names a continental competition of the project. In its own competition it writes only a label next to its places (since 8 Dec 2026; CLAUDE.md §6).
 - Its form says which row that competition needs: `FillFromLeagueMaxFromCountry` league, n, n for n places of a table, and `FillFromCompTableBackupLeague` this competition, league, 1 for the winner. A button adds the row to that competition's "Who enters", in front of the rows that bring a whole league. Nothing is added without the button.
 - Once the row is there, the form names the clubs it brings, as the resolver seats them.
 - That the cap is the number of places is Claude's, read off the paper's own example ("2, cap 2") and the AFC Champions League's four rows. A cap that Samer sets by hand on the row is kept.

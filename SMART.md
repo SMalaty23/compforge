@@ -388,10 +388,10 @@ It is about the format "From blocks", where a competition is put together by han
 
 ## The continental exit
 
-- **The paper's line:** "entry rules in the continental comp". The exit writes nothing in its own competition. It names a continental competition of the project, and a button adds the row to that competition's ways in: the league's top n with a cap of n (ENTRY.md §2.7), or the winner of the final with a league to fall back on (ENTRY.md §2.5).
+- **The paper's line:** "entry rules in the continental comp". In its own competition the exit writes only a label next to its places (below). It names a continental competition of the project, and a button adds the row to that competition's ways in: the league's top n with a cap of n (ENTRY.md §2.7), or the winner of the final with a league to fall back on (ENTRY.md §2.5).
 - **Never by itself:** the row is added when Samer presses the button. The form then names the clubs it brings as the files stand.
 - **The league's own page** says where its top places lead, for every league a row with a cap reads, stock's own included.
-- **No label is written.** Stock has one on three league tables and two cup finals, and what the game does with it is not known (CLAUDE.md §12 item 42).
+- **A label next to its places** (Samer, 8 Dec 2026: "Write the label"): `acl` or `uel`, the two stock has, or none. Unless another is picked, it is the one stock writes for the same places: `acl` for a league table's places, `uel` for a cup's winner. The champion's place keeps its own label alone, as on stock's three Asian tables. The game has no text for an African cup (CLAUDE.md §4.8), and what it does with a label beyond showing it is not known (§12 item 42).
 - **Not possible:** places in the game's own UEFA cups, which go by coefficient rank (CLAUDE.md §12 item 5).
 
 ## Not built, or not tried
