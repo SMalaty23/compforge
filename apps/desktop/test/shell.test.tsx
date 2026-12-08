@@ -134,12 +134,12 @@ describe('shell', () => {
       expect(one).toContain("Its squadfiles folder has the database table with your new league and its clubs in it: import it into FET's database as well.");
     });
 
-    it('says what becomes of painted kits: listed, then painted by the kit maker into a folder for each team (Samer)', () => {
+    it('says what becomes of real kits: listed, then painted by the kit maker into a folder for each team (Samer)', () => {
       const dir = 'exports/compforge-20261206-101500';
       // Before: the kits are listed, and the kit maker paints them once the files are written.
       const before = visibleText(panel({ step: 'none' }, { files: 26, designs: 1, kits: 60, kitClubs: 20 }));
-      expect(before).toContain('60 painted kits of 20 clubs are listed in kits.json. When the files are written, the kit maker paints their textures into the export\'s kits folder, a folder for each team.');
-      expect(visibleText(panel({ step: 'none' }, { kits: 1, kitClubs: 1 }))).toContain('1 painted kit of 1 club is listed in kits.json. When the files are written, the kit maker paints its textures');
+      expect(before).toContain('60 real kits of 20 clubs are listed in kits.json. When the files are written, the kit maker paints their textures into the export\'s kits folder, a folder for each team.');
+      expect(visibleText(panel({ step: 'none' }, { kits: 1, kitClubs: 1 }))).toContain('1 real kit of 1 club is listed in kits.json. When the files are written, the kit maker paints its textures');
       // A project that paints none says nothing about kits.
       expect(visibleText(panel({ step: 'none' }))).not.toContain('kits');
 
@@ -153,11 +153,11 @@ describe('shell', () => {
       const report = [
         '  20000  Nile City: home, away, goalkeeper', '  20001  Delta Stars: home',
         `Painted 4 kits of 2 teams into ${dir}/kits (72 files).`,
-        "Shirts only: shorts and socks need a sample set of their own, and crest and maker's logo are blank.", '',
+        'Shirts only: shorts and socks need a sample set of their own.', '',
       ].join('\r\n');
       const painted = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: true, report } } }));
       expect(painted).toContain('The kit maker painted the kits into its kits folder, a folder for each team.');
-      expect(painted).toContain(`Painted 4 kits of 2 teams into ${dir}/kits (72 files). Shirts only: shorts and socks need a sample set of their own, and crest and maker's logo are blank.`);
+      expect(painted).toContain(`Painted 4 kits of 2 teams into ${dir}/kits (72 files). Shirts only: shorts and socks need a sample set of their own.`);
       expect(painted).toContain('Import the textures in FET; their rows are in teamkits.txt, among the tables.');
       expect(painted).not.toContain('Nile City');
 
@@ -166,6 +166,21 @@ describe('shell', () => {
       expect(failed).toContain(`Wrote 26 files to a new folder: ${dir}`);
       expect(failed).toContain('The kits were not painted: The kit maker is a Python tool, and "python" was not found.');
       expect(failed).toContain(`The export itself is whole, and kits.json in it lists the kits. To paint them later: npm run kits -- paint ${dir}`);
+    });
+
+    it('says which kits it does not write, and that those clubs wear the like-clubs\' kits (KITS.md)', () => {
+      const lines = ["Nile City: the away kit needs the maker's logo", 'Delta Port: the home kit needs the club\'s crest'];
+      const some = visibleText(panel({ step: 'none' }, { kits: 1, kitClubs: 1, kitsWaiting: { clubs: 20, bare: 18, drafts: 2, lines } }));
+      expect(some).toContain('18 of the 20 clubs CompForge makes have no real kit yet: in the game they wear the kits of the clubs they are made like.');
+      expect(some).toContain("2 kits are not written, because each still needs a piece; those slots keep the like-club's kit: Nile City: the away kit needs the maker's logo Delta Port: the home kit needs the club's crest");
+      expect(some).toContain('Kits are made on the Kits screen , from pictures of the real kits.');
+      const all = visibleText(panel({ step: 'none' }, { kitsWaiting: { clubs: 20, bare: 20, drafts: 0, lines: [] } }));
+      expect(all).toContain('All 20 clubs CompForge makes have no real kit yet');
+      expect(all).not.toContain('are not written');
+      const many = visibleText(panel({ step: 'none' }, { kitsWaiting: { clubs: 7, bare: 0, drafts: 7, lines: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] } }));
+      expect(many).toContain('a b c d e and 2 clubs more');
+      // Every made club with every kit real: nothing to say.
+      expect(visibleText(panel({ step: 'none' }, { kitsWaiting: { clubs: 2, bare: 0, drafts: 0, lines: [] } }))).not.toContain('real kit yet');
     });
   });
 

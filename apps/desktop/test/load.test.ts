@@ -95,7 +95,7 @@ describe('the tables a club has rows in', () => {
       asked.push(`${kind}/${name.toLowerCase()}`);
       return new Uint8Array(readFileSync(path.join(DB_DIR, `${name}.txt`)));
     },
-    write: never, world: never, decideClub: never, previewKits: never, paintKits: never,
+    write: never, world: never, decideClub: never, previewKits: never, paintKits: never, kitLibrary: never, kitLibraryPicture: never, kitColors: never,
   });
 
   it('are left on disk until a club is made, and then read once', async () => {

@@ -1,8 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { missingClubTables, type KitDesign, type PaintedKit } from '@compforge/engine';
+import { missingClubTables } from '@compforge/engine';
 import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, startRoute } from './workspace/source.ts';
-import type { KitPicture } from './workspace/kits.ts';
+import type { KitLibrary, KitPicture, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
 import type { Decision } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
@@ -10,8 +10,8 @@ import { createCtx, type Ctx } from './model/context.ts';
 import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
 import { EMPTY_PROJECT, madeClubsOf, parseProjectState, type ProjectState } from './project/design.ts';
-import { exportBlocker, exportDirOf, exportFileCount, kitsToPaint, planExport, tableFile } from './project/export.ts';
-import { pictureDesign, pictureKey } from './project/kits.ts';
+import { exportBlocker, exportDirOf, exportFileCount, kitFilesBlocker, kitsToPaint, kitsWaiting, planExport, tableFile } from './project/export.ts';
+import { previewKey } from './project/kits.ts';
 import { buildWorking, type Working } from './project/working.ts';
 import { builderHref, parseHash, type Route } from './router.ts';
 import { BracketScreen } from './ui/Bracket.tsx';
@@ -70,6 +70,8 @@ const PAINT_AFTER_MS = 250;
 /** The most designs the kit maker is asked for at once, and the most pictures that are kept. */
 const PAINT_AT_ONCE = 24;
 const PICTURES_KEPT = 400;
+/** The most pictures of the kit library that are kept to show. */
+const LIBRARY_PICTURES_KEPT = 200;
 
 /** The country a new competition goes to by default: the one open in World, when it is in the compdata tree. */
 function builderHome(world: string | null): string {
@@ -113,8 +115,10 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
   const working = project?.working ?? buildWorking(ws, state);
   const builder = route.screen === 'builder' ? route.design : null;
   const painted = kitsToPaint(working);
+  const waiting = kitsWaiting(working);
   const exportUi: ExportUi = {
-    blocked: exportBlocker(working),
+    // A kit that is written but whose pictures are not in the kit library would have a row and no textures.
+    blocked: exportBlocker(working) ?? kitFilesBlocker(working, kits?.library ?? null),
     designs: state.designs.length,
     nations: (state.nations ?? []).length,
     clubs: working.clubs.length,
@@ -124,6 +128,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     tables: working.tables.map((t) => tableFile(t.name)),
     kits: painted.kits,
     kitClubs: painted.clubs,
+    kitsWaiting: waiting,
     // The dry run of what would be written: the same run the Simulate season screen opens on.
     dryRun: () => exportDryRun(ctx),
     phase: project?.phase ?? NOT_EXPORTING,
@@ -301,11 +306,73 @@ export function App(): ReactNode {
     [worldDb, deciding, decideError, readWorld, onDecide],
   );
 
+  // The kit library (KITS.md): what is in it, read when a project makes clubs, and again when asked. A folder is
+  // made in it for every made club that has none, so that Samer knows where its pictures go.
+  const [kitLibrary, setKitLibrary] = useState<KitLibrary | null>(null);
+  const [kitLibraryError, setKitLibraryError] = useState<string | null>(null);
+  const madeForLibrary = useMemo(() => madeClubsOf(project).map((c) => ({ team: c.spec.teamId, name: c.names.full })), [project]);
+  const madeKey = madeForLibrary.map((c) => c.team).join(',');
+  const libraryClubs = useRef(madeForLibrary);
+  libraryClubs.current = madeForLibrary;
+  const readLibrary = useCallback((): void => {
+    void (async () => {
+      try {
+        setKitLibrary(await currentSource().kitLibrary(libraryClubs.current));
+        setKitLibraryError(null);
+      } catch (e) {
+        setKitLibraryError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+  }, []);
+  useEffect(() => {
+    if (madeKey !== '') readLibrary();
+  }, [madeKey, readLibrary]);
+
+  // Pictures of the library to show, and the colours read from pictures of real kits, each asked for once.
+  const [libraryFiles, setLibraryFiles] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const filesAsked = useRef(new Set<string>());
+  const libraryStamp = useRef(new Map<string, number>());
+  const wantFiles = useCallback((places: readonly string[]): void => {
+    for (const place of places) {
+      const at = kitLibrary?.clubs.flatMap((c) => c.files).find((f) => f.place === place)?.at ?? 0;
+      // A picture that changed on disk is read again.
+      if (filesAsked.current.has(place) && libraryStamp.current.get(place) === at) continue;
+      filesAsked.current.add(place);
+      libraryStamp.current.set(place, at);
+      void currentSource().kitLibraryPicture(place).then((address) => {
+        setLibraryFiles((prev) => {
+          const next = new Map(prev);
+          next.delete(place);
+          next.set(place, address);
+          for (const key of next.keys()) {
+            if (next.size <= LIBRARY_PICTURES_KEPT) break;
+            next.delete(key);
+            filesAsked.current.delete(key);
+          }
+          return next;
+        });
+      }, () => filesAsked.current.delete(place));
+    }
+  }, [kitLibrary]);
+  const [pictureColors, setPictureColors] = useState<ReadonlyMap<string, readonly PictureColor[] | { error: string }>>(() => new Map());
+  const colorsAsked = useRef(new Map<string, number>());
+  const wantColors = useCallback((places: readonly string[]): void => {
+    for (const place of places) {
+      const at = kitLibrary?.clubs.flatMap((c) => c.files).find((f) => f.place === place)?.at ?? 0;
+      if (colorsAsked.current.get(place) === at) continue;
+      colorsAsked.current.set(place, at);
+      void currentSource().kitColors(place).then(
+        (colors) => setPictureColors((prev) => new Map(prev).set(place, colors)),
+        (e: unknown) => setPictureColors((prev) => new Map(prev).set(place, { error: e instanceof Error ? e.message : String(e) })),
+      );
+    }
+  }, [kitLibrary]);
+
   // The kit maker's pictures (CLAUDE.md section 10). The Kits screen says which kits are on screen; the ones with no
   // picture yet are painted a moment later, a few at a time, and kept for as long as the app is open.
   const [kitPictures, setKitPictures] = useState<ReadonlyMap<string, KitPicture>>(() => new Map());
   const [kitError, setKitError] = useState<string | null>(null);
-  const kitsWanted = useRef(new Map<string, KitDesign>());
+  const kitsWanted = useRef(new Map<string, PreviewKitDesign>());
   const kitsAsked = useRef(new Set<string>());
   const kitsTimer = useRef<number | null>(null);
   const kitsBusy = useRef(false);
@@ -348,18 +415,23 @@ export function App(): ReactNode {
       }
     })();
   }, []);
-  const wantKits = useCallback((kits: readonly PaintedKit[]): void => {
+  const wantKits = useCallback((designs: readonly PreviewKitDesign[]): void => {
     // Only what is on screen now is worth painting: a wish from a moment ago that nobody is looking at any more is dropped.
     kitsWanted.current.clear();
-    for (const kit of kits) {
-      const key = pictureKey(kit);
-      if (!kitsAsked.current.has(key)) kitsWanted.current.set(key, pictureDesign(kit));
+    for (const design of designs) {
+      const key = previewKey(design, kitLibrary);
+      if (!kitsAsked.current.has(key)) kitsWanted.current.set(key, design);
     }
     if (kitsWanted.current.size === 0) return;
     if (kitsTimer.current !== null) window.clearTimeout(kitsTimer.current);
     kitsTimer.current = window.setTimeout(paintWanted, PAINT_AFTER_MS);
-  }, [paintWanted]);
-  const kitsUi = useMemo<KitsUi>(() => ({ pictures: kitPictures, error: kitError, onWant: wantKits }), [kitPictures, kitError, wantKits]);
+  }, [paintWanted, kitLibrary]);
+  const kitsUi = useMemo<KitsUi>(() => ({
+    pictures: kitPictures, error: kitError, onWant: wantKits,
+    library: kitLibrary, libraryError: kitLibraryError, onLibrary: readLibrary,
+    files: libraryFiles, onWantFiles: wantFiles,
+    colors: pictureColors, onWantColors: wantColors,
+  }), [kitPictures, kitError, wantKits, kitLibrary, kitLibraryError, readLibrary, libraryFiles, wantFiles, pictureColors, wantColors]);
 
   // A new place starts at the top. Picking a round, an object on the board or a league of a country is not a new place.
   const place = route.screen === 'world' ? `world:${route.key}`

@@ -9,8 +9,7 @@
  * out of the real app.
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { KitDesign } from '@compforge/engine';
-import { pngAddress, type KitPicture, type KitPreviewAnswer } from './kits.ts';
+import { pngAddress, type KitLibrary, type KitPicture, type KitPreviewAnswer, type PictureColor, type PreviewKitDesign } from './kits.ts';
 import type { Decision, WorldLoad } from './world.ts';
 
 export type DataKind = 'compdata' | 'db';
@@ -41,9 +40,19 @@ export interface DataSource {
   decideClub(clubId: string, decision: Decision): Promise<WorldLoad>;
   /**
    * Pictures of kit designs, in their order, as the kit maker paints them (CLAUDE.md section 10):
-   * the app does not paint. Only the shirt of a design is read; its shorts and numbers are not painted.
+   * the app does not paint. The shirt of a design is read, with its crest, maker's logo and sponsors;
+   * its shorts and numbers are not painted.
    */
-  previewKits(designs: readonly KitDesign[]): Promise<KitPicture[]>;
+  previewKits(designs: readonly PreviewKitDesign[]): Promise<KitPicture[]>;
+  /**
+   * What is in the kit library (KITS.md: the pictures a real kit is made from), with a folder made
+   * for each of these clubs that has none yet. Nothing else in the library is written.
+   */
+  kitLibrary(clubs: readonly { team: number; name: string }[]): Promise<KitLibrary>;
+  /** A picture of the kit library by its place, as an address an `<img>` can show. */
+  kitLibraryPicture(place: string): Promise<string>;
+  /** The main colours of a picture of the kit library, as the kit maker reads them. */
+  kitColors(place: string): Promise<PictureColor[]>;
   /**
    * Have the kit maker paint the kits an export lists (its kits.json) into its `kits` folder, a
    * folder for each team. `folder` is the export's folder under `exports/`. Returns the kit
@@ -73,7 +82,23 @@ const tauriSource: DataSource = {
   paintKits: async () => {
     throw new Error(NO_KITS_IN_THE_WINDOW);
   },
+  kitLibrary: async () => {
+    throw new Error(NO_KITS_IN_THE_WINDOW);
+  },
+  kitLibraryPicture: async () => {
+    throw new Error(NO_KITS_IN_THE_WINDOW);
+  },
+  kitColors: async () => {
+    throw new Error(NO_KITS_IN_THE_WINDOW);
+  },
 };
+
+/** A call to the dev server's kit maker: its JSON answer, or its own words on why there is none. */
+async function askKits<T>(what: string, body: unknown): Promise<T> {
+  const res = await fetch(`/__kits/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
+  return (await res.json()) as T;
+}
 
 /** The dev server's answer about the world database, or its own words on why there is none. */
 async function worldReply(res: Response): Promise<WorldLoad> {
@@ -105,11 +130,15 @@ const devServerSource: DataSource = {
   decideClub: async (club, decision) =>
     worldReply(await fetch('/__world/decide', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ club, decision }) })),
   previewKits: async (designs) => {
-    const res = await fetch('/__kits/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ designs }) });
-    if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
-    const answer = (await res.json()) as KitPreviewAnswer;
+    const answer = await askKits<KitPreviewAnswer>('preview', { designs });
     return answer.pictures.map((p) => ({ flat: pngAddress(p.flat), shirt: pngAddress(p.shirt) }));
   },
+  kitLibrary: (clubs) => askKits<KitLibrary>('library', { clubs }),
+  kitLibraryPicture: async (place) => {
+    const picture = await askKits<{ type: string; base64: string }>('picture', { place });
+    return `data:${picture.type};base64,${picture.base64}`;
+  },
+  kitColors: async (place) => (await askKits<{ colors: PictureColor[] }>('colors', { place })).colors,
   paintKits: async (folder) => {
     const res = await fetch(`/__kits/paint/${encodeURIComponent(folder)}`, { method: 'POST' });
     const text = await res.text();

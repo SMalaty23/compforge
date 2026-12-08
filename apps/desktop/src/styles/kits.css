@@ -139,9 +139,29 @@
   opacity: 0.55;
 }
 
-.kitcard-art.is-waiting {
-  grid-template-columns: 64px minmax(0, 1fr);
+/* The picture of the real kit, beside ours. */
+.kitcard-art.has-reference {
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr) 96px;
+}
+
+.kitcard-ref img {
+  max-height: 190px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 6%);
+}
+
+.kitcard-blank-ref {
+  height: 120px;
+  border-radius: 4px;
+  border: 1px dashed rgb(232 239 233 / 30%);
+}
+
+.kitcard-waiting {
+  grid-column: span 2;
+  display: flex;
   align-items: center;
+  gap: 14px;
   min-height: 132px;
 }
 
@@ -262,6 +282,196 @@
   accent-color: var(--pitch);
 }
 
+.kit-status {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid currentcolor;
+}
+
+.kit-status.is-real {
+  color: var(--pitch-soft);
+}
+
+.kit-status.is-draft {
+  color: #ffb347;
+}
+
+.kitcard-head .imp-btn {
+  margin-left: auto;
+}
+
+.kitcard.is-draft {
+  border-style: dashed;
+}
+
+.kit-needs {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #ffcf8a;
+}
+
+.kit-from {
+  font-weight: 400;
+  color: var(--pitch-soft);
+}
+
+.kit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.kit-chip {
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--ground);
+  cursor: pointer;
+  line-height: 0;
+}
+
+.kit-chip:hover {
+  border-color: var(--pitch);
+}
+
+.kit-number-quick {
+  display: flex;
+  gap: 10px;
+}
+
+.kit-number-quick .more {
+  padding: 0;
+  font-size: 12px;
+}
+
+.kit-pieces {
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.kitcard-form input[type='number'] {
+  width: 90px;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.kit-sponsors {
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kit-sponsors legend {
+  padding: 0;
+  font-size: 12px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.kit-sponsor {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 12px;
+  align-items: end;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgb(255 255 255 / 3%);
+}
+
+.kit-sponsor input[type='number'] {
+  width: 90px;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.kit-sponsor select {
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.kit-sponsor-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/* ---------------------------------------------------------------- the club's folder */
+
+.kits-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: 14px;
+  color: var(--ink-soft);
+}
+
+.kits-folder code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.kits-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+}
+
+.kit-thumb {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 96px;
+}
+
+.kit-thumb img,
+.kit-thumb-blank {
+  display: block;
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 6%);
+}
+
+.kit-thumb figcaption {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
 .kitcard-row {
   padding-top: 9px;
   border-top: 1px solid var(--line-soft);
@@ -275,4 +485,12 @@
   .kits-cards {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.kit-restart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 13px;
 }

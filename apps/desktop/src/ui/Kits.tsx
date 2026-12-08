@@ -1,43 +1,69 @@
 /**
- * Kits screen (CLAUDE.md section 10): the painted kits of the clubs CompForge makes. A club is
- * painted a home, an away and a goalkeeper kit from its colours by rule, all clubs at once or
- * one at a time, and every kit can then be changed by hand: its pattern, its colours, its
- * sleeves and side panels.
+ * Kits screen (CLAUDE.md section 10, KITS.md): the kits of the clubs CompForge makes.
+ *
+ * Samer's rule: every kit must look like the club's real kit. So a kit is started from a
+ * picture of the real kit in the club's folder of the kit library, its colours are picked among
+ * the ones read from that picture, and it is written on export only once it has all its pieces:
+ * the picture, the crest, the maker's logo, its sponsors (or the word that it has none) and the
+ * colour of its numbers. Until then it is a draft and says what it still needs, and its slot
+ * keeps the kit of the club it is made like. Nothing is painted by rule.
  *
  * The pictures are the kit maker's own (tools/kits): the shirt's texture laid out flat as it
- * goes into the game, and the shirt cut out of it, front and back. The screen asks for them
- * through `KitsUi`, which the app wires to its data source; it makes no call of its own.
+ * goes into the game, with the sponsors painted in, and the shirt cut out of it, front and back,
+ * with crest and logo on the chest. The pictures of the library, and the colours read from them,
+ * come the same way. The screen asks for all of it through `KitsUi`, which the app wires to its
+ * data source; it makes no call of its own.
  *
  * A change is shown at once and written into the project a moment later: writing twenty clubs
  * into the tables again takes about half a second, too long for every step of a colour that is
  * being dragged.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { KIT_PATTERNS, KIT_SLOTS, kitSlotName, type ClubKit, type KitColors, type KitPartColor, type KitPattern, type PaintedKit } from '@compforge/engine';
+import {
+  KIT_NUMBER_DARK, KIT_NUMBER_LIGHT, KIT_PATTERNS, KIT_SPONSOR_DEFAULTS, KIT_SPONSOR_PLACES, kitSlotName,
+  type ClubKit, type KitColors, type KitPartColor, type KitPattern, type KitSponsor, type KitSponsorPlace,
+} from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import {
-  kitRow, newKit, paintAll, paintClub, pictureKey, planKits, removeKit, setKit, unpaintAll, unpaintClub, withColor, withPattern,
-  type DefaultKit, type KitClub, type KitFrom, type KitRow, type KitsPlan,
+  clearAllKits, clearKits, clubFolder, crestOf, kitRow, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, startKit,
+  withColor, withPattern, withPiece, withSponsors, type KitClub, type KitRow, type KitsPlan,
 } from '../project/kits.ts';
-import type { MadeClub, ProjectState } from '../project/design.ts';
+import type { ProjectState } from '../project/design.ts';
 import { importHref, kitsHref } from '../router.ts';
-import type { KitPicture } from '../workspace/kits.ts';
+import type { KitLibrary, KitPicture, PictureColor, PreviewKitDesign } from '../workspace/kits.ts';
 import { Dotted } from './bits.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
 
-/** The kit maker's pictures as the screen gets them, and the one thing it can ask for. */
+/** What the screen gets from the kit maker and the kit library, and what it can ask for. */
 export interface KitsUi {
-  /** The pictures that are there, by what makes two kits the same picture (`pictureKey`). */
+  /** The kit maker's pictures of designs, by `previewKey`. */
   pictures: ReadonlyMap<string, KitPicture>;
   /** Why the kit maker could not paint, or null. */
   error: string | null;
-  /** The kits that are on screen now. The ones with no picture yet are painted. */
-  onWant: (kits: readonly PaintedKit[]) => void;
+  /** The designs that are on screen now. The ones with no picture yet are painted. */
+  onWant: (designs: readonly PreviewKitDesign[]) => void;
+  /** What is in the kit library, or null while it is not read. */
+  library: KitLibrary | null;
+  /** Why the library could not be read, or null. */
+  libraryError: string | null;
+  /** Read the library again: after pictures were dropped into it. */
+  onLibrary: () => void;
+  /** Pictures of the library by their place, as addresses an `<img>` can show. */
+  files: ReadonlyMap<string, string>;
+  onWantFiles: (places: readonly string[]) => void;
+  /** The main colours of pictures of the library by their place, or why they could not be read. */
+  colors: ReadonlyMap<string, readonly PictureColor[] | { error: string }>;
+  onWantColors: (places: readonly string[]) => void;
 }
 
-/** A screen with no kit maker behind it. */
-export const NO_KIT_PICTURES: KitsUi = { pictures: new Map(), error: null, onWant: () => {} };
+/** A screen with no kit maker and no library behind it. */
+export const NO_KIT_PICTURES: KitsUi = {
+  pictures: new Map(), error: null, onWant: () => {},
+  library: null, libraryError: null, onLibrary: () => {},
+  files: new Map(), onWantFiles: () => {},
+  colors: new Map(), onWantColors: () => {},
+};
 
 /** How long a change waits before it is written into the project. */
 const WRITE_AFTER_MS = 500;
@@ -45,22 +71,17 @@ const WRITE_AFTER_MS = 500;
 const PATTERN_WORDS: Readonly<Record<KitPattern, string>> = {
   plain: 'Plain', stripes: 'Stripes', hoops: 'Hoops', halves: 'Halves', sash: 'Sash', chevron: 'Chevron',
 };
+const PLACE_WORDS: Readonly<Record<KitSponsorPlace, string>> = {
+  front: 'Front', back: 'Back', sleeve_left: 'Sleeve on the left of the texture', sleeve_right: 'Sleeve on the right of the texture',
+};
 
 const cap = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
 const kitTitle = (slot: number): string => `${cap(kitSlotName(slot))} kit`;
+const fileName = (place: string): string => place.slice(place.lastIndexOf('/') + 1);
+const isColors = (v: readonly PictureColor[] | { error: string } | undefined): v is readonly PictureColor[] => Array.isArray(v);
 
 function Swatch({ color, title }: { color: string; title?: string }): ReactNode {
   return <span className="kit-swatch" style={{ background: color }} title={title ?? color} aria-hidden="true" />;
-}
-
-/** Where a kit's colours come from, in words. */
-function fromWords(from: KitFrom | null, club: KitClub, slot: number): string {
-  if (from === 'source') return "The club's own colours, from the world database.";
-  if (from === 'like-club') return `The colours of ${club.like.name}'s ${kitSlotName(slot)} kit: the source has none for this club.`;
-  if (from === 'made-up') return 'Made up from the home kit: no source names it.';
-  // The rule paints a home, an away and a goalkeeper kit; any other kit is one that was added here.
-  if (!club.rule?.some((d) => d.kit.slot === slot)) return `Added by hand: the rule paints no ${kitSlotName(slot)} kit.`;
-  return 'Changed by hand.';
 }
 
 /**
@@ -89,6 +110,14 @@ function TwoClicks({ label, again, careful, title, onDo }: { label: string; agai
 // sidebar
 // ---------------------------------------------------------------------------
 
+/** A club's kits in a word or two, for the list. */
+function clubTag(club: KitClub): string {
+  if (club.kits.length === 0) return 'no kits yet';
+  const real = club.kits.filter((k) => k.real).length;
+  const drafts = club.kits.length - real;
+  return [real > 0 && `${real} real`, drafts > 0 && plural(drafts, 'draft')].filter(Boolean).join(' · ');
+}
+
 function Sidebar({ plan, selected }: { plan: KitsPlan; selected: number | null }): ReactNode {
   // The clubs of one competition together, in the order the competitions are in the project.
   const leagues: { name: string; clubs: KitClub[] }[] = [];
@@ -103,18 +132,18 @@ function Sidebar({ plan, selected }: { plan: KitsPlan; selected: number | null }
         <div key={`${league.name}:${league.clubs[0]!.teamId}`} className="side-confed">
           <span className="side-label">{league.name}</span>
           {league.clubs.map((club) => {
-            const home = club.kits?.find((k) => k.slot === KIT_SLOTS.home)?.painted.colors;
+            const home = club.kits.find((k) => k.real)?.painted.colors;
             return (
               <a
                 key={club.teamId} href={kitsHref(club.teamId)}
-                className={`side-nation${club.teamId === selected ? ' is-selected' : ''}${club.kits === null ? ' is-empty' : ''}`}
+                className={`side-nation${club.teamId === selected ? ' is-selected' : ''}${club.kits.some((k) => k.real) ? '' : ' is-empty'}`}
                 aria-current={club.teamId === selected ? 'page' : undefined}
               >
                 <span className="side-nation-name">
                   {home !== undefined && <span className="kit" aria-hidden="true" style={{ background: `linear-gradient(135deg, ${home.body} 0 58%, ${home.trim} 58% 100%)` }} />}
                   {club.name}
                 </span>
-                <span className="side-nation-tag">{club.kits === null ? 'not painted' : plural(club.kits.length, 'kit')}</span>
+                <span className="side-nation-tag">{clubTag(club)}</span>
               </a>
             );
           })}
@@ -128,52 +157,82 @@ function Sidebar({ plan, selected }: { plan: KitsPlan; selected: number | null }
 // one kit
 // ---------------------------------------------------------------------------
 
-/** The kit maker's two pictures of a kit, or what stands in for them until they are there. */
-function KitArt({ painted, picture, label, failed }: { painted: PaintedKit; picture: KitPicture | undefined; label: string; failed: boolean }): ReactNode {
+/** The picture of the real kit beside the kit maker's two pictures of ours. */
+function KitArt({ painted, picture, reference, referenceName, label, failed }: {
+  painted: ClubKit['colors'] & { body: string; trim: string };
+  picture: KitPicture | undefined; reference: string | undefined; referenceName: string | undefined; label: string; failed: boolean;
+}): ReactNode {
   // While another colour is being painted the last picture stays, dimmed, so the card does not jump.
   const [last, setLast] = useState<KitPicture | undefined>(picture);
   useEffect(() => {
     if (picture !== undefined) setLast(picture);
   }, [picture]);
   const shown = picture ?? last;
-  if (shown === undefined) {
-    return (
-      <div className="kitcard-art is-waiting">
-        <div className="kitcard-blank" style={{ background: painted.colors.body, borderColor: painted.colors.trim }} aria-hidden="true" />
-        <p className="muted" role="status">{failed ? 'No picture: the kit maker did not paint it.' : 'The kit maker is painting it...'}</p>
-      </div>
-    );
-  }
   return (
-    <div className={`kitcard-art${picture === undefined ? ' is-stale' : ''}`}>
-      <figure className="kitcard-shirt">
-        <img src={shown.shirt} alt={`${label}: the shirt, front and back`} />
-        <figcaption>Front and back</figcaption>
-      </figure>
-      <figure className="kitcard-flat">
-        <img src={shown.flat} alt={`${label}: the shirt's texture, laid out flat`} />
-        <figcaption>The texture, flat</figcaption>
-      </figure>
+    <div className={`kitcard-art${shown !== undefined && picture === undefined ? ' is-stale' : ''}${referenceName !== undefined ? ' has-reference' : ''}`}>
+      {referenceName !== undefined && (
+        <figure className="kitcard-ref">
+          {reference !== undefined ? <img src={reference} alt={`${label}: the picture of the real kit`} /> : <div className="kitcard-blank-ref" aria-hidden="true" />}
+          <figcaption>The real kit · {referenceName}</figcaption>
+        </figure>
+      )}
+      {shown === undefined ? (
+        <div className="kitcard-waiting">
+          <div className="kitcard-blank" style={{ background: painted.body, borderColor: painted.trim }} aria-hidden="true" />
+          <p className="muted" role="status">{failed ? 'No picture: the kit maker did not paint it.' : 'The kit maker is painting it...'}</p>
+        </div>
+      ) : (
+        <>
+          <figure className="kitcard-shirt">
+            <img src={shown.shirt} alt={`${label}: the shirt, front and back`} />
+            <figcaption>Ours, front and back</figcaption>
+          </figure>
+          <figure className="kitcard-flat">
+            <img src={shown.flat} alt={`${label}: the shirt's texture, laid out flat`} />
+            <figcaption>The texture, flat</figcaption>
+          </figure>
+        </>
+      )}
     </div>
   );
 }
 
-/** One colour of a kit: the colour itself, and for a colour that can be left out, a way back to that. */
-function ColorField({ label, value, picked, unpicked, onChange }: {
+/** The colours read from the picture of the real kit, each a button that sets a colour of the kit. */
+function PictureChips({ colors, onPick }: { colors: readonly PictureColor[]; onPick: (color: string) => void }): ReactNode {
+  return (
+    <span className="kit-chips">
+      {colors.map((c) => (
+        <button
+          key={c.color} type="button" className="kit-chip" onClick={() => onPick(c.color)}
+          title={`${c.color}, ${Math.round(c.share * 100)}% of the picture${c.background ? ' (maybe its background)' : ''}`}
+        >
+          <Swatch color={c.color} />
+        </button>
+      ))}
+    </span>
+  );
+}
+
+/** One colour of a kit: the colour itself, the picture's colours to pick from, and a way back for a colour that can be left out. */
+function ColorField({ label, value, picked, unpicked, chips, fromPicture, onChange }: {
   label: string; value: string; picked: boolean;
   /** What the colour is while none is picked ("as the shirt"); left out for a colour that is always picked. */
   unpicked?: string;
+  chips: readonly PictureColor[];
+  /** The colour is one read from the picture of the real kit. */
+  fromPicture: boolean;
   onChange: (color: string | null) => void;
 }): ReactNode {
   return (
     <div className="kit-color">
       <label className="bfield">
-        <span className="bfield-label">{label}</span>
+        <span className="bfield-label">{label}{fromPicture && <span className="kit-from"> · from the picture</span>}</span>
         <span className="kit-color-pick">
           <input type="color" value={value} onChange={(e) => onChange(e.currentTarget.value)} />
           <code>{value}</code>
         </span>
       </label>
+      {chips.length > 0 && <PictureChips colors={chips} onPick={onChange} />}
       {unpicked !== undefined && (picked
         ? <button type="button" className="more" onClick={() => onChange(null)}>{cap(unpicked)} again</button>
         : <span className="bfield-hint">{cap(unpicked)}</span>)}
@@ -194,70 +253,211 @@ function PartField({ label, value, onChange }: { label: string; value: KitPartCo
   );
 }
 
-function KitCard({ club, row, picture, failed, onChange, onRemove }: {
-  club: KitClub; row: KitRow; picture: KitPicture | undefined; failed: boolean;
+/** A choice among pictures of the library, or none. */
+function PlaceField({ label, value, places, none, onChange }: { label: string; value: string | undefined; places: readonly string[]; none: string; onChange: (place: string | undefined) => void }): ReactNode {
+  const listed = value !== undefined && !places.includes(value) ? [value, ...places] : places;
+  return (
+    <label className="bfield">
+      <span className="bfield-label">{label}</span>
+      <select value={value ?? ''} onChange={(e) => onChange(e.currentTarget.value === '' ? undefined : e.currentTarget.value)}>
+        <option value="">{none}</option>
+        {listed.map((p) => <option key={p} value={p}>{fileName(p)}{places.includes(p) ? '' : ' (not in the library)'}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function SponsorsField({ kit, sponsors, onChange }: { kit: ClubKit; sponsors: readonly string[]; onChange: (kit: ClubKit) => void }): ReactNode {
+  const listed = kit.pieces?.sponsors;
+  const set = (next: KitSponsor[] | undefined): void => onChange(withSponsors(kit, next));
+  const change = (i: number, more: Partial<KitSponsor>): void => {
+    const next = [...(listed ?? [])];
+    const merged = { ...next[i]!, ...more };
+    // A width or place that is taken out is the default for where the logo is.
+    for (const key of ['width', 'at', 'color'] as const) if (merged[key] === undefined) delete merged[key];
+    next[i] = merged;
+    set(next);
+  };
+  return (
+    <fieldset className="kit-sponsors">
+      <legend>Sponsors</legend>
+      {listed === undefined && <p className="bfield-hint">Nobody has said yet whether this kit has a sponsor.</p>}
+      {listed !== undefined && listed.length === 0 && <p className="bfield-hint">No sponsor on this kit.</p>}
+      {(listed ?? []).map((s, i) => {
+        const at = KIT_SPONSOR_DEFAULTS[s.on];
+        return (
+          <div key={i} className="kit-sponsor">
+            <PlaceField label={`Sponsor ${i + 1}`} value={s.logo} places={sponsors} none="(choose a logo)" onChange={(logo) => logo !== undefined && change(i, { logo })} />
+            <label className="bfield">
+              <span className="bfield-label">Where</span>
+              <select value={s.on} onChange={(e) => change(i, { on: e.currentTarget.value as KitSponsorPlace, width: undefined, at: undefined })}>
+                {KIT_SPONSOR_PLACES.map((p) => <option key={p} value={p}>{PLACE_WORDS[p]}</option>)}
+              </select>
+            </label>
+            <label className="bfield">
+              <span className="bfield-label">How wide (of the {s.on.startsWith('sleeve') ? "sleeve's round" : "shirt's width"})</span>
+              <input type="number" min={0.05} max={1} step={0.05} value={s.width ?? at.width} onChange={(e) => change(i, { width: Number(e.currentTarget.value) })} />
+            </label>
+            <label className="bfield">
+              <span className="bfield-label">How far down (0 at the shoulder, 1 at the hem)</span>
+              <input type="number" min={0} max={1} step={0.02} value={s.at ?? at.at} onChange={(e) => change(i, { at: Number(e.currentTarget.value) })} />
+            </label>
+            <div className="kit-color">
+              <label className="bfield">
+                <span className="bfield-label">In one colour</span>
+                <span className="kit-color-pick">
+                  <input type="color" value={s.color ?? '#ffffff'} onChange={(e) => change(i, { color: e.currentTarget.value })} />
+                  <code>{s.color ?? 'its own colours'}</code>
+                </span>
+              </label>
+              {s.color !== undefined && <button type="button" className="more" onClick={() => change(i, { color: undefined })}>Its own colours again</button>}
+            </div>
+            <button type="button" className="imp-btn is-quiet" onClick={() => set((listed ?? []).filter((_, j) => j !== i))}>Take it off</button>
+          </div>
+        );
+      })}
+      <div className="kit-sponsor-add">
+        {sponsors.length > 0
+          ? <button type="button" className="imp-btn" onClick={() => set([...(listed ?? []), { logo: sponsors[0]!, on: 'front' }])}>Add a sponsor</button>
+          : <span className="bfield-hint">The library has no sponsor&apos;s logo yet: drop one into its sponsors folder, a PNG on a see-through background.</span>}
+        {listed === undefined && <button type="button" className="imp-btn is-quiet" onClick={() => set([])}>This kit has no sponsor</button>}
+        {listed !== undefined && <button type="button" className="more" onClick={() => set(undefined)}>Nobody has said yet</button>}
+      </div>
+    </fieldset>
+  );
+}
+
+function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, onChange, onRemove }: {
+  club: KitClub; row: KitRow; picture: KitPicture | undefined; failed: boolean; ui: KitsUi;
+  /** The pictures and the crests of the club's folder. */
+  pictures: readonly string[]; crests: readonly string[];
+  /** A kit with no picture of the real kit, whose slot has one in the folder: it can be started again from it. */
+  restart?: { place: string; onDo: (colors: readonly PictureColor[]) => void };
   /** Left out: the kit is shown and cannot be changed. */
   onChange?: (kit: ClubKit) => void;
   onRemove?: () => void;
 }): ReactNode {
   const { kit, painted } = row;
   const title = kitTitle(row.slot);
+  const reference = kit.pieces?.reference;
+  const read = reference === undefined ? undefined : ui.colors.get(reference);
+  const chips = isColors(read) ? read : [];
+  const fromPicture = (color: string): boolean => chips.some((c) => c.color.toLowerCase() === color.toLowerCase());
   const color = (part: keyof KitColors) => (value: string | null): void => onChange?.(withColor(kit, part, value));
   const part = (key: 'sleeves' | 'panels') => (value: KitPartColor): void => {
     const { [key]: _was, ...rest } = kit;
     onChange?.(value === 'second' ? { ...rest, [key]: 'second' } : rest);
   };
   const sided = painted.pattern === 'halves' || painted.pattern === 'sash';
-  const two = painted.pattern !== 'plain' || painted.sleeves === 'second' || painted.panels === 'second';
+  const makers = (ui.library?.makers ?? []).map((f) => f.place);
+  const sponsors = (ui.library?.sponsors ?? []).map((f) => f.place);
+  const maker = kit.pieces?.maker;
   return (
-    <section className="kitcard" aria-label={`${club.name}, ${title.toLowerCase()}`}>
+    <section className={`kitcard${row.real ? ' is-real' : ' is-draft'}`} aria-label={`${club.name}, ${title.toLowerCase()}`}>
       <header className="kitcard-head">
         <h3>{title}</h3>
-        <span className="muted">{fromWords(row.from, club, row.slot)}</span>
-        {onRemove && <button type="button" className="imp-btn is-quiet" onClick={onRemove}>Take it out</button>}
+        {row.real
+          ? <span className="kit-status is-real">Real: written on export</span>
+          : <span className="kit-status is-draft">Draft: not written</span>}
+        {onRemove && (
+          <TwoClicks label="Take it out" again="Click again: this kit is lost" careful={kit.pieces !== undefined} title={`Its slot has ${club.like.name}'s kit again`} onDo={onRemove} />
+        )}
       </header>
-      <KitArt painted={painted} picture={picture} label={`${club.name}, ${title.toLowerCase()}`} failed={failed} />
-      {onChange && (
-        <div className="kitcard-form">
-          <label className="bfield">
-            <span className="bfield-label">Pattern</span>
-            <select value={painted.pattern} onChange={(e) => onChange(withPattern(kit, e.currentTarget.value as KitPattern))}>
-              {KIT_PATTERNS.map((p) => <option key={p} value={p}>{PATTERN_WORDS[p]}</option>)}
-            </select>
-          </label>
-          <ColorField label="Shirt" value={painted.colors.body} picked onChange={color('body')} />
-          <ColorField
-            label={painted.pattern === 'plain' ? 'Second colour' : `Second colour (the ${PATTERN_WORDS[painted.pattern].toLowerCase()})`}
-            value={painted.colors.second} picked={kit.colors.second !== undefined} unpicked="as the shirt" onChange={color('second')}
-          />
-          <ColorField label="Collar and cuffs" value={painted.colors.trim} picked={kit.colors.trim !== undefined} unpicked="as the shirt" onChange={color('trim')} />
-          <PartField label="Sleeves" value={painted.sleeves} onChange={part('sleeves')} />
-          <PartField label="Side panels" value={painted.panels} onChange={part('panels')} />
-          {sided && (
-            <label className="kit-check">
-              <input
-                type="checkbox" checked={painted.mirror}
-                onChange={(e) => {
-                  const { mirror: _was, ...rest } = kit;
-                  onChange(e.currentTarget.checked ? { ...rest, mirror: true } : rest);
-                }}
-              />
-              <span>The other way round</span>
-            </label>
-          )}
-          <ColorField label="Shorts" value={painted.colors.shorts} picked={kit.colors.shorts !== undefined} unpicked="as the shirt" onChange={color('shorts')} />
-          <ColorField label="Numbers and names" value={painted.colors.number} picked={row.numberPicked} unpicked="by rule: light on a dark shirt, dark on a light one" onChange={color('number')} />
-        </div>
+      {!row.real && (
+        <p className="kit-needs">
+          It still needs {needsWords(row)}. Until it has {row.needs.length + row.missing.length === 1 ? 'it' : 'them'}, the club wears {club.like.name}&apos;s {row.name} kit in the game.
+        </p>
       )}
-      {!two && painted.colors.second !== painted.colors.body && onChange && (
-        <p className="hint">The second colour shows once the kit has a pattern, or sleeves or side panels in it.</p>
+      {restart !== undefined && (() => {
+        const colors = ui.colors.get(restart.place);
+        return (
+          <p className="kit-restart">
+            <button
+              type="button" className="imp-btn is-primary" disabled={!isColors(colors) || colors.length === 0}
+              title={colors === undefined ? 'Its colours are being read' : isColors(colors) ? "Plain, in the picture's colours: what this kit has now is replaced" : colors.error}
+              onClick={() => isColors(colors) && restart.onDo(colors)}
+            >
+              {`Start it again from ${fileName(restart.place)}${colors === undefined ? ' (reading its colours...)' : ''}`}
+            </button>{' '}
+            <span className="bfield-hint">Its colours now were not read from a picture of the real kit.</span>
+          </p>
+        );
+      })()}
+      {read !== undefined && !isColors(read) && <p className="imp-note is-warn">The colours of the picture could not be read: {read.error}</p>}
+      <KitArt
+        painted={painted.colors} picture={picture} label={`${club.name}, ${title.toLowerCase()}`} failed={failed}
+        reference={reference === undefined ? undefined : ui.files.get(reference)} referenceName={reference === undefined ? undefined : fileName(reference)}
+      />
+      {onChange && (
+        <>
+          <div className="kitcard-form">
+            <PlaceField label="The picture of the real kit" value={reference} places={pictures} none="(none yet)" onChange={(p) => onChange(withPiece(kit, 'reference', p))} />
+            <label className="bfield">
+              <span className="bfield-label">Pattern</span>
+              <select value={painted.pattern} onChange={(e) => onChange(withPattern(kit, e.currentTarget.value as KitPattern))}>
+                {KIT_PATTERNS.map((p) => <option key={p} value={p}>{PATTERN_WORDS[p]}</option>)}
+              </select>
+            </label>
+            <ColorField label="Shirt" value={painted.colors.body} picked chips={chips} fromPicture={fromPicture(painted.colors.body)} onChange={color('body')} />
+            <ColorField
+              label={painted.pattern === 'plain' ? 'Second colour' : `Second colour (the ${PATTERN_WORDS[painted.pattern].toLowerCase()})`}
+              value={painted.colors.second} picked={kit.colors.second !== undefined} unpicked="as the shirt" chips={chips} fromPicture={fromPicture(painted.colors.second)} onChange={color('second')}
+            />
+            <ColorField label="Collar and cuffs" value={painted.colors.trim} picked={kit.colors.trim !== undefined} unpicked="as the shirt" chips={chips} fromPicture={fromPicture(painted.colors.trim)} onChange={color('trim')} />
+            <PartField label="Sleeves" value={painted.sleeves} onChange={part('sleeves')} />
+            <PartField label="Side panels" value={painted.panels} onChange={part('panels')} />
+            {sided && (
+              <label className="kit-check">
+                <input
+                  type="checkbox" checked={painted.mirror}
+                  onChange={(e) => {
+                    const { mirror: _was, ...rest } = kit;
+                    onChange(e.currentTarget.checked ? { ...rest, mirror: true } : rest);
+                  }}
+                />
+                <span>The other way round</span>
+              </label>
+            )}
+            <ColorField label="Shorts" value={painted.colors.shorts} picked={kit.colors.shorts !== undefined} unpicked="as the shirt" chips={chips} fromPicture={fromPicture(painted.colors.shorts)} onChange={color('shorts')} />
+            <div className="kit-color">
+              <ColorField
+                label="Numbers and names" value={painted.colors.number} picked={kit.colors.number !== undefined} chips={chips} fromPicture={fromPicture(painted.colors.number)}
+                onChange={color('number')}
+                {...(kit.colors.number === undefined ? { unpicked: 'not set: pick the colour the real kit has' } : {})}
+              />
+              <span className="kit-number-quick">
+                <button type="button" className="more" onClick={() => color('number')(KIT_NUMBER_LIGHT)}>Light ({KIT_NUMBER_LIGHT})</button>
+                <button type="button" className="more" onClick={() => color('number')(KIT_NUMBER_DARK)}>Dark ({KIT_NUMBER_DARK})</button>
+              </span>
+            </div>
+          </div>
+          <div className="kitcard-form kit-pieces">
+            <PlaceField label="Crest" value={kit.pieces?.crest} places={crests} none="(none yet)" onChange={(p) => onChange(withPiece(kit, 'crest', p))} />
+            <PlaceField label="Maker's logo" value={maker} places={makers} none="(none yet)" onChange={(p) => onChange(withPiece(kit, 'maker', p))} />
+            {maker !== undefined && (
+              <div className="kit-color">
+                <label className="bfield">
+                  <span className="bfield-label">The logo in one colour</span>
+                  <span className="kit-color-pick">
+                    <input type="color" value={kit.pieces?.makerColor ?? '#ffffff'} onChange={(e) => onChange(withPiece(kit, 'makerColor', e.currentTarget.value))} />
+                    <code>{kit.pieces?.makerColor ?? 'its own colours'}</code>
+                  </span>
+                </label>
+                {chips.length > 0 && <PictureChips colors={chips} onPick={(c) => onChange(withPiece(kit, 'makerColor', c))} />}
+                {kit.pieces?.makerColor !== undefined && <button type="button" className="more" onClick={() => onChange(withPiece(kit, 'makerColor', undefined))}>Its own colours again</button>}
+              </div>
+            )}
+          </div>
+          <SponsorsField kit={kit} sponsors={sponsors} onChange={onChange} />
+        </>
       )}
       <p className="kitcard-row">
-        Its row in teamkits.txt: <Swatch color={row.row.prim} /> {row.row.prim} {row.row.primPercent}% of the shirt
+        {row.real ? 'Its row in teamkits.txt' : 'Its row in teamkits.txt, once it is real'}: <Swatch color={row.row.prim} /> {row.row.prim} {row.row.primPercent}% of the shirt
         {/* A shirt of one colour has it in both cells, as the game's own kits do: said once here. */}
         {row.row.sec !== row.row.prim && <>{' · '}<Swatch color={row.row.sec} /> {row.row.sec} {row.row.secPercent}%</>}
         {' · '}shorts <Swatch color={row.row.shorts} /> {row.row.shorts}
         {' · '}numbers <Swatch color={row.row.number} /> {row.row.number}
+        {' · '}the league&apos;s patch on the right sleeve
       </p>
     </section>
   );
@@ -269,12 +469,46 @@ function KitCard({ club, row, picture, failed, onChange, onRemove }: {
 
 const NO_DRAFTS: ReadonlyMap<number, ClubKit> = new Map();
 
-/** The kits of a club the way the rule would paint it, as rows the cards can show. */
-function ruleRows(rule: readonly DefaultKit[]): KitRow[] {
-  return rule.map((d) => kitRow(d.kit, rule));
+/** The club's folder in the kit library, and what is in it. */
+function FolderNote({ club, ui }: { club: KitClub; ui: KitsUi }): ReactNode {
+  const folder = clubFolder(ui.library, club.teamId);
+  if (ui.library === null) {
+    return ui.libraryError !== null
+      ? <p className="imp-note is-warn" role="alert">The kit library could not be read: {ui.libraryError}</p>
+      : <p className="muted" role="status">Reading the kit library...</p>;
+  }
+  if (folder === undefined) return <p className="imp-note is-warn">The kit library has no folder for this club. Press &quot;Look in the library again&quot; and it is made.</p>;
+  const crest = crestOf(folder);
+  const pictures = folder.files.filter((f) => slotOfPicture(f.place) !== null);
+  return (
+    <section className="kits-folder" aria-label="Its folder in the kit library">
+      <p>
+        Its folder in the kit library: <code>{ui.library.root}{ui.library.root.includes('\\') ? '\\' : '/'}{folder.folder.replaceAll('/', ui.library.root.includes('\\') ? '\\' : '/')}</code>
+      </p>
+      <div className="kits-thumbs">
+        {crest !== undefined ? (
+          <figure className="kit-thumb">
+            {ui.files.get(crest) !== undefined ? <img src={ui.files.get(crest)} alt={`${club.name}: its crest`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
+            <figcaption>{fileName(crest)}</figcaption>
+          </figure>
+        ) : (
+          <p className="bfield-hint">No crest.png yet: drop the club&apos;s crest there, a PNG on a see-through background.</p>
+        )}
+        {pictures.map((f) => (
+          <figure key={f.place} className="kit-thumb">
+            {ui.files.get(f.place) !== undefined ? <img src={ui.files.get(f.place)} alt={`${club.name}: ${fileName(f.place)}`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
+            <figcaption>{fileName(f.place)}</figcaption>
+          </figure>
+        ))}
+      </div>
+      <p className="hint">
+        A picture of a real kit is named by its kit: home, away, goalkeeper (or keeper, gk), third or fourth, as a png, jpg or webp (home.jpg, away-back.png). Press &quot;Look in the library again&quot; after dropping pictures in.
+      </p>
+    </section>
+  );
 }
 
-function ClubPage({ ctx, club, project, kits }: { ctx: Ctx; club: KitClub; project: ProjectHandle | undefined; kits: KitsUi }): ReactNode {
+function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle | undefined; ui: KitsUi }): ReactNode {
   // What was changed and is not written into the project yet, by kit slot.
   const [drafts, setDrafts] = useState<ReadonlyMap<number, ClubKit>>(NO_DRAFTS);
   const waiting = useRef<ReadonlyMap<number, ClubKit>>(NO_DRAFTS);
@@ -309,31 +543,55 @@ function ClubPage({ ctx, club, project, kits }: { ctx: Ctx; club: KitClub; proje
     timer.current = window.setTimeout(() => write(), WRITE_AFTER_MS);
   };
 
-  const rows = useMemo<KitRow[]>(() => {
-    if (club.kits === null) return club.rule === null ? [] : ruleRows(club.rule);
-    return club.kits.map((row) => {
-      const draft = drafts.get(row.slot);
-      if (draft === undefined) return row;
-      try {
-        return kitRow(draft, club.rule);
-      } catch {
-        return row;
-      }
-    });
-  }, [club, drafts]);
+  const rows = useMemo<KitRow[]>(() => club.kits.map((row) => {
+    const draft = drafts.get(row.slot);
+    if (draft === undefined) return row;
+    try {
+      return kitRow(draft, ui.library);
+    } catch {
+      return row;
+    }
+  }), [club, drafts, ui.library]);
 
-  // The pictures of what is on screen.
-  const wanted = rows.map((row) => pictureKey(row.painted)).join('\n');
-  const { onWant } = kits;
+  const folder = clubFolder(ui.library, club.teamId);
+  const crest = crestOf(folder);
+  // Pictures of kits are every picture of the folder but its crest; a crest is a PNG that is not named for a kit.
+  const pictures = useMemo(() => (folder?.files ?? []).map((f) => f.place).filter((p) => p !== crest), [folder, crest]);
+  const crests = useMemo(() => (folder?.files ?? []).map((f) => f.place).filter((p) => p.toLowerCase().endsWith('.png') && slotOfPicture(p) === null), [folder]);
+  // The picture a kit of a slot starts from: the first of its name, a picture of the front before one of the back.
+  const pictureFor = (slot: number): string | undefined =>
+    pictures.find((p) => slotOfPicture(p) === slot && !/back/i.test(fileName(p))) ?? pictures.find((p) => slotOfPicture(p) === slot);
+  const starters = club.free.flatMap((slot) => {
+    const place = pictureFor(slot);
+    return place === undefined ? [] : [{ slot, place }];
+  });
+  // A kit with no picture of the real kit (one painted by the rule of 6 Dec 2026, say) can start again from its slot's picture.
+  const restarts = new Map(rows.filter((r) => r.kit.pieces?.reference === undefined).flatMap((r) => {
+    const place = pictureFor(r.slot);
+    return place === undefined ? [] : [[r.slot, place] as const];
+  }));
+
+  // The kit maker's pictures of what is on screen, the library's pictures and the colours read from the pictures of real kits.
+  const designs = useMemo(() => rows.map((row) => previewDesign(row.kit, ui.library)), [rows, ui.library]);
+  const wanted = designs.map((d) => previewKey(d, ui.library)).join('\n');
+  const { onWant, onWantFiles, onWantColors } = ui;
   useEffect(() => {
-    // `rows` is what `wanted` was made from: the pictures are asked for again only when another one is needed.
-    if (rows.length > 0) onWant(rows.map((row) => row.painted));
+    // `designs` is what `wanted` was made from: the pictures are asked for again only when another one is needed.
+    if (designs.length > 0) onWant(designs);
   }, [wanted, onWant]);
+  const references = [...new Set([...rows.map((r) => r.kit.pieces?.reference), ...starters.map((s) => s.place), ...restarts.values()].filter((p): p is string => p !== undefined && pictures.includes(p)))];
+  const shownFiles = [...new Set([...references, ...(crest !== undefined ? [crest] : []), ...(folder?.files ?? []).filter((f) => slotOfPicture(f.place) !== null).map((f) => f.place)])];
+  const filesKey = shownFiles.join('\n');
+  const colorsKey = references.join('\n');
+  useEffect(() => {
+    if (shownFiles.length > 0) onWantFiles(shownFiles);
+  }, [filesKey, onWantFiles]);
+  useEffect(() => {
+    if (references.length > 0) onWantColors(references);
+  }, [colorsKey, onWantColors]);
 
-  const painted = club.kits !== null;
   const can = project !== undefined;
-  // A kit that is not as the rule gives it was changed or added by hand: taking the kits off would lose it.
-  const byHand = painted && rows.some((row) => row.from === null);
+  const madeByHand = rows.some((row) => row.kit.pieces !== undefined);
   return (
     <>
       <header className="page-head">
@@ -342,97 +600,67 @@ function ClubPage({ ctx, club, project, kits }: { ctx: Ctx; club: KitClub; proje
           <Dotted parts={[`team ${club.teamId}`, `made like ${club.like.name}`, club.league]} />
         </p>
       </header>
-      <p className="kits-colors">
-        {club.colors.length > 0 ? (
-          <>The world database has {club.colors.length === 1 ? 'one colour' : `${club.colors.length} colours`} for it: {club.colors.map((c) => <span key={c} className="kits-color"><Swatch color={c} /> {c}</span>)}</>
-        ) : (
-          <>The world database has no colours for it, so by rule it is painted in the colours of {club.like.name}, the club it is made like.</>
-        )}
-      </p>
+      <FolderNote club={club} ui={ui} />
       {club.error !== null && <p className="imp-note is-warn" role="alert">Its kits cannot be written: {club.error}</p>}
-      {kits.error !== null && (
+      {ui.error !== null && (
         <p className="imp-note is-warn" role="alert">
-          The kit maker could not paint the pictures: {kits.error}{' '}
-          <button type="button" className="more" onClick={() => onWant(rows.map((row) => row.painted))}>Try again</button>
+          The kit maker could not paint the pictures: {ui.error}{' '}
+          <button type="button" className="more" onClick={() => onWant(designs)}>Try again</button>
         </p>
       )}
-
-      {painted ? (
-        <>
-          <div className="kits-cards">
-            {rows.map((row) => (
-              <KitCard
-                key={row.slot} club={club} row={row} picture={kits.pictures.get(pictureKey(row.painted))} failed={kits.error !== null}
-                {...(can ? { onChange: change } : {})}
-                {...(can && row.slot !== KIT_SLOTS.home ? { onRemove: () => write((state) => removeKit(state, club.design, club.source, row.slot)) } : {})}
-              />
-            ))}
-          </div>
-          {can && (
-            <div className="imp-plan-foot">
-              {club.free.map((slot) => (
-                <button
-                  key={slot} type="button" className="imp-btn"
-                  onClick={() => write((state) => {
-                    // From the club as it is once what was waiting is written: a new away kit goes with the home kit of now.
-                    const now = madeClub(state, club);
-                    const kit = now === undefined ? null : newKit(ctx, now, slot);
-                    return kit === null ? state : setKit(state, club.design, club.source, kit);
-                  })}
-                >
-                  {`Add ${slot === KIT_SLOTS.away ? 'an' : 'a'} ${kitSlotName(slot)} kit`}
-                </button>
-              ))}
-              {club.rule !== null && byHand && (
-                <TwoClicks
-                  label="Paint it by rule again" again="Click again: what was changed by hand is lost" careful
-                  title="Home, away and goalkeeper kit as the rule gives them; what was changed by hand is lost"
-                  onDo={() => write((state) => paintClub(ctx, state, club.design, club.source))}
-                />
-              )}
-              <TwoClicks
-                label="Take its painted kits off" again="Click again: what was changed by hand is lost" careful={byHand}
-                title={`It has the kit rows of ${club.like.name} again`}
-                onDo={() => write((state) => unpaintClub(state, club.design, club.source))}
-              />
-            </div>
-          )}
-          <p className="hint">
-            A change is written into the project a moment after it is made. An export writes a row for each of these kits into teamkits.txt and lists them in kits.json;
-            the kit maker then paints their textures into the export&apos;s kits folder, in a folder named {club.teamId}.
-          </p>
-        </>
-      ) : (
-        <>
-          <p className="imp-note">
-            Not painted: it has the kit rows of {club.like.name} under its own team id, and no textures of its own.
-          </p>
-          {club.rule === null ? (
-            <p className="imp-note is-warn">
-              There is nothing to paint its kits from: the world database has no colours for it, and {club.like.name} has no home kit in teamkits.txt (or that table is not read yet).
-            </p>
-          ) : (
-            <>
-              <p><b>What the rule would paint it</b>: a home, an away and a goalkeeper kit. Each can be changed once it is painted.</p>
-              <div className="kits-cards">
-                {rows.map((row) => <KitCard key={row.slot} club={club} row={row} picture={kits.pictures.get(pictureKey(row.painted))} failed={kits.error !== null} />)}
-              </div>
-              {can && (
-                <div className="imp-plan-foot">
-                  <button type="button" className="imp-btn is-primary" onClick={() => write((state) => paintClub(ctx, state, club.design, club.source))}>Paint these kits</button>
-                </div>
-              )}
-            </>
-          )}
-        </>
+      {rows.length === 0 && (
+        <p className="imp-note">
+          No kit of its own yet: in the game it wears {club.like.name}&apos;s kits, under its own team id.
+        </p>
       )}
+      {rows.length > 0 && (
+        <div className="kits-cards">
+          {rows.map((row) => (
+            <KitCard
+              key={row.slot} club={club} row={row} picture={ui.pictures.get(previewKey(designs[rows.indexOf(row)]!, ui.library))} failed={ui.error !== null}
+              ui={ui} pictures={pictures} crests={crests}
+              {...(can ? { onChange: change, onRemove: () => write((state) => removeKit(state, club.design, club.source, row.slot)) } : {})}
+              {...(can && restarts.has(row.slot)
+                ? { restart: { place: restarts.get(row.slot)!, onDo: (colors: readonly PictureColor[]) => write((state) => setKit(state, club.design, club.source, startKit(row.slot, restarts.get(row.slot)!, colors, crest))) } }
+                : {})}
+            />
+          ))}
+        </div>
+      )}
+      {can && (
+        <div className="imp-plan-foot">
+          {starters.map(({ slot, place }) => {
+            const read = ui.colors.get(place);
+            return (
+              <button
+                key={slot} type="button" className="imp-btn is-primary" disabled={!isColors(read) || read.length === 0}
+                title={read === undefined ? 'Its colours are being read' : isColors(read) ? `Plain, in the picture's colours; the rest is yours to set` : read.error}
+                onClick={() => isColors(read) && write((state) => setKit(state, club.design, club.source, startKit(slot, place, read, crest)))}
+              >
+                {`Start the ${kitSlotName(slot)} kit from ${fileName(place)}${read === undefined ? ' (reading its colours...)' : ''}`}
+              </button>
+            );
+          })}
+          {rows.length > 0 && (
+            <TwoClicks
+              label="Take its kits off" again="Click again: its kits are lost" careful={madeByHand}
+              title={`It has the kit rows of ${club.like.name} again`}
+              onDo={() => write((state) => clearKits(state, club.design, club.source))}
+            />
+          )}
+        </div>
+      )}
+      {starters.length === 0 && club.free.length > 0 && (
+        <p className="hint">
+          To start {rows.length === 0 ? 'a kit' : 'another kit'}, drop a picture of the real kit into its folder, named by the kit ({club.free.map(kitSlotName).join(', ')}).
+        </p>
+      )}
+      <p className="hint">
+        A change is written into the project a moment after it is made. An export writes a row into teamkits.txt for each real kit and lists it in kits.json;
+        the kit maker then paints its textures, crest and maker&apos;s logo into the export&apos;s kits folder, in a folder named {club.teamId}.
+      </p>
     </>
   );
-}
-
-/** The club as a project has it. */
-function madeClub(state: ProjectState, club: KitClub): MadeClub | undefined {
-  return state.designs.find((d) => d.id === club.design)?.clubs?.find((c) => c.source === club.source);
 }
 
 // ---------------------------------------------------------------------------
@@ -442,13 +670,15 @@ function madeClub(state: ProjectState, club: KitClub): MadeClub | undefined {
 function About(): ReactNode {
   return (
     <details className="kits-about">
-      <summary>What is painted, and what is not</summary>
+      <summary>What makes a kit real, and what is painted</summary>
       <ul>
-        <li>The shirt is painted: its pattern and colours, on the texture of the sample kit FET exported (Egypt&apos;s away kit). Seams, fabric and the label at the hem are the sample&apos;s.</li>
+        <li>Samer&apos;s rule (KITS.md): every kit must look like the club&apos;s real kit. A kit is started from a picture of the real kit in the club&apos;s folder of the kit library, and its colours are picked among the ones read from that picture.</li>
+        <li>A kit is written on export only when it has its picture, the club&apos;s crest, the maker&apos;s logo, its sponsors (or the word that it has none) and the colour of its numbers. Until then it is a draft, and its slot keeps the kit of the club it is made like.</li>
+        <li>The shirt is painted on the texture of the sample kit FET exported (Egypt&apos;s away kit), with the sponsors painted in. Seams, fabric and the label at the hem are the sample&apos;s.</li>
+        <li>Crest and maker&apos;s logo are textures of their own, made from the library&apos;s pictures; the game puts them on the shirt. Where, and how large, is not known: the pictures here show them where shirts usually have them.</li>
+        <li>Where a sponsor sits on the back and on a sleeve, and which way round, is read off the texture and not yet seen in the game.</li>
         <li>Shorts and socks are not painted yet: each needs a sample set of its own. The colour of the shorts is written into the kit&apos;s row.</li>
-        <li>The crest and the maker&apos;s logo are blank until there are pictures for them.</li>
-        <li>A painted kit&apos;s row in teamkits.txt is the sample kit&apos;s row with its own colours; chest number and captain&apos;s armband are as the club it is made like has them.</li>
-        <li>A club with painted kits has those kits and no other. Away and goalkeeper kits are made up by rule, because no source names them: change them where they are wrong.</li>
+        <li>A kit&apos;s row in teamkits.txt is the sample kit&apos;s row with its own colours and the club&apos;s league on the right sleeve; chest number and captain&apos;s armband are as the club it is made like has them.</li>
       </ul>
     </details>
   );
@@ -457,7 +687,10 @@ function About(): ReactNode {
 export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: number | null; project?: ProjectHandle; kits: KitsUi }): ReactNode {
   const state = project?.state;
   const working = project?.working;
-  const plan = useMemo<KitsPlan>(() => (state ? planKits(ctx, state, working) : { clubs: [], painted: 0, kits: 0, toPaint: 0 }), [ctx, state, working]);
+  const plan = useMemo<KitsPlan>(
+    () => (state ? planKits(ctx, state, working, kits.library) : { clubs: [], real: 0, drafts: 0, dressed: 0 }),
+    [ctx, state, working, kits.library],
+  );
   const open = team === null ? plan.clubs[0] : plan.clubs.find((c) => c.teamId === team);
 
   if (plan.clubs.length === 0) {
@@ -466,16 +699,17 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
         <main className="world-main">
           <header className="page-head">
             <h1>Kits</h1>
-            <p className="page-sub">Shirts painted from club colours</p>
+            <p className="page-sub">The real kits of the clubs CompForge makes</p>
           </header>
           <div className="empty-state">
-            <p className="empty-title">No clubs to paint kits for yet.</p>
-            <p>Kits are painted for the clubs CompForge makes. Import a league and make its clubs on the <a href={importHref()}>Import screen</a>; they are listed here then.</p>
+            <p className="empty-title">No clubs to make kits for yet.</p>
+            <p>Kits are made for the clubs CompForge makes. Import a league and make its clubs on the <a href={importHref()}>Import screen</a>; they are listed here then.</p>
           </div>
         </main>
       </div>
     );
   }
+  const withKits = plan.clubs.filter((c) => c.kits.length > 0).length;
   return (
     <div className="world">
       <Sidebar plan={plan} selected={open?.teamId ?? null} />
@@ -483,27 +717,21 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
         <div className="kits-bar">
           <span>
             <b>Kits</b>{' '}
-            <Dotted parts={[plural(plan.clubs.length, 'club'), `${plan.painted} painted`, plan.kits > 0 && plural(plan.kits, 'kit')]} />
+            <Dotted parts={[plural(plan.clubs.length, 'club'), `${plan.real} real ${plan.real === 1 ? 'kit' : 'kits'}`, plan.drafts > 0 && plural(plan.drafts, 'draft')]} />
           </span>
-          {project && plan.toPaint > 0 && (
-            <button type="button" className="imp-btn is-primary" onClick={() => project.onChange(paintAll(ctx, project.state))}>
-              {plan.painted === 0
-                ? `Paint kits for ${plan.toPaint === 1 ? 'the club' : `all ${plan.toPaint} clubs`}`
-                : `Paint kits for the ${plan.toPaint === 1 ? 'club that has' : `${plan.toPaint} clubs that have`} none`}
-            </button>
-          )}
-          {project && plan.painted > 0 && (
+          <button type="button" className="imp-btn" onClick={kits.onLibrary}>Look in the library again</button>
+          {project && withKits > 0 && (
             <TwoClicks
-              label={`Take the painted kits off ${plan.painted === 1 ? 'the club' : `all ${plan.painted} clubs`}`}
-              again="Click again to take them off: what was changed by hand is lost" careful
+              label={`Take the kits off ${withKits === 1 ? 'the club' : `all ${withKits} clubs`}`}
+              again="Click again to take them off: every kit is lost" careful
               title="Every club has the kit rows of the club it is made like again"
-              onDo={() => project.onChange(unpaintAll(project.state))}
+              onDo={() => project.onChange(clearAllKits(project.state))}
             />
           )}
         </div>
         <About />
         {open ? (
-          <ClubPage key={`${open.design}:${open.source}`} ctx={ctx} club={open} project={project} kits={kits} />
+          <ClubPage key={`${open.design}:${open.source}`} club={open} project={project} ui={kits} />
         ) : (
           <div className="empty-state">
             <p className="empty-title">Nothing at "{team}".</p>

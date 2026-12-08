@@ -1,14 +1,25 @@
 /**
- * What the kit maker hands the app (CLAUDE.md section 10). The kit maker is a Python tool
- * (tools/kits): it paints a kit's textures from a design. The app does not paint. It asks its
- * data source for pictures of a design, so what is on screen is what the tool paints.
+ * What the kit maker and the kit library hand the app (CLAUDE.md section 10, KITS.md). The kit
+ * maker is a Python tool (tools/kits): it paints a kit's textures from a design and the pieces
+ * of the real kit. The app does not paint and does not read folders. It asks its data source
+ * for pictures of a design, for what is in the kit library, and for the colours of a picture,
+ * so what is on screen is what the tool paints and what is on disk.
  */
+
+import type { KitDesign, KitSponsorPlace } from '@compforge/engine';
+
+/** A design as the kit maker is asked for its pictures: the shirt, and the crest, maker's logo and sponsors it has, as places of the kit library. */
+export interface PreviewKitDesign extends KitDesign {
+  crest?: string;
+  maker?: { logo: string; color?: string };
+  sponsors?: { logo: string; on: KitSponsorPlace; width?: number; at?: number; color?: string }[];
+}
 
 /** A design painted small, two pictures of it, each a PNG as a `data:` address. */
 export interface KitPicture {
-  /** The shirt's texture as the game has it: front, back, sleeves and side panels laid out flat. */
+  /** The shirt's texture as the game has it: front, back, sleeves and side panels laid out flat, the sponsors painted in. */
   flat: string;
-  /** The same texture put together as a shirt, front and back. */
+  /** The same texture put together as a shirt, front and back, with crest and maker's logo on the chest. */
   shirt: string;
 }
 
@@ -20,4 +31,29 @@ export interface KitPreviewAnswer {
 /** A PNG in base64 as an address an `<img>` can show. Nothing is fetched for it. */
 export function pngAddress(base64: string): string {
   return `data:image/png;base64,${base64}`;
+}
+
+/** A picture of the kit library: its place (`clubs/20000 Al Ahly/home.jpg`), size in bytes and when it was last changed (milliseconds). */
+export interface KitLibraryFile {
+  place: string;
+  size: number;
+  at: number;
+}
+
+/** What is in the kit library (data/kits/library). */
+export interface KitLibrary {
+  /** The library's folder on this machine, to say where pictures go. */
+  root: string;
+  /** Every club's folder, by the team id its name starts with, with its pictures. */
+  clubs: { team: number; folder: string; files: KitLibraryFile[] }[];
+  /** The makers' logos and the sponsors' logos. */
+  makers: KitLibraryFile[];
+  sponsors: KitLibraryFile[];
+}
+
+/** One of the main colours of a picture: what the tool read, its share of the picture, and whether it may be the picture's background. */
+export interface PictureColor {
+  color: string;
+  share: number;
+  background?: boolean;
 }

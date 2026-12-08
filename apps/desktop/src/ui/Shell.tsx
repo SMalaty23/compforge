@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { compOf, EXPORT_DIRS, KITS_DIR, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
+import type { KitsWaiting } from '../project/export.ts';
 import type { ExportDryRun } from '../model/simulate.ts';
 import type { FileName } from '@compforge/engine';
 import { bracketHref, builderHref, competitionHref, importHref, kitsHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
@@ -74,6 +75,8 @@ export interface ExportUi {
    */
   kits?: number;
   kitClubs?: number;
+  /** The made clubs' kits the export does not write: clubs with no real kit, and drafts with what each still needs (KITS.md). */
+  kitsWaiting?: KitsWaiting;
   /**
    * Play the dry run of what would be written and say what it found. It is only called when
    * the panel is opened: two seasons take a moment. Without it the panel shows no dry run.
@@ -241,6 +244,33 @@ function KitsNote({ kits, dir }: { kits: KitsOutcome; dir: string }): ReactNode 
   );
 }
 
+/** The kits an export does not write, and why: KITS.md's rule is that the app says what is missing and never ships a generic shirt. */
+function KitsWaitingNote({ waiting }: { waiting: KitsWaiting | undefined }): ReactNode {
+  if (waiting === undefined || (waiting.bare === 0 && waiting.drafts === 0)) return null;
+  return (
+    <div className="export-kits-waiting">
+      {waiting.bare > 0 && (
+        <p className="export-warn">
+          {waiting.bare === waiting.clubs ? (waiting.clubs === 1 ? 'The club' : `All ${waiting.clubs} clubs`) : `${waiting.bare} of the ${waiting.clubs} clubs`} CompForge makes
+          {waiting.bare === 1 ? ' has' : ' have'} no real kit yet: in the game {waiting.bare === 1 ? 'it wears' : 'they wear'} the kits of the clubs {waiting.bare === 1 ? 'it is' : 'they are'} made like.
+        </p>
+      )}
+      {waiting.drafts > 0 && (
+        <>
+          <p className="muted">
+            {plural(waiting.drafts, 'kit')} {waiting.drafts === 1 ? 'is' : 'are'} not written, because {waiting.drafts === 1 ? 'it still needs' : 'each still needs'} a piece; {waiting.drafts === 1 ? 'its slot keeps' : 'those slots keep'} the like-club&apos;s kit:
+          </p>
+          <ul className="export-kits-list">
+            {waiting.lines.slice(0, 5).map((line) => <li key={line}>{line}</li>)}
+            {waiting.lines.length > 5 && <li>and {plural(waiting.lines.length - 5, 'club')} more</li>}
+          </ul>
+        </>
+      )}
+      <p className="muted">Kits are made on the <a href={kitsHref(null)}>Kits screen</a>, from pictures of the real kits.</p>
+    </div>
+  );
+}
+
 /** What the Export to FET panel says: where it stands, what an export writes, and what is in its way. */
 export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: ExportUi; dry: DryRunState }): ReactNode {
   const { phase } = ui;
@@ -290,10 +320,11 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           )}
           {kits > 0 && (
             <p className="muted">
-              {plural(kits, 'painted kit')} of {plural(ui.kitClubs ?? 0, 'club')} {kits === 1 ? 'is' : 'are'} listed in kits.json. When the files are written, the kit maker
+              {plural(kits, 'real kit')} of {plural(ui.kitClubs ?? 0, 'club')} {kits === 1 ? 'is' : 'are'} listed in kits.json. When the files are written, the kit maker
               paints {kits === 1 ? 'its' : 'their'} textures into the export&apos;s <code>{KITS_DIR}</code> folder, a folder for each team.
             </p>
           )}
+          <KitsWaitingNote waiting={ui.kitsWaiting} />
           {warnings > 0 &&<p className="export-warn">{plural(warnings, 'warning')}. Read {warnings === 1 ? 'it' : 'them'} in the validator list before you export.</p>}
           <DryRunNote dry={dry} />
           {phase.step === 'failed' && <p className="export-blocked">The export stopped: {phase.message}</p>}

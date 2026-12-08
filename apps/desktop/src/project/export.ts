@@ -13,16 +13,18 @@
  * stay at the top of the export's folder. The engine names the two folders (`EXPORT_DIRS`),
  * and `compforge export` writes the same layout.
  *
- * A project whose clubs have painted kits (CLAUDE.md section 10) also writes kits.json at
- * the top: the list of kits the kit maker paints into the export's `kits` folder. The rows of
- * those kits are in teamkits.txt, which is among the tables.
+ * A project whose clubs have real kits (CLAUDE.md section 10, KITS.md: kits with all their
+ * pieces) also writes kits.json at the top: the list of kits the kit maker paints into the
+ * export's `kits` folder. The rows of those kits are in teamkits.txt, which is among the
+ * tables. A kit that still needs a piece is not written, and the Export panel says so.
  *
  * This file only decides what goes out. Writing is the data source's job.
  */
 import {
-  exportCompdataFile, exportTableFile, FILES, formatKitManifest, formatStringsToAdd, KITS_FILE, PROJECT_VERSION, projectKits, serializeTable, type KitManifest,
-  type Project,
+  describeKitsWaiting, exportCompdataFile, exportTableFile, FILES, formatKitManifest, formatStringsToAdd, KITS_FILE, PROJECT_VERSION, projectKits, projectKitsReport,
+  serializeTable, type KitManifest, type Project,
 } from '@compforge/engine';
+import type { KitLibrary } from '../workspace/kits.ts';
 import { encodeText, type Workspace } from '../workspace/load.ts';
 import type { ProjectState } from './design.ts';
 import type { Working } from './working.ts';
@@ -70,6 +72,60 @@ export function kitsToPaint(working: Pick<Working, 'operations'>): KitsToPaint {
   }
 }
 
+/** The made clubs' kits that an export does not write, said for the Export panel. */
+export interface KitsWaiting {
+  /** Clubs CompForge makes, and how many of them have no real kit: they wear the like-club's kits in every slot. */
+  clubs: number;
+  bare: number;
+  /** Drafts: kits that still need a piece, and a line for each club that has one ("Al Ahly: the home kit needs ..."). */
+  drafts: number;
+  lines: string[];
+}
+
+/** What an export leaves the like-clubs' kits for (KITS.md: it says what is missing, and never ships a generic shirt). */
+export function kitsWaiting(working: Pick<Working, 'operations'>): KitsWaiting {
+  const made = working.operations.flatMap((op) => (op.op === 'addClub' ? [op.spec] : []));
+  let report: ReturnType<typeof projectKitsReport>;
+  try {
+    report = projectKitsReport(working.operations);
+  } catch {
+    // A kit that cannot be read holds the export already (`exportBlocker`).
+    return { clubs: made.length, bare: 0, drafts: 0, lines: [] };
+  }
+  const real = new Set(report.filter((c) => c.real.length > 0).map((c) => c.team));
+  const waiting = report.filter((c) => c.waiting.length > 0);
+  return {
+    clubs: made.length,
+    bare: made.filter((c) => !real.has(c.teamId)).length,
+    drafts: waiting.reduce((n, c) => n + c.waiting.length, 0),
+    lines: waiting.map((c) => `${c.name}: ${describeKitsWaiting(c.waiting)}`),
+  };
+}
+
+/**
+ * Why an export cannot go out while a real kit names pictures that are not in the kit library:
+ * its row would be written and the kit maker could not paint it. Null when they are all there,
+ * or when the library is not read (the kit maker checks it again before it paints).
+ */
+export function kitFilesBlocker(working: Pick<Working, 'operations'>, library: KitLibrary | null): string | null {
+  if (library === null) return null;
+  let manifest: KitManifest | null;
+  try {
+    manifest = projectKits(working.operations);
+  } catch {
+    return null;
+  }
+  if (manifest === null) return null;
+  const there = new Set([...library.clubs.flatMap((c) => c.files), ...library.makers, ...library.sponsors].map((f) => f.place));
+  const missing = new Set<string>();
+  for (const kit of manifest.kits) {
+    for (const place of [kit.reference, kit.crest, kit.maker.logo, ...kit.sponsors.map((s) => s.logo)]) if (!there.has(place)) missing.add(place);
+  }
+  if (missing.size === 0) return null;
+  const named = [...missing];
+  return `${named.length === 1 ? 'A picture' : `${named.length} pictures`} that real kits are made from ${named.length === 1 ? 'is' : 'are'} not in the kit library (${library.root}): ${named.slice(0, 4).join(', ')}${named.length > 4 ? ', ...' : ''}. Put ${named.length === 1 ? 'it' : 'them'} back, or change the kits on the Kits screen.`;
+}
+
 export type ExportCheck = { ok: true; plan: ExportPlan } | { ok: false; reason: string };
 
 const two = (n: number): string => String(n).padStart(2, '0');
@@ -92,7 +148,7 @@ export function exportBlocker(working: Working): string | null {
   const unlisted = working.pools.filter((p) => p.error !== null).length;
   if (unlisted > 0) return `The clubs ${unlisted === 1 ? 'one competition adds' : `${unlisted} competitions add`} to a nation's pool cannot be written into the database yet. Open ${unlisted === 1 ? 'it' : 'them'} in the Builder to see why.`;
   const kits = kitsToPaint(working);
-  if (kits.error !== null) return `The painted kits cannot be listed for the kit maker: ${kits.error}. Open the Kits screen to change them.`;
+  if (kits.error !== null) return `The kits cannot be listed for the kit maker: ${kits.error}. Open the Kits screen to change them.`;
   if (working.counts.errors > 0 || working.files === null) {
     return `The validator has ${working.counts.errors === 1 ? 'an error' : `${working.counts.errors} errors`}. Nothing is exported until ${working.counts.errors === 1 ? 'it is' : 'they are'} fixed.`;
   }
