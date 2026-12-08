@@ -267,7 +267,9 @@ describe('a competition put together from blocks', () => {
     expect(inspector({ kind: 'link', from: 'b1', to: 'b2' })).toContain('An entry brings all of its clubs.');
     const exit = inspector({ kind: 'block', id: 'b3' });
     expect(exit).toContain('What happens to these clubs');
-    expect(exit).toContain('Continental places are not offered');
+    // A continental place is one of the choices; what it leads into is asked once it is picked (continental-exit.test.tsx).
+    expect(exit).toContain('title promotion play-off may go down relegation continental');
+    expect(exit).not.toContain('Leads into');
     // Something that is not on the board any more opens nothing.
     expect(inspector({ kind: 'block', id: 'gone' })).toBe('');
   });

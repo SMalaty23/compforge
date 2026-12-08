@@ -298,7 +298,9 @@ Noted here and put to Samer. Until he says otherwise, the earlier answer stands.
 
 Written by Claude, not by Samer: what CompForge does with §1 and §2 of the paper (milestone M5c). The rules are in CLAUDE.md: §6 has the engine, §7 the screens, §8 the dry run, §12 what Samer answered and what is open. The paper's competition numbers are object ids; this part uses the addresses of the table under "What holds".
 
-**§3, the sync engine (M5d), was built on 7 Dec 2026:** the part "As built: §3" at the end of this file. Of §4 to §6 Samer picked on 6 Dec 2026 what is to be closed (CLAUDE.md §12): nothing of the simulator's for now; cups, sponsor and kit maker and crest pictures for the scraper; the rows each block writes, a collector block and an exit to a continental cup for the Builder. Of those, sponsor and kit maker are read since 7 Dec 2026; the others are not built yet.
+**§3, the sync engine (M5d), was built on 7 Dec 2026:** the part "As built: §3" at the end of this file. Of §4 to §6 Samer picked on 6 Dec 2026 what is to be closed (CLAUDE.md §12): nothing of the simulator's for now; cups, sponsor and kit maker and crest pictures for the scraper; the rows each block writes, a collector block and an exit to a continental cup for the Builder. Of those, sponsor and kit maker are read since 7 Dec 2026; the Builder's three since 7 and 8 Dec 2026 (below); the others are not built yet.
+
+**§6, the Builder's blocks: the three things Samer picked there were built on 7 and 8 Dec 2026** (the rows each block writes, a collector block, an exit to a continental cup). The part "As built: §6" at the end of this file has them.
 
 ## §1, the analyzer
 
@@ -429,3 +431,55 @@ The paper's refresh is "promote 3 clubs, rename 1, add 1 new club, change one sp
 - Taking an older batch back once the newest one was undone. The batches keep what that takes; the panel has no button for it.
 - The Tauri window: it cannot read the world database.
 - Samer has not tried the panel in his own window, and nothing an update writes has been imported in FET or seen in the game (CLAUDE.md §12 items 46 to 48).
+
+---
+
+# As built: §6, the Builder's blocks (Claude, 8 Dec 2026)
+
+Written by Claude, not by Samer: what CompForge does with §6 of the paper, the table "Builder blocks → exact rows". The rules are in CLAUDE.md: §6 has the engine, §7 the Builder, §5 the validator's one new warning, §12 what Samer answered and what is open.
+
+**What Samer decided besides the paper** (CLAUDE.md §12). On 6 Dec 2026 he picked three gaps from a list made against this section: "Rows for each block", "Collector block" and "Exit to a continental cup". On 7 Dec 2026: a collector on a board may be "Any size", and for the continental exit "Exit adds the way in".
+
+## The table, row by row
+
+It is about the format "From blocks", where a competition is put together by hand. The other formats of the Builder copy a stock competition whole.
+
+| the paper | a board |
+|---|---|
+| League table: compobj (stage + group), settings (match_matchsituation=LEAGUE, standings_sort…, info_slot_*), standings slots, schedule, Clear/UpdateLeagueStats + UpdateTable tasks | as the paper has it. `info_slot_*` is written for the places its exits stand for |
+| Groups: LEAGUE stage + N groups, num_games, standings, schedule | as the paper has it |
+| Knockout round: KO1LEG/KO2LEGS stage, 2-slot groups, match_endrule…, advancement winners → next round | as the paper has it. The rows that take its clubs on are the round's own |
+| Draw / pots: SETUP stage + pot groups, #0 advancement, advance_random_draw_event, advance_maxteamsgroup + advance_maxteamsstageref when protection is needed | the first three, with `advance_randomdraw` on the pot's own stage. A board never writes the two protection keys: a draw that would need them is refused (KNOCKOUT.md), and the protected draw is a way of the format "Groups, then knockout" |
+| Collector (thirds): SETUP group with advance_pointskeep (default, Samer) + standings_sort | built 7 Dec 2026, in any size (below) |
+| Exit promotion / relegation: info_league_promo/releg, play-off comp + schedule_forcecomp when needed | `info_league_promo` or `info_league_releg`. A play-off is a design of its own (the two play-off formats), and it is the one that writes `schedule_forcecomp` on its league |
+| Exit continental: entry rules in the continental comp (TEAM_ENTRY.md) | built 8 Dec 2026 (below) |
+| Entry blocks: TEAM_ENTRY.md §5.2 | the seven entry blocks a board has since 5 Dec 2026 |
+
+## The rows each block writes
+
+- **The paper's line holds on a board:** "Each block's inspector shows exactly these keys, with the stock value it was cloned from." A picked block lists its lines file by file with their line numbers, grouped by the stock competition the same row is in, or a row like it where the value is the board's own.
+- **Every line is one block's or the competition's own,** so the lists add up to the whole competition, none twice and none missing: 115 lines for the Scottish Cup laid out as blocks, 157 for the Liga MX Apertura.
+- **"The stock value it was cloned from" is looked up, not remembered.** A row is searched for in the loaded files each time: first in the competitions a board's rows were copied from, then everywhere else. Every line of those two boards is in stock, the same but for the ids, all but the days of the calendar, which are CompForge's own rule.
+- **"Writes on export counts them live"** as before. The competition's own form now says how the count splits by block.
+- **Where the table does not say whose a line is, it is Claude's:** `info_slot_*` is the table's or the tie's and not the exit's (the paper has it under "League table"); an advancement row is the block's that the club leaves; a draw's `advance_random_draw_event` is the pot's, though it is written on the round.
+
+## The collector
+
+- **The paper's line is what it writes:** a SETUP group with `advance_pointskeep` naming the group stage and `standings_sort` rows, which is the EURO's pot. The World Cup's key, `advance_standingskeep`, is a choice.
+- **Any size** (Samer, 7 Dec 2026). KNOCKOUT.md kept such a pot to the two sizes stock has. On a board it now takes one place of every group of a group stage and hands on its best n. The validator warns about a size stock does not have, where it refused one before: nobody has seen the game play it.
+- **The rematch stays as KNOCKOUT.md accepts it:** a club that comes by its rank can meet a club of its own group again. With three groups and the best two third-placed clubs, the dry run had it in some of 12 runs and not in all.
+- **Not written:** the World Cup's own stage and key for the best 8 of 12. The format "Groups, then knockout" copies the World Cup whole.
+
+## The continental exit
+
+- **The paper's line:** "entry rules in the continental comp". In its own competition the exit writes only a label next to its places (below). It names a continental competition of the project, and a button adds the row to that competition's ways in: the league's top n with a cap of n (ENTRY.md §2.7), or the winner of the final with a league to fall back on (ENTRY.md §2.5).
+- **Never by itself:** the row is added when Samer presses the button. The form then names the clubs it brings as the files stand.
+- **The league's own page** says where its top places lead, for every league a row with a cap reads, stock's own included.
+- **A label next to its places** (Samer, 8 Dec 2026: "Write the label"): `acl` or `uel`, the two stock has, or none. Unless another is picked, it is the one stock writes for the same places: `acl` for a league table's places, `uel` for a cup's winner. The champion's place keeps its own label alone, as on stock's three Asian tables. The game has no text for an African cup (CLAUDE.md §4.8), and what it does with a label beyond showing it is not known (§12 item 42).
+- **Not possible:** places in the game's own UEFA cups, which go by coefficient rank (CLAUDE.md §12 item 5).
+
+## Not built, or not tried
+
+- A continental exit for a design that is no board. An imported league is of the format "League"; its row is added on the cup's own list.
+- Taking the row out of the other competition when its exit is taken off the board.
+- Nothing of the three has been imported in FET or seen in the game, and Samer has not said that he tried them in his own window.

@@ -5,6 +5,9 @@
  * Samer's decision is "stock templates only", so stock itself is the measure: it has no
  * error and no warning, and every case below takes stock, or a competition built by hand,
  * changes one thing and expects the one rule that is about that thing.
+ *
+ * One thing he lifted on 7 Dec 2026 ("Any size", for the collector block of a board): the
+ * best clubs of one place, one from each group, in a size stock does not have are a warning.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -155,42 +158,82 @@ function byHand(groups: number, rest: (place: (group: number, position: number) 
 const day = (n: number): { rounds: Round[] } => ({ rounds: [[{ day: n, time: 1500, min: 1, max: 99 }]] });
 const winner = (stage: number, group: number): SlotSource => ({ stage, group, position: 1 });
 
-describe('[E] ko.no-stock-format: the best clubs across groups, in a size stock does not have', () => {
-  it('three groups, the top two and the best two third-placed clubs', () => {
-    const { model, path } = byHand(3, (place) => [
+/** Three groups, then quarter-finals of the top two and two clubs out of a pot of `from`, read at the places `read`. */
+function withPot(from: (place: (group: number, position: number) => SlotSource) => SlotSource[], read: readonly [number, number], thirdsMeet = false): { model: Model; path: string } {
+  return byHand(3, (place) => {
+    const [one, two]: SlotSource[] = read.map((position) => ({ stage: 2, group: 0, position }));
+    return [
       {
         type: 'setup', name: ' ',
-        groups: [{
-          slots: 3, from: [place(0, 3), place(1, 3), place(2, 3)],
-          settings: [['advance_pointskeep', { stage: 1 }], ['standings_sort', 'POINTS'], ['standings_sort', 'GOALDIFF']],
-        }],
+        groups: [{ slots: 3, from: from(place), settings: [['advance_pointskeep', { stage: 1 }], ['standings_sort', 'POINTS'], ['standings_sort', 'GOALDIFF']] }],
       },
       {
         type: 'knockout', ...day(300),
-        groups: [
-          { from: [place(0, 1), { stage: 2, group: 0, position: 1 }] }, { from: [place(1, 1), { stage: 2, group: 0, position: 2 }] },
-          { from: [place(2, 1), place(0, 2)] }, { from: [place(1, 2), place(2, 2)] },
-        ],
+        groups: thirdsMeet
+          ? [{ from: [one!, two!] }, { from: [place(0, 1), place(1, 2)] }, { from: [place(1, 1), place(2, 2)] }, { from: [place(2, 1), place(0, 2)] }]
+          : [{ from: [place(0, 1), one!] }, { from: [place(1, 1), two!] }, { from: [place(2, 1), place(0, 2)] }, { from: [place(1, 2), place(2, 2)] }],
       },
       { type: 'knockout', ...day(320), groups: [{ from: [winner(3, 0), winner(3, 1)] }, { from: [winner(3, 2), winner(3, 3)] }] },
       { type: 'knockout', ...day(340), groups: [{ from: [winner(4, 0), winner(4, 1)] }] },
-    ]);
+    ];
+  });
+}
+const thirdPlaces = (place: (group: number, position: number) => SlotSource): SlotSource[] => [place(0, 3), place(1, 3), place(2, 3)];
+
+describe('[W] ko.collector-size: the best clubs of one place, in a size stock does not have (Samer, 7 Dec 2026: any size)', () => {
+  it('three groups, the top two and the best two third-placed clubs', () => {
+    const { model, path } = withPot(thirdPlaces, [1, 2]);
     const issues = validate(model);
-    expect(serious(issues)).toEqual(['error ko.no-stock-format']);
-    expect(only(issues, 'ko.no-stock-format')[0]).toMatchObject({ id: idOf(model, `${path}/S3/G1`) });
-    expect(only(issues, 'ko.no-stock-format')[0]!.msg).toBe(
+    expect(serious(issues)).toEqual(['warn ko.collector-size']);
+    expect(only(issues, 'ko.collector-size')[0]).toMatchObject({ id: idOf(model, `${path}/S3/G1`) });
+    expect(only(issues, 'ko.collector-size')[0]!.msg).toBe(
       'C9300/S3/G1 hands on 2 of the 3 clubs it takes from the groups of C9300/S2. Stock picks the best clubs across groups in two sizes only: '
-      + 'the best 4 of 6 (the EURO) and the best 8 of 12 (the World Cup). KNOCKOUT.md: pick the nearest stock format');
+      + 'the best 4 of 6 (the EURO) and the best 8 of 12 (the World Cup). Nobody has seen the game play it this way, so try it in the game');
     // The same two notes as stock's EURO has.
     expect(added(issues).filter((i) => i.sev === 'info').map((i) => i.code)).toEqual(['ko.out', 'ko.rematch']);
   });
 
-  it('the best eight of twelve without the World Cup\'s own stage', () => {
+  it('the best eight of twelve without the stage of their own that the World Cup has', () => {
     const model = dropSetting(`${WORLD_CUP}/S5B/G1`, 'advance_2026_wc_third_place_setup');
     const issues = validate(model);
+    expect(serious(issues)).toEqual(['warn ko.collector-size']);
+    expect(only(issues, 'ko.collector-size')[0]!.msg).toBe(
+      'C1991/S5/G1 hands on 8 of the 12 clubs it takes from the groups of C1991/S4. '
+      + 'Stock hands the best 8 of 12 to a stage of their own that carries advance_2026_wc_third_place_setup (the World Cup). '
+      + 'Nobody has seen the game play it this way, so try it in the game');
+  });
+
+  it('is not said of the two sizes stock has', () => {
+    expect(only(validate(stock), 'ko.collector-size')).toEqual([]);
+  });
+});
+
+describe('[E] ko.no-stock-format: clubs picked across groups in a way stock does not have', () => {
+  it('not the best: the second and the third of the pot go on, the first does not', () => {
+    const { model, path } = withPot(thirdPlaces, [2, 3]);
+    const issues = validate(model);
     expect(serious(issues)).toEqual(['error ko.no-stock-format']);
-    expect(only(issues, 'ko.no-stock-format')[0]!.msg).toContain(
-      'Stock hands the best 8 of 12 to a stage of their own that carries advance_2026_wc_third_place_setup (the World Cup)');
+    expect(only(issues, 'ko.no-stock-format')[0]).toMatchObject({ id: idOf(model, `${path}/S3/G1`) });
+    expect(only(issues, 'ko.no-stock-format')[0]!.msg).toBe(
+      'C9300/S3/G1 hands on 2 of the 3 clubs it takes from the groups of C9300/S2. Stock picks the best clubs of one place, one from each group. '
+      + 'KNOCKOUT.md: pick the nearest stock format');
+  });
+
+  it('not one place: the third of two groups and the fourth of another', () => {
+    const { model } = withPot((place) => [place(0, 3), place(1, 3), place(2, 4)], [1, 2]);
+    const issues = validate(model);
+    expect(serious(issues)).toEqual(['error ko.no-stock-format']);
+    expect(only(issues, 'ko.no-stock-format')[0]!.msg).toContain('Stock picks the best clubs of one place, one from each group');
+  });
+});
+
+describe('[I] ko.rematch: only where two clubs can be of one group', () => {
+  it('is not said of two clubs that one pot ranked: they come from two groups, whatever their ranks', () => {
+    // The two best third-placed clubs meet each other; every other tie is a winner against the runner-up of another group.
+    const { model } = withPot(thirdPlaces, [1, 2], true);
+    const issues = validate(model);
+    expect(serious(issues)).toEqual(['warn ko.collector-size']);
+    expect(added(issues).filter((i) => i.sev === 'info').map((i) => i.code)).toEqual(['ko.out']);
   });
 });
 

@@ -13,6 +13,7 @@ import {
   type PaletteKind,
 } from '../src/project/blocks.ts';
 import { parseProjectState } from '../src/project/design.ts';
+import { collectorSizeWords } from '../src/ui/BlocksEditor.tsx';
 import { stockCtx } from './helpers.ts';
 import { built, named } from './project-helpers.ts';
 
@@ -104,12 +105,61 @@ describe('adding blocks', () => {
 
   it('offers a league table in a league and groups in a cup', () => {
     const offered = (type: 'LEAGUE' | 'CUP'): string[] => BLOCK_PALETTE.filter((i) => i.only === undefined || i.only === type).map((i) => i.kind);
-    expect(offered('LEAGUE')).toEqual(['entryLeague', 'entryClubs', 'table', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation']);
+    expect(offered('LEAGUE')).toEqual(['entryLeague', 'entryClubs', 'table', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation', 'continental']);
     // The other ways in go into a pot, and stock has them in cups only (ENTRY.md §5.2).
     expect(offered('CUP')).toEqual([
       'entryLeague', 'entryClubs', 'entryTable', 'entryCupWinner', 'entryOwnLeague', 'entryCapped', 'entryNation',
-      'groups', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation',
+      'groups', 'knockout', 'twoLeg', 'pot', 'collector', 'champion', 'promotion', 'relegation', 'continental',
     ]);
+  });
+});
+
+describe('a collector on a board (Samer, 7 Dec 2026: any size)', () => {
+  /** A cup: 24 clubs into a drawn pot, six groups of four, a round of 16 that takes the top two of each group. */
+  const cup = (): BlocksOptions => ({
+    assetId: 9005, compType: 'CUP', season: SEASON.JUL, yearReal: 2026,
+    blocks: [
+      { id: 'e', type: 'entryLeague', league: 14, clubs: 24 }, { id: 'pot', type: 'pot', clubs: 24, drawn: true },
+      { id: 'g', type: 'groups', groups: 6, size: 4, games: 1 }, { id: 'r16', type: 'knockout', ties: 8, legs: 1, pairing: 'seeded' },
+    ],
+    wires: [{ id: 'w1', from: 'e', to: 'pot' }, { id: 'w2', from: 'pot', to: 'g', first: 1, count: 24 }, { id: 'w3', from: 'g', to: 'r16', first: 1, count: 12 }],
+  });
+
+  it('is sized from the last group stage, lands straight after it, and is wired by one whole rank', () => {
+    const o = add(cup(), 'collector');
+    // One club of every group, and it stands between the groups and the round.
+    expect(o.blocks.find((b) => b.type === 'collector')).toEqual({ id: 'b1', type: 'collector', clubs: 6 });
+    expect(order(o)).toEqual(['e', 'pot', 'g', 'b1', 'r16']);
+    expect(makeBlock(start(), 'collector', DEFAULTS)).toMatchObject({ type: 'collector', clubs: 4 });
+    // The first place of every group that nothing takes yet: the third, when the top two play on.
+    const into = connect(o, 'g', 'b1');
+    expect(wires(into.options).at(-1)).toBe('g>b1 13+6');
+    // Its best clubs go on, as many as the round has room for.
+    const on = connect(into.options, 'b1', 'r16');
+    expect(wires(on.options).at(-1)).toBe('b1>r16 1+4');
+    expect(inspectBlocks(on.options).blocks.b1).toMatchObject({ slots: 6, filled: 6, taken: 4, problems: [] });
+    // Only a group stage is wired into it.
+    expect(connect(o, 'pot', 'b1').why).toBe('a collector ranks one place of every group: wire a group stage into it');
+    expect(connect(o, 'e', 'b1').why).toBe('the clubs of an entry go into a league table or a pot');
+    const full = { ...o, wires: [...o.wires, { id: 'w9', from: 'g', to: 'r16', first: 13, count: 12 }] };
+    expect(connect(full, 'g', 'b1').why).toBe('every place of its groups is already wired on');
+  });
+
+  it('is named on the board by what it ranks, with how many of its clubs go on', () => {
+    const o = connect(connect(add(cup(), 'collector'), 'g', 'b1').options, 'b1', 'r16').options;
+    const shown = (x: BlocksOptions): string => {
+      const b = blocksFlow(ctx, x).vm.blocks.find((v) => v.key === 'b1')!;
+      return `${b.label}: ${b.title} (${b.sub})${b.problem ? ` ! ${b.problem}` : ''}`;
+    };
+    expect(shown(o)).toBe('Collector: Third-placed clubs (6 clubs · the best 4 go on)');
+    expect(shown(add(cup(), 'collector'))).toBe('Collector: Collector (6 clubs) ! nothing comes in yet: it has 6 places to fill');
+    const collector: Block = { id: 'c', type: 'collector', clubs: 6 };
+    expect([takeWords(collector, 1, 4), takeWords(collector, 1, 1), takeWords(collector, 2, 1), takeWords(collector, 2, 3)])
+      .toEqual(['the best 4', 'the best', 'the 2nd best', 'the 2nd – 4th best']);
+    expect(collectorSizeWords(6, 4)).toBe('The best 4 of 6 is the size the EURO has.');
+    expect(collectorSizeWords(3, 2)).toContain('The best 2 of 3 is a size stock does not have');
+    expect(collectorSizeWords(12, 8)).toContain('advance_2026_wc_third_place_setup');
+    expect(collectorSizeWords(3, 3)).toBe('All of its clubs go on: it only puts them in order.');
   });
 });
 

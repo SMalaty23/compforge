@@ -7,14 +7,14 @@
  * are, each with what the engine says is still wrong with it.
  */
 import {
-  blockOutputs, inspectBlocks, isEntryBlock, isStageBlock, leagueRounds,
+  blockOutputs, inspectBlocks, isEntryBlock, isStageBlock, leagueRounds, resolvePath,
   type Block, type BlockId, type BlocksOptions, type BlocksReport, type BlockWire, type ExitKind,
 } from '@compforge/engine';
 import type { Ctx } from './context.ts';
 import { entryKindInfo, fillKind, fillTitle } from './entries.ts';
 import type { FlowBlock, FlowVM, FlowWire } from './flow.ts';
 import { ordinalRanges, plural } from './format.ts';
-import { teamName } from './names.ts';
+import { compName, teamName } from './names.ts';
 import type { Tone } from './routes.ts';
 import { leagueLabel } from './structure.ts';
 
@@ -35,6 +35,7 @@ export interface BlocksFlow {
 
 export const EXIT_TONE: Readonly<Record<ExitKind, Tone>> = {
   champion: 'champion', promotion: 'promotion', promotionPlayoff: 'playoff', relegationPlayoff: 'relegation-playoff', relegation: 'relegation',
+  continental: 'continental-1',
 };
 
 export const EXIT_WORDS: Readonly<Record<ExitKind, { label: string; title: string }>> = {
@@ -43,7 +44,20 @@ export const EXIT_WORDS: Readonly<Record<ExitKind, { label: string; title: strin
   promotionPlayoff: { label: 'Exit · play-off', title: 'Promotion play-off' },
   relegationPlayoff: { label: 'Exit · may go down', title: 'May go down' },
   relegation: { label: 'Exit · relegation', title: 'Relegated' },
+  continental: { label: 'Exit · continental', title: 'Continental place' },
 };
+
+/**
+ * The competition a continental exit leads into, as the board names it: its name when it is in
+ * the working model, else the last part of its path (`C9010`) while it cannot be built. '' when
+ * none is picked.
+ */
+export function leadsIntoName(ctx: Ctx, into: string | undefined): string {
+  if (into === undefined || into === '') return '';
+  const id = resolvePath(ctx.model, into);
+  const node = id === undefined ? undefined : ctx.model.nodes.get(id);
+  return node ? compName(ctx, node) : into.slice(into.lastIndexOf('/') + 1);
+}
 
 const ROUND_WORDS: Readonly<Record<string, string>> = {
   FINAL: 'Final', SEMI: 'Semi-finals', QUARTER: 'Quarter-finals', ROUND16: 'Round of 16', ROUND32: 'Round of 32', ROUND64: 'Round of 64',
@@ -92,12 +106,33 @@ export function takeWords(source: Block, first: number, count: number): string {
       }
       return `${plural(count, 'club')} from number ${first} of the groups`;
     }
+    case 'collector':
+      // Its places are a ranking: place 1 is the best of the clubs it holds.
+      if (count <= 0) return '';
+      return first === 1 ? (count === 1 ? 'the best' : `the best ${count}`) : `the ${ordinalRanges(numbers)} best`;
     default:
       return ordinalRanges(numbers);
   }
 }
 
-function stageWords(block: Block, situation: string | null, number: number): { kind: FlowBlock['kind']; label: string; title: string; sub: string } {
+const RANK_WORDS: readonly string[] = ['Group winners', 'Runners-up', 'Third-placed clubs', 'Fourth-placed clubs'];
+
+/**
+ * What a collector ranks, as its name on the board: "Third-placed clubs" when the third
+ * place of every group is wired into it. "Collector" while nothing is, or while what is
+ * wired in is not one place of every group.
+ */
+export function collectorTitle(o: BlocksOptions, id: BlockId): string {
+  const into = o.wires.filter((w) => w.to === id);
+  const source = into.length === 1 ? o.blocks.find((b) => b.id === into[0]!.from) : undefined;
+  if (source?.type !== 'groups' || !(source.groups >= 1)) return 'Collector';
+  const first = into[0]!.first ?? 1;
+  if ((first - 1) % source.groups !== 0 || (into[0]!.count ?? blockOutputs(source) - first + 1) !== source.groups) return 'Collector';
+  const rank = (first - 1) / source.groups;
+  return RANK_WORDS[rank] ?? `Clubs placed ${ordinalRanges([rank + 1])}`;
+}
+
+function stageWords(block: Block, situation: string | null, number: number, collector: { title: string; on: number }): { kind: FlowBlock['kind']; label: string; title: string; sub: string } {
   switch (block.type) {
     case 'table':
       return { kind: 'table', label: 'League table', title: 'League', sub: `${plural(block.clubs, 'club')} · ${plural(leagueRounds(block.clubs, block.games), 'matchday')}` };
@@ -110,6 +145,11 @@ function stageWords(block: Block, situation: string | null, number: number): { k
       };
     case 'pot':
       return { kind: 'pots', label: 'Draw / pots', title: block.drawn ? 'Draw' : 'Pot', sub: [plural(block.clubs, 'club'), block.drawn && 'shuffled'].filter(Boolean).join(' · ') };
+    case 'collector':
+      return {
+        kind: 'pots', label: 'Collector', title: collector.title,
+        sub: [plural(block.clubs, 'club'), collector.on > 0 && (collector.on >= block.clubs ? 'all go on' : `the best ${collector.on} go on`)].filter(Boolean).join(' · '),
+      };
     default:
       return { kind: 'entry', label: '', title: '', sub: '' };
   }
@@ -144,8 +184,8 @@ export function blocksFlow(ctx: Ctx, o: BlocksOptions): BlocksFlow {
       const target = byId.get(w.to);
       if (target && isStageBlock(target)) paint(w, 'knockout', true);
     }
-    // An exit says more than "plays on", and the title more than promotion.
-    for (const kind of ['relegation', 'relegationPlayoff', 'promotionPlayoff', 'promotion', 'champion'] as const) {
+    // An exit says more than "plays on", and the title more than promotion or a continental place.
+    for (const kind of ['relegation', 'relegationPlayoff', 'promotionPlayoff', 'promotion', 'continental', 'champion'] as const) {
       for (const w of o.wires) {
         const target = byId.get(w.to);
         if (w.from === block.id && target?.type === 'exit' && target.exit === kind) paint(w, EXIT_TONE[kind], true);
@@ -160,7 +200,10 @@ export function blocksFlow(ctx: Ctx, o: BlocksOptions): BlocksFlow {
     const status = report.blocks[block.id];
     const problem = status?.problems[0] ?? null;
     if (isStageBlock(block)) {
-      const words = stageWords(block, status?.situation ?? null, stages.filter((b) => b.type === 'knockout').indexOf(block as never) + 1);
+      const words = stageWords(
+        block, status?.situation ?? null, stages.filter((b) => b.type === 'knockout').indexOf(block as never) + 1,
+        { title: block.type === 'collector' ? collectorTitle(o, block.id) : '', on: status?.taken ?? 0 },
+      );
       blocks.push({ key: block.id, ...words, tone: null, dots: dots(block), column: stageIndex.get(block.id)!, band: 'stage', focus: null, problem });
     } else if (isEntryBlock(block)) {
       const target = o.wires.find((w) => w.from === block.id)?.to;
@@ -190,8 +233,10 @@ export function blocksFlow(ctx: Ctx, o: BlocksOptions): BlocksFlow {
         return source ? takeWords(source, w.first ?? 1, w.count ?? blockOutputs(source) - (w.first ?? 1) + 1) : '';
       }).filter((t) => t !== '');
       const goesTo = block.league !== undefined && (block.exit === 'promotion' || block.exit === 'relegation') ? ` to ${leagueLabel(ctx, block.league)}` : '';
+      // A continental exit is named by where it leads.
+      const leadsInto = block.exit === 'continental' ? leadsIntoName(ctx, block.into) : '';
       blocks.push({
-        key: block.id, kind: 'exit', label: words.label, title: `${words.title}${goesTo}`, sub: what.length > 0 ? what.join(', ') : 'nothing wired in yet',
+        key: block.id, kind: 'exit', label: words.label, title: leadsInto !== '' ? `Into ${leadsInto}` : `${words.title}${goesTo}`, sub: what.length > 0 ? what.join(', ') : 'nothing wired in yet',
         tone: EXIT_TONE[block.exit], dots: [], column: stages.length, band: 'exit', focus: null, problem,
       });
     }

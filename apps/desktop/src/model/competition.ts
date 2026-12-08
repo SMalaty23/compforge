@@ -7,12 +7,12 @@
  */
 import {
   compOf, indexes, LEVEL, nodePath, resolvePath, setting, settingsAll, slotCount, subtreeIds, TASK_COL, TASKS, toInt,
-  type CompNode, type Row,
+  type CompNode, type EntryOutcome, type Row,
 } from '@compforge/engine';
 import type { Ctx, LeagueLink } from './context.ts';
 import { cached } from './context.ts';
 import { humanizeConstant, monthSpan, ordinal, ordinalRange, ordinalRanges, plural } from './format.ts';
-import { AS_SEASON_STARTS, club, compTable, groupMembers, groupTitle, tableReadBySeveralGroups, type Club } from './members.ts';
+import { AS_SEASON_STARTS, club, compTable, groupMembers, groupTitle, startSeating, tableReadBySeveralGroups, type Club } from './members.ts';
 import { compName, confederationRegion, nationName, objectName, teamName } from './names.ts';
 import { advanceTitle, slotRoute, zoneTone, type Route, type Tone } from './routes.ts';
 import {
@@ -499,6 +499,59 @@ function tableReaders(ctx: Ctx, comp: CompNode): LeadCard[] {
   return cards;
 }
 
+/**
+ * Competitions that take the best clubs of the league this competition is played in, by a row
+ * with a cap (`FillFromLeagueMaxFromCountry league, n, cap`; ENTRY.md §2.7): where the first
+ * places of a league lead when no zone of its table says so. Stock has it for the four leagues
+ * the AFC Champions League takes clubs of; a continental exit of a board asks for such a row
+ * (Samer, 7 Dec 2026). Which clubs come is the engine's own seating of the files as they stand,
+ * so the places are the ones those clubs hold as the season starts.
+ */
+function leagueReaders(ctx: Ctx, comp: CompNode): LeadCard[] {
+  if (compType(ctx, comp) !== 'LEAGUE') return [];
+  const league = compLeagueId(ctx, comp);
+  if (league === null) return [];
+  const seating = startSeating(ctx);
+  // A league in which every table place is held by more than one club has no one place to name: two zones or conferences,
+  // each counted from 1 (MLS, Argentina), or no table at all. One place held twice in a real table is no such league.
+  const held = new Map<number, number>();
+  for (const link of ctx.links.get(league) ?? []) held.set(link.position, (held.get(link.position) ?? 0) + 1);
+  const oneTable = held.size > 0 && [...held.values()].some((n) => n === 1);
+  const byReader = new Map<number, EntryOutcome[]>();
+  for (const outcome of seating.rows) {
+    if (outcome.rule.kind !== 'leagueCapped' || outcome.rule.league !== league || outcome.comp === comp.id) continue;
+    byReader.set(outcome.comp, [...(byReader.get(outcome.comp) ?? []), outcome]);
+  }
+  const cards: LeadCard[] = [];
+  for (const [readerId, outcomes] of byReader) {
+    const reader = ctx.model.nodes.get(readerId);
+    if (!reader) continue;
+    const asked = outcomes.reduce((n, o) => n + (o.asked ?? 0), 0);
+    // Rows of one competition can carry different caps (the UWCL: 3 for the first clubs of England, 4 for one more).
+    const caps = [...new Set(outcomes.map((o) => (o.rule.kind === 'leagueCapped' ? o.rule.cap : 0)))].sort((a, b) => a - b);
+    const applied = outcomes.every((o) => o.state === 'applied');
+    const came = !applied ? [] : outcomes.flatMap((o) => o.seated.map((s) => {
+      const origin = seating.groups.get(o.group)?.seats[s.place - 1]?.origin;
+      return { team: s.team, place: origin?.kind === 'league' ? origin.place : NaN };
+    }));
+    const places = came.map((c) => c.place).filter((p) => !Number.isNaN(p)).sort((a, b) => a - b);
+    // The reading of the task is ENTRY.md's (§2.7, INFERRED there): said on the card, as on the row itself.
+    const detail = [`The league's best ${asked === 1 ? 'club that is not in already enters' : `${asked} clubs that are not in already enter`} when the season starts, at most ${caps.join(' or ')} of its country (FillFromLeagueMaxFromCountry, read as ENTRY.md has it)`];
+    if (!applied) detail.push('which clubs cannot be said: a way in of that competition cannot be read');
+    else if (came.length === 0) detail.push('as the files stand nobody comes: every place there is taken, or every club is in already');
+    else detail.push(`${AS_SEASON_STARTS}: ${came.map((c) => teamName(ctx, c.team)).join(', ')}`);
+    cards.push({
+      tone: readerTone(ctx, reader),
+      range: oneTable && places.length > 0 && places.length === came.length ? ordinalRanges(places) : 'Top of the table',
+      count: plural(came.length > 0 ? came.length : asked, 'club'),
+      to: `Feeds ${compName(ctx, reader)}`,
+      detail: detail.join(' · '),
+      path: nodePath(ctx.model, reader.id),
+    });
+  }
+  return cards;
+}
+
 function leadSections(ctx: Ctx, comp: CompNode, stages: readonly StageVM[]): LeadSection[] {
   const sections: LeadSection[] = [];
   const linked = new Set<string>();
@@ -541,6 +594,7 @@ function leadSections(ctx: Ctx, comp: CompNode, stages: readonly StageVM[]): Lea
       path: null,
     });
   }
+  extra.push(...leagueReaders(ctx, comp));
   extra.push(...tableReaders(ctx, comp));
   if (extra.length > 0) sections.push({ title: sections.length > 0 ? 'Beyond the table' : '', cards: extra });
   return sections;

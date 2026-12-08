@@ -1368,3 +1368,158 @@
   margin-top: 4px;
   overflow: hidden;
 }
+
+/* The rows a block of a board writes (SMART.md §6): file by file, with where each row is in the stock files. */
+.brows .insp-files {
+  gap: 6px;
+}
+
+.brows .file-card {
+  padding: 8px 10px;
+  background: var(--panel-deep);
+}
+
+.brows .file-lines {
+  margin-top: 3px;
+  font-size: 12px;
+}
+
+.brows .file-no {
+  margin-right: 10px;
+}
+
+.brows-group + .brows-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-soft);
+}
+
+.brows-from {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.brows-from a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
+.brows-from code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+/* The block a line names: where its club goes, the pot an entry fills, the exit a place stands for. */
+.brows-also {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: none;
+  color: var(--pitch-soft);
+  font-family: var(--font);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.brows-also:hover {
+  border-color: var(--pitch);
+  color: #fff;
+}
+
+.brows-rest {
+  color: #5f766a;
+}
+
+.brows-about {
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.brows-about summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.brows-about[open] summary {
+  margin-bottom: 6px;
+}
+
+.brows-about .bwrites {
+  margin-bottom: 6px;
+}
+
+.brows-about .file-lines {
+  font-size: 12px;
+}
+
+/* Every block of the board with its count of lines. */
+.brows-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.brows-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.brows-kind {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.brows-count {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--pitch-soft);
+  white-space: nowrap;
+}
+
+/* A continental exit: each run of its places with the row it asks of the other competition. */
+.bway {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--zone-ucl);
+}
+
+.bway + .bway {
+  margin-top: 4px;
+}
+
+.bway-what {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.bway .bnote,
+.bway .entry-say {
+  margin: 0;
+  padding: 0;
+}
+
+.bway .blink {
+  text-decoration: underline;
+}

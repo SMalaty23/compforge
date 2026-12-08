@@ -390,13 +390,24 @@ function moved(value: string, moves: readonly (readonly [from: string, to: strin
 
 /** A way in that reads another competition's final table follows that competition. Its own table is no path. */
 function fillWithPath(fill: FillSpec, follow: (path: string) => string): FillSpec {
-  return 'comp' in fill && fill.comp !== OWN_TABLE && fill.comp !== '' ? { ...fill, comp: follow(fill.comp) } : fill;
+  if (!('comp' in fill) || fill.comp === OWN_TABLE || fill.comp === '') return fill;
+  const comp = follow(fill.comp);
+  return comp === fill.comp ? fill : { ...fill, comp };
 }
 
-/** Every path a design holds (where it sits, and what a play-off, a super cup or a way in points at), put through `follow`. */
-function withPaths(design: Design, follow: (path: string) => string): Design {
-  const d = { ...design, parent: follow(design.parent) } as Design;
-  const fills = (list: readonly FillSpec[]): FillSpec[] => list.map((fill) => fillWithPath(fill, follow));
+/**
+ * What a path inside a design is: where the design sits (`parent`); a competition, or a table
+ * of one, that it reads when it is built (`reads`: a play-off's league table, a super cup's
+ * sources, a way in that takes the first places of a final table); or the competition a
+ * continental exit of its board leads into (`leads`), which it only points at.
+ */
+type PathRole = 'parent' | 'reads' | 'leads';
+
+/** Every path a design holds, put through `to`. */
+function mapPaths(design: Design, to: (path: string, role: PathRole) => string): Design {
+  const d = { ...design, parent: to(design.parent, 'parent') } as Design;
+  const reads = (path: string): string => to(path, 'reads');
+  const fills = (list: readonly FillSpec[]): FillSpec[] => list.map((fill) => fillWithPath(fill, reads));
   switch (d.kind) {
     case 'leaguePhase':
       return { ...d, options: { ...d.options, fill: fills(d.options.fill) } };
@@ -404,19 +415,81 @@ function withPaths(design: Design, follow: (path: string) => string): Design {
       return d.options.fill ? { ...d, options: { ...d.options, fill: fills(d.options.fill) } } : d;
     case 'cupPair':
       return { ...d, options: { ...d.options, upperFill: fills(d.options.upperFill), lowerFill: fills(d.options.lowerFill) } };
-    case 'blocks':
-      // Only a board that has such an entry is touched: the board is drawn from the design itself.
-      if (!d.options.blocks.some((b) => b.type === 'entryRule' && 'comp' in b.fill)) return d;
-      return { ...d, options: { ...d.options, blocks: d.options.blocks.map((b) => (b.type === 'entryRule' ? { ...b, fill: fillWithPath(b.fill, follow) } : b)) } };
+    case 'blocks': {
+      // Only a board with a block whose path changes is touched: the board is drawn from the design itself.
+      const blocks = d.options.blocks.map((b) => {
+        if (b.type === 'entryRule') {
+          const fill = fillWithPath(b.fill, reads);
+          return fill === b.fill ? b : { ...b, fill };
+        }
+        if (b.type === 'exit' && typeof b.into === 'string' && b.into !== '') {
+          const into = to(b.into, 'leads');
+          return into === b.into ? b : { ...b, into };
+        }
+        return b;
+      });
+      return blocks.every((b, i) => b === d.options.blocks[i]) ? d : { ...d, options: { ...d.options, blocks } };
+    }
     case 'playoff':
-      return { ...d, options: { ...d.options, table: follow(d.options.table) } };
+      return { ...d, options: { ...d.options, table: reads(d.options.table) } };
     case 'relegationPlayoff':
-      return { ...d, options: { ...d.options, upper: { ...d.options.upper, table: follow(d.options.upper.table) }, lower: { ...d.options.lower, table: follow(d.options.lower.table) } } };
+      return { ...d, options: { ...d.options, upper: { ...d.options.upper, table: reads(d.options.upper.table) }, lower: { ...d.options.lower, table: reads(d.options.lower.table) } } };
     case 'superCup':
-      return { ...d, options: { ...d.options, from: d.options.from.map((s) => ({ ...s, comp: follow(s.comp) })) } };
+      return { ...d, options: { ...d.options, from: d.options.from.map((s) => ({ ...s, comp: reads(s.comp) })) } };
     default:
       return d;
   }
+}
+
+/** Every path a design holds (where it sits, and what a play-off, a super cup, a way in or a continental exit points at), put through `follow`. */
+function withPaths(design: Design, follow: (path: string) => string): Design {
+  return mapPaths(design, (path) => follow(path));
+}
+
+/**
+ * The paths of other competitions a design reads when it is built: it cannot be built before
+ * they are. Where a continental exit leads is none of them: the exit writes nothing about
+ * that competition, and that competition reads this one.
+ */
+export function readsOf(design: Design): string[] {
+  const out: string[] = [];
+  mapPaths(design, (path, role) => {
+    if (role === 'reads' && path !== '' && !out.includes(path)) out.push(path);
+    return path;
+  });
+  return out;
+}
+
+/**
+ * The order the designs are built in: the project's own, but a design that reads another
+ * design's competition comes after it. So a continental cup can take the winner of a cup that
+ * was put into the project after it. A project in which every design reads earlier ones only
+ * is built in its own order, as it always was. Two designs that read each other are built in
+ * the project's order, and the first of them says what it cannot find.
+ */
+export function buildOrder(designs: readonly Design[]): Design[] {
+  // A design that is not in the shape its kind expects reads nothing and is read by nothing: building it says what is wrong.
+  const safe = <T>(read: () => T[]): T[] => {
+    try {
+      return read();
+    } catch {
+      return [];
+    }
+  };
+  const paths = designs.map((design) => safe(() => pathsOf(design)));
+  const needs = designs.map((design, i) => {
+    const reads = safe(() => readsOf(design));
+    return designs.flatMap((_, j) => (j !== i && paths[j]!.some((path) => reads.some((r) => r === path || r.startsWith(`${path}/`))) ? [j] : []));
+  });
+  const done = new Set<number>();
+  const order: Design[] = [];
+  while (order.length < designs.length) {
+    const ready = designs.findIndex((_, i) => !done.has(i) && needs[i]!.every((j) => done.has(j)));
+    const next = ready !== -1 ? ready : designs.findIndex((_, i) => !done.has(i));
+    done.add(next);
+    order.push(designs[next]!);
+  }
+  return order;
 }
 
 /** Change an added nation. When its code or confederation changes, the competitions under it go with it. */
@@ -538,13 +611,38 @@ export function withLastSeason(design: Design, part: number, teams: readonly num
 }
 
 /** What fills one of a design's competitions, as far as the design holds it as a list of ways in. */
-function fillsOf(design: Design, part: number): readonly FillSpec[] {
+export function fillsOf(design: Design, part: number): readonly FillSpec[] {
   switch (design.kind) {
     case 'leaguePhase': return part === 0 ? design.options.fill : [];
     case 'groupsKnockout': return part === 0 ? (design.options.fill ?? []) : [];
     case 'cupPair': return part === 0 ? design.options.upperFill : part === 1 ? design.options.lowerFill : [];
     case 'blocks': return part === 0 ? design.options.blocks.flatMap((b) => (b.type === 'entryRule' ? [b.fill] : [])) : [];
     default: return [];
+  }
+}
+
+/**
+ * The ways in of one of a design's competitions as a list that can be changed, for the formats
+ * that keep one ("Who enters"): a league phase, a group cup, each cup of a pair. Null for every
+ * other format; a board's ways in are its entry blocks. A group cup that takes whole leagues
+ * only has the list that says the same, which is what its "Other ways in" starts from.
+ */
+export function wayInList(design: Design, part: number): readonly FillSpec[] | null {
+  switch (design.kind) {
+    case 'leaguePhase': return part === 0 ? design.options.fill : null;
+    case 'groupsKnockout': return part === 0 ? (design.options.fill ?? design.options.enter.map((e): FillSpec => ({ league: e.league }))) : null;
+    case 'cupPair': return part === 0 ? design.options.upperFill : part === 1 ? design.options.lowerFill : null;
+    default: return null;
+  }
+}
+
+/** The design with the list of ways in of one of its competitions set. A format that keeps no such list is left as it is. */
+export function withWayInList(design: Design, part: number, fills: readonly FillSpec[]): Design {
+  if (wayInList(design, part) === null) return design;
+  switch (design.kind) {
+    case 'leaguePhase': case 'groupsKnockout': return { ...design, options: { ...design.options, fill: [...fills] } } as Design;
+    case 'cupPair': return { ...design, options: { ...design.options, ...(part === 0 ? { upperFill: [...fills] } : { lowerFill: [...fills] }) } };
+    default: return design;
   }
 }
 

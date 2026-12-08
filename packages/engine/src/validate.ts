@@ -40,7 +40,7 @@ export type IssueCode =
   // competitions
   | 'compids.missing' | 'schedule.missing'
   // from a group stage into a knockout (validate-knockout.ts, KNOCKOUT.md)
-  | 'ko.teams' | 'ko.collector-keep' | 'ko.no-stock-format' | 'ko.wc-key' | 'ko.same-group' | 'ko.draw-unprotected'
+  | 'ko.teams' | 'ko.collector-keep' | 'ko.no-stock-format' | 'ko.collector-size' | 'ko.wc-key' | 'ko.same-group' | 'ko.draw-unprotected'
   | 'ko.pot-sizes' | 'ko.rematch' | 'ko.out'
   // team entry: the season-start fill tasks (validate-entry.ts, ENTRY.md)
   | 'entry.target' | 'entry.slot' | 'entry.slot-twice' | 'entry.team-twice' | 'entry.table-short'
