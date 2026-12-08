@@ -14,6 +14,7 @@ logo and sponsors. So a kit is painted only when it names all of them, from the 
 npm run kits -- regions                    where the parts of the shirt lie in the sample's texture
 npm run kits -- paint <export folder>      paint every kit an export asks for
 npm run kits -- preview <designs.json> --out <folder>     small pictures of designs, for the app
+npm run kits -- colors <picture>           the main colours of a picture of a real kit, as JSON
 ```
 
 `--sample <folder>` before the command names another sample kit set, `--library <folder>` another
@@ -173,6 +174,20 @@ the library. The sponsors are painted into the texture; crest and logo are drawn
 chest only (they are textures of their own in the game): the crest on the wearer's left, the logo
 on the right. That place is Claude's guess; where the game puts them is not known (CLAUDE.md §12,
 item 41).
+
+## The colours of a picture
+
+A kit is made from a picture of the real one, and no colour is made up (KITS.md §4). `colors
+<picture>` reads the picture's main colours for the app to offer: the picture made small, its
+see-through pixels left out, the rest cut down to a few colours (Pillow's median cut, `--count`,
+6 unless said), each with its share. A photo has a background, often white like many shirts' own
+stripes, so nothing is taken out for it: a colour close to what most of the picture's border is
+gets `"background": true` and comes after the others. A colour read from a photo is close to the
+real one, not exact: shade and the edges of things mix in. How it is done is Claude's.
+
+```json
+{"colors": [{"color": "#c8102f", "share": 0.4512}, {"color": "#ffffff", "share": 0.5163, "background": true}]}
+```
 
 ## Tests
 

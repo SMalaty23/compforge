@@ -7,6 +7,8 @@
                                     makers' logos and sponsors of the kit library
     kits.py preview <designs.json>  paint designs small, each as the flat texture and as a shirt,
                                     for the app to show
+    kits.py colors <picture>        the main colours of a picture of a real kit, as JSON, for the
+                                    app to offer (no colour of a kit is made up)
 
 Nothing here reaches the network. The sample kit set and the kit library are read and never
 changed.
@@ -25,7 +27,8 @@ from PIL import Image
 
 from .badge import Badge, make_badge
 from .check import LEGEND, render_check
-from .design import Rgb, design_from_json, parse_color
+from .colors import COUNT, main_colors
+from .design import Rgb, design_from_json, format_color, parse_color
 from .kitset import kit_folder, write_kit
 from .library import library_file, open_picture
 from .manifest import KITS_DIR, MANIFEST_NAME, SLOT_NAMES, KitOrder, SponsorOrder, place_from_json, read_manifest, sponsors_from_json
@@ -108,6 +111,9 @@ def _parser() -> argparse.ArgumentParser:
     preview.add_argument("designs", type=Path, help='a JSON file: {"designs": [{"key": "...", "pattern": ..., "colors": ..., and crest, maker and sponsors when it has them}]}')
     preview.add_argument("--out", type=Path, required=True, help="where the pictures go: <key>-flat.png and <key>-shirt.png")
     preview.add_argument("--size", type=int, default=512, help="the edge of the flat picture (default: 512)")
+    colors = commands.add_parser("colors", help="the main colours of a picture of a real kit")
+    colors.add_argument("picture", type=Path, help="a picture of a kit: png, jpg or webp")
+    colors.add_argument("--count", type=int, default=COUNT, help=f"how many colours at most (default: {COUNT})")
     return parser
 
 
@@ -242,6 +248,14 @@ def _preview(sample_dir: Path, library: Path, designs_file: Path, out: Path, siz
     return 0
 
 
+def _colors(picture: Path, count: int) -> int:
+    if not 1 <= count <= 16:
+        raise KitError(f"1 to 16 colours are read from a picture, not {count}.")
+    found = main_colors(open_picture(picture, "The picture"), count)
+    print(json.dumps({"colors": [{"color": format_color(c.color), "share": round(c.share, 4), **({"background": True} if c.background else {})} for c in found]}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_output()
     args = _parser().parse_args(argv)
@@ -254,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
             return _paint(sample_dir, library, args.export, args.out, args.again)
         if args.command == "preview":
             return _preview(sample_dir, library, args.designs, args.out, args.size)
+        if args.command == "colors":
+            return _colors(args.picture, args.count)
     except KitError as error:
         print(f"kits: {error}", file=sys.stderr)
         return 1
