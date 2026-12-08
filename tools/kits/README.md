@@ -15,6 +15,7 @@ npm run kits -- regions                    where the parts of the shirt lie in t
 npm run kits -- paint <export folder>      paint every kit an export asks for
 npm run kits -- preview <designs.json> --out <folder>     small pictures of designs, for the app
 npm run kits -- colors <picture>           the main colours of a picture of a real kit, as JSON
+npm run kits -- check <kind> <picture>     whether it takes a picture as a piece of the library, as JSON
 ```
 
 `--sample <folder>` before the command names another sample kit set, `--library <folder>` another
@@ -35,6 +36,30 @@ sponsors/<name>.png                        a sponsor's logo, on a see-through ba
 A kit names its pieces by their place in the library, with forward slashes (`makers/Puma.png`). The
 engine checks the same shapes (`isLibraryPath` in `packages/engine/src/kits.ts`), and a test holds
 the two together.
+
+Pictures go in by hand, or from the app's Kits screen (since 8 Dec 2026): a picture chosen, dropped or
+pasted on a club's tile or on a kit's card is put in by the dev server under the name the library
+knows it by (CLAUDE.md §7). Before it goes in, the dev server has this tool look at it:
+
+```
+npm run kits -- check crest <picture>
+{"format": "PNG", "width": 316, "height": 316, "warnings": []}
+```
+
+`check <kind> <picture>`, the kind being `reference` (a picture of a real kit), `crest`, `maker` or
+`sponsor`, refuses what painting a kit with it would refuse and says what looks wrong in it, as
+`colors` does on stderr (`kits: ...`, exit 1):
+
+- a picture of a kit is a PNG, a JPEG or a WebP; a crest or a logo a PNG;
+- a crest or a maker's logo has a see-through background, something in it, and 64 pixels or more on
+  the longer side of what is in it (the refusals of `badge.py`); a light or dark rim round it is a
+  warning;
+- a sponsor's logo has something in it; with no see-through background it is taken, with a warning
+  that it is painted as a box with its background in it;
+- a file that is no picture is refused.
+
+Nothing is written. The app saves a file of another kind (SVG, WebP for a logo, AVIF, GIF) as a PNG
+before it sends it.
 
 ## The region map
 

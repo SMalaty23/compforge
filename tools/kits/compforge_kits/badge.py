@@ -169,6 +169,17 @@ def game_crest(picture: Image.Image, edge: int, what: str) -> tuple[Image.Image,
     return _bleed(fitted), (f"{what}: {halo}" if halo else None)
 
 
+#: The edge a picture is fitted to when it is only looked at, before it goes into the library: the sample crest's.
+CHECK_EDGE = 256
+
+
+def badge_check(picture: Image.Image, what: str) -> str | None:
+    """Refuse a picture the kit maker cannot make a crest or a maker's logo of, as `make_badge` would (no
+    see-through background, nothing in it, too small), and say what looks wrong in it, or None."""
+    halo = _halo(_fit(picture, CHECK_EDGE, what))
+    return f"{what}: {halo}" if halo else None
+
+
 def make_badge(picture: Image.Image, sample: SampleSet, part: str, what: str, color: Rgb | None = None) -> Badge:
     """The colour and relief maps of a crest (`part` "crest") or a maker's logo ("brand_jersey") made from a picture."""
     with sample.open(part, "color") as stock:

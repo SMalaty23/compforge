@@ -11,6 +11,9 @@
                                     for the app to show
     kits.py colors <picture>        the main colours of a picture of a real kit, as JSON, for the
                                     app to offer (no colour of a kit is made up)
+    kits.py check <kind> <picture>  whether the kit maker takes a picture as a piece of the kit
+                                    library (reference, crest, maker or sponsor), as JSON: what
+                                    the Kits screen asks before a picture it is given goes in
 
 Nothing here reaches the network. The sample kit set and the kit library are read and never
 changed.
@@ -27,13 +30,13 @@ from typing import Any
 
 from PIL import Image
 
-from .badge import Badge, game_crest, make_badge
+from .badge import Badge, badge_check, game_crest, make_badge
 from .check import LEGEND, render_check
 from .colors import COUNT, main_colors
 from .design import Rgb, design_from_json, format_color, parse_color
 from .kitset import kit_folder, write_kit
 from .crests import CREST_FILE, CRESTS_DIR, CRESTS_NAME, CrestList, CrestOrder, crest_name, read_crests
-from .library import club_folder, library_file, open_picture
+from .library import KINDS, club_folder, library_file, open_picture
 from .manifest import KITS_DIR, MANIFEST_NAME, SLOT_NAMES, KitOrder, SponsorOrder, place_from_json, read_manifest, sponsors_from_json
 from .mock import shirt_views, with_badges
 from .paint import Painter, save_png
@@ -117,6 +120,9 @@ def _parser() -> argparse.ArgumentParser:
     colors = commands.add_parser("colors", help="the main colours of a picture of a real kit")
     colors.add_argument("picture", type=Path, help="a picture of a kit: png, jpg or webp")
     colors.add_argument("--count", type=int, default=COUNT, help=f"how many colours at most (default: {COUNT})")
+    check = commands.add_parser("check", help="whether the kit maker takes a picture as a piece of the kit library")
+    check.add_argument("kind", choices=sorted(KINDS), help="what the picture is to be: reference (a picture of a real kit), crest, maker or sponsor")
+    check.add_argument("picture", type=Path, help="the picture")
     return parser
 
 
@@ -330,6 +336,43 @@ def _colors(picture: Path, count: int) -> int:
     return 0
 
 
+#: How a piece of each kind is called in a sentence, and the kinds of file it can be (the library's ends: KINDS).
+_CHECKED = {
+    "reference": ("The picture of the kit", ("PNG", "JPEG", "WEBP")),
+    "crest": ("The crest", ("PNG",)),
+    "maker": ("The maker's logo", ("PNG",)),
+    "sponsor": ("The sponsor's logo", ("PNG",)),
+}
+
+
+def _check(kind: str, picture: Path) -> int:
+    """Whether the kit maker takes a picture as a piece of the kit library: refused as painting a kit with it
+    would refuse it, with what looks wrong in it. Nothing is written."""
+    what, formats = _CHECKED[kind]
+    try:
+        with Image.open(picture) as raw:
+            found = raw.format
+    except OSError as error:
+        raise KitError(f"{what} ({picture}) cannot be read as a picture: {error}") from error
+    if found not in formats:
+        takes = ", ".join({"WEBP": "WebP"}.get(f, f) for f in formats)
+        raise KitError(f"{what} is a {found or 'picture of a kind it does not know'} file; the kit library takes it as {takes}.")
+    image = open_picture(picture, what)
+    warnings: list[str] = []
+    if kind in ("crest", "maker"):
+        warning = badge_check(image, what)
+        if warning:
+            warnings.append(warning)
+    elif kind == "sponsor":
+        low, high = image.convert("RGBA").getchannel("A").getextrema()
+        if high == 0:
+            raise KitError(f"{what} is see-through everywhere: there is nothing in it to put on a shirt.")
+        if low == 255:
+            warnings.append(f"{what} has no see-through background, so it is painted as a box with its background in it. A PNG with a transparent background shows the logo alone.")
+    print(json.dumps({"format": found, "width": image.size[0], "height": image.size[1], "warnings": warnings}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_output()
     args = _parser().parse_args(argv)
@@ -344,6 +387,8 @@ def main(argv: list[str] | None = None) -> int:
             return _preview(sample_dir, library, args.designs, args.out, args.size)
         if args.command == "colors":
             return _colors(args.picture, args.count)
+        if args.command == "check":
+            return _check(args.kind, args.picture)
     except KitError as error:
         print(f"kits: {error}", file=sys.stderr)
         return 1
