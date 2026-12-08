@@ -44,7 +44,7 @@ export function country(id: string, name: string, more: Partial<WorldCountry> = 
 export function club(id: string, name: string, countryId: string | null, more: Partial<WorldClub> = {}): WorldClub {
   return {
     id: `test:${id}`, countryId, name, officialName: null, shortName: null, city: null, stadium: null, capacity: null, founded: null,
-    colors: [], source: 'test', url: null, squad: [], match: null, candidates: [], ...more,
+    colors: [], kitMaker: null, sponsor: null, source: 'test', url: null, squad: [], match: null, candidates: [], ...more,
   };
 }
 
@@ -68,11 +68,11 @@ export function writeWorld(file: string, world: WorldData): void {
     db.exec('BEGIN');
     const addCountry = db.prepare('INSERT INTO countries (country_id, name, iso2, confederation, fc_nation_id, source) VALUES (?, ?, ?, ?, ?, ?)');
     for (const c of world.countries) addCountry.run(c.id, c.name, c.iso2, c.confederation, c.fcNationId, c.source);
-    const addClub = db.prepare(`INSERT INTO clubs (club_id, country_id, name, official_name, short_name, city, stadium, stadium_capacity, founded, color1, color2, color3, source, source_id, source_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    const addClub = db.prepare(`INSERT INTO clubs (club_id, country_id, name, official_name, short_name, city, stadium, stadium_capacity, founded, color1, color2, color3, kit_maker, sponsor, source, source_id, source_url)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     for (const c of world.clubs) {
       addClub.run(c.id, c.countryId, c.name, c.officialName, c.shortName, c.city, c.stadium, c.capacity, c.founded, c.colors[0] ?? null, c.colors[1] ?? null, c.colors[2] ?? null,
-        c.source, c.id.slice(c.source.length + 1), c.url);
+        c.kitMaker, c.sponsor, c.source, c.id.slice(c.source.length + 1), c.url);
     }
     const addPlayer = db.prepare('INSERT INTO squad_players (club_id, listed, name, number, position, nation, source_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
     for (const c of world.clubs) c.squad.forEach((p, i) => addPlayer.run(c.id, i + 1, p.name, p.number, p.position, p.nation, p.sourceId));

@@ -4,14 +4,20 @@
  *
  * Samer's decision is "stock templates only": CompForge copies a way EA ships and never
  * makes one up. So every error here says that a competition does something stock FC 27
- * never does. Each rule was checked against the stock files first, where all of them hold:
+ * never does. Each rule was checked against the stock files first, where all of them hold.
+ * One thing he lifted on 7 Dec 2026, for the collector block of a board ("Any size"): a pot
+ * that picks the best clubs of one place, one from each group, may be of any size, and a
+ * size stock does not have is a warning (`ko.collector-size`) where it was an error.
  *
  *  - [E] `ko.teams`: a knockout round has a place nobody comes into, or as many clubs
  *    coming in as it has places is not true of it.
  *  - [E] `ko.collector-keep`: a pot ranks clubs of several groups and nothing says by what
  *    (`advance_pointskeep` or `advance_standingskeep` naming the stage they come from).
- *  - [E] `ko.no-stock-format`: a pot picks the best clubs across groups in a size stock does
- *    not have. Stock has the best 4 of 6 (the EURO) and the best 8 of 12 (the World Cup).
+ *  - [E] `ko.no-stock-format`: a pot picks clubs across groups in a way stock does not: stock
+ *    picks the best clubs of one place, one from each group.
+ *  - [W] `ko.collector-size`: such a pot in a size stock does not have. Stock has the best 4
+ *    of 6 (the EURO) and the best 8 of 12 through a stage of their own (the World Cup). Nobody
+ *    has seen the game play another size.
  *  - [E] `ko.wc-key`: `advance_2026_wc_third_place_setup` on anything but 12 groups and 8 places.
  *  - [E] `ko.same-group`: a tie of the first knockout round that can only be between two
  *    clubs of one group.
@@ -19,13 +25,16 @@
  *    the rows stock has on such a round (`advance_maxteamsgroup 1`, `advance_maxteamsstageref`).
  *  - [W] `ko.pot-sizes`: two pots that are drawn against each other hold different numbers.
  *  - [I] `ko.rematch`: a club comes into a tie by its rank among clubs of several groups, so
- *    it can meet a club of its own group again. Stock's EURO has the same.
+ *    it can meet a club of its own group again. Stock's EURO has the same. Two clubs that are
+ *    ranked in one pot of one club from each group are never of one group, and are not noted.
  *  - [I] `ko.out`: places of such a pot that nothing reads. Those clubs are out.
  *
  * What is Samer's and what is Claude's: the rules are the paper's. How each is recognised in
  * the files is Claude's, and so are two readings: `ko.draw-unprotected` is the paper's "a
  * structure that doesn't match a stock template" for draws, and a fixed bracket from exact
  * group places counts as stock's in any pairing (the paper: "zero rematch risk by construction").
+ * That a new size is a warning, and not a note, is Claude's too: it asks to be confirmed at
+ * an export, because only a test in the game can say that the game ranks such a pot.
  *
  * How a pot hands its clubs on (seated, drawn, ranked) is the simulator's reading
  * (simulate/structure.ts), so the validator and the dry run never disagree about a pot.
@@ -59,6 +68,8 @@ interface Origin {
   how: 'exact' | 'ranked' | 'drawn';
   /** It passed the pot that carries the World Cup's key. */
   worldCupKey: boolean;
+  /** `ranked`, in a pot that holds one club from each group: that pot's id. Two clubs of one such pot are never of one group. */
+  rankedIn: number | null;
 }
 
 const HOW_RANK: Readonly<Record<Origin['how'], number>> = { exact: 0, ranked: 1, drawn: 2 };
@@ -128,6 +139,14 @@ export function validateKnockout(model: Model, add: AddIssue): void {
   }
   const roundIds = [...rounds.keys()].sort((a, b) => a - b);
 
+  /** A pot whose every place takes the same place of another table: one club from each group. */
+  const oneFromEach = (potId: number): boolean => {
+    const rowsIn = into.get(potId) ?? [];
+    if (rowsIn.length < 2 || rowsIn.length !== slotCount(model, potId)) return false;
+    const tables = new Set(rowsIn.map((r) => r.from));
+    return tables.size === rowsIn.length && rowsIn.every((r) => r.position === rowsIn[0]!.position && r.position >= 1 && kindOf(model.nodes.get(r.from)!) === 'table');
+  };
+
   for (const stageId of roundIds) {
     const ties = rounds.get(stageId)!;
     // A fill task seats clubs straight into a tie (stock: four super cups). How many is the task's business.
@@ -188,14 +207,17 @@ export function validateKnockout(model: Model, add: AddIssue): void {
     // The best 8 of 12 are stock's only through the World Cup's own stage.
     const targets = new Set((outOf.get(pot.id) ?? []).filter((r) => r.position >= 1).map((r) => r.to));
     const throughKey = targets.size === 1 && setting(model, [...targets][0]!, WORLD_CUP_THIRDS_KEY) !== undefined;
-    if (!(best && onePerGroup && size && (held !== 12 || throughKey))) {
-      const why = !best || !onePerGroup
-        ? 'Stock picks the best clubs of one place, one from each group'
-        : size
-          ? `Stock hands the best 8 of 12 to a stage of their own that carries ${WORLD_CUP_THIRDS_KEY} (the World Cup)`
-          : 'Stock picks the best clubs across groups in two sizes only: the best 4 of 6 (the EURO) and the best 8 of 12 (the World Cup)';
+    const hands = `${label(pot.id)} hands on ${read.length} of the ${plural(held, 'club')} it takes from the groups of ${stageNames}`;
+    if (!best || !onePerGroup) {
       add('error', 'ko.no-stock-format', 'advancement', pot.id,
-        `${label(pot.id)} hands on ${read.length} of the ${plural(held, 'club')} it takes from the groups of ${stageNames}. ${why}. KNOCKOUT.md: pick the nearest stock format`);
+        `${hands}. Stock picks the best clubs of one place, one from each group. KNOCKOUT.md: pick the nearest stock format`);
+    } else if (!size || (held === 12 && !throughKey)) {
+      // Samer, 7 Dec 2026: a collector may be any size. It is the best clubs of one place, as stock's are, in a size nobody has seen the game play.
+      const why = size
+        ? `Stock hands the best 8 of 12 to a stage of their own that carries ${WORLD_CUP_THIRDS_KEY} (the World Cup)`
+        : 'Stock picks the best clubs across groups in two sizes only: the best 4 of 6 (the EURO) and the best 8 of 12 (the World Cup)';
+      add('warn', 'ko.collector-size', 'advancement', pot.id,
+        `${hands}. ${why}. Nobody has seen the game play it this way, so try it in the game`);
     }
     // The same list the Bracket screen shows as "out" (simulate/structure.ts).
     const unread = unreadPlaces(model, pot.id);
@@ -247,11 +269,11 @@ export function validateKnockout(model: Model, add: AddIssue): void {
    * knockout round after the groups.
    */
   const originOf = (groupId: number, position: number, depth: number): Origin => {
-    const none: Origin = { groups: new Set(), how: 'exact', worldCupKey: false };
+    const none: Origin = { groups: new Set(), how: 'exact', worldCupKey: false, rankedIn: null };
     const group = model.nodes.get(groupId);
     if (!group || depth > 12) return none;
     const kind = kindOf(group);
-    if (kind === 'table') return { groups: new Set([groupId]), how: 'exact', worldCupKey: false };
+    if (kind === 'table') return { groups: new Set([groupId]), how: 'exact', worldCupKey: false, rankedIn: null };
     if (kind !== 'pot') return none;
     const rowsIn = into.get(groupId) ?? [];
     const key = setting(model, groupId, WORLD_CUP_THIRDS_KEY) !== undefined;
@@ -262,7 +284,8 @@ export function validateKnockout(model: Model, add: AddIssue): void {
       const origin = originOf(seat[0]!.from, seat[0]!.position, depth + 1);
       return { ...origin, worldCupKey: origin.worldCupKey || key };
     }
-    const all: Origin = { groups: new Set(), how: position === 0 || order === 'drawn' ? 'drawn' : 'ranked', worldCupKey: key };
+    const drawn = position === 0 || order === 'drawn';
+    const all: Origin = { groups: new Set(), how: drawn ? 'drawn' : 'ranked', worldCupKey: key, rankedIn: !drawn && oneFromEach(groupId) ? groupId : null };
     for (const r of rowsIn) {
       const origin = originOf(r.from, r.position, depth + 1);
       for (const id of origin.groups) all.groups.add(id);
@@ -294,6 +317,8 @@ export function validateKnockout(model: Model, add: AddIssue): void {
 
       const first = originOf(a.from, a.position, 0);
       const second = originOf(b.from, b.position, 0);
+      // Two places of one pot that holds one club from each group: two clubs of two groups, whatever their ranks.
+      if (first.rankedIn !== null && first.rankedIn === second.rankedIn) continue;
       const common = [...first.groups].filter((id) => second.groups.has(id) && groupStageOf(id) !== null);
       if (common.length === 0) continue;
       const sides = `${label(tie.id)}: ${a.position === 0 ? 'a club drawn from' : `place ${a.position} of`} ${label(a.from)} v ${b.position === 0 ? 'a club drawn from' : `place ${b.position} of`} ${label(b.from)}`;

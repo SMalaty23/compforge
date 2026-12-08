@@ -85,11 +85,12 @@ function unpickedLabel(row: MadeRow): string {
 function lastLine(row: MadeRow): string {
   if (row.lastPlace === row.lastInFile) {
     if (row.lastPlace === null) return "Last season: the source has no place for it, so the like-club's stays.";
-    return `Last season: ${ordinal(row.lastPlace)}${row.lastPlace === 1 ? ', the champions' : ''}${row.lastFrom ? `, the place of ${row.lastFrom.name}` : ''}.`;
+    const where = row.lastLeague !== null ? ` of ${row.lastLeague}, the league it came from` : '';
+    return `Last season: ${ordinal(row.lastPlace)}${where}${row.lastPlace === 1 ? ', the champions' : ''}${row.lastFrom ? `, the place of ${row.lastFrom.name}` : ''}.`;
   }
   const file = row.lastInFile === null ? 'the file has no place for it' : `the file has it ${ordinal(row.lastInFile)}`;
   const mine = row.lastPlace === null ? "your project has the like-club's place" : `your project has it ${ordinal(row.lastPlace)}`;
-  return `Last season: ${file}, ${mine}. "Bring it up to date" above settles it.`;
+  return `Last season: ${file}, ${mine}. The update list at the top of this screen settles it.`;
 }
 
 function Made({ rows, rivals, left, onRival, onLast, onRemove }: {

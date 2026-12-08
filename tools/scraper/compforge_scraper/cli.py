@@ -5,6 +5,10 @@
     world.py crawl <seed>...         read a country's leagues from Wikipedia: pages into data/cache,
                                      a bundle into data/bundles, the bundle into data/world.db
     world.py crawl <seed> --offline  the same from the pages already in the cache, with no network
+    world.py snapshots               list the snapshots kept next to the database
+
+A `load` or a `crawl` that changes what the database says about the world keeps a snapshot of it
+afterwards, in snapshots/ next to the database (snapshot.py).
 
 Only `crawl` reaches the network, and only through fetch.py.
 """
@@ -16,10 +20,11 @@ import json
 import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from . import db
+from . import db, snapshot
 from . import wikipedia as wiki
 from .bundle import Bundle, BundleError, load_bundle, parse_bundle, read_bundle
 from .crawl import SOURCE, CrawlError, Report, crawl, read_seed
@@ -51,6 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     load = commands.add_parser("load", help="put bundle files into the database")
     load.add_argument("bundles", nargs="+", type=Path, help="bundle files (JSON, see tools/scraper/README.md)")
     commands.add_parser("show", help="say what is in the database")
+    commands.add_parser("snapshots", help="list the snapshots kept next to the database")
     crawling = commands.add_parser("crawl", help="read a country's leagues from Wikipedia into the database")
     crawling.add_argument("seeds", nargs="+", help="seed files, or the codes of countries that have one in tools/scraper/seeds (EG)")
     crawling.add_argument("--offline", action="store_true", help="ask the network for nothing: build from the pages kept in the cache")
@@ -66,6 +72,30 @@ def _load(conn: Any, file: Path, bundle: Bundle) -> None:
     print(f"{file.name}: {summary.line()} (source: {bundle.source})")
     for warning in summary.warnings:
         print(f"  look at this: {warning}")
+
+
+class _Snapshots:
+    """The snapshots around one command that loads: the database as it was, when no snapshot is equal to it,
+    and the database as it is afterwards, when the command changed what it says about the world."""
+
+    def __init__(self, conn: Any, path: Path, what: str, now: Callable[[], datetime] | None) -> None:
+        self._conn, self._path, self._what, self._now = conn, path, what, now
+        was = snapshot.keep(conn, path, snapshot.AS_IT_WAS, self._moment())
+        if was is not None:
+            print(f"Kept the database as it was before this reading: snapshot {was.id}")
+        # Until `after` says which snapshot it is equal to again, it is equal to none.
+        snapshot.forget(conn)
+
+    def _moment(self) -> datetime | None:
+        return self._now() if self._now is not None else None
+
+    def after(self) -> None:
+        made = snapshot.keep(self._conn, self._path, self._what, self._moment())
+        if made is not None:
+            print(f"Snapshot {made.id}: the database as it is now ({snapshot.folder_of(self._path)})")
+        elif not snapshot.is_empty(self._conn):
+            at = snapshot.current(self._conn, self._path)
+            print("Nothing changed in what the database says about the world" + (f": it is as snapshot {at.id} has it." if at is not None else "."))
 
 
 def _crawl(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int:
@@ -118,12 +148,16 @@ def _crawl(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int
         print(str(e), file=sys.stderr)
         return 2
     try:
-        for file, _data, bundle, _report in made:
-            try:
-                _load(conn, file, bundle)
-            except BundleError as e:
-                print(f"{file} was not loaded. {e}", file=sys.stderr)
-                return 2
+        snapshots = _Snapshots(conn, path, "crawl " + " ".join(seed.country_id for seed in seeds), network.get("now"))
+        try:
+            for file, _data, bundle, _report in made:
+                try:
+                    _load(conn, file, bundle)
+                except BundleError as e:
+                    print(f"{file} was not loaded. {e}", file=sys.stderr)
+                    return 2
+        finally:
+            snapshots.after()
     finally:
         conn.close()
     print(f"Database: {path}")
@@ -139,7 +173,7 @@ def main(argv: list[str] | None = None, *, network: dict[str, Any] | None = None
     if args.command == "crawl":
         return _crawl(args, path, network or {})
 
-    if args.command == "show" and not path.exists():
+    if args.command in ("show", "snapshots") and not path.exists():
         print(f"{path} is not there yet. Fill it first: world.py crawl EG (or world.py load <bundle.json>)")
         return 1
 
@@ -156,13 +190,25 @@ def main(argv: list[str] | None = None, *, network: dict[str, Any] | None = None
             except (BundleError, OSError) as e:
                 print(f"Nothing was loaded. {e}", file=sys.stderr)
                 return 2
-            for file, bundle in bundles:
-                try:
-                    _load(conn, file, bundle)
-                except BundleError as e:
-                    print(f"{file} was not loaded. {e}", file=sys.stderr)
-                    return 2
+            snapshots = _Snapshots(conn, path, "load " + " ".join(file.name for file, _bundle in bundles), (network or {}).get("now"))
+            try:
+                for file, bundle in bundles:
+                    try:
+                        _load(conn, file, bundle)
+                    except BundleError as e:
+                        print(f"{file} was not loaded. {e}", file=sys.stderr)
+                        return 2
+            finally:
+                snapshots.after()
             print(f"Database: {path}")
+            return 0
+        if args.command == "snapshots":
+            kept = snapshot.listing(path)
+            at = snapshot.current(conn, path)
+            if not kept:
+                print(f"No snapshot is kept yet ({snapshot.folder_of(path)}). The next load or crawl that changes the database keeps one.")
+            for one in kept:
+                print(f"{one.id}  {one.taken}  {one.what}" + ("  <- the database is as this one has it" if at is not None and at.id == one.id else ""))
             return 0
         for line in db.overview(conn):
             print(line)

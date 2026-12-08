@@ -24,6 +24,8 @@ export const FLOW = {
   dot: 10,
   dotGap: 3,
   dotsTop: 6,
+  /** The line of job chips, with the room above it. */
+  jobs: 22,
 } as const;
 
 /** A board is never drawn smaller than this: below it the block titles stop being readable. */
@@ -82,8 +84,9 @@ export function insertColumnAt(x: number, columns: number): number {
   return Math.max(0, Math.min(columns, Math.round((x + FLOW.gapX / 2) / (FLOW.width + FLOW.gapX))));
 }
 
-export function blockHeight(block: Pick<FlowBlock, 'dots' | 'problem'>): number {
+export function blockHeight(block: Pick<FlowBlock, 'dots' | 'problem' | 'jobs'>): number {
   let height = 2 * FLOW.border + FLOW.header + 2 * FLOW.pad + FLOW.title + FLOW.sub;
+  if ((block.jobs?.length ?? 0) > 0) height += FLOW.jobs;
   // What is still wrong with a hand-built block is one more line under its numbers.
   if (block.problem) height += FLOW.sub;
   if (block.dots.length > 0) {

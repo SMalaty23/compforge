@@ -9,7 +9,9 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DEFAULT_SORT, FORMAT_RUNS, HALF_SEASON_SORT, isStageBlock, LEAGUE_PHASE_SIZES, type BlocksOptions, type CupEntry, type ZoneCounts } from '@compforge/engine';
+import { boardRowsView, type BoardRowsVM } from '../model/block-rows.ts';
 import { blocksFlow, type BlocksFlow } from '../model/blocks-flow.ts';
+import { continentalExitView } from '../model/continental.ts';
 import {
   builderView, cupPairView, FORMATS, leaguePhaseView, nearestGroupCount, phaseSizeKey, THROUGH,
   type BuilderVM, type Choice, type LastSeasonPart, type OpenDesign, type Original,
@@ -20,17 +22,19 @@ import type { FlowBlock } from '../model/flow.ts';
 import { formatCheckView, type FormatCheckVM } from '../model/format-check.ts';
 import { plural } from '../model/format.ts';
 import { addBlock, connect, makeBlock, moveBlock, removeBlock, removeWire, type PaletteKind } from '../project/blocks.ts';
+import { addWayIn, continentalTargets } from '../project/continental.ts';
 import { newDesign } from '../project/defaults.ts';
 import { partsOf, removeDesign, updateDesign, withLastSeason, withPool, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import type { Working } from '../project/working.ts';
 import { bracketHref, builderHref, competitionHref } from '../router.ts';
 import { Guard } from './Crash.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField, TextField } from './fields.tsx';
-import { BlockPalette, BlocksForm, PickedInspector } from './BlocksEditor.tsx';
+import { BlockPalette, BlocksForm, PickedInspector, type ContinentalEdit } from './BlocksEditor.tsx';
 import { EntryList, type PoolEdit } from './EntryList.tsx';
 import { FlowBoard, type Picked } from './FlowBoard.tsx';
 import { ImportedNote } from './ImportedNote.tsx';
 import { LeagueRowForm } from './LeagueRow.tsx';
+import { Simplifier } from './Simplify.tsx';
 import { TeamPicker } from './TeamPicker.tsx';
 
 function ZoneFields({ zones, onChange }: { zones: ZoneCounts; onChange: (zones: ZoneCounts) => void }): ReactNode {
@@ -558,6 +562,7 @@ interface BoardEdit {
   onPick: (picked: Picked) => void;
   entries: BoardEntries;
   self: string | null;
+  rows: BoardRowsVM;
 }
 
 function Inspector({ ctx, vm, open, state, onChange, board }: {
@@ -594,7 +599,7 @@ function Inspector({ ctx, vm, open, state, onChange, board }: {
       {design.kind === 'superCup' && <SuperCupForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'preseason' && <PreseasonForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'blocks' && board && (
-        <BlocksForm ctx={board.ctx} vm={vm} options={design.options} flow={board.flow} setOptions={board.setOptions} onPick={board.onPick} entries={board.entries} self={board.self} />
+        <BlocksForm ctx={board.ctx} vm={vm} options={design.options} flow={board.flow} setOptions={board.setOptions} onPick={board.onPick} entries={board.entries} self={board.self} rows={board.rows} />
       )}
       <LastSeasonForm ctx={ctx} vm={vm} parts={open.lastSeason} onChange={(part, teams) => change((d) => withLastSeason(d, part, teams))} />
       {design.imported && <ImportedNote imported={design.imported} made={design.clubs ?? []} />}
@@ -761,13 +766,21 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
   // Who every entry of the board brings as the files stand: read from the competition it was built into.
   const builtPath = open?.built.path ?? null;
   const entries = useMemo(() => boardEntries(ctx, handOptions, builtPath), [ctx, handOptions, builtPath]);
-  const board: BoardEdit | null = flow ? { ctx, flow, setOptions, onPick: setPicked, entries, self: builtPath } : null;
+  // The lines every block writes: read from the same competition, with the stock competition each row is in.
+  const rows = useMemo(() => boardRowsView(ctx, handOptions, builtPath, {
+    own: working.designs.flatMap((d) => d.paths),
+    simplified: working.simplified.some((s) => s.competition === builtPath && s.error === null),
+  }), [ctx, handOptions, builtPath, working]);
+  const board: BoardEdit | null = flow ? { ctx, flow, setOptions, onPick: setPicked, entries, self: builtPath, rows } : null;
   const addFromPalette = (kind: PaletteKind, column?: number): void => {
     if (!hand) return;
     const top = vm.leagues[0];
+    // A continental exit leads into the one competition of the project it can lead into, when there is exactly one.
+    const leads = kind === 'continental' ? continentalTargets(state, hand.id) : [];
     const block = makeBlock(hand.options, kind, {
       league: hand.options.leagueId ?? top?.value ?? 0, clubs: top?.clubs ?? 16,
       comp: tableChoices(ctx, builtPath)[0]?.value ?? '', nation: nationChoices(ctx)[0]?.value ?? 0,
+      ...(leads.length === 1 ? { into: leads[0]!.path } : {}),
     });
     setOptions(addBlock(hand.options, block, column));
     setPicked({ kind: 'block', id: block.id });
@@ -788,8 +801,18 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
   });
   // A board is one competition: the clubs it adds to nations' pools are changed on its "clubs of a nation" entries.
   const boardPool = open && hand ? poolEdit(open, 0, (next) => onChange(updateDesign(state, hand.id, next))) : undefined;
+  // A continental exit of the board: where it can lead, what it asks of that competition, and the one click that changes another design.
+  const continental: ContinentalEdit | undefined = hand ? {
+    view: (block) => continentalExitView(ctx, state, hand, hand.options, block, builtPath),
+    add: (target, fill) => onChange(addWayIn(state, target, fill)),
+  } : undefined;
   const pickedInspector = hand && flow && picked !== null
-    ? <PickedInspector ctx={ctx} vm={vm} options={hand.options} flow={flow} setOptions={setOptions} onPick={setPicked} picked={picked} entries={entries} self={builtPath} pool={boardPool} />
+    ? (
+      <PickedInspector
+        ctx={ctx} vm={vm} options={hand.options} flow={flow} setOptions={setOptions} onPick={setPicked} picked={picked}
+        entries={entries} self={builtPath} pool={boardPool} rows={rows} continental={continental}
+      />
+    )
     : null;
 
   return (
@@ -850,6 +873,10 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
             )}
             {open.flow && <Writes vm={vm} open={open} />}
             {open.flow && <FormatCheck ctx={ctx} parts={open.checkable} />}
+            {/* What is built is built like its stock original (Samer: "Stock shape, Simplify button"), so it gets the same note and button. */}
+            {open.flow && open.parts.map((part) => (
+              <Simplifier key={part.path} ctx={ctx} path={part.path} label={part.label} project={{ state, working, onChange }} />
+            ))}
             {open.issues.length > 0 && (
               <ul className="bissues" aria-label="What the validator says about this competition">
                 {open.issues.map((issue, i) => (
@@ -876,7 +903,7 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
             {vm.rows.length > 0 && (
               <p className="bproject">
                 <b>{plural(vm.rows.length, 'competition')} in this project.</b>{' '}
-                {vm.project.added.map((a) => `+${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}
+                {vm.project.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}
                 {vm.project.strings > 0 && ` · ${plural(vm.project.strings, 'name')} to add in FET`}
               </p>
             )}

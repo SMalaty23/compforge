@@ -271,6 +271,17 @@ function changeClub(state: ProjectState, designId: string, source: string, chang
   return updateDesign(state, designId, (d) => ({ ...d, clubs: (d.clubs ?? []).map((c) => (c === club ? next : c)) }) as Design);
 }
 
+/**
+ * A made club with other colours from the source (an update, SMART.md section 3): its colours in
+ * teams.txt change, and nothing else. Its kits stay as they are, because a kit is made from the
+ * picture of the real kit and never from the source's colours (KITS.md). (Until the kits paper the
+ * update painted the kits the rule had painted again; the rule is gone.)
+ */
+export function withSourceColors(club: MadeClub, colors: readonly string[]): MadeClub {
+  const { colors: _was, ...rest } = club.spec;
+  return { ...club, spec: colors.length > 0 ? { ...rest, colors: [...colors] } : rest };
+}
+
 /** Put one kit of a club in place of the kit it has for that slot, or add it when it has none. */
 export function setKit(state: ProjectState, designId: string, source: string, kit: ClubKit): ProjectState {
   return changeClub(state, designId, source, (club) => {

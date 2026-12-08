@@ -12,9 +12,11 @@ import { compOf, EXPORT_DIRS, KITS_DIR, LEVEL, nodePath, type Issue, type Model 
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
 import type { KitsWaiting } from '../project/export.ts';
+import type { SimplifyOverview } from '../model/simplify.ts';
 import type { ExportDryRun } from '../model/simulate.ts';
 import type { FileName } from '@compforge/engine';
 import { bracketHref, builderHref, competitionHref, importHref, kitsHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
+import { SimplifierList } from './Simplify.tsx';
 
 export interface NavTargets {
   world: string | null;
@@ -37,12 +39,16 @@ export type ExportPhase =
 /** What became of the kits an export lists: the kit maker's own report, or why they are not painted. The export's files are written either way. */
 export type KitsOutcome = { painted: true; report: string } | { painted: false; why: string };
 
-/** What the project adds, in words: "1 country and 2 competitions", "1 country, 1 competition and 20 clubs". Null when it adds nothing. */
-export function yours(ui: Pick<ExportUi, 'designs' | 'nations' | 'clubs'>): string | null {
+/**
+ * What the project adds or changes, in words: "1 country and 2 competitions", "1 country, 1 competition and 20 clubs",
+ * "1 simplification". Null when it changes nothing.
+ */
+export function yours(ui: Pick<ExportUi, 'designs' | 'nations' | 'clubs' | 'simplified'>): string | null {
   const parts = [
     (ui.nations ?? 0) > 0 && plural(ui.nations ?? 0, 'country', 'countries'),
     ui.designs > 0 && plural(ui.designs, 'competition'),
     (ui.clubs ?? 0) > 0 && plural(ui.clubs ?? 0, 'club'),
+    (ui.simplified ?? 0) > 0 && plural(ui.simplified ?? 0, 'simplification'),
   ].filter((p): p is string => typeof p === 'string');
   if (parts.length === 0) return null;
   return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
@@ -58,9 +64,11 @@ export interface ExportUi {
   nations?: number;
   /** Clubs the project makes (CLAUDE.md section 4B). */
   clubs?: number;
+  /** Competitions the project has simplified (SMART.md §2). */
+  simplified?: number;
   /** Files an export writes. */
   files: number;
-  /** Lines the project adds to each compdata file. */
+  /** Lines the project adds to each compdata file; fewer than nothing where a simplification takes more out than was added. */
   added: { file: FileName; lines: number }[];
   /** Names that have to be added in FET. */
   strings: number;
@@ -173,10 +181,49 @@ function IssueList({ ws, onPick }: { ws: Workspace; onPick: () => void }): React
   );
 }
 
-function Status({ ws }: { ws: Workspace }): ReactNode {
+/** The simplifier's part of the validator's panel (SMART.md §2: "shown as [I] could be simplified"). */
+export interface SimplifierUi {
+  /**
+   * Every competition the simplifier has something to say about. It looks at all of them and checks what it would offer,
+   * which takes a moment, so it is only called when the panel is opened.
+   */
+  overview: () => SimplifyOverview;
+  /** Takes a simplification of the project off again. Without it the list is only for reading. */
+  onUndo?: ((path: string) => void) | undefined;
+}
+
+/** What the simplifier found, as the validator's panel has it. */
+type SimplifierState =
+  | { step: 'looking' }
+  | { step: 'done'; model: Model; overview: SimplifyOverview }
+  /** It could not be made. The validator's own list stands without it. */
+  | { step: 'failed'; model: Model; message: string };
+
+function Status({ ws, simplifier }: { ws: Workspace; simplifier?: SimplifierUi | undefined }): ReactNode {
   const [open, setOpen] = useState(false);
+  const [found, setFound] = useState<SimplifierState>({ step: 'looking' });
   const box = useRef<HTMLDivElement>(null);
   const { errors, warnings, infos } = ws.counts;
+  // The newest way to ask the simplifier, without making the effect below run on every render.
+  const look = useRef(simplifier?.overview);
+  look.current = simplifier?.overview;
+  // What it found is about one set of data: when the project changes, the model is a new one and it looks again.
+  const data = ws.model;
+  const asks = open && simplifier !== undefined;
+  useEffect(() => {
+    if (!asks) return undefined;
+    // After the panel is on screen, so the click that opened it is answered at once.
+    const timer = window.setTimeout(() => {
+      try {
+        const overview = look.current?.();
+        if (overview) setFound({ step: 'done', model: data, overview });
+      } catch (e) {
+        setFound({ step: 'failed', model: data, message: e instanceof Error ? e.message : String(e) });
+      }
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [asks, data]);
+  const simplifierNow: SimplifierState = found.step !== 'looking' && found.model === data ? found : { step: 'looking' };
 
   useEffect(() => {
     if (!open) return undefined;
@@ -215,6 +262,9 @@ function Status({ ws }: { ws: Workspace }): ReactNode {
           </div>
           <IssueList ws={ws} onPick={() => setOpen(false)} />
           <p className="issues-foot">Errors block an export, warnings ask first, notes are only notes. Export to FET also plays the dry run first.</p>
+          {simplifier && simplifierNow.step === 'looking' && <p className="simp-list-wait" role="status">Simplifier: looking at every competition...</p>}
+          {simplifier && simplifierNow.step === 'failed' && <p className="simp-list-wait">The simplifier&apos;s list could not be made ({simplifierNow.message}).</p>}
+          {simplifier && simplifierNow.step === 'done' && <SimplifierList overview={simplifierNow.overview} onUndo={simplifier.onUndo} onPick={() => setOpen(false)} />}
         </div>
       )}
     </div>
@@ -404,7 +454,9 @@ const NAV: readonly { screen: Screen; label: string }[] = [
   { screen: 'kits', label: 'Kits' },
 ];
 
-export function Shell({ ws, screen, nav, exportUi, children }: { ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; children: ReactNode }): ReactNode {
+export function Shell({ ws, screen, nav, exportUi, simplifier, children }: {
+  ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; simplifier?: SimplifierUi | undefined; children: ReactNode;
+}): ReactNode {
   const href = (s: Screen): string => {
     if (s === 'world') return worldHref(nav.world);
     if (s === 'competition') return competitionHref(nav.competition);
@@ -426,7 +478,7 @@ export function Shell({ ws, screen, nav, exportUi, children }: { ws: Workspace; 
           ))}
         </nav>
         <div className="topbar-right">
-          <Status ws={ws} />
+          <Status ws={ws} simplifier={simplifier} />
           <Export ws={ws} ui={exportUi} />
         </div>
       </header>

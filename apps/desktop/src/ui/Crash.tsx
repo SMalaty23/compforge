@@ -45,11 +45,13 @@ export function CrashCard({ message, project, onRetry, onWorld, onEmpty }: Crash
   );
 }
 
-/** The stored project as text, or null when there is none or it holds no design. */
+/** The stored project as text, or null when there is none or it holds no design and no simplification. */
 export function storedProject(read: () => string | null): string | null {
   try {
     const text = read();
-    return text !== null && parseProjectState(JSON.parse(text)).designs.length > 0 ? text : null;
+    if (text === null) return null;
+    const state = parseProjectState(JSON.parse(text));
+    return state.designs.length > 0 || (state.simplified ?? []).length > 0 ? text : null;
   } catch {
     return null;
   }

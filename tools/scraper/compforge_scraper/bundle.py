@@ -74,6 +74,10 @@ class Club:
     url: str | None
     #: Its first-team squad in the source's order, or None when the bundle does not say.
     squad: tuple[SquadPlayer, ...] | None = None
+    #: Who makes its kit: a name, "" when the bundle says nobody does, None when it does not say.
+    kit_maker: str | None = None
+    #: The name on the front of its shirt, said the same way.
+    sponsor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -253,6 +257,20 @@ def _colors(obj: dict[str, Any], where: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _kit_name(obj: dict[str, Any], key: str, where: str) -> str | None:
+    """A club's kit maker or sponsor. A name; "" when the bundle says there is nobody (the key is there, with
+    empty text); None when the key is left out or null: nothing is said, so nothing is changed."""
+    value = obj.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise _fail(where, f'"{key}" must be text, got {json.dumps(value)}')
+    clean = _SPACE.sub(" ", value).strip()
+    if len(clean) > 120:
+        raise _fail(where, f'"{key}" is a name of up to 120 characters, got {len(clean)}')
+    return clean
+
+
 def _squad(obj: dict[str, Any], where: str) -> tuple[SquadPlayer, ...] | None:
     """A club's squad. None when the club has no "squad" key: nothing is said, so nothing is changed."""
     if obj.get("squad") is None:
@@ -388,6 +406,8 @@ def parse_bundle(data: Any) -> Bundle:
                 colors=_colors(obj, at),
                 url=_text(obj, "url", at),
                 squad=_squad(obj, at),
+                kit_maker=_kit_name(obj, "kitMaker", at),
+                sponsor=_kit_name(obj, "sponsor", at),
             )
         )
 
@@ -539,15 +559,20 @@ def load_bundle(conn: sqlite3.Connection, bundle: Bundle) -> Summary:
             colors = list(club.colors) + [None, None, None]
             conn.execute(
                 "INSERT INTO clubs (club_id, country_id, name, official_name, short_name, city, stadium, stadium_capacity, "
-                " founded, color1, color2, color3, source, source_id, source_url) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                " founded, color1, color2, color3, kit_maker, sponsor, source, source_id, source_url) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (club_id) DO UPDATE SET country_id = excluded.country_id, name = excluded.name, "
                 " official_name = excluded.official_name, short_name = excluded.short_name, city = excluded.city, "
                 " stadium = excluded.stadium, stadium_capacity = excluded.stadium_capacity, founded = excluded.founded, "
-                " color1 = excluded.color1, color2 = excluded.color2, color3 = excluded.color3, source_url = excluded.source_url",
+                " color1 = excluded.color1, color2 = excluded.color2, color3 = excluded.color3, "
+                # Kit maker and sponsor stay as they are when the bundle says nothing about them: a page that
+                # has dropped its table has not said that the club lost its sponsor.
+                " kit_maker = COALESCE(excluded.kit_maker, kit_maker), sponsor = COALESCE(excluded.sponsor, sponsor), "
+                " source_url = excluded.source_url",
                 (
                     club.id, club.country, club.name, club.official_name, club.short_name, club.city, club.stadium,
-                    club.capacity, club.founded, colors[0], colors[1], colors[2], bundle.source, club.source_id, club.url,
+                    club.capacity, club.founded, colors[0], colors[1], colors[2], club.kit_maker, club.sponsor,
+                    bundle.source, club.source_id, club.url,
                 ),
             )
             summary.clubs += 1

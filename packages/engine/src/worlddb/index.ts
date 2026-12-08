@@ -8,3 +8,7 @@ export { compareNames, editDistance, fold, nameForms, similarity, type NameForms
 export { fcIndex, fcNations, nationFor, type FcClub, type FcIndex, type FcNation } from './fc.ts';
 export { clubFromWorld, clubNames, teamNameStrings, type ClubDraft, type ClubNames, type MakeClubOptions } from './make.ts';
 export { countMatches, matchWorld, withMatches, type ClubResult, type MatchCounts, type MatchOptions, type MatchRun } from './match.ts';
+export {
+  describeWorldChange, diffWorld, NOT_READ_YET, WORLD_CHANGE_ORDER, WORLD_CHANGE_TITLE,
+  type ChangedClub, type ChangedLeague, type Was, type WorldChange, type WorldChangeKind,
+} from './diff.ts';

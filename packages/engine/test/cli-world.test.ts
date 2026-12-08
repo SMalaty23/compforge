@@ -152,6 +152,6 @@ describe('compforge world', () => {
     const r = run('--help');
     expect(r.out).toContain('compforge world show | match | decide <club> <team-id|none|auto> [options]');
     expect(r.out).toContain('--world <file>');
-    expect(run('nonsense').err).toContain('(known: validate, export, simulate, world)');
+    expect(run('nonsense').err).toContain('(known: validate, export, simulate, simplify, world)');
   });
 });

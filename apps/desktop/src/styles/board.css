@@ -481,3 +481,180 @@ a.bcol-head:hover {
     max-height: none;
   }
 }
+
+/* ---- what a stage or a group is for (SMART.md §1): job chips and sentences ---- */
+
+.bjob {
+  --tone: var(--muted);
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  background: color-mix(in srgb, var(--tone) 13%, transparent);
+  color: var(--tone);
+  font: 600 10px/16px var(--font);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* One colour for each job, on a chip, on a small card's dot and on its word. */
+.job-entry { --tone: var(--pitch-soft); }
+.job-sorter { --tone: var(--zone-uel); }
+.job-splitter { --tone: var(--zone-playoff); }
+.job-drawTarget,
+.job-drawPot { --tone: var(--zone-ucl); }
+.job-collector { --tone: var(--zone-champ); }
+.job-special { --tone: var(--coral-soft); }
+.job-dead { --tone: var(--zone-releg); }
+.job-played { --tone: var(--ink-soft); }
+.job-passThrough { --tone: var(--amber); }
+
+/* Something that could go: it only copies its clubs on. */
+.bjob.job-passThrough {
+  border-style: dashed;
+}
+
+/*
+ * On a small card: a dot for each job, then the first job in a word. The card's own name comes
+ * first: the chip gives way before the name does (its shrink factor), and a chip that is too
+ * narrow for its word drops the word to a second line, which is cut off. The dots stay.
+ */
+.bjob-mini {
+  flex: 0 1000 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 4px;
+  height: 14px;
+  margin-left: auto;
+  overflow: hidden;
+  align-self: center;
+}
+
+.bjob-dots {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 14px;
+}
+
+.bjob-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone, var(--muted));
+}
+
+.bjob-word {
+  flex: none;
+  font: 600 9px/14px var(--font);
+  letter-spacing: 0.02em;
+  color: var(--tone, var(--muted));
+  white-space: nowrap;
+}
+
+.bcol-jobs,
+.bcard-jobs {
+  display: flex;
+  gap: 4px;
+  height: 18px;
+  overflow: hidden;
+}
+
+.bcard-jobs {
+  margin-top: 6px;
+}
+
+.smart-line {
+  margin-top: -4px;
+}
+
+.insp-why p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.insp-why .insp-jobs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.stage-why {
+  padding: 12px 14px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+}
+
+.stage-why h3 {
+  margin: 0 0 8px;
+  font-family: var(--font-title);
+  font-size: 18px;
+}
+
+.stage-why ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stage-why li {
+  display: grid;
+  grid-template-columns: minmax(180px, 280px) 1fr;
+  gap: 4px 16px;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.stage-why li.is-picked {
+  box-shadow: inset 0 0 0 1px var(--coral);
+}
+
+.stage-why-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  align-content: flex-start;
+}
+
+.stage-why-head a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--ink);
+}
+
+.stage-why-head a:hover {
+  color: var(--pitch-soft);
+}
+
+.stage-why-code {
+  font: 11px/18px var(--font-mono);
+  color: var(--muted);
+}
+
+.stage-why-name {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.stage-why-text {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+@media (max-width: 900px) {
+  .stage-why li {
+    grid-template-columns: 1fr;
+  }
+}

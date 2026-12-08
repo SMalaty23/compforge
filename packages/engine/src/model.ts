@@ -126,6 +126,11 @@ function canonicalCells(n: CompNode): string[] {
   return [String(n.id), String(n.level), n.short, n.long, String(n.parent), ...n.extra];
 }
 
+/** The line of an object in compobj.txt, cell by cell, as it is written. */
+export function nodeCells(n: CompNode): readonly string[] {
+  return n.raw ?? canonicalCells(n);
+}
+
 function parseNode(cells: string[]): CompNode {
   const node: CompNode = {
     id: toInt(cells[0]),
@@ -226,7 +231,7 @@ export function serialize(model: Model): CompdataFiles {
     const meta = model.meta[f];
     const lines =
       f === 'compobj'
-        ? model.nodeList.map((n) => (n.raw ?? canonicalCells(n)).join(','))
+        ? model.nodeList.map((n) => nodeCells(n).join(','))
         : model.rows[f].map((r) => r.join(','));
     if (meta.missing && lines.length === 0) continue;
     out[f] = joinLines(lines, meta);

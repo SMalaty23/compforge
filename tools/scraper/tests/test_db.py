@@ -26,6 +26,12 @@ class WorldDbTest(unittest.TestCase):
             code = main(["--db", str(self.dir / "data" / "world.db"), *args])
         return code, out.getvalue(), err.getvalue()
 
+    def run_cli_on(self, path: Path, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["--db", str(path), *args])
+        return code, out.getvalue(), err.getvalue()
+
     def bundle_file(self, data: dict, name: str = "testland.json") -> Path:
         path = self.dir / name
         path.write_text(json.dumps(data), encoding="utf-8")
@@ -60,6 +66,35 @@ class WorldDbTest(unittest.TestCase):
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM squad_players").fetchone()[0], 0)
         # What was in it is still in it.
         self.assertEqual(conn.execute("SELECT name FROM countries").fetchone()[0], "Testland")
+
+    def test_a_database_of_version_2_gets_the_kit_columns(self) -> None:
+        # A file as version 2 made it: its clubs have no kit maker and no sponsor.
+        path = self.dir / "world.db"
+        conn = db.connect(path)
+        conn.execute("INSERT INTO countries (country_id, name, source) VALUES ('ZZ', 'Testland', 'manual')")
+        conn.execute("INSERT INTO clubs (club_id, country_id, name, source, source_id) VALUES ('manual:a', 'ZZ', 'A', 'manual', 'a')")
+        conn.execute("ALTER TABLE clubs DROP COLUMN kit_maker")
+        conn.execute("ALTER TABLE clubs DROP COLUMN sponsor")
+        conn.execute("PRAGMA user_version = 2")
+        conn.commit()
+        conn.close()
+        raw = sqlite3.connect(path)
+        self.assertNotIn("sponsor", {row[1] for row in raw.execute("PRAGMA table_info(clubs)")})
+        raw.close()
+
+        conn = db.connect(path)
+        self.addCleanup(conn.close)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+        self.assertEqual(tuple(conn.execute("SELECT name, kit_maker, sponsor FROM clubs").fetchone()), ("A", None, None))
+        # They are where a new file has them: the last two columns of the table.
+        fresh = db.connect(":memory:")
+        self.addCleanup(fresh.close)
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(clubs)")]
+        self.assertEqual(columns, [row[1] for row in fresh.execute("PRAGMA table_info(clubs)")])
+        self.assertEqual(columns[-2:], ["kit_maker", "sponsor"])
+        # A bundle is loaded into it like into any other.
+        code, _out, err = self.run_cli_on(path, "load", str(self.bundle_file(sample.bundle())))
+        self.assertEqual((code, err), (0, ""))
 
     def test_a_database_from_a_newer_version_is_left_alone(self) -> None:
         path = self.dir / "world.db"

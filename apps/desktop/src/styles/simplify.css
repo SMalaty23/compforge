@@ -1,0 +1,348 @@
+/* The simplifier (SMART.md): its note on a competition, the before-and-after panel, the project's log, and its list in the validator's panel. */
+
+/* ---------------------------------------------------------------- the lines on a competition */
+
+.simp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 132ch;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+/* Which competition it is about, where a screen has several (the two cups of a pair in the Builder). */
+.simp-label {
+  font-family: var(--font-title);
+  font-size: 17px;
+}
+
+.simp-line {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--dot);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+}
+
+.simp-line > span:not(.issue-sev) {
+  flex: 1 1 46ch;
+  min-width: 0;
+}
+
+.simp-line .issue-sev {
+  flex: none;
+}
+
+.simp-line.is-offered { border-left-color: var(--pitch); }
+.simp-line.is-made { border-left-color: var(--zone-playoff); }
+.simp-line.is-stale { border-left-color: var(--amber); }
+
+.simp-line.is-pending {
+  color: var(--muted);
+}
+
+.simp-btn {
+  flex: none;
+  padding: 6px 12px;
+  border: 1px solid var(--pitch);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--pitch-soft);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.simp-btn:hover {
+  background: rgb(63 164 111 / 14%);
+  color: #fff;
+}
+
+.simp-line.is-stale .simp-btn {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+/* ---------------------------------------------------------------- the panel */
+
+.simp-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--pitch);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.simp-panel h3 {
+  margin: 4px 0 0;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 20px;
+}
+
+.simp-findings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.simp-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 12px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--dot);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+}
+
+.simp-finding.is-offered {
+  border-left-color: var(--pitch);
+}
+
+.simp-finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.simp-finding-head a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
+.simp-finding-state {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.simp-finding.is-offered .simp-finding-state {
+  color: var(--pitch-soft);
+}
+
+.simp-finding-proof,
+.simp-finding-why {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.simp-finding-why {
+  color: var(--amber);
+}
+
+.simp-effect {
+  margin: 0;
+  color: var(--pitch-soft);
+}
+
+.simp-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.simp-checks li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.simp-check-mark {
+  flex: none;
+  width: 1.2em;
+  text-align: center;
+  font-weight: 700;
+  color: var(--pitch-soft);
+}
+
+.simp-checks .is-skipped .simp-check-mark { color: var(--muted); }
+.simp-checks .is-failed .simp-check-mark { color: #ff8b8e; }
+.simp-checks .is-skipped { color: var(--muted); }
+
+.simp-check-diff {
+  display: block;
+  font-size: 13px;
+  color: #ff8b8e;
+}
+
+.simp-caveat {
+  margin: 0;
+  max-width: 110ch;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* A line that goes is struck through; a line that changes shows what it becomes. */
+.simp-file .file-lines del {
+  text-decoration: line-through;
+  text-decoration-color: rgb(229 72 77 / 70%);
+  color: #c79a9c;
+}
+
+.simp-file .file-lines ins {
+  text-decoration: none;
+  color: var(--pitch-soft);
+}
+
+.simp-gloss {
+  font-family: var(--font);
+  color: var(--muted);
+}
+
+.simp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  margin-top: 2px;
+}
+
+.simp-take {
+  padding: 9px 16px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--coral);
+  color: #1a0d08;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.simp-take:hover {
+  background: var(--coral-soft);
+}
+
+.simp-leave {
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.simp-leave:hover {
+  border-color: var(--ink-soft);
+  color: #fff;
+}
+
+.simp-actions-note {
+  flex: 1 1 40ch;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- what is only shown, and the log */
+
+.simp-shown,
+.simp-log {
+  padding: 9px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+}
+
+.simp-shown summary,
+.simp-log summary {
+  cursor: pointer;
+}
+
+.simp-shown summary .issue-sev {
+  margin-right: 10px;
+}
+
+.simp-shown[open] summary,
+.simp-log[open] summary {
+  margin-bottom: 8px;
+}
+
+.simp-shown .simp-finding {
+  background: var(--panel);
+}
+
+.simp-log ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.simp-log li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.simp-log-when {
+  flex: 0 0 17ch;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.simp-log a {
+  color: var(--pitch-soft);
+  text-decoration: underline;
+}
+
+/* ---------------------------------------------------------------- in the validator's panel */
+
+.simp-list {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.simp-list-head b {
+  font-size: 18px;
+}
+
+.simp-list-made {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.simp-list-made .issue {
+  flex: 1;
+  min-width: 0;
+}
+
+.simp-list-made .simp-btn {
+  align-self: center;
+}
+
+.simp-list-shown,
+.simp-list-wait {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.simp-list-shown a {
+  color: var(--ink-soft);
+  text-decoration: underline;
+}
+
+.simp-list-shown a:hover {
+  color: #fff;
+}

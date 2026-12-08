@@ -129,6 +129,45 @@ class BundleTest(unittest.TestCase):
         self.load(data)
         self.assertEqual([row[2] for row in self.squads()], ["Mill Hand"])
 
+    def kit(self, club: str = "harbour") -> tuple[str | None, str | None]:
+        return tuple(self.conn.execute("SELECT kit_maker, sponsor FROM clubs WHERE club_id = ?", (f"manual:{club}",)).fetchone())
+
+    def test_a_kit_maker_and_a_sponsor(self) -> None:
+        data = sample.bundle()
+        data["clubs"][0].update({"kitMaker": " Anchor  Sportswear ", "sponsor": "Bay Ferries"})
+        # Empty text says there is nobody: Mill Town plays with nothing on its shirt.
+        data["clubs"][1].update({"kitMaker": "Loomwear", "sponsor": ""})
+        self.load(data)
+        self.assertEqual(self.kit("harbour"), ("Anchor Sportswear", "Bay Ferries"))
+        self.assertEqual(self.kit("mill"), ("Loomwear", ""))
+        # A club the bundle says nothing about has neither.
+        self.assertEqual(self.kit("north"), (None, None))
+
+    def test_a_kit_maker_and_a_sponsor_are_left_alone_when_nothing_is_said(self) -> None:
+        data = sample.bundle()
+        data["clubs"][0].update({"kitMaker": "Anchor", "sponsor": "Bay Ferries"})
+        self.load(data)
+        # No word about them (the key left out, or null) changes nothing: a page that has dropped its table
+        # has not said that the club lost its sponsor.
+        self.load(sample.bundle())
+        self.assertEqual(self.kit(), ("Anchor", "Bay Ferries"))
+        data["clubs"][0].update({"kitMaker": None, "sponsor": None})
+        self.load(data)
+        self.assertEqual(self.kit(), ("Anchor", "Bay Ferries"))
+        # One of them said, the other not.
+        data["clubs"][0].update({"kitMaker": None, "sponsor": "Quay Bank"})
+        self.load(data)
+        self.assertEqual(self.kit(), ("Anchor", "Quay Bank"))
+        # Said to be nobody.
+        data["clubs"][0].update({"kitMaker": None, "sponsor": " "})
+        self.load(data)
+        self.assertEqual(self.kit(), ("Anchor", ""))
+
+    def test_a_kit_maker_that_is_not_a_name_is_refused(self) -> None:
+        self.refused(lambda d: d["clubs"][0].update({"kitMaker": 7}), 'clubs[0]: "kitMaker" must be text, got 7')
+        self.refused(lambda d: d["clubs"][0].update({"sponsor": ["Bay Ferries"]}), 'clubs[0]: "sponsor" must be text')
+        self.refused(lambda d: d["clubs"][0].update({"sponsor": "x" * 121}), 'clubs[0]: "sponsor" is a name of up to 120 characters, got 121')
+
     def test_a_mistake_anywhere_loads_nothing(self) -> None:
         data = sample.bundle()
         data["competitions"][1]["seasons"][0]["clubs"].append("nobody")

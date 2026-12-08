@@ -7,12 +7,34 @@ python tools/scraper/world.py crawl EG                read Egypt's leagues from 
 python tools/scraper/world.py crawl EG --offline      the same from the pages already on disk, with no network
 python tools/scraper/world.py load my-country.json    put a bundle written by hand into data/world.db
 python tools/scraper/world.py show                    say what is in data/world.db
+python tools/scraper/world.py snapshots               list the snapshots kept in data/snapshots
 npm run test:scraper                                  its tests (no network)
 ```
 
 `data/` is not in git. `world.db` can be deleted and built again: `crawl --offline` makes it from the pages in
 `data/cache/`, `load` from bundles. What was decided about a club on the game side (`fc_team_map`, section 9) is the
 one thing a rebuild does not bring back.
+
+## Snapshots
+
+A `load` or a `crawl` that changes what `world.db` says about the world keeps a snapshot of it afterwards: a copy
+of the database in a file of its own, `data/snapshots/<when>-<fingerprint>.db` (`20261207T101500Z-1a2b3c4d.db`,
+the time in UTC). A reading that changes nothing keeps none. The first time, the database as it was before the
+reading is kept too, so that there is something to compare with. The app compares two snapshots to list what
+changed in the real world, and a project says which snapshot it was built from (CLAUDE.md section 9).
+
+- A snapshot holds the real world and nothing of the game: the tables `fc_team_map` and `fc_team_candidates` are
+  empty in it. What was decided about a club is always read from `world.db` itself.
+- Two databases say the same about the world when they have the same fingerprint: a SHA-256 over every row of the
+  real-world tables. The day a season was read (`season_state.retrieved`) and a country's nation in the game
+  (`countries.fc_nation_id`) are not in it.
+- `world.db` remembers which snapshot it is equal to (its `meta` table). It forgets that when a reading starts
+  and says it again when the reading is done, so a reading that is cut off leaves a database that names no
+  snapshot. A database that is built again from its bundles finds the snapshot that holds the same and makes
+  no new file.
+- Nothing here deletes a snapshot. They can be thrown away by hand: the next reading then starts a new line of
+  them, and a project that was built from one that is gone is compared with the source as a whole.
+- Code: `compforge_scraper/snapshot.py`.
 
 ## A crawl
 
@@ -41,7 +63,8 @@ pages. It reads:
 - **a season:** its list of clubs (with where each plays), its league tables place by place, who won, who went down;
 - **a club:** full name, short name, year founded, ground, the colours of the home kit as the page draws it, and
   its first-team squad: every player's name, shirt number, position (GK, DF, MF or FW) and country as the list
-  writes them.
+  writes them;
+- **who makes a club's kit and whose name is on its shirt,** from two places (below).
 
 What comes out is a bundle (`data/bundles/wikipedia-EG.json`, the format below), which is then loaded. Pages are kept in
 `data/cache/`, so a crawl that stops goes on where it was, and a second run asks for nothing. `--refresh` asks for
@@ -68,6 +91,21 @@ It reads what a page says and makes nothing up:
   list adds to a name in brackets (captain, on loan from a club) is left out. A number that is not 1 to 99 and a
   position that is not one of the four are left out too; the player stays. No page of a player is asked for.
 - A club whose page has no such list gets no squad, and the crawl says which clubs those are.
+- **Kit maker and shirt sponsor.** Two places say them, and the first one wins:
+  1. the table of the season that is on that has a club column and a column for the kit's maker or the shirt's
+     sponsor ("Personnel and kits": Team, Manager, Captain, Kit manufacturer, Shirt sponsor). The sponsor is the
+     one on the front of the shirt; a column for the sleeve or the back is another sponsor. The table of the
+     season before is not read: that is last season's kit. A row about a club that is not in the season is said
+     and left out.
+  2. the club's own page, where it lists its kit makers and sponsors period by period under a heading about kits
+     or sponsors (Period, Kit manufacturer, Shirt sponsor). Only a period that is still on counts: "2022–",
+     "2025–present", "since 2022". A period with an end ("2019–2022", "2025–26") may be over, because a page
+     does not say on which day it was written. When several rows are still on and do not say the same, nothing
+     is read for that column.
+
+  A cell that says "None" or holds a dash says there is nobody; an empty cell and "TBA" say nothing. Samer picked
+  the first place (6 Dec 2026); the second is Claude's addition, because the season pages of Egypt's league have
+  no such table and five of its clubs' pages have the list.
 
 Whatever does not add up is printed as a line that starts with "look at this:". Leagues only: cups are not read yet.
 
@@ -105,7 +143,7 @@ bundle twice changes nothing.
   "clubs": [
     { "id": "harbour", "country": "ZZ", "name": "Harbour City", "officialName": "Harbour City Football Club",
       "shortName": "HAR", "city": "Port Vale Bay", "stadium": "Quay Road", "capacity": 21000, "founded": 1899,
-      "colors": ["#0a3d91", "#ffffff"],
+      "colors": ["#0a3d91", "#ffffff"], "kitMaker": "Anchor", "sponsor": "Bay Ferries",
       "squad": [
         { "name": "Adam Keeper", "number": 1, "position": "GK", "nation": "TLD" }
       ] }
@@ -141,4 +179,9 @@ bundle twice changes nothing.
   `id` (the player's id at the source) are there when known. A club's squad is replaced whole by a bundle that
   lists one, emptied by `"squad": []`, and left as it is by a bundle that says nothing about it.
 
-The tables are in `compforge_scraper/schema.sql`, with a comment on each.
+- `kitMaker`, `sponsor`: who makes the club's kit and whose name is on the front of its shirt now. Text is a name;
+  `""` says there is nobody (a shirt with no sponsor); a key that is left out, or `null`, says nothing, and the
+  database then keeps what it has. So a page that has dropped its table does not take a club's sponsor away.
+
+The tables are in `compforge_scraper/schema.sql`, with a comment on each. `world.db` is at schema version 3
+(version 2 had no kit maker and no sponsor); an older file gets what it lacks the next time the scraper opens it.

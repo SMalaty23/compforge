@@ -8,19 +8,15 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, addLeague, blockOutputs, blocksFromOptions, blockSlots, cloneModel, columnIndex, inspectBlocks, pairOf, prepareExport, resolvePath, SEASON, WEEKDAY,
-  type Block, type BlocksOptions, type BlockWire, type CustomSpec, type Db, type KnockoutPairing, type Model,
+  addCompetition, addLeague, blockOutputs, blocksFromOptions, blockSlots, cloneModel, columnIndex, continentalWays, inspectBlocks, nodePath, pairOf, prepareExport, renumber, resolveEntries,
+  resolvePath, SEASON, stockStart, validate, WEEKDAY,
+  type Block, type BlocksOptions, type BlockWire, type ContinentalLabel, type CustomSpec, type Db, type ExitBlock, type KnockoutPairing, type Model,
 } from '../src/index.ts';
-import { loadStockDb, pick, randInt, rng, stockModel } from './helpers.ts';
-import { rebuildIn, signature } from './templates-helpers.ts';
+import { euroBoard, ligaMxAperturaBoard, NEW_LEAGUE, randomCup, randomLeague, scottishCupBoard, threeGroupsBoard, wire } from './boards.ts';
+import { loadEntryDb, loadStockDb, pick, randInt, rng, stockModel } from './helpers.ts';
+import { rebuildIn, signature, type Signature } from './templates-helpers.ts';
 
 const stock = stockModel();
-
-let wireNumber = 0;
-/** A wire: `first` and `count` are left out for an entry, or to take everything. */
-const wire = (from: string, to: string, first?: number, count?: number): BlockWire => ({
-  id: `w${++wireNumber}`, from, to, ...(first === undefined ? {} : { first }), ...(count === undefined ? {} : { count }),
-});
 
 /** What the files say about who plays whom: slots, advancement and tasks, with ids written as paths. */
 const shape = (model: Model, path: string): object => {
@@ -31,57 +27,16 @@ const kinds = (spec: CustomSpec): string[] => spec.stages.map((s) => (s.type ===
 
 describe('stock competitions laid out as blocks', () => {
   it('gives the Scottish Cup (C219): the bottom eight play a first round, the top four wait', () => {
-    const options: BlocksOptions = {
-      assetId: 219, compType: 'CUP', season: SEASON.JUL, yearReal: 2026,
-      blocks: [
-        { id: 'league', type: 'entryLeague', league: 50, clubs: 12 },
-        { id: 'pot', type: 'pot', clubs: 12, drawn: false },
-        { id: 'r1', type: 'knockout', ties: 4, legs: 1, pairing: 'seeded' },
-        { id: 'qf', type: 'knockout', ties: 4, legs: 1, pairing: 'halves' },
-        { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'seeded' },
-        { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'seeded' },
-        { id: 'title', type: 'exit', exit: 'champion' },
-      ],
-      wires: [
-        wire('league', 'pot'),
-        // Places 5 to 12 of the pot, first against last: 5 v 12, 6 v 11...
-        wire('pot', 'r1', 5, 8),
-        // Places 1 to 4 wait, each for the winner of the tie with its number.
-        wire('pot', 'qf', 1, 4), wire('r1', 'qf', 1, 4),
-        wire('qf', 'sf', 1, 4), wire('sf', 'f', 1, 2), wire('f', 'title', 1, 1),
-      ],
-    };
+    // The board itself is in boards.ts, where other tests take it from.
+    const { path, options } = scottishCupBoard();
     expect(inspectBlocks(options).ok).toBe(true);
     const spec = blocksFromOptions(options);
     expect(kinds(spec)).toEqual(['setup', 'ROUNDX', 'QUARTER', 'SEMI', 'FINAL']);
-    const path = 'UEFA/SCOT/C219';
     expect(shape(rebuildIn(stock, [path], [spec]), path)).toEqual(shape(stock, path));
   });
 
   it('gives the Liga MX Apertura (C85): play-in, eighth seed, and the bracket in stock\'s own order', () => {
-    const options: BlocksOptions = {
-      assetId: 85, compType: 'LEAGUE', leagueId: 341, season: { firstDay: 202, lastDay: 357 }, yearReal: 2026,
-      blocks: [
-        { id: 'liga', type: 'entryLeague', league: 341, clubs: 18 },
-        { id: 'table', type: 'table', clubs: 18, games: 1 },
-        { id: 'playin', type: 'knockout', ties: 2, legs: 1, pairing: 'inOrder' },
-        { id: 'eighth', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' },
-        { id: 'qf', type: 'knockout', ties: 4, legs: 2, pairing: 'seeded' },
-        { id: 'sf', type: 'knockout', ties: 2, legs: 2, pairing: 'inOrder' },
-        { id: 'f', type: 'knockout', ties: 1, legs: 2, pairing: 'inOrder' },
-        { id: 'title', type: 'exit', exit: 'champion' },
-      ],
-      wires: [
-        wire('liga', 'table'),
-        wire('table', 'playin', 7, 4),
-        // The loser of 7 v 8 (a round gives its winners first, then its losers), then the winner of 9 v 10.
-        wire('playin', 'eighth', 3, 1), wire('playin', 'eighth', 2, 1),
-        // Stock's quarter-finals are 1 v eighth seed, 4 v 5, 2 v seventh seed, 3 v 6: first against last of this list.
-        wire('table', 'qf', 1, 1), wire('table', 'qf', 4, 1), wire('table', 'qf', 2, 2), wire('table', 'qf', 6, 1),
-        wire('playin', 'qf', 1, 1), wire('table', 'qf', 5, 1), wire('eighth', 'qf', 1, 1),
-        wire('qf', 'sf', 1, 4), wire('sf', 'f', 1, 2), wire('f', 'title', 1, 1),
-      ],
-    };
+    const { path, options } = ligaMxAperturaBoard();
     const report = inspectBlocks(options);
     expect(report.ok).toBe(true);
     expect(['playin', 'eighth', 'qf', 'sf', 'f'].map((id) => report.blocks[id]!.situation)).toEqual(['ROUNDX', 'ROUNDX', 'QUARTER', 'SEMI', 'FINAL']);
@@ -90,7 +45,6 @@ describe('stock competitions laid out as blocks', () => {
     // The ten places that play on are labelled on the table, and only the champion is kept, as in stock.
     expect(spec.stages[0]!.groups[0]!.settings).toEqual(Array.from({ length: 10 }, (_, i) => ['info_label_slot_adv_group', i + 1]));
     expect(spec.record).toEqual({ stage: 5, group: 0, places: 1 });
-    const path = 'CCAF/MEXI/C85';
     expect(shape(rebuildIn(stock, [path], [spec]), path)).toEqual(shape(stock, path));
   });
 
@@ -130,6 +84,150 @@ describe('stock competitions laid out as blocks', () => {
     expect(pairs(made.advancement)).toEqual(['G1#1 v G4#2', 'G1#2 v G4#1', 'G2#1 v G3#2', 'G2#2 v G3#1']);
     // The two places of a group that play on are labelled on the stage, as stock does.
     expect(spec.stages[1]!.settings).toEqual([['info_label_slot_adv_group', 1], ['info_label_slot_adv_group', 2]]);
+  });
+});
+
+describe('a collector: the pot that ranks one place of every group (Samer, 7 Dec 2026: any size)', () => {
+  it('gives the EURO (C980) from its group stage on: the pot of third-placed clubs and every tie after it', () => {
+    const { path, options } = euroBoard();
+    expect(inspectBlocks(options).ok).toBe(true);
+    const spec = blocksFromOptions(options);
+    expect(kinds(spec)).toEqual(['setup', 'groups', 'setup', 'ROUND16', 'QUARTER', 'SEMI', 'FINAL']);
+    const made = signature(rebuildIn(stock, [path], [spec]), [path]);
+    const want = signature(stock, [path]);
+
+    // The pot and its stage: the same objects, the same settings, the same places.
+    for (const at of [`${path}/S3`, `${path}/S3/G1`]) {
+      expect(made.objects[at], at).toBe(want.objects[at]);
+      expect(made.settings[at], at).toEqual(want.settings[at]);
+      expect(made.standings[at], at).toBe(want.standings[at]);
+    }
+    expect(made.objects[`${path}/S3`]).toBe('4 S3 " "');
+    expect(made.settings[`${path}/S3/G1`]).toEqual([
+      `advance_pointskeep,@${path}/S2`, 'standings_sort,POINTS', 'standings_sort,GOALDIFF', 'standings_sort,GOALSFOR', 'standings_sort,WINS',
+    ]);
+    expect(made.standings[`${path}/S3/G1`]).toBe(6);
+
+    // Every club that moves from the groups on: into the pot, out of it, round by round to the final. Stock's 42 lines.
+    const fromGroupsOn = (rows: string[]): string[] => rows.filter((r) => !r.startsWith(`@${path}/S1/`));
+    expect(fromGroupsOn(made.advancement)).toEqual(fromGroupsOn(want.advancement));
+    expect(fromGroupsOn(made.advancement)).toHaveLength(6 + 16 + 8 + 4 + 2);
+    // The pot's best four go on, each against a group winner; nothing reads its places 5 and 6.
+    expect(made.advancement.filter((r) => r.startsWith(`@${path}/S3/G1,`))).toEqual([
+      `@${path}/S3/G1,1,@${path}/S4/G2,2`, `@${path}/S3/G1,2,@${path}/S4/G3,2`, `@${path}/S3/G1,3,@${path}/S4/G4,2`, `@${path}/S3/G1,4,@${path}/S4/G7,2`,
+    ]);
+
+    // The third place of a group is not labelled as one that plays on: only its best clubs do, and stock labels no such place.
+    expect(spec.stages[1]!.settings).toEqual([['info_label_slot_adv_group', 1], ['info_label_slot_adv_group', 2]]);
+  });
+
+  it('builds in a size stock does not have, which the validator then asks to be tried in the game', () => {
+    const options = threeGroupsBoard();
+    expect(inspectBlocks(options).ok).toBe(true);
+    const spec = blocksFromOptions(options);
+    expect(kinds(spec)).toEqual(['setup', 'groups', 'setup', 'QUARTER', 'SEMI', 'FINAL']);
+    const model = cloneModel(stock);
+    addCompetition(model, resolvePath(model, 'UEFA/SCOT')!, spec);
+    renumber(model);
+    const at = 'UEFA/SCOT/C9300';
+    const sig = signature(model, [at]);
+    expect(sig.settings[`${at}/S3/G1`]![0]).toBe(`advance_pointskeep,@${at}/S2`);
+    expect(sig.standings[`${at}/S3/G1`]).toBe(3);
+    expect(sig.advancement.filter((r) => r.includes('/S3/G1,'))).toEqual([
+      `@${at}/S2/G1,3,@${at}/S3/G1,1`, `@${at}/S2/G2,3,@${at}/S3/G1,2`, `@${at}/S2/G3,3,@${at}/S3/G1,3`,
+      `@${at}/S3/G1,1,@${at}/S4/G1,2`, `@${at}/S3/G1,2,@${at}/S4/G2,2`,
+    ]);
+
+    const stockNotes = new Set(validate(stock).map((i) => i.msg));
+    const issues = validate(model).filter((i) => !stockNotes.has(i.msg) && i.code.startsWith('ko.'));
+    expect(issues.map((i) => `${i.sev} ${i.code}`)).toEqual(['warn ko.collector-size', 'info ko.out', 'info ko.rematch']);
+    expect(issues[0]!.msg).toBe(
+      'C9300/S3/G1 hands on 2 of the 3 clubs it takes from the groups of C9300/S2. Stock picks the best clubs across groups in two sizes only: '
+      + 'the best 4 of 6 (the EURO) and the best 8 of 12 (the World Cup). Nobody has seen the game play it this way, so try it in the game');
+    expect(issues[1]!.msg).toBe('C9300/S3/G1: nothing reads place 3, so that club is out');
+    expect(issues[2]!.msg).toContain('C9300/S4: 2 ties take a club by its rank among clubs of several groups');
+  });
+
+  it('carries the points over, or the whole record when it is told to (the World Cup\'s pot)', () => {
+    const keyOf = (o: BlocksOptions): unknown => blocksFromOptions(o).stages[2]!.groups[0]!.settings![0];
+    expect(keyOf(threeGroupsBoard())).toEqual(['advance_pointskeep', { stage: 1 }]);
+    const record = threeGroupsBoard(9300, (o) => { o.blocks[3] = { id: 'thirds', type: 'collector', clubs: 3, keep: 'record' }; });
+    expect(keyOf(record)).toEqual(['advance_standingskeep', { stage: 1 }]);
+    expect(inspectBlocks(threeGroupsBoard(9300, (o) => { o.blocks[3] = { id: 'thirds', type: 'collector', clubs: 3, keep: 'goals' as never }; })).blocks.thirds!.problems)
+      .toEqual(['it ranks its clubs by their points or by their whole record']);
+  });
+
+  it('counts as a pot does: as many places as groups, and its places from the best down', () => {
+    const block: Block = { id: 'c', type: 'collector', clubs: 6 };
+    expect([blockSlots(block), blockOutputs(block)]).toEqual([6, 6]);
+    const report = inspectBlocks(threeGroupsBoard());
+    expect(report.blocks.thirds).toMatchObject({ stage: 2, slots: 3, filled: 3, outputs: 3, taken: 2, problems: [] });
+  });
+
+  it('says what is wrong with one: what comes in, and what goes on', () => {
+    const says = (change: Parameters<typeof threeGroupsBoard>[1], id = 'thirds'): string[] => inspectBlocks(threeGroupsBoard(9300, change)).blocks[id]!.problems;
+    const wireSays = (change: Parameters<typeof threeGroupsBoard>[1], id: string): string[] => inspectBlocks(threeGroupsBoard(9300, change)).wires[id]!.problems;
+    const rewire = (o: { wires: BlockWire[] }, from: string, to: string, next: BlockWire[]): void => {
+      const at = o.wires.findIndex((w) => w.from === from && w.to === to);
+      o.wires.splice(at, o.wires.filter((w) => w.from === from && w.to === to).length === 0 ? 0 : 1, ...next);
+    };
+
+    // Two places of the groups, or half a place.
+    expect(says((o) => rewire(o, 'groups', 'thirds', [{ id: 'x', from: 'groups', to: 'thirds', first: 6, count: 3 }]))).toEqual([
+      'it takes one place of every group, one club from each: wire one whole rank of the 3 groups into it, and nothing else',
+    ]);
+    expect(says((o) => rewire(o, 'groups', 'thirds', [{ id: 'x', from: 'groups', to: 'thirds', first: 7, count: 2 }]))).toEqual([
+      '2 of its 3 places are filled',
+      'it takes one place of every group, one club from each: wire one whole rank of the 3 groups into it, and nothing else',
+    ]);
+    // Only a group stage feeds it.
+    expect(wireSays((o) => { o.wires.push({ id: 'x', from: 'pot', to: 'thirds', first: 1, count: 1 }); }, 'x'))
+      .toEqual(['a collector ranks one place of every group: its clubs come from a group stage']);
+    expect(wireSays((o) => { o.wires.push({ id: 'x', from: 'league', to: 'thirds' }); }, 'x')).toEqual(['the clubs of an entry go into a league table or a pot (put a pot in between)']);
+    // Its best places go on: from the first, with no gap.
+    expect(says((o) => { o.wires = o.wires.filter((w) => w.from !== 'thirds'); })).toEqual(['none of its clubs goes on yet: wire its best places into a round']);
+    expect(says((o) => { o.wires = o.wires.map((w) => (w.from === 'thirds' && w.first === 1 ? { ...w, first: 3 } : w)); }))
+      .toEqual(['it hands on its best clubs: the places that go on are 1 to n, with no gap']);
+    // Every place may go on: then it only ranks them.
+    const all = threeGroupsBoard(9300, (o) => {
+      o.blocks.splice(4, 0, { id: 'extra', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' });
+      o.wires.push({ id: 'x1', from: 'thirds', to: 'extra', first: 3, count: 1 }, { id: 'x2', from: 'groups', to: 'extra', first: 10, count: 1 });
+    });
+    expect(inspectBlocks(all).blocks.thirds!.problems).toEqual([]);
+    // No exit takes its places, and a league has no group stage to rank.
+    expect(wireSays((o) => { o.wires.push({ id: 'x', from: 'thirds', to: 'title', first: 1, count: 1 }); }, 'x')).toEqual(['an exit takes places of a league table or of a knockout round']);
+    expect(inspectBlocks({ ...threeGroupsBoard(), compType: 'LEAGUE', leagueId: 50 }).blocks.thirds!.problems).toContain('it ranks clubs of a group stage, and a league has none');
+    expect(says((o) => { o.blocks[3] = { id: 'thirds', type: 'collector', clubs: 1 }; })[0]).toBe('it ranks one club of every group, so it needs at least 2 places');
+  });
+
+  it('lets a club that comes by its rank meet anybody, as the EURO does, and still holds a draw and a pot to the rules', () => {
+    const says = (change: Parameters<typeof threeGroupsBoard>[1], id: string): string[] => inspectBlocks(threeGroupsBoard(9300, change)).blocks[id]!.problems;
+    // A1 v the best third-placed club, which can be A's own: accepted (KNOCKOUT.md), and noted by the validator.
+    expect(says(() => {}, 'qf')).toEqual([]);
+    // The two best third-placed clubs against each other: two clubs of two groups, whatever their ranks.
+    const swap = (o: { wires: BlockWire[] }): void => {
+      const into = o.wires.filter((w) => w.to === 'qf');
+      const rest = o.wires.filter((w) => w.to !== 'qf');
+      // thirds 1 v thirds 2, A1 v B2, B1 v C2, C1 v A2
+      o.wires = [...rest, into[1]!, into[3]!, into[0]!, { id: 'y1', from: 'groups', to: 'qf', first: 5, count: 1 }, into[2]!, { id: 'y2', from: 'groups', to: 'qf', first: 6, count: 1 },
+        { id: 'y3', from: 'groups', to: 'qf', first: 3, count: 2 }];
+    };
+    expect(inspectBlocks(threeGroupsBoard(9300, swap)).ok).toBe(true);
+    // Two exact places of one group are still refused.
+    expect(says((o) => {
+      const into = o.wires.filter((w) => w.to === 'qf');
+      o.wires = [...o.wires.filter((w) => w.to !== 'qf'), into[0]!, { id: 'y1', from: 'groups', to: 'qf', first: 4, count: 1 }, into[2]!, into[1]!,
+        { id: 'y2', from: 'groups', to: 'qf', first: 3, count: 1 }, into[3]!, { id: 'y3', from: 'groups', to: 'qf', first: 5, count: 2 }];
+    }, 'qf')[0]).toMatch(/^tie 1 is between two clubs of one group \(place 1 of group A and place 2\)/);
+
+    // A pot that is not drawn does not hold what a collector ranked; a hat with them in it is a draw across groups.
+    const through = (drawn: boolean) => (o: { blocks: Block[]; wires: BlockWire[] }): void => {
+      o.blocks.splice(4, 0, { id: 'hat', type: 'pot', clubs: 2, drawn });
+      o.wires = o.wires.flatMap((w) => (w.from === 'thirds' ? (w.first === 1 ? [{ id: 'h1', from: 'thirds', to: 'hat', first: 1, count: 2 }, { ...w, from: 'hat' }] : [{ ...w, from: 'hat' }]) : [w]));
+    };
+    expect(says(through(false), 'hat')).toEqual(['a pot that is not drawn cannot hold clubs that a collector ranked: wire the collector straight into the round']);
+    expect(says(through(true), 'hat')).toEqual([]);
+    expect(says(through(true), 'qf')[0]).toMatch(/^its draw can put two clubs of one group together/);
   });
 });
 
@@ -334,7 +432,7 @@ describe('a board of blocks', () => {
       blocks: [{ id: 'hat', type: 'pot', clubs: 8, drawn: false }],
       wires: [{ id: 'k1', from: 'groups', to: 'hat', first: 1, count: 8 }, { id: 'k2', from: 'hat', to: 'qf' }],
     });
-    expect(says(seated, 'hat')).toEqual(['a pot that is not drawn cannot hold the clubs of several groups: wire the groups straight into the round']);
+    expect(says(seated, 'hat')).toEqual(['a pot that is not drawn cannot hold the clubs of several groups: wire the groups straight into the round, or rank one place of every group in a collector']);
     expect(inspectBlocks(seated).ok).toBe(false);
 
     // One group is a table of its own: its top two may meet again, as in a league's play-off.
@@ -362,97 +460,227 @@ describe('a board of blocks', () => {
   });
 });
 
+describe('a continental exit: places that lead into another competition (Samer, 7 Dec 2026: "Exit adds the way in")', () => {
+  /** The league of twelve with its top two and the winner of its final leading into a cup that is somewhere else. */
+  const leading = (change: Parameters<typeof league>[0] = () => {}): BlocksOptions => league((o) => {
+    o.blocks.push({ id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310' });
+    o.wires.push({ id: 'w7', from: 'table', to: 'cont', first: 1, count: 2 }, { id: 'w8', from: 'final', to: 'cont', first: 1, count: 1 });
+    change(o);
+  });
+  /** A cup of eight clubs: a pot, quarter-finals, semi-finals and a final, with an exit on it. */
+  const cup = (exit: Partial<Extract<Block, { type: 'exit' }>>, from: BlockWire, more: Partial<BlocksOptions> = {}): BlocksOptions => ({
+    assetId: 9305, compType: 'CUP', season: SEASON.JUL, yearReal: 2026, ...more,
+    blocks: [
+      { id: 'e', type: 'entryLeague', league: 50, clubs: 12 }, { id: 'pot', type: 'pot', clubs: 12, drawn: false },
+      { id: 'r1', type: 'knockout', ties: 4, legs: 1, pairing: 'seeded' }, { id: 'qf', type: 'knockout', ties: 4, legs: 1, pairing: 'halves' },
+      { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'inOrder' }, { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' },
+      { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310', ...exit },
+    ],
+    wires: [
+      wire('e', 'pot'), wire('pot', 'r1', 5, 8), wire('pot', 'qf', 1, 4), wire('r1', 'qf', 1, 4), wire('qf', 'sf', 1, 4), wire('sf', 'f', 1, 2), from,
+    ],
+  });
+
+  it('writes a label next to its places in its own competition, and nothing else (Samer, 8 Dec 2026: "Write the label")', () => {
+    const o = leading();
+    expect(inspectBlocks(o).ok).toBe(true);
+    expect(inspectBlocks(o).blocks.cont).toMatchObject({ stage: null, filled: 3, problems: [] });
+    // In the files: every line of the competition is a line the board has without the exit, and the labels come on top.
+    const built = (options: BlocksOptions): Signature => {
+      const model = cloneModel(stock);
+      addCompetition(model, resolvePath(model, 'UEFA/SCOT')!, blocksFromOptions(options));
+      return signature(model, ['UEFA/SCOT/C9300']);
+    };
+    const isLabel = (row: string): boolean => /^info_label_slot_(acl|uel),/.test(row);
+    /** The settings of every object, the rows that `keep` says yes to, objects with none left out. */
+    const only = (s: Signature, keep: (row: string) => boolean): Record<string, string[]> => Object.fromEntries(
+      Object.entries(s.settings).map(([p, rows]): [string, string[]] => [p, (rows ?? []).filter(keep)]).filter(([, rows]) => rows.length > 0),
+    );
+    const unlabelled = (s: Signature): Signature => ({ ...s, settings: only(s, (r) => !isLabel(r)) });
+    const labels = (s: Signature): Record<string, string[]> => only(s, isLabel);
+    expect(unlabelled(built(o))).toEqual(built(league()));
+    // Its places of the table get `acl`, the winner of the final `uel`: what stock writes for the same places. The table's
+    // place 1 is no champion's place here (the title is the final's), so it gets the label too.
+    expect(labels(built(o))).toEqual({ 'UEFA/SCOT/C9300/S1/G1': ['info_label_slot_acl,1', 'info_label_slot_acl,2'], 'UEFA/SCOT/C9300/S4/G1': ['info_label_slot_uel,1'] });
+    // Either label, or none, when the exit says so.
+    const as = (label: ContinentalLabel): Record<string, string[]> => labels(built(leading((x) => { (x.blocks[x.blocks.length - 1] as ExitBlock).label = label; })));
+    expect(as('uel')).toEqual({ 'UEFA/SCOT/C9300/S1/G1': ['info_label_slot_uel,1', 'info_label_slot_uel,2'], 'UEFA/SCOT/C9300/S4/G1': ['info_label_slot_uel,1'] });
+    expect(as('acl')).toEqual({ 'UEFA/SCOT/C9300/S1/G1': ['info_label_slot_acl,1', 'info_label_slot_acl,2'], 'UEFA/SCOT/C9300/S4/G1': ['info_label_slot_acl,1'] });
+    expect(as('none')).toEqual({});
+    expect(built(leading((x) => { (x.blocks[x.blocks.length - 1] as ExitBlock).label = 'none'; }))).toEqual(built(league()));
+    // A cup, with the winner of its final: the label on the final's tie, after its other rows.
+    const won = cup({ backupLeague: 50 }, wire('f', 'cont', 1, 1));
+    expect(inspectBlocks(won).ok).toBe(true);
+    const final = blocksFromOptions(won).stages.at(-1)!.groups[0]!;
+    expect(final.settings).toEqual([['info_label_slot_uel', 1]]);
+    expect({ ...final, settings: undefined }).toEqual({ ...blocksFromOptions({ ...won, blocks: won.blocks.filter((b) => b.id !== 'cont'), wires: won.wires.filter((w) => w.to !== 'cont') }).stages.at(-1)!.groups[0]!, settings: undefined });
+  });
+
+  it('writes the label rows stock has for the same places: the Saudi league\'s table and the Romanian cup\'s final', () => {
+    /** The settings rows of a group, as `key,value`. */
+    const rowsOf = (model: Model, path: string): string[] => model.rows.settings.filter((r) => r[0] === String(resolvePath(model, path))).map((r) => `${r[1]},${r[2]}`);
+    // The ROSHN Saudi League (C350): one table of 18 that meet twice, its champion, and its top four into the AFC Champions League.
+    const saudi: BlocksOptions = {
+      assetId: 9306, compType: 'LEAGUE', leagueId: 350, season: SEASON.JUL, yearReal: 2026,
+      blocks: [
+        { id: 'clubs', type: 'entryLeague', league: 350, clubs: 18 }, { id: 'table', type: 'table', clubs: 18, games: 2 },
+        { id: 'title', type: 'exit', exit: 'champion' }, { id: 'asia', type: 'exit', exit: 'continental', into: 'AFC/C3005' },
+      ],
+      wires: [wire('clubs', 'table'), wire('table', 'title', 1, 1), wire('table', 'asia', 1, 4)],
+    };
+    // The Romanian cup's final (C1004): its winner is the champion and leads into the Europa League.
+    const won = cup({ into: 'UEFA/C224', backupLeague: 50 }, wire('f', 'cont', 1, 1), { assetId: 9307 });
+    const romania: BlocksOptions = { ...won, blocks: [...won.blocks, { id: 'title', type: 'exit', exit: 'champion' }], wires: [...won.wires, wire('f', 'title', 1, 1)] };
+    const model = cloneModel(stock);
+    expect(inspectBlocks(saudi).ok).toBe(true);
+    expect(inspectBlocks(romania).ok).toBe(true);
+    const a = addCompetition(model, resolvePath(model, 'AFC/SARB')!, blocksFromOptions(saudi));
+    const b = addCompetition(model, resolvePath(model, 'UEFA/ROMA')!, blocksFromOptions(romania));
+    // The same rows, in the same order: the place 1 is the champion's, with its own label alone; 2 to 4 are labelled acl.
+    expect(rowsOf(model, `${nodePath(model, a.comp)}/S1/G1`)).toEqual(rowsOf(stock, 'AFC/SARB/C350/S1/G1'));
+    expect(rowsOf(stock, 'AFC/SARB/C350/S1/G1')).toEqual(['num_games,2', 'info_slot_champ,1', 'info_label_slot_champ,1', 'info_label_slot_acl,2', 'info_label_slot_acl,3', 'info_label_slot_acl,4']);
+    expect(rowsOf(model, `${nodePath(model, b.comp)}/S5/G1`)).toEqual(rowsOf(stock, 'UEFA/ROMA/C1004/S6/G1'));
+    expect(rowsOf(stock, 'UEFA/ROMA/C1004/S6/G1')).toEqual(['num_games,1', 'info_slot_champ,1', 'info_label_slot_uel,1']);
+    // What the exit says about them.
+    expect(continentalWays(saudi, 'X/C1')).toMatchObject([{ of: 'table', places: [1, 2, 3, 4], label: 'info_label_slot_acl', labelled: [2, 3, 4] }]);
+    expect(continentalWays(romania, 'X/C1')).toMatchObject([{ of: 'final', places: [1], label: 'info_label_slot_uel', labelled: [1] }]);
+  });
+
+  it('names the row that brings its clubs into the other competition', () => {
+    // Places of the table: the league's next clubs, as many as there are places, and no more of its country (ENTRY.md §2.7: "2, cap 2").
+    // The winner of the final: the first place of this competition's table, and the league it is played in to fall back on.
+    expect(continentalWays(leading(), 'UEFA/SCOT/C9300').map(({ exit, ...way }) => ({ ...way, exit: exit.id }))).toEqual([
+      { exit: 'cont', of: 'table', source: 'table', places: [1, 2], fill: { league: 50, top: 2, cap: 2 }, label: 'info_label_slot_acl', labelled: [1, 2] },
+      { exit: 'cont', of: 'final', source: 'final', places: [1], fill: { comp: 'UEFA/SCOT/C9300', places: 1, backupLeague: 50 }, label: 'info_label_slot_uel', labelled: [1] },
+    ]);
+    expect(continentalWays(leading((o) => { (o.blocks[o.blocks.length - 1] as ExitBlock).label = 'none'; }), 'X/C1')).toMatchObject([{ label: null, labelled: [] }, { label: null, labelled: [] }]);
+    // Another league to fall back on, when the exit names one.
+    const other = leading((o) => { o.blocks[o.blocks.length - 1] = { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310', backupLeague: 14 }; });
+    expect(continentalWays(other, 'X/C1')[1]!.fill).toEqual({ comp: 'X/C1', places: 1, backupLeague: 14 });
+    // Places further down are a row of their own: it asks for as many clubs, and who comes is the other competition's business.
+    const third = leading((o) => { o.wires = o.wires.filter((w) => w.id !== 'w8').map((w) => (w.id === 'w7' ? { ...w, first: 3, count: 1 } : w)); });
+    expect(continentalWays(third, 'X/C1')).toMatchObject([{ of: 'table', places: [3], fill: { league: 50, top: 1, cap: 1 } }]);
+    // Two runs of one table into one exit are one row.
+    const apart = leading((o) => { o.wires = o.wires.filter((w) => w.id !== 'w8').map((w) => (w.id === 'w7' ? { ...w, count: 1 } : w)); o.wires.push({ id: 'w9', from: 'table', to: 'cont', first: 3, count: 1 }); });
+    expect(continentalWays(apart, 'X/C1')).toMatchObject([{ of: 'table', places: [1, 3], fill: { league: 50, top: 2, cap: 2 } }]);
+    // Two exits into two competitions: a way each, in the order of the blocks.
+    const two = leading((o) => {
+      o.wires = o.wires.filter((w) => w.id !== 'w8');
+      o.blocks.push({ id: 'lower', type: 'exit', exit: 'continental', into: 'UEFA/C9311' });
+      o.wires.push({ id: 'w9', from: 'table', to: 'lower', first: 3, count: 1 });
+    });
+    expect(inspectBlocks(two).ok).toBe(true);
+    expect(continentalWays(two, 'X/C1').map((way) => [way.exit.into, way.places, way.fill])).toEqual([
+      ['UEFA/C9310', [1, 2], { league: 50, top: 2, cap: 2 }], ['UEFA/C9311', [3], { league: 50, top: 1, cap: 1 }],
+    ]);
+    // A cup: the winner of its final, and the league the exit names. Without one the row cannot be said yet.
+    expect(continentalWays(cup({ backupLeague: 50 }, wire('f', 'cont', 1, 1)), 'UEFA/SCOT/C9305')).toMatchObject([
+      { of: 'final', source: 'f', places: [1], fill: { comp: 'UEFA/SCOT/C9305', places: 1, backupLeague: 50 } },
+    ]);
+    expect(continentalWays(cup({}, wire('f', 'cont', 1, 1)), 'UEFA/SCOT/C9305')).toMatchObject([{ of: 'final', fill: null }]);
+    // A board with no such exit, or one that is wired to nothing it can take, has no way.
+    expect(continentalWays(league(), 'X/C1')).toEqual([]);
+    expect(continentalWays(cup({ backupLeague: 50 }, wire('sf', 'cont', 1, 2)), 'X/C1')).toEqual([]);
+  });
+
+  it('says what is wrong with one', () => {
+    const says = (o: BlocksOptions, id = 'cont'): string[] => inspectBlocks(o).blocks[id]!.problems;
+    const wireSays = (o: BlocksOptions, id: string): string[] => inspectBlocks(o).wires[id]!.problems;
+    expect(says(leading((o) => { o.blocks[o.blocks.length - 1] = { id: 'cont', type: 'exit', exit: 'continental' }; }))).toEqual(['pick the competition its places lead into']);
+    expect(says(leading((o) => { o.wires = o.wires.filter((w) => w.to !== 'cont'); }))).toEqual(['nothing is wired into it yet']);
+    expect(says(leading((o) => { o.blocks[o.blocks.length - 1] = { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310', backupLeague: 0 }; })))
+      .toEqual(['the league to fall back on must be a league id']);
+    expect(says(leading((o) => { (o.blocks[o.blocks.length - 1] as ExitBlock).label = 'caf' as ContinentalLabel; })))
+      .toEqual(['the label is acl, uel or none: the two stock has, or no label']);
+    // Of a knockout round only the winner of the final: not the loser, not a semi-final.
+    const notTheWinner = 'of a knockout round, a continental place is the winner of the final';
+    expect(wireSays(leading((o) => { o.wires[o.wires.length - 1] = { id: 'w8', from: 'final', to: 'cont', first: 2, count: 1 }; }), 'w8')).toEqual([notTheWinner]);
+    expect(wireSays(leading((o) => { o.wires[o.wires.length - 1] = { id: 'w8', from: 'final', to: 'cont', first: 1, count: 2 }; }), 'w8')).toEqual([notTheWinner]);
+    expect(wireSays(leading((o) => { o.wires[o.wires.length - 1] = { id: 'w8', from: 'sf', to: 'cont', first: 1, count: 2 }; }), 'w8')).toEqual([notTheWinner]);
+    expect(wireSays(leading((o) => { o.wires[o.wires.length - 1] = { id: 'w8', from: 'third', to: 'cont', first: 1, count: 1 }; }), 'w8')).toEqual([notTheWinner]);
+    // A place leads into one continental competition, whatever else it means.
+    const twice = leading((o) => {
+      o.blocks.push({ id: 'again', type: 'exit', exit: 'continental', into: 'UEFA/C9311' });
+      o.wires.push({ id: 'w9', from: 'table', to: 'again', first: 2, count: 2 });
+    });
+    expect(says(twice, 'table')).toEqual(['number 2 of what it gives leads into two continental competitions']);
+    const andMore = leading((o) => {
+      o.blocks.push({ id: 'top', type: 'exit', exit: 'champion' }, { id: 'up', type: 'exit', exit: 'promotion', league: 13 });
+      o.wires.push({ id: 'w9', from: 'table', to: 'top', first: 1, count: 1 }, { id: 'w10', from: 'table', to: 'up', first: 1, count: 2 });
+    });
+    expect(inspectBlocks(andMore).ok).toBe(true);
+    expect(blocksFromOptions(andMore).stages[0]!.groups[0]!.zones).toEqual({ champion: [1], promotion: [1, 2], relegation: [11, 12] });
+    // The winner is read from the competition's own table next season, so it has to keep a place.
+    expect(says(leading((o) => { o.recordPlaces = 0; }))).toEqual([
+      'this competition keeps no place of its final for next season, so no other competition can read its winner: keep at least 1',
+    ]);
+    expect(says(cup({ backupLeague: 50 }, wire('f', 'cont', 1, 1), { recordPlaces: 0 }))).toEqual([
+      'this competition keeps no place of its final for next season, so no other competition can read its winner: keep at least 1',
+    ]);
+    // A cup is played in no league, so the league to fall back on has to be picked.
+    expect(says(cup({}, wire('f', 'cont', 1, 1)))).toEqual(['pick the league whose next club comes in when the winner is in that competition already']);
+    // Groups and pots give no continental place.
+    expect(wireSays(cup({ backupLeague: 50 }, { id: 'wx', from: 'pot', to: 'cont', first: 1, count: 2 }), 'wx')).toEqual(['an exit takes places of a league table or of a knockout round']);
+  });
+
+  it('the rows it names seat the top of the league and the winner of its final in the other competition', () => {
+    const db = loadEntryDb();
+    const table = stockStart(stock, db).leagues.get(50)!;
+    const outsider = stockStart(stock, db).leagues.get(13)![0]!;
+    /** The league with `winner` as last season's champion, and a cup under UEFA whose pot its two ways and one named club fill. */
+    const seated = (winner: number): { team: number; from: string }[][] => {
+      const model = cloneModel(stock);
+      const o = leading();
+      const home = addCompetition(model, resolvePath(model, 'UEFA/SCOT')!, { ...blocksFromOptions(o), lastSeason: [winner] });
+      const ways = continentalWays(o, nodePath(model, home.comp));
+      const taking: BlocksOptions = {
+        assetId: 9310, compType: 'CUP', season: SEASON.JUL, yearReal: 2026,
+        blocks: [
+          ...ways.map((way, i): Block => ({ id: `in${i}`, type: 'entryRule', fill: way.fill! })), { id: 'named', type: 'entryClubs', teams: [outsider] },
+          { id: 'pot', type: 'pot', clubs: 4, drawn: false }, { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'seeded' },
+          { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' },
+        ],
+        wires: [...ways.map((_, i) => wire(`in${i}`, 'pot')), wire('named', 'pot'), wire('pot', 'sf'), wire('sf', 'f', 1, 2)],
+      };
+      const made = addCompetition(model, resolvePath(model, 'UEFA')!, blocksFromOptions(taking));
+      // The cup is where the exit says its places lead.
+      expect(nodePath(model, made.comp)).toBe(ways[0]!.exit.into);
+      const seating = resolveEntries(model, db);
+      const rows = seating.rows.filter((row) => row.comp === made.comp);
+      expect(rows.map((row) => row.state)).toEqual(['applied', 'applied', 'applied']);
+      const pot = seating.groups.get(rows[0]!.group)!;
+      return rows.map((row) => row.seated.map((s) => {
+        const origin = pot.seats[s.place - 1]!.origin;
+        return { team: s.team, from: origin.kind === 'league' ? `league ${origin.league} place ${origin.place}` : origin.kind === 'instead' ? `in for ${origin.of}, league ${origin.league}` : origin.kind };
+      }));
+    };
+    // The league's first two as the season starts, and last season's winner of the final.
+    expect(seated(table[4]!)).toEqual([
+      [{ team: table[0], from: 'league 50 place 1' }, { team: table[1], from: 'league 50 place 2' }],
+      [{ team: table[4], from: 'table' }],
+      [{ team: outsider, from: 'team' }],
+    ]);
+    // A winner that is in already by its league place gives its place to the league's best-placed club that is not in
+    // (CONFIRMED, Samer, 5 Dec 2026): the next of last season's final table of the league's own competition, here the
+    // Scottish Premiership's, and after its kept places the league's table as the season starts.
+    const lastSeason = stockStart(stock, db).tables.get(resolvePath(stock, 'UEFA/SCOT/C50')!)!.filter((t): t is number => t !== null);
+    const next = [...lastSeason, ...table].find((t) => t !== table[0] && t !== table[1])!;
+    expect(table).toContain(next);
+    expect(seated(table[0]!)).toEqual([
+      [{ team: table[0], from: 'league 50 place 1' }, { team: table[1], from: 'league 50 place 2' }],
+      [{ team: next, from: `in for ${table[0]}, league 50` }],
+      [{ team: outsider, from: 'team' }],
+    ]);
+  });
+});
+
 describe('boards made at random', () => {
   const db = loadStockDb();
 
-  /** The leagues a random cup takes its clubs from, with the clubs each has in stock. */
-  const LEAGUES = [{ id: 13, clubs: 20 }, { id: 14, clubs: 24 }, { id: 50, clubs: 12 }, { id: 60, clubs: 24 }];
-
-  /** A cup: clubs into a pot (drawn or not), maybe groups, then knockout rounds down to a final, maybe with a third-place game. */
-  function randomCup(rand: () => number, assetId: number): BlocksOptions {
-    const blocks: Block[] = [];
-    const wires: BlockWire[] = [];
-    let n = 0;
-    const link = (from: string, to: string, first?: number, count?: number): void => void wires.push({ id: `w${++n}`, from, to, ...(first === undefined ? {} : { first, count: count! }) });
-    const rounds = randInt(rand, 1, 4);
-    let clubs = 2 ** rounds;
-    const withGroups = rounds >= 2 && rand() < 0.4;
-    const groupSize = withGroups ? randInt(rand, 3, 4) : 0;
-    const groups = withGroups ? clubs / 2 : 0;
-    const entrants = withGroups ? groups * groupSize : clubs;
-    const named = rand() < 0.3 ? randInt(rand, 1, Math.min(3, entrants - 1)) : 0;
-    // A pot may not have a place nobody comes into (ENTRY.md §7), so the clubs come from a league that has that many,
-    // and from two when no league has. The named clubs are of the Premier League, so that league is not asked as well.
-    const need = entrants - named;
-    const fits = LEAGUES.filter((l) => l.clubs >= need && !(named > 0 && l.id === 13));
-    const second = fits.length === 0 ? need - 24 : 0;
-    blocks.push({ id: 'league', type: 'entryLeague', league: fits.length === 0 ? 14 : pick(rand, fits).id, clubs: need - second });
-    if (second > 0) blocks.push({ id: 'league2', type: 'entryLeague', league: 60, clubs: second });
-    if (named > 0) blocks.push({ id: 'named', type: 'entryClubs', teams: [1, 2, 5].slice(0, named) });
-    const drawn = rand() < 0.5;
-    blocks.push({ id: 'pot', type: 'pot', clubs: entrants, drawn });
-    link('league', 'pot');
-    if (second > 0) link('league2', 'pot');
-    if (named > 0) link('named', 'pot');
-    let previous = 'pot';
-    let give = entrants;
-    if (withGroups) {
-      blocks.push({ id: 'groups', type: 'groups', groups, size: groupSize, games: randInt(rand, 1, 2) });
-      link('pot', 'groups');
-      previous = 'groups';
-      give = clubs;
-    }
-    for (let r = 0; r < rounds; r++) {
-      const ties = clubs / 2;
-      const id = `ko${r}`;
-      const pairing = pick(rand, ['seeded', 'halves', 'inOrder'] as const);
-      // Straight after the groups the first half against the second is every winner against its own runner-up, which a board refuses.
-      blocks.push({ id, type: 'knockout', ties, legs: rand() < 0.3 ? 2 : 1, pairing: withGroups && r === 0 && pairing === 'halves' ? 'seeded' : pairing });
-      link(previous, id, 1, give);
-      if (ties === 1 && r > 0 && rand() < 0.4) {
-        blocks.splice(blocks.length - 1, 0, { id: 'third', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' });
-        link(previous, 'third', 3, 2);
-      }
-      previous = id;
-      clubs = ties;
-      give = ties;
-    }
-    blocks.push({ id: 'title', type: 'exit', exit: 'champion' });
-    link(previous, 'title', 1, 1);
-    return { assetId, compType: 'CUP', blocks, wires, season: pick(rand, [SEASON.JUL, SEASON.JAN]), yearReal: 2026 };
-  }
-
-  /** The league a random league is played in. It is new, so the test can give it as many clubs as the table has places. */
-  const NEW_LEAGUE = 9500;
   const restOfWorld = db.tables.get('leagueteamlinks')!.rows.filter((r) => r[columnIndex(db.tables.get('leagueteamlinks')!, 'leagueid')] === '76')
     .map((r) => Number(r[columnIndex(db.tables.get('leagueteamlinks')!, 'teamid')]));
   /** The database with that league in it, `clubs` clubs of the Rest of World league standing in. */
   const withLeague = (clubs: number): Db => addLeague(db, { leagueId: NEW_LEAGUE, like: 50, countryId: 42, level: 2, name: 'Scotland Random (2)', clubs: restOfWorld.slice(0, clubs) });
-
-  /** A league: one table with zones, and sometimes its top 2, 4 or 8 playing for the title. */
-  function randomLeague(rand: () => number, assetId: number): BlocksOptions {
-    const clubs = randInt(rand, 8, 20);
-    const blocks: Block[] = [{ id: 'clubs', type: 'entryLeague', league: NEW_LEAGUE, clubs }, { id: 'table', type: 'table', clubs, games: randInt(rand, 1, 2) }];
-    const wires: BlockWire[] = [{ id: 'w0', from: 'clubs', to: 'table' }];
-    let n = 0;
-    const link = (from: string, to: string, first: number, count: number): void => void wires.push({ id: `w${++n}`, from, to, first, count });
-    const finals = pick(rand, [0, 0, 2, 4, 8]);
-    let previous = 'table';
-    for (let size = finals; size >= 2; size /= 2) {
-      const id = `ko${size}`;
-      blocks.push({ id, type: 'knockout', ties: size / 2, legs: rand() < 0.5 ? 2 : 1, pairing: 'seeded' });
-      link(previous, id, 1, size);
-      previous = id;
-    }
-    blocks.push({ id: 'title', type: 'exit', exit: 'champion' });
-    link(previous, 'title', 1, 1);
-    const down = randInt(rand, 0, 3);
-    if (down > 0) {
-      blocks.push({ id: 'down', type: 'exit', exit: 'relegation', league: 14 });
-      link('table', 'down', clubs - down + 1, down);
-    }
-    return { assetId, compType: 'LEAGUE', leagueId: NEW_LEAGUE, blocks, wires, season: pick(rand, [SEASON.JUL, SEASON.JAN]), yearReal: 2026 };
-  }
 
   it('all build, fill every place exactly once and export with nothing but their name missing', () => {
     const rand = rng(20261128);

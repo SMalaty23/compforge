@@ -119,6 +119,20 @@ def league_table(rows: list[Row], last: str = "Qualification or relegation") -> 
     return f'<table class="wikitable" style="text-align:center;"><tbody><tr>{head}</tr>{"".join(out)}</tbody></table>'
 
 
+#: The head of a season's table of kits, as the wiki's season pages write it.
+KIT_HEAD = ["Team", "Manager", "Captain", "Kit manufacturer", "Shirt sponsor (chest)", "Shirt sponsor (sleeve)"]
+
+
+def kit_table(rows: list[list[str]], head: list[str] | None = None) -> str:
+    """A season's "Personnel and kits": who manages each club, who makes its kit, whose name is on the shirt."""
+    return heading(3, "Personnel and kits") + wikitable(head or KIT_HEAD, rows)
+
+
+def kit_history(rows: list[list[str]], head: list[str] | None = None, title: str = "Kit suppliers and shirt sponsors") -> str:
+    """A club's own list of its kit makers and sponsors, period by period."""
+    return heading(2, title) + wikitable(head or ["Period", "Kit manufacturer", "Shirt sponsor"], rows, classes="wikitable")
+
+
 def marked(club: str, letter: str) -> str:
     return f'{club} <span style="font-weight:bold">({letter})</span>'
 
@@ -159,7 +173,7 @@ def league_page(clubs: int = 4, current: bool = True) -> str:
     return page(LEAGUE, "Q9000001", infobox(f"{LEAGUE}<br/>TFD", rows, wide) + "<p>The top flight of Testland.</p>")
 
 
-def season_now(extra_row: Row | None = None) -> str:
+def season_now(extra_row: Row | None = None, more: str = "") -> str:
     box = infobox(
         link(LEAGUE),
         [("Season", "2026–27"), ("Dates", "21 August 2026 –"), ("Matches", "4")],
@@ -189,6 +203,7 @@ def season_now(extra_row: Row | None = None) -> str:
         + heading(2, "Teams")
         + heading(3, "Stadiums and locations")
         + clubs
+        + more
         + heading(3, "Managerial changes")
         + wikitable(["Team", "Outgoing manager", "Date"], [[HARBOUR, "A. Coach", "1 September 2026"]])
         + heading(2, "League table")
@@ -199,7 +214,7 @@ def season_now(extra_row: Row | None = None) -> str:
     )
 
 
-def season_before() -> str:
+def season_before(more: str = "") -> str:
     box = infobox(
         link(LEAGUE),
         [
@@ -229,7 +244,7 @@ def season_before() -> str:
             (5, marked(OLD_MILL, "R"), 8, 1, 1, 6, 5, 14, "4", "Relegation to the Second Division"),
         ]
     )
-    return page(BEFORE, "Q9000002", box + heading(2, "Teams") + heading(3, "Stadiums and locations") + clubs + heading(2, "League table") + table)
+    return page(BEFORE, "Q9000002", box + heading(2, "Teams") + heading(3, "Stadiums and locations") + clubs + more + heading(2, "League table") + table)
 
 
 def club_page(

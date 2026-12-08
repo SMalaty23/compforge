@@ -173,7 +173,7 @@ A design may also name `crest`, `maker` and `sponsors` as kits.json does, each o
 the library. The sponsors are painted into the texture; crest and logo are drawn on the shirt's
 chest only (they are textures of their own in the game): the crest on the wearer's left, the logo
 on the right. That place is Claude's guess; where the game puts them is not known (CLAUDE.md §12,
-item 41).
+item 50).
 
 ## The colours of a picture
 

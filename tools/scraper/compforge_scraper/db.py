@@ -36,6 +36,21 @@ def schema_sql() -> str:
     return SCHEMA_FILE.read_text(encoding="utf-8")
 
 
+#: Columns a table has gained since it was first made: (table, column, its type). schema.sql makes a new
+#: file with them; a file that is older gets them added at the end of its table.
+ADDED_COLUMNS = (
+    ("clubs", "kit_maker", "TEXT"),
+    ("clubs", "sponsor", "TEXT"),
+)
+
+
+def _add_columns(conn: sqlite3.Connection) -> None:
+    for table, column, kind in ADDED_COLUMNS:
+        have = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if have and column not in have:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+
+
 def connect(path: str | Path) -> sqlite3.Connection:
     """Open world.db, making the file and its tables when they are not there.
 
@@ -54,6 +69,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
                 "Update CompForge, or build the database again from the cache."
             )
         conn.executescript(schema_sql())
+        _add_columns(conn)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
     except BaseException:

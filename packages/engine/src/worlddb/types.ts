@@ -139,6 +139,13 @@ export interface WorldClub {
   founded: number | null;
   /** `#rrggbb`, the main colour first. */
   colors: string[];
+  /**
+   * Who makes the club's kit, as the source has it now: a name, `''` when the source says nobody
+   * does, null when it does not say.
+   */
+  kitMaker: string | null;
+  /** The name on the front of its shirt, said the same way. */
+  sponsor: string | null;
   source: string;
   url: string | null;
   /** The first team in the source's order; empty when the source lists none. */
@@ -153,6 +160,19 @@ export interface WorldData {
   countries: WorldCountry[];
   competitions: WorldCompetition[];
   clubs: WorldClub[];
+}
+
+/**
+ * One snapshot of the world database: what it held after a reading that changed it
+ * (CLAUDE.md section 9). The scraper keeps them as files next to world.db.
+ */
+export interface WorldSnapshot {
+  /** `20261207T101500Z-1a2b3c4d`: when it was taken (UTC) and the start of its fingerprint. */
+  id: string;
+  /** `2026-12-07T10:15:00Z`. */
+  taken: string;
+  /** What was done: `crawl EG`, `load two-tiers.json`, or that it is the database as it was before a reading. */
+  what: string;
 }
 
 /** Only these count as "this club is in the game" (CLAUDE.md section 9): a guess that waits for review does not. */

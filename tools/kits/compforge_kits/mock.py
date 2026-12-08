@@ -10,7 +10,7 @@ Crest and maker's logo are textures of their own, which the game puts on the shi
 not in the painted texture. The mock draws them on the chest so that the whole kit can be
 looked at, where shirts usually have them: the crest on the wearer's left, the logo on the
 right. That place is Claude's guess. Where the game puts them is not known (CLAUDE.md
-section 12, item 41).
+section 12, item 50).
 """
 
 from __future__ import annotations

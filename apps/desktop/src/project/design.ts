@@ -86,6 +86,19 @@ export interface MadeClub {
    * no place of its own for this club (`project/clubs.ts`).
    */
   lastAs?: string;
+  /**
+   * The design whose league it finished last season in, when that is another league of the
+   * project than its own: it came up or went down between two imported leagues (M5d). Its place
+   * of last season is then its place there, and the league is written as the one it came from.
+   */
+  lastIn?: string;
+  /**
+   * Who makes its kit and whose name is on its shirt, as the source had them when the project
+   * last took them over (M5d). `''`: the source says nobody. Left out: it never said. Nothing in
+   * an export is made from them yet; they are kept so that an update can say what changed.
+   */
+  kitMaker?: string;
+  sponsor?: string;
   /** The four names the game shows for a team. They go into `strings_to_add.txt`. */
   names: ClubNames;
   /** What is not as the source has it: who kept a like-player's name, what stayed the like-club's. */
@@ -194,14 +207,166 @@ export interface NationDesign {
   spec: NationSpec;
 }
 
+/**
+ * A simplification (SMART.md §2, Samer's paper): what was taken out of one competition because
+ * nothing changes without it. The project keeps what went, and every time it is built the
+ * simplifier looks again and makes its check again (`project/working.ts`): nothing is taken on trust.
+ */
+export interface Simplification {
+  /** Path of the competition: `C1991`. */
+  competition: string;
+  /** What went when it was made, as paths in tree order: `C1991/S3`, `C1991/S3/G1`... */
+  removes: string[];
+}
+
+/** A line of the project's log about the simplifier: a competition was simplified, or put back, and when. */
+export interface SimplifyLogEntry {
+  /** When, as an ISO time. */
+  at: string;
+  what: 'simplified' | 'undone';
+  /** The competition's path, and its name on the day. */
+  competition: string;
+  name: string;
+  /** What went, or came back: objects, lines of all files together, and rows of advancement.txt pointed at another group. */
+  objects: number;
+  lines: number;
+  retargeted: number;
+}
+
+/** A line of the project's log about an update from the real world (SMART.md §3): a batch was applied, or undone. */
+export interface UpdateLogEntry {
+  at: string;
+  what: 'updated' | 'update-undone';
+  /** The batch (`UpdateBatch.id`), and how many changes it holds. */
+  batch: string;
+  changes: number;
+  /** The snapshots of the world database the project was built from before and after; null where it named none. */
+  from: string | null;
+  to: string | null;
+}
+
+/** One line of the project's log (the paper's changes.log). */
+export type LogEntry = SimplifyLogEntry | UpdateLogEntry;
+
+/** How many lines the log keeps: the newest. */
+export const LOG_KEPT = 200;
+
 export interface ProjectState {
   version: 1;
   designs: Design[];
   /** Nations added to the tree. They are built first, so competitions can go under them. */
   nations?: NationDesign[];
+  /** The competitions that are simplified, in the order they were. */
+  simplified?: Simplification[];
+  /** What was simplified and put back, and which updates were applied and undone, oldest first. It is in the project, so an export writes it into project.json. */
+  log?: LogEntry[];
+  /**
+   * The reading of the world database the project was built from: the id of its snapshot
+   * (SMART.md §3; tools/scraper keeps one after every reading that changed the database).
+   * An update list is what changed between that reading and the newest one.
+   */
+  world?: { snapshot: string };
+  /** The batches of updates that were applied, newest first (`UPDATES_KEPT` of them). */
+  updates?: UpdateBatch[];
 }
 
+/** How a change of an update stands: applied unless unticked, waiting for a decision, or waiting to be approved. */
+export type UpdateStatus = 'auto' | 'needs' | 'queue';
+
+/** One made club as an update record keeps it: everything but its players, who no update changes. */
+export type MadeClubLight = Omit<MadeClub, 'spec'> & { spec: Omit<ClubSpec, 'squad'> };
+
+/**
+ * What a batch did to one design, each part as it was before and as the batch left it. Undo
+ * puts a part back when it is still as the batch left it.
+ */
+export interface DesignPatch {
+  design: string;
+  /** `options.teams`, `options.recordPlaces`, `options.lastSeason`, `league.clubs` and `imported`, where the batch changed them. */
+  fields: { path: PatchPath; before: unknown; after: unknown }[];
+  /** Its made clubs by their ids in the world database, in order, before and after, when the batch changed who they are. */
+  order?: { before: string[]; after: string[] };
+  /** The made clubs the batch changed, made (`before` null) or took out (`after` null), without their players. */
+  clubs: { source: string; before: MadeClubLight | null; after: MadeClubLight | null }[];
+}
+
+export const PATCH_PATHS = ['options.teams', 'options.recordPlaces', 'options.lastSeason', 'league.clubs', 'imported'] as const;
+export type PatchPath = typeof PATCH_PATHS[number];
+
+/** What the validator and the dry run of two seasons said about the project right after a batch. */
+export interface UpdateCheck {
+  errors: number;
+  warnings: number;
+  /** Null when the dry run was not played: the validator has errors, or the database is not loaded. */
+  dryRun: { problems: number; warnings: number } | null;
+  /** The first findings, as sentences. */
+  lines: string[];
+}
+
+/** One batch of an update: what was applied, what it did to the project, and what the checks said. */
+export interface UpdateBatch {
+  /** `u1`, `u2`... */
+  id: string;
+  /** When, as an ISO time. */
+  at: string;
+  /** The snapshot the project was built from before the batch, and after it. Null where it named none. */
+  from: string | null;
+  to: string | null;
+  /** The changes that were applied, in words. */
+  changes: { kind: string; status: UpdateStatus; text: string }[];
+  /** What the batch did, design by design. */
+  patch: DesignPatch[];
+  /** Made clubs the batch took out of the project, whole, so that undo can put them back. */
+  removed: MadeClub[];
+  check: UpdateCheck | null;
+  /** When it was undone, and what undo left as it was because it had been changed since. */
+  undone?: { at: string; left: string[] };
+}
+
+/** How many batches the project keeps: the newest. */
+export const UPDATES_KEPT = 20;
+
 export const EMPTY_PROJECT: ProjectState = { version: 1, designs: [] };
+
+/** True when the project changes nothing: no competition, no country, no simplification. A log alone changes nothing. */
+export function changesNothing(state: ProjectState): boolean {
+  return state.designs.length === 0 && (state.nations ?? []).length === 0 && (state.simplified ?? []).length === 0;
+}
+
+/** The simplification of the competition at `path`, when the project has one. */
+export function simplificationOf(state: ProjectState, path: string): Simplification | undefined {
+  return (state.simplified ?? []).find((s) => s.competition === path);
+}
+
+/** The log with one more line. */
+export const logged = (state: ProjectState, entry: LogEntry): LogEntry[] => [...(state.log ?? []), entry].slice(-LOG_KEPT);
+
+/** The project with a competition simplified, and a line in its log. A competition is simplified once: a second one replaces the first. */
+export function withSimplified(state: ProjectState, made: Simplification, noted: Omit<SimplifyLogEntry, 'what' | 'competition'>): ProjectState {
+  const others = (state.simplified ?? []).filter((s) => s.competition !== made.competition);
+  return {
+    ...state,
+    simplified: [...others, { competition: made.competition, removes: [...made.removes] }],
+    log: logged(state, { ...noted, what: 'simplified', competition: made.competition }),
+  };
+}
+
+/** The project with a simplification taken off again (undo), and a line in its log. The numbers are those of the day it was made. */
+export function withoutSimplified(state: ProjectState, path: string, at: string): ProjectState {
+  const gone = simplificationOf(state, path);
+  if (!gone) return state;
+  const made = (state.log ?? []).findLast((entry): entry is SimplifyLogEntry => entry.what === 'simplified' && entry.competition === path);
+  const { simplified: _old, ...rest } = state;
+  const left = (state.simplified ?? []).filter((s) => s !== gone);
+  return {
+    ...rest,
+    ...(left.length > 0 ? { simplified: left } : {}),
+    log: logged(state, {
+      at, what: 'undone', competition: path, name: made?.name ?? path,
+      objects: made?.objects ?? gone.removes.length, lines: made?.lines ?? 0, retargeted: made?.retargeted ?? 0,
+    }),
+  };
+}
 
 /** Where an added nation sits in the tree: `CAF/EGYP`. */
 export function nationPath(nation: NationDesign): string {
@@ -225,13 +390,24 @@ function moved(value: string, moves: readonly (readonly [from: string, to: strin
 
 /** A way in that reads another competition's final table follows that competition. Its own table is no path. */
 function fillWithPath(fill: FillSpec, follow: (path: string) => string): FillSpec {
-  return 'comp' in fill && fill.comp !== OWN_TABLE && fill.comp !== '' ? { ...fill, comp: follow(fill.comp) } : fill;
+  if (!('comp' in fill) || fill.comp === OWN_TABLE || fill.comp === '') return fill;
+  const comp = follow(fill.comp);
+  return comp === fill.comp ? fill : { ...fill, comp };
 }
 
-/** Every path a design holds (where it sits, and what a play-off, a super cup or a way in points at), put through `follow`. */
-function withPaths(design: Design, follow: (path: string) => string): Design {
-  const d = { ...design, parent: follow(design.parent) } as Design;
-  const fills = (list: readonly FillSpec[]): FillSpec[] => list.map((fill) => fillWithPath(fill, follow));
+/**
+ * What a path inside a design is: where the design sits (`parent`); a competition, or a table
+ * of one, that it reads when it is built (`reads`: a play-off's league table, a super cup's
+ * sources, a way in that takes the first places of a final table); or the competition a
+ * continental exit of its board leads into (`leads`), which it only points at.
+ */
+type PathRole = 'parent' | 'reads' | 'leads';
+
+/** Every path a design holds, put through `to`. */
+function mapPaths(design: Design, to: (path: string, role: PathRole) => string): Design {
+  const d = { ...design, parent: to(design.parent, 'parent') } as Design;
+  const reads = (path: string): string => to(path, 'reads');
+  const fills = (list: readonly FillSpec[]): FillSpec[] => list.map((fill) => fillWithPath(fill, reads));
   switch (d.kind) {
     case 'leaguePhase':
       return { ...d, options: { ...d.options, fill: fills(d.options.fill) } };
@@ -239,19 +415,81 @@ function withPaths(design: Design, follow: (path: string) => string): Design {
       return d.options.fill ? { ...d, options: { ...d.options, fill: fills(d.options.fill) } } : d;
     case 'cupPair':
       return { ...d, options: { ...d.options, upperFill: fills(d.options.upperFill), lowerFill: fills(d.options.lowerFill) } };
-    case 'blocks':
-      // Only a board that has such an entry is touched: the board is drawn from the design itself.
-      if (!d.options.blocks.some((b) => b.type === 'entryRule' && 'comp' in b.fill)) return d;
-      return { ...d, options: { ...d.options, blocks: d.options.blocks.map((b) => (b.type === 'entryRule' ? { ...b, fill: fillWithPath(b.fill, follow) } : b)) } };
+    case 'blocks': {
+      // Only a board with a block whose path changes is touched: the board is drawn from the design itself.
+      const blocks = d.options.blocks.map((b) => {
+        if (b.type === 'entryRule') {
+          const fill = fillWithPath(b.fill, reads);
+          return fill === b.fill ? b : { ...b, fill };
+        }
+        if (b.type === 'exit' && typeof b.into === 'string' && b.into !== '') {
+          const into = to(b.into, 'leads');
+          return into === b.into ? b : { ...b, into };
+        }
+        return b;
+      });
+      return blocks.every((b, i) => b === d.options.blocks[i]) ? d : { ...d, options: { ...d.options, blocks } };
+    }
     case 'playoff':
-      return { ...d, options: { ...d.options, table: follow(d.options.table) } };
+      return { ...d, options: { ...d.options, table: reads(d.options.table) } };
     case 'relegationPlayoff':
-      return { ...d, options: { ...d.options, upper: { ...d.options.upper, table: follow(d.options.upper.table) }, lower: { ...d.options.lower, table: follow(d.options.lower.table) } } };
+      return { ...d, options: { ...d.options, upper: { ...d.options.upper, table: reads(d.options.upper.table) }, lower: { ...d.options.lower, table: reads(d.options.lower.table) } } };
     case 'superCup':
-      return { ...d, options: { ...d.options, from: d.options.from.map((s) => ({ ...s, comp: follow(s.comp) })) } };
+      return { ...d, options: { ...d.options, from: d.options.from.map((s) => ({ ...s, comp: reads(s.comp) })) } };
     default:
       return d;
   }
+}
+
+/** Every path a design holds (where it sits, and what a play-off, a super cup, a way in or a continental exit points at), put through `follow`. */
+function withPaths(design: Design, follow: (path: string) => string): Design {
+  return mapPaths(design, (path) => follow(path));
+}
+
+/**
+ * The paths of other competitions a design reads when it is built: it cannot be built before
+ * they are. Where a continental exit leads is none of them: the exit writes nothing about
+ * that competition, and that competition reads this one.
+ */
+export function readsOf(design: Design): string[] {
+  const out: string[] = [];
+  mapPaths(design, (path, role) => {
+    if (role === 'reads' && path !== '' && !out.includes(path)) out.push(path);
+    return path;
+  });
+  return out;
+}
+
+/**
+ * The order the designs are built in: the project's own, but a design that reads another
+ * design's competition comes after it. So a continental cup can take the winner of a cup that
+ * was put into the project after it. A project in which every design reads earlier ones only
+ * is built in its own order, as it always was. Two designs that read each other are built in
+ * the project's order, and the first of them says what it cannot find.
+ */
+export function buildOrder(designs: readonly Design[]): Design[] {
+  // A design that is not in the shape its kind expects reads nothing and is read by nothing: building it says what is wrong.
+  const safe = <T>(read: () => T[]): T[] => {
+    try {
+      return read();
+    } catch {
+      return [];
+    }
+  };
+  const paths = designs.map((design) => safe(() => pathsOf(design)));
+  const needs = designs.map((design, i) => {
+    const reads = safe(() => readsOf(design));
+    return designs.flatMap((_, j) => (j !== i && paths[j]!.some((path) => reads.some((r) => r === path || r.startsWith(`${path}/`))) ? [j] : []));
+  });
+  const done = new Set<number>();
+  const order: Design[] = [];
+  while (order.length < designs.length) {
+    const ready = designs.findIndex((_, i) => !done.has(i) && needs[i]!.every((j) => done.has(j)));
+    const next = ready !== -1 ? ready : designs.findIndex((_, i) => !done.has(i));
+    done.add(next);
+    order.push(designs[next]!);
+  }
+  return order;
 }
 
 /** Change an added nation. When its code or confederation changes, the competitions under it go with it. */
@@ -265,7 +503,14 @@ export function updateNation(state: ProjectState, id: string, change: (nation: N
     ...state,
     nations: nations.map((n) => (n.id === id ? after : n)),
     designs: moves.length === 0 ? state.designs : state.designs.map((d) => withPaths(d, (p) => moved(p, moves))),
+    ...(moves.length === 0 ? {} : simplifiedWithPaths(state, (p) => moved(p, moves))),
   };
+}
+
+/** The simplifications with every path put through `follow`: one of a competition that moves goes with it. */
+function simplifiedWithPaths(state: ProjectState, follow: (path: string) => string): Pick<ProjectState, 'simplified'> {
+  if (!state.simplified) return {};
+  return { simplified: state.simplified.map((s) => ({ competition: follow(s.competition), removes: s.removes.map(follow) })) };
 }
 
 /** The designs that sit under an added nation. It cannot be taken out while there are any. */
@@ -366,13 +611,38 @@ export function withLastSeason(design: Design, part: number, teams: readonly num
 }
 
 /** What fills one of a design's competitions, as far as the design holds it as a list of ways in. */
-function fillsOf(design: Design, part: number): readonly FillSpec[] {
+export function fillsOf(design: Design, part: number): readonly FillSpec[] {
   switch (design.kind) {
     case 'leaguePhase': return part === 0 ? design.options.fill : [];
     case 'groupsKnockout': return part === 0 ? (design.options.fill ?? []) : [];
     case 'cupPair': return part === 0 ? design.options.upperFill : part === 1 ? design.options.lowerFill : [];
     case 'blocks': return part === 0 ? design.options.blocks.flatMap((b) => (b.type === 'entryRule' ? [b.fill] : [])) : [];
     default: return [];
+  }
+}
+
+/**
+ * The ways in of one of a design's competitions as a list that can be changed, for the formats
+ * that keep one ("Who enters"): a league phase, a group cup, each cup of a pair. Null for every
+ * other format; a board's ways in are its entry blocks. A group cup that takes whole leagues
+ * only has the list that says the same, which is what its "Other ways in" starts from.
+ */
+export function wayInList(design: Design, part: number): readonly FillSpec[] | null {
+  switch (design.kind) {
+    case 'leaguePhase': return part === 0 ? design.options.fill : null;
+    case 'groupsKnockout': return part === 0 ? (design.options.fill ?? design.options.enter.map((e): FillSpec => ({ league: e.league }))) : null;
+    case 'cupPair': return part === 0 ? design.options.upperFill : part === 1 ? design.options.lowerFill : null;
+    default: return null;
+  }
+}
+
+/** The design with the list of ways in of one of its competitions set. A format that keeps no such list is left as it is. */
+export function withWayInList(design: Design, part: number, fills: readonly FillSpec[]): Design {
+  if (wayInList(design, part) === null) return design;
+  switch (design.kind) {
+    case 'leaguePhase': case 'groupsKnockout': return { ...design, options: { ...design.options, fill: [...fills] } } as Design;
+    case 'cupPair': return { ...design, options: { ...design.options, ...(part === 0 ? { upperFill: [...fills] } : { lowerFill: [...fills] }) } };
+    default: return design;
   }
 }
 
@@ -479,11 +749,16 @@ export function updateDesign(state: ProjectState, id: string, change: (design: D
     const pointers = withPaths(d, (p) => moved(p, moves));
     return { ...pointers, parent: d.parent } as Design;
   });
-  return { ...state, designs };
+  // A simplification of a competition that moves goes with it.
+  return { ...state, designs, ...(moves.length === 0 ? {} : simplifiedWithPaths(state, (p) => moved(p, moves))) };
 }
 
+/** Take a design out. A simplification of one of its competitions goes with it; the log keeps its lines. */
 export function removeDesign(state: ProjectState, id: string): ProjectState {
-  return { ...state, designs: state.designs.filter((d) => d.id !== id) };
+  const gone = state.designs.filter((d) => d.id === id).flatMap(pathsOf);
+  const { simplified: _old, ...rest } = state;
+  const left = (state.simplified ?? []).filter((s) => !gone.includes(s.competition));
+  return { ...rest, designs: state.designs.filter((d) => d.id !== id), ...(left.length > 0 ? { simplified: left } : {}) };
 }
 
 /** The next free design id: `d1`, `d2`... */
@@ -569,6 +844,9 @@ function readMadeClubs(raw: unknown): MadeClub[] {
       ...(isWhole(club.rival) && club.rival >= 1 && club.rival !== teamId ? { rival: club.rival } : {}),
       // Whose place of last season it takes: the id of another club of the world database.
       ...(typeof club.lastAs === 'string' && club.lastAs !== '' && club.lastAs !== club.source ? { lastAs: club.lastAs } : {}),
+      ...(typeof club.lastIn === 'string' && /^d\d+$/.test(club.lastIn) ? { lastIn: club.lastIn } : {}),
+      ...(typeof club.kitMaker === 'string' ? { kitMaker: club.kitMaker } : {}),
+      ...(typeof club.sponsor === 'string' ? { sponsor: club.sponsor } : {}),
       names: { full, abbr15, abbr10, abbr3 },
       notes: Array.isArray(club.notes) ? club.notes.filter((n): n is string => typeof n === 'string') : [],
     });
@@ -619,5 +897,90 @@ export function parseProjectState(json: unknown): ProjectState {
     if (typeof code !== 'string' || typeof nationId !== 'number' || typeof like !== 'string') continue;
     nations.push(raw as unknown as NationDesign);
   }
-  return nations.length > 0 ? { version: 1, designs, nations } : { version: 1, designs };
+  const simplified = readSimplified(json.simplified);
+  const log = readLog(json.log);
+  const world = isRecord(json.world) && isText(json.world.snapshot) ? { snapshot: json.world.snapshot } : null;
+  const updates = readUpdates(json.updates);
+  return {
+    version: 1, designs, ...(nations.length > 0 ? { nations } : {}), ...(simplified.length > 0 ? { simplified } : {}), ...(log.length > 0 ? { log } : {}),
+    ...(world ? { world } : {}), ...(updates.length > 0 ? { updates } : {}),
+  };
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
+
+/** The simplifications of a saved project: a competition once, each with the paths that went. Whether one still fits is seen when the project is built. */
+function readSimplified(raw: unknown): Simplification[] {
+  const out: Simplification[] = [];
+  for (const entry of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(entry) || !isText(entry.competition) || !Array.isArray(entry.removes) || entry.removes.length === 0 || !entry.removes.every(isText)) continue;
+    if (out.some((s) => s.competition === entry.competition)) continue;
+    out.push({ competition: entry.competition, removes: [...(entry.removes as string[])] });
+  }
+  return out;
+}
+
+/** The log of a saved project, keeping only lines that have the shape of one. */
+function readLog(raw: unknown): LogEntry[] {
+  const out: LogEntry[] = [];
+  const count = (v: unknown): number => (isWhole(v) && v >= 0 ? v : 0);
+  const snapshot = (v: unknown): string | null => (isText(v) ? v : null);
+  for (const entry of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(entry) || !isText(entry.at) || Number.isNaN(Date.parse(entry.at))) continue;
+    if ((entry.what === 'updated' || entry.what === 'update-undone') && isText(entry.batch)) {
+      out.push({ at: entry.at, what: entry.what, batch: entry.batch, changes: count(entry.changes), from: snapshot(entry.from), to: snapshot(entry.to) });
+      continue;
+    }
+    if (!isText(entry.competition) || (entry.what !== 'simplified' && entry.what !== 'undone')) continue;
+    out.push({
+      at: entry.at, what: entry.what, competition: entry.competition, name: isText(entry.name) ? entry.name : entry.competition,
+      objects: count(entry.objects), lines: count(entry.lines), retargeted: count(entry.retargeted),
+    });
+  }
+  return out.slice(-LOG_KEPT);
+}
+
+const STATUSES: readonly unknown[] = ['auto', 'needs', 'queue'];
+
+/**
+ * The batches of a saved project, keeping only what has the shape of one. What a batch did is
+ * only ever used to undo it, and undo looks at the project before it puts anything back, so a
+ * part that makes no sense puts nothing back.
+ */
+function readUpdates(raw: unknown): UpdateBatch[] {
+  const out: UpdateBatch[] = [];
+  const count = (v: unknown): number => (isWhole(v) && v >= 0 ? v : 0);
+  for (const entry of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(entry) || !isText(entry.id) || !/^u\d+$/.test(entry.id) || out.some((b) => b.id === entry.id)) continue;
+    if (!isText(entry.at) || Number.isNaN(Date.parse(entry.at)) || !Array.isArray(entry.changes) || !Array.isArray(entry.patch)) continue;
+    const changes: UpdateBatch['changes'] = [];
+    for (const c of entry.changes as unknown[]) {
+      if (isRecord(c) && isText(c.kind) && isText(c.text) && STATUSES.includes(c.status)) changes.push({ kind: c.kind, status: c.status as UpdateStatus, text: c.text });
+    }
+    const patch: DesignPatch[] = [];
+    for (const p of entry.patch as unknown[]) {
+      if (!isRecord(p) || !isText(p.design) || !Array.isArray(p.fields) || !Array.isArray(p.clubs)) continue;
+      const fields = (p.fields as unknown[]).filter((f): f is DesignPatch['fields'][number] => isRecord(f) && (PATCH_PATHS as readonly unknown[]).includes(f.path));
+      const clubs = (p.clubs as unknown[]).filter((c): c is DesignPatch['clubs'][number] => isRecord(c) && isText(c.source)
+        && (c.before === null || isRecord(c.before)) && (c.after === null || isRecord(c.after)));
+      const texts = (v: unknown): v is string[] => Array.isArray(v) && v.every(isText);
+      const order = isRecord(p.order) && texts(p.order.before) && texts(p.order.after) ? { before: p.order.before, after: p.order.after } : null;
+      patch.push({ design: p.design, fields, ...(order ? { order } : {}), clubs });
+    }
+    const check = isRecord(entry.check)
+      ? {
+        errors: count(entry.check.errors), warnings: count(entry.check.warnings),
+        dryRun: isRecord(entry.check.dryRun) ? { problems: count(entry.check.dryRun.problems), warnings: count(entry.check.dryRun.warnings) } : null,
+        lines: Array.isArray(entry.check.lines) ? entry.check.lines.filter(isText) : [],
+      }
+      : null;
+    const undone = isRecord(entry.undone) && isText(entry.undone.at)
+      ? { at: entry.undone.at, left: Array.isArray(entry.undone.left) ? entry.undone.left.filter(isText) : [] }
+      : null;
+    out.push({
+      id: entry.id, at: entry.at, from: isText(entry.from) ? entry.from : null, to: isText(entry.to) ? entry.to : null,
+      changes, patch, removed: readMadeClubs(entry.removed), check, ...(undone ? { undone } : {}),
+    });
+  }
+  return out.slice(0, UPDATES_KEPT);
 }

@@ -355,3 +355,15 @@ Approximate, not FC's engine (CLAUDE.md §8). 200 runs each unless said.
 - **The stock EURO and the stock AFC Champions League are played now.** ENTRY.md reads a table that one competition asks more than once as "each row takes the next places" and `FillFromLeagueMaxFromCountry` as "the next clubs of a league, up to a number for its country". Both readings are the paper's INFERRED ones.
 - **Three of the six stock originals of the two new formats are played since later on 5 Dec 2026: the UWCL, the Libertadores and the Sudamericana.** They take clubs of a nation out of teamnationlinks.txt. Samer said that day which lists such a row searches ("Every list of its kind") and allowed the dry run a reading of its own for which of a nation's clubs come first ("Own list first"); the last part of ENTRY.md has both. Each was played to the end in all 200 runs. The stock Libertadores carries `advance_does_not_adv_further` and the stock UWCL `advance_lsp_force_stage_logic`, which the dry run does not apply, as in the copies.
 - **The three UEFA cups for men are still not played.** They take clubs by coefficient rank, which is in no file (CLAUDE.md §12 item 5).
+
+---
+
+# A collector on a board, in any size (Claude, 7 Dec 2026)
+
+Written by Claude, not by Samer. **The decision at the top of this paper, stock templates only, is lifted for one thing.** On 7 Dec 2026 Samer was asked what a collector block on a board may be, and picked "Any size" (CLAUDE.md §12 item 41). The other choices were "The two stock sizes" and "Wait".
+
+- **What it is:** the pot of §5a, as a block of the format "From blocks". It takes one place of every group of a group stage (the third-placed clubs), ranks them, and hands on its best n. It is written as the EURO's pot: `advance_pointskeep` naming the group stage, and POINTS, GOALDIFF, GOALSFOR, WINS. `advance_standingskeep`, the key the World Cup's pot has, is a choice.
+- **What changed in the validator (§7):** the best clubs of one place in a size stock does not have are a warning now (`ko.collector-size`), no longer an error. A pot that does not hand on its best clubs, or does not take one place of every group, is still an error (`ko.no-stock-format`). Stock itself is as before: no error, no warning.
+- **What did not change:** the formats of the Builder copy stock competitions and nothing else ("Groups, then knockout" still offers the best third-placed clubs with 6 or 12 groups). A board still refuses a tie between two clubs of one group, a draw that can put two of them together, and a pot that holds the clubs of several groups and ranks nothing. §5b's key is still only where stock has it: a board does not write it, so the best 8 of 12 on a board has the warning.
+- **The rematch of §5a is there in any size.** A third-placed club comes by its rank, so it can meet the winner of its own group. The validator notes it and "Play it 200 times" counts it. In a trial of three groups with the best two third-placed clubs, the dry run had it in some of 12 runs and not in all.
+- **Not known, and only a test in the game can say:** whether the game ranks such a pot in a size it does not ship.

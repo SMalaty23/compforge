@@ -14,7 +14,7 @@ import { bracketRun, type BracketRun, type RunSettings, type TieResult, type Tie
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import { bracketHref, competitionHref, simulateHref, worldHref } from '../router.ts';
-import { Dotted, KitBadge } from './bits.tsx';
+import { Dotted, JobChips, KitBadge } from './bits.tsx';
 
 /** The full story of a side: the club and where it comes from. Used for tooltips and screen readers. */
 function sideFull(side: BracketSide): string {
@@ -106,9 +106,11 @@ function RoundCard({ round, href, state, run }: { round: BracketRound; href: str
       </span>
       {round.entering.length > 0 && <span className="road-enter">Joining: {round.entering.join(' · ')}</span>}
       {out.length > 0 && <span className="road-out" title="Nothing reads these places, so the clubs in them are out.">Out: {out.join(' · ')}</span>}
-      <span className="road-tags">
+      {/* What the round is for (SMART.md §1): its jobs as chips, the sentence when the pointer rests on them. */}
+      <span className="road-tags" title={round.why === '' ? undefined : round.why}>
         {round.drawn && <span className="chip chip-draw">draw</span>}
         {round.consolation && <span className="chip">third place</span>}
+        <JobChips chips={round.jobs} />
       </span>
     </a>
   );

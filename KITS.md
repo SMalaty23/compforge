@@ -264,7 +264,7 @@ Each is three textures, made the way the sample's own are (read off its files; h
 - `normal`, 256 × 256 RGBA: blue 0, alpha 255, flat where the sample's is flat, and tilted along the edge with the sample crest's signs and strength: red ±48 from side to side, green ±24 from top to bottom.
 - `coeff`: the sample's file, byte for byte.
 
-A picture is refused when it has no see-through background, has nothing in it, or is under 64 pixels on its longer side (the paper's check of alpha and size). A rim round it in a light or dark the rest of it does not have is said as "Look at this" (the paper's halo check, as a note: a crest can have a white rim of its own). The crest and logo are not in the shirt's texture; the app's pictures draw them on the chest, the crest on the wearer's left, the logo on the right, which is Claude's guess (CLAUDE.md §12 item 41).
+A picture is refused when it has no see-through background, has nothing in it, or is under 64 pixels on its longer side (the paper's check of alpha and size). A rim round it in a light or dark the rest of it does not have is said as "Look at this" (the paper's halo check, as a note: a crest can have a white rim of its own). The crest and logo are not in the shirt's texture; the app's pictures draw them on the chest, the crest on the wearer's left, the logo on the right, which is Claude's guess (CLAUDE.md §12 item 50).
 
 ## Sponsors
 
@@ -272,7 +272,7 @@ Painted into the shirt (Samer's answer to question 1), on the front, the back or
 
 ## The row
 
-The sample kit's row with the kit's colours, the club's league on the right sleeve (Samer's answer to question 3: `jerseyrightsleevebadge 1336` for Egypt), and chest number and armband of the club it is made like. Left sleeve, chest badge, `isgeneric` and `hasadvertisingkit` stay the sample's `0` (what the last one marks is not known: CLAUDE.md §12 item 40). Its colours are still worked out from the design, not measured from the painted pixels, so a sponsor is not counted in them.
+The sample kit's row with the kit's colours, the club's league on the right sleeve (Samer's answer to question 3: `jerseyrightsleevebadge 1336` for Egypt), and chest number and armband of the club it is made like. Left sleeve, chest badge, `isgeneric` and `hasadvertisingkit` stay the sample's `0` (what the last one marks is not known: CLAUDE.md §12 item 49). Its colours are still worked out from the design, not measured from the painted pixels, so a sponsor is not counted in them.
 
 ## The paper's checks (§6)
 
