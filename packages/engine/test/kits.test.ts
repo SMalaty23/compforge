@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addClub, applyDbOperations, checkClub, CLUB_TABLES, clubSquad, columnIndex, describeKitNeed, formatKitManifest, isLibraryPath, KIT_CELLS_OF_LIKE_CLUB, KIT_COVERAGE,
+  addClub, applyDbOperations, checkClub, CLUB_TABLES, clubSquad, columnIndex, describeKitNeed, describeKitsWaiting, formatKitManifest, isLibraryPath, KIT_CELLS_OF_LIKE_CLUB, KIT_COVERAGE,
   KIT_LEAGUE_PATCH_COLUMN, KIT_NEEDS, KIT_NUMBER_DARK, KIT_NUMBER_LIGHT, KIT_PATTERNS, KIT_SLOTS, KIT_SPONSOR_DEFAULTS, KIT_YEAR, kitManifest, kitNeeds, kitRowColors, kitShares,
   kitSlotName, kitsReport, KITS_DIR, KITS_FILE, KITS_FORMAT, layOverSquad, paintedKit, parseProject, realKit, SAMPLE_KIT, serializeTable, toInt, validate,
   type ClubKit, type ClubKits, type ClubSpec, type Db, type KitPieces, type Table,
@@ -204,6 +204,15 @@ describe('what a kit still needs before it is written', () => {
     expect(KIT_NEEDS.map(describeKitNeed)).toEqual([
       'a picture of the real kit', "the club's crest", "the maker's logo", 'its sponsors (or that it has none)', 'the colour of its numbers and names',
     ]);
+  });
+
+  it('says what a club\'s kits still need, kits that need the same once', () => {
+    const all = ['reference', 'crest', 'maker', 'sponsors', 'number'] as const;
+    expect(describeKitsWaiting([{ slot: 0, needs: [...all] }, { slot: 1, needs: [...all] }, { slot: 2, needs: [...all] }, { slot: 3, needs: ['maker'] }])).toBe(
+      "the home, away and goalkeeper kits need a picture of the real kit, the club's crest, the maker's logo, its sponsors (or that it has none) and the colour of its numbers and names; the third kit needs the maker's logo",
+    );
+    expect(describeKitsWaiting([{ slot: 1, needs: ['crest', 'number'] }])).toBe("the away kit needs the club's crest and the colour of its numbers and names");
+    expect(describeKitsWaiting([])).toBe('');
   });
 
   it('spells a real kit out with its pieces, and gives nothing for a draft', () => {

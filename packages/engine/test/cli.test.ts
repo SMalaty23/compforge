@@ -401,7 +401,7 @@ describe('compforge export', () => {
     expect(r.out).toContain(`1 kit of 1 club to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint `);
     expect(r.out).toContain("The kit maker paints their textures into the export's kits folder, a folder for each team.");
     expect(r.out).toContain("1 kit of 1 club not written: a kit is written only when it has all its pieces (KITS.md), so its slot keeps the like-club's kit row.");
-    expect(r.out).toContain("    - Nile City (20000): away kit needs a picture of the real kit, the club's crest, the maker's logo, its sponsors (or that it has none) and the colour of its numbers and names");
+    expect(r.out).toContain("    - Nile City (20000): the away kit needs a picture of the real kit, the club's crest, the maker's logo, its sponsors (or that it has none) and the colour of its numbers and names");
     // Eleven tables: every player keeps a name the game has, so playernames.txt is as it was.
     expect(r.out).toContain(`: 11 compdata files in compdata, 11 database tables in squadfiles, ${STRINGS_TO_ADD}, ${KITS_FILE}`);
     // The list is at the top of the export. The textures are the kit maker's to paint: no folder for them yet.

@@ -12,8 +12,8 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  changedTables, checkFormat, countIssues, countMatches, dbNames, DEFAULT_LIMITS, describeFormatCheck, describeKitNeed, diffFiles, EXPORT_DIRS, exportCompdataFile, exportTableFile,
-  fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, isClubTable, kitSlotName, KITS_DIR, KITS_FILE, LEVEL,
+  changedTables, checkFormat, countIssues, countMatches, dbNames, DEFAULT_LIMITS, describeFormatCheck, describeKitsWaiting, diffFiles, EXPORT_DIRS, exportCompdataFile, exportTableFile,
+  fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, isClubTable, KITS_DIR, KITS_FILE, LEVEL,
   nodePath, parse, parseLimits, plural, prepareExport,
   renderText, resolvePath, setting,
   simulate, totalLinesChanged, validate, type ClubKitsReport, type Db, type FcIndex, type Issue, type KitManifest, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
@@ -435,19 +435,11 @@ function cmdExport(args: Args, io: CliIo): number {
     const count = kitsWaiting.reduce((n, club) => n + club.waiting.length, 0);
     io.out('');
     io.out(`  ${plural(count, 'kit')} of ${plural(kitsWaiting.length, 'club')} not written: a kit is written only when it has all its pieces (KITS.md), so ${count === 1 ? 'its slot keeps' : 'those slots keep'} the like-club's kit row.`);
-    for (const club of kitsWaiting) {
-      const kitsOf = club.waiting.map((kit) => `${kitSlotName(kit.slot)} kit needs ${andList(kit.needs.map(describeKitNeed))}`);
-      io.out(`    - ${club.name} (${club.team}): ${kitsOf.join('; ')}`);
-    }
+    for (const club of kitsWaiting) io.out(`    - ${club.name} (${club.team}): ${describeKitsWaiting(club.waiting)}`);
   }
   io.out('');
   io.out(`  ${outcome}`);
   return exit;
-}
-
-/** "a", "a and b", "a, b and c". */
-function andList(items: readonly string[]): string {
-  return items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 /** How many seasons the dry run in front of an export plays: the second starts from what the first left (CLAUDE.md §8). */

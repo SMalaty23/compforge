@@ -222,6 +222,25 @@ export function describeKitNeed(need: KitNeed): string {
   return NEED_WORDS[need];
 }
 
+/** "a", "a and b", "a, b and c". */
+function andList(items: readonly string[]): string {
+  return items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/**
+ * What a club's kits still need, in words, kits that need the same said once: "the home, away
+ * and goalkeeper kits need a picture of the real kit and the club's crest; the third kit needs
+ * the maker's logo".
+ */
+export function describeKitsWaiting(waiting: readonly { slot: number; needs: readonly KitNeed[] }[]): string {
+  const groups = new Map<string, number[]>();
+  for (const kit of waiting) groups.set(kit.needs.join(' '), [...(groups.get(kit.needs.join(' ')) ?? []), kit.slot]);
+  return [...groups.entries()].map(([needs, slots]) => {
+    const what = needs.split(' ').filter((n) => n !== '').map((n) => describeKitNeed(n as KitNeed));
+    return `the ${andList(slots.map(kitSlotName))} ${slots.length === 1 ? 'kit needs' : 'kits need'} ${andList(what)}`;
+  }).join('; ');
+}
+
 /** The two colours most numbers of the game are written in. */
 export const KIT_NUMBER_DARK = '#0c0c0c';
 export const KIT_NUMBER_LIGHT = '#dcdcdc';
