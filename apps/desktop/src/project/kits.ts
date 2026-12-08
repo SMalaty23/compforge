@@ -31,7 +31,7 @@ import {
 } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { teamName } from '../model/names.ts';
-import type { KitLibrary, KitLibraryFile, PictureColor, PreviewKitDesign } from '../workspace/kits.ts';
+import { KIT_PICTURE_NAMES, KIT_PICTURE_WORDS_OF, kitOfPicture, type KitLibrary, type KitLibraryFile, type KitPictureName, type PictureColor, type PreviewKitDesign } from '../workspace/kits.ts';
 import { updateDesign, type Design, type MadeClub, type ProjectState } from './design.ts';
 import type { Working } from './working.ts';
 
@@ -52,24 +52,57 @@ export function sourceColors(spec: Pick<ClubSpec, 'colors'>): string[] {
 // ---------------------------------------------------------------------------
 
 /** The words a picture of a kit is named by in its club's folder, by kit slot: `home.jpg`, `away-back.png`, `gk.webp`. */
-export const KIT_PICTURE_WORDS: Readonly<Record<number, readonly string[]>> = {
-  [KIT_SLOTS.home]: ['home'],
-  [KIT_SLOTS.away]: ['away'],
-  [KIT_SLOTS.goalkeeper]: ['goalkeeper', 'keeper', 'gk'],
-  [KIT_SLOTS.third]: ['third'],
-  [KIT_SLOTS.fourth]: ['fourth'],
-};
+export const KIT_PICTURE_WORDS: Readonly<Record<number, readonly string[]>> = Object.fromEntries(
+  KIT_PICTURE_NAMES.map((name) => [KIT_SLOTS[name], KIT_PICTURE_WORDS_OF[name]]),
+);
 
 const fileName = (place: string): string => place.slice(place.lastIndexOf('/') + 1);
-const stem = (place: string): string => fileName(place).replace(/\.[^.]+$/, '').toLowerCase();
 
 /** The kit slot a picture of a club's folder is of, by its name, or null. */
 export function slotOfPicture(place: string): number | null {
-  const name = stem(place);
-  for (const [slot, words] of Object.entries(KIT_PICTURE_WORDS)) {
-    if (words.some((word) => name === word || (name.startsWith(word) && !/[a-z]/.test(name.charAt(word.length))))) return Number(slot);
+  const kit = kitOfPicture(place);
+  return kit === null ? null : KIT_SLOTS[kit];
+}
+
+/** The picture a kit of a slot starts from among a folder's pictures: the first of its name, a picture of the front before one of the back. */
+export function slotPicture(places: readonly string[], slot: number): string | undefined {
+  const of = places.filter((p) => slotOfPicture(p) === slot);
+  return of.find((p) => !/back/i.test(fileName(p))) ?? of[0];
+}
+
+/** The name the app gives a picture of a kit of this slot that it puts into a club's folder ("home"), or null for a slot that has none. */
+export function pictureNameOf(slot: number): KitPictureName | null {
+  return KIT_PICTURE_NAMES.find((name) => KIT_SLOTS[name] === slot) ?? null;
+}
+
+/**
+ * The project with every kit that names one picture of the library naming another: a picture of a
+ * kit that was put in place of one of another kind of file has another name (home.png for
+ * home.jpg), and the kits that showed the old one show the new one. Nothing else changes, and a
+ * project with no such kit is given back as it is, the very same one.
+ */
+export function movedPicture(state: ProjectState, from: string, to: string): ProjectState {
+  if (from === to) return state;
+  let next = state;
+  for (const design of state.designs) {
+    for (const club of design.clubs ?? []) {
+      for (const kit of club.spec.kits?.kits ?? []) {
+        const pieces = kit.pieces;
+        if (pieces === undefined) continue;
+        const named = [pieces.reference, pieces.crest, pieces.maker, ...(pieces.sponsors ?? []).map((s) => s.logo)];
+        if (!named.includes(from)) continue;
+        const moved: KitPieces = {
+          ...pieces,
+          ...(pieces.reference === from ? { reference: to } : {}),
+          ...(pieces.crest === from ? { crest: to } : {}),
+          ...(pieces.maker === from ? { maker: to } : {}),
+          ...(pieces.sponsors !== undefined ? { sponsors: pieces.sponsors.map((s) => (s.logo === from ? { ...s, logo: to } : s)) } : {}),
+        };
+        next = setKit(next, design.id, club.source, { ...kit, pieces: moved });
+      }
+    }
   }
-  return null;
+  return next;
 }
 
 /** A club's folder of the library, by its team id: the first whose name starts with it. */

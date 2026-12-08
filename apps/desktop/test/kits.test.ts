@@ -9,17 +9,17 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  applyDbOperations, columnIndex, CRESTS_FILE, exportTableFile, formatCrestManifest, formatKitManifest, KIT_NUMBER_LIGHT, KITS_FILE, KITS_FORMAT, parseProject, projectCrests, projectKits,
-  SAMPLE_KIT, serializeTable, toInt,
+  applyDbOperations, columnIndex, CRESTS_FILE, exportTableFile, formatCrestManifest, formatKitManifest, KIT_NUMBER_LIGHT, KIT_SLOTS, KITS_FILE, KITS_FORMAT, kitSlotName, parseProject,
+  projectCrests, projectKits, SAMPLE_KIT, serializeTable, toInt,
   type ClubKit, type Db,
 } from '@compforge/engine';
 import { madeClubsOf, parseProjectState, type ProjectState } from '../src/project/design.ts';
 import { exportBlocker, exportFileCount, kitFilesBlocker, kitsToPaint, kitsWaiting, planExport, PROJECT_FILE, STRINGS_TO_ADD } from '../src/project/export.ts';
 import {
-  clearAllKits, clearKits, clubFolder, crestOf, kitRow, missingFiles, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, sourceColors, startKit,
-  withColor, withPattern, withPiece, withSponsors,
+  clearAllKits, clearKits, clubFolder, crestOf, kitRow, missingFiles, movedPicture, needsWords, pictureNameOf, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture,
+  slotPicture, sourceColors, startKit, withColor, withPattern, withPiece, withSponsors,
 } from '../src/project/kits.ts';
-import type { KitLibrary, PictureColor } from '../src/workspace/kits.ts';
+import { KIT_PICTURE_NAMES, type KitLibrary, type PictureColor } from '../src/workspace/kits.ts';
 import { decodeBytes } from '../src/workspace/load.ts';
 import { clubWorkspace } from './helpers.ts';
 import { at, clubOf, clubsOf, LEAGUE, madeProject } from './made-helpers.ts';
@@ -96,6 +96,40 @@ describe('the kit library', () => {
     expect(missingFiles(realHome(), null)).toBeNull();
     const gone = { ...LIBRARY, makers: [] };
     expect(missingFiles(realHome(), gone)).toEqual([PUMA]);
+  });
+
+  it('names a picture it puts into a club\'s folder by the engine\'s name of its kit, which it knows again', () => {
+    expect(KIT_PICTURE_NAMES.map((_, slot) => kitSlotName(slot))).toEqual([...KIT_PICTURE_NAMES]);
+    for (const [slot, name] of KIT_PICTURE_NAMES.entries()) {
+      expect(KIT_SLOTS[name]).toBe(slot);
+      expect(pictureNameOf(slot)).toBe(name);
+      for (const end of ['png', 'jpg', 'webp']) expect(slotOfPicture(`${FOLDER}/${name}.${end}`)).toBe(slot);
+    }
+    expect(pictureNameOf(7)).toBeNull();
+  });
+
+  it('starts a kit from the picture of the front of it before one of the back', () => {
+    expect(slotPicture([`${FOLDER}/away-back.png`, `${FOLDER}/away.jpg`, HOME], 1)).toBe(`${FOLDER}/away.jpg`);
+    expect(slotPicture([`${FOLDER}/away-back.png`, HOME], 1)).toBe(`${FOLDER}/away-back.png`);
+    expect(slotPicture([HOME, CREST], 2)).toBeUndefined();
+  });
+
+  it('has the kits that showed a picture show the one that went in its place under another name', () => {
+    const home = realHome();
+    const away: ClubKit = { ...startKit(1, `${FOLDER}/away.jpg`, READ, CREST), pieces: { reference: `${FOLDER}/away.jpg`, crest: CREST, sponsors: [{ logo: BANK, on: 'back', width: 0.4 }] } };
+    const kitted = setKit(setKit(state, LEAGUE, source(NILE), home), LEAGUE, source(NILE), away);
+    const moved = movedPicture(kitted, HOME, `${FOLDER}/home.png`);
+    const kits = clubOf(moved, NILE).spec.kits!.kits;
+    expect(kits.map((k) => k.pieces?.reference)).toEqual([`${FOLDER}/home.png`, `${FOLDER}/away.jpg`]);
+    // Everything else of the kit is as it was.
+    expect(kits[0]).toEqual({ ...home, pieces: { ...home.pieces, reference: `${FOLDER}/home.png` } });
+    expect(kits[1]).toEqual(away);
+    // A logo the same way, wherever a kit has it.
+    const sponsor = clubOf(movedPicture(kitted, BANK, 'sponsors/Nile Bank 2.png'), NILE).spec.kits!.kits;
+    expect(sponsor.map((k) => k.pieces?.sponsors)).toEqual([[{ logo: 'sponsors/Nile Bank 2.png', on: 'front' }], [{ logo: 'sponsors/Nile Bank 2.png', on: 'back', width: 0.4 }]]);
+    // A picture no kit shows changes nothing: the very same project.
+    expect(movedPicture(kitted, `${FOLDER}/third.jpg`, `${FOLDER}/third.png`)).toBe(kitted);
+    expect(movedPicture(kitted, HOME, HOME)).toBe(kitted);
   });
 });
 

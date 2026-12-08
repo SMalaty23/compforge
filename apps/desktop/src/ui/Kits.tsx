@@ -19,25 +19,35 @@
  * it as its crest", which copies it into the folder as crest.png. Nothing is put there without
  * that click, and a crest.png of another picture is replaced only on a second one.
  *
+ * Pictures go into the library from the screen too (Samer, 8 Dec 2026: "make it easier to put the
+ * kits in the library, like a button"). The club's folder has a tile for its crest and for each of
+ * its five kits, and a kit's card has a way to add a maker's or a sponsor's logo: a picture is
+ * chosen, dropped onto the tile or pasted into it (Ctrl+V), and the dev server puts it in under the
+ * name the library knows it by (home.png, crest.png, makers/<name>.png) once the kit maker has
+ * looked at it. A picture that would take another's place is shown beside it first and goes in
+ * only on a second click. What is Claude's: the tiles, that a file of another kind is saved as a
+ * PNG first, and the words.
+ *
  * A change is shown at once and written into the project a moment later: writing twenty clubs
  * into the tables again takes about half a second, too long for every step of a colour that is
  * being dragged.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  KIT_NUMBER_DARK, KIT_NUMBER_LIGHT, KIT_PATTERNS, KIT_SPONSOR_DEFAULTS, KIT_SPONSOR_PLACES, kitSlotName,
+  KIT_NUMBER_DARK, KIT_NUMBER_LIGHT, KIT_PATTERNS, KIT_SLOTS, KIT_SPONSOR_DEFAULTS, KIT_SPONSOR_PLACES, kitSlotName,
   type ClubKit, type KitColors, type KitPartColor, type KitPattern, type KitSponsor, type KitSponsorPlace,
 } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import {
-  clearAllKits, clearKits, clubFolder, crestOf, kitRow, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, startKit,
+  clearAllKits, clearKits, clubFolder, crestOf, kitRow, movedPicture, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, slotPicture, startKit,
   withColor, withPattern, withPiece, withSponsors, type KitClub, type KitRow, type KitsPlan,
 } from '../project/kits.ts';
 import type { ProjectState } from '../project/design.ts';
 import { importHref, kitsHref } from '../router.ts';
 import type { WorldClubCrest } from '@compforge/engine';
-import type { CrestPicture, KitLibrary, KitPicture, PictureColor, PreviewKitDesign } from '../workspace/kits.ts';
+import { KIT_PICTURE_NAMES, type CrestPicture, type KitLibrary, type KitPicture, type LibraryAdd, type LibraryAdded, type PictureColor, type PreviewKitDesign } from '../workspace/kits.ts';
+import { isLogoName, logoName, pictureAddress } from '../workspace/pictures.ts';
 import { Dotted } from './bits.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
 
@@ -70,6 +80,12 @@ export interface KitsUi {
   onWantCrest: (club: string, team: number) => void;
   /** Samer's click: the crest into the club's folder as crest.png. Rejects with a sentence. `replace` is his second click on another crest.png. */
   onUseCrest: (club: string, team: number, name: string, replace: boolean) => Promise<void>;
+  /**
+   * Samer's pick: a picture he chose, dropped or pasted into the kit library, as what `add` says.
+   * `replace` is the picture it goes in place of (his second click), or null. Resolves once the
+   * library is read again; rejects with a sentence.
+   */
+  onAddPicture: (add: LibraryAdd, file: Blob, replace: string | null) => Promise<LibraryAdded>;
 }
 
 /** A screen with no kit maker and no library behind it. */
@@ -79,6 +95,9 @@ export const NO_KIT_PICTURES: KitsUi = {
   files: new Map(), onWantFiles: () => {},
   colors: new Map(), onWantColors: () => {},
   crests: null, crestsError: null, crestPictures: new Map(), onWantCrest: () => {}, onUseCrest: async () => {},
+  onAddPicture: async () => {
+    throw new Error('There is no kit library behind this screen.');
+  },
 };
 
 /** How long a change waits before it is written into the project. */
@@ -119,6 +138,181 @@ function TwoClicks({ label, again, careful, title, onDo }: { label: string; agai
     <button type="button" className={`imp-btn is-quiet${armed ? ' is-armed' : ''}`} {...(title !== undefined ? { title } : {})} onClick={click} onBlur={() => setArmed(false)}>
       {armed ? again : label}
     </button>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// a picture into the library
+// ---------------------------------------------------------------------------
+
+/** What putting a picture in came to, or why it did not: a sentence, amber when something is wrong. */
+interface Said {
+  text: string;
+  warn: boolean;
+}
+
+const FROM_PAGE = 'A picture dragged out of a web page comes as its address, and CompForge fetches nothing. Save the picture and drop the file, or copy the picture (right-click it, Copy image) and paste it here with Ctrl+V.';
+const NOT_A_PICTURE = 'That is no picture. Copy the picture itself (right-click it, Copy image), click here and paste it with Ctrl+V.';
+
+/** The file a drop or a paste brings; why it brings none that can go in; or null when it brings nothing to look at. */
+function fileOf(data: DataTransfer | null, from: 'drop' | 'paste'): File | Said | null {
+  if (data === null) return null;
+  const file = data.files[0] ?? Array.from(data.items).find((item) => item.kind === 'file')?.getAsFile() ?? null;
+  if (file !== null) return file;
+  if (from === 'drop') return [...data.types].some((t) => t === 'text/uri-list' || t === 'text/html') ? { text: FROM_PAGE, warn: true } : null;
+  // A paste of words into the page is not for here.
+  return [...data.types].some((t) => t === 'text/html' || t === 'text/uri-list') ? { text: NOT_A_PICTURE, warn: true } : null;
+}
+
+/**
+ * Where a picture can be given: a button that opens the file picker, and the whole of it a place
+ * to drop a file onto, or to click and paste one into (Ctrl+V). A file of any kind of picture is
+ * taken; the app saves one the library does not take as a PNG first.
+ */
+function PictureDrop({ label, pick, disabled, className, onFile, onSaid, children }: {
+  /** What it is for, for a screen reader: "Home kit: choose, drop or paste a picture". */
+  label: string;
+  /** The button that opens the file picker. */
+  pick: string;
+  disabled: boolean;
+  className?: string;
+  onFile: (file: File) => void;
+  /** Why what was dropped or pasted cannot go in. */
+  onSaid: (said: Said) => void;
+  children?: ReactNode;
+}): ReactNode {
+  const input = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const wanted = (types: readonly string[]): boolean => types.some((t) => t === 'Files' || t === 'text/uri-list');
+  const got = (found: File | Said | null): boolean => {
+    if (found === null) return false;
+    if (found instanceof File) onFile(found);
+    else onSaid(found);
+    return true;
+  };
+  return (
+    <div
+      className={`kit-drop${over ? ' is-over' : ''}${disabled ? ' is-busy' : ''}${className !== undefined ? ` ${className}` : ''}`}
+      tabIndex={0} role="group" aria-label={label} title="Choose a picture, drop one here, or click here and paste one (Ctrl+V)"
+      onDragOver={(e) => {
+        if (disabled || !wanted([...e.dataTransfer.types])) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) setOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        if (!disabled) got(fileOf(e.dataTransfer, 'drop'));
+      }}
+      onPaste={(e) => {
+        if (!disabled && got(fileOf(e.clipboardData, 'paste'))) e.preventDefault();
+      }}
+    >
+      {children}
+      <input
+        ref={input} type="file" accept="image/*" hidden tabIndex={-1}
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          e.currentTarget.value = '';
+          if (file !== undefined) onFile(file);
+        }}
+      />
+      <button type="button" className="imp-btn kit-drop-pick" disabled={disabled} onClick={() => input.current?.click()}>{pick}</button>
+    </div>
+  );
+}
+
+/** What putting a picture in came to, in a sentence: where it is, what it went in place of, and what the kit maker says about it. */
+function addedWords(title: string, added: LibraryAdded, where: (place: string) => string): Said {
+  const instead = added.replaced !== null ? `, in place of ${where(added.replaced)}` : '';
+  const size = added.width !== null && added.height !== null ? ` (${added.width} × ${added.height} pixels)` : '';
+  return {
+    text: [`${title}: in as ${where(added.place)}${instead}${size}.`, added.converted, ...added.warnings].filter((t) => t !== undefined && t !== '').join(' '),
+    warn: added.warnings.length > 0,
+  };
+}
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/**
+ * A maker's or a sponsor's logo from a file, for a kit's card: the picture is shown with the name
+ * it is to have in the library (from its file's name, to change), and goes in on a click. A name
+ * the library has already is a second click on that logo: the new one goes in its place, on every
+ * kit that has it. Once it is in, the kit has it (`onAdded`).
+ */
+function LogoAdd({ kind, ui, taken, onAdded }: { kind: 'maker' | 'sponsor'; ui: KitsUi; taken: readonly string[]; onAdded: (place: string) => void }): ReactNode {
+  const folder = kind === 'maker' ? 'makers' : 'sponsors';
+  const what = kind === 'maker' ? "maker's logo" : "sponsor's logo";
+  const [staged, setStaged] = useState<{ file: File; name: string; address: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<Said | null>(null);
+  const take = (file: File): void => {
+    setSaid(null);
+    setStaged({ file, name: logoName(file.name), address: null });
+    pictureAddress(file).then((address) => setStaged((s) => (s !== null && s.file === file ? { ...s, address } : s)), () => undefined);
+  };
+  const name = staged?.name.trim() ?? '';
+  const ok = isLogoName(name);
+  const place = `${folder}/${name}.png`;
+  const there = ok ? taken.find((p) => p.toLowerCase() === place.toLowerCase()) : undefined;
+  const put = (): void => {
+    if (staged === null || !ok || busy) return;
+    setBusy(true);
+    setSaid(null);
+    ui.onAddPicture({ kind, name }, staged.file, there ?? null).then((added) => {
+      setBusy(false);
+      setStaged(null);
+      setSaid(addedWords(cap(what), added, (p) => p));
+      onAdded(added.place);
+    }, (e: unknown) => {
+      setBusy(false);
+      setSaid({ text: `It was not put in. ${errorText(e)}`, warn: true });
+    });
+  };
+  return (
+    <div className="kit-logo-add">
+      {staged === null ? (
+        <PictureDrop
+          className="is-inline" label={`A ${what} from a file: choose, drop or paste a picture`} pick={`Add a ${what} from a file...`} disabled={busy}
+          onFile={take} onSaid={setSaid}
+        />
+      ) : (
+        <div className="kit-staged" role="group" aria-label={`The new ${what}`}>
+          <figure className="kit-thumb">
+            {staged.address !== null ? <img src={staged.address} alt={`The new ${what}`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
+            <figcaption>{staged.file.name}</figcaption>
+          </figure>
+          <div className="kit-staged-said">
+            <label className="bfield">
+              <span className="bfield-label">Its name in the library</span>
+              <input
+                type="text" value={staged.name} maxLength={80} autoFocus
+                onChange={(e) => {
+                  const value = e.currentTarget.value;
+                  setStaged((s) => (s === null ? s : { ...s, name: value }));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') put();
+                }}
+              />
+            </label>
+            {!ok && <span className="bfield-hint">{'A name is up to 80 letters, without \\ / : * ? " < > | and not ending in a dot.'}</span>}
+            <p>
+              <button type="button" className="imp-btn is-primary" disabled={busy || !ok} onClick={put}>
+                {busy ? 'Putting it in...' : there !== undefined ? `Put it in place of ${there}` : ok ? `Put it in as ${place}` : 'Put it in'}
+              </button>{' '}
+              <button type="button" className="imp-btn is-quiet" disabled={busy} onClick={() => setStaged(null)}>Leave it</button>
+            </p>
+            {there !== undefined && <span className="bfield-hint">The library has {there} already: this one goes in its place, on every kit that has it.</span>}
+          </div>
+        </div>
+      )}
+      {said !== null && <p className={said.warn ? 'imp-note is-warn' : 'kit-said'} role={said.warn ? 'alert' : 'status'}>{said.text}</p>}
+    </div>
   );
 }
 
@@ -283,7 +477,11 @@ function PlaceField({ label, value, places, none, onChange }: { label: string; v
   );
 }
 
-function SponsorsField({ kit, sponsors, onChange }: { kit: ClubKit; sponsors: readonly string[]; onChange: (kit: ClubKit) => void }): ReactNode {
+function SponsorsField({ kit, sponsors, ui, onChange, onEdit }: {
+  kit: ClubKit; sponsors: readonly string[]; ui: KitsUi; onChange: (kit: ClubKit) => void;
+  /** A change to the kit as it is when the change is made: for a logo that went into the library a moment after it was given. */
+  onEdit?: (change: (kit: ClubKit) => ClubKit) => void;
+}): ReactNode {
   const listed = kit.pieces?.sponsors;
   const set = (next: KitSponsor[] | undefined): void => onChange(withSponsors(kit, next));
   const change = (i: number, more: Partial<KitSponsor>): void => {
@@ -335,15 +533,22 @@ function SponsorsField({ kit, sponsors, onChange }: { kit: ClubKit; sponsors: re
       <div className="kit-sponsor-add">
         {sponsors.length > 0
           ? <button type="button" className="imp-btn" onClick={() => set([...(listed ?? []), { logo: sponsors[0]!, on: 'front' }])}>Add a sponsor</button>
-          : <span className="bfield-hint">The library has no sponsor&apos;s logo yet: drop one into its sponsors folder, a PNG on a see-through background.</span>}
+          : <span className="bfield-hint">The library has no sponsor&apos;s logo yet: add one from a file, a PNG on a see-through background.</span>}
         {listed === undefined && <button type="button" className="imp-btn is-quiet" onClick={() => set([])}>This kit has no sponsor</button>}
         {listed !== undefined && <button type="button" className="more" onClick={() => set(undefined)}>Nobody has said yet</button>}
       </div>
+      {onEdit !== undefined && (
+        <LogoAdd
+          kind="sponsor" ui={ui} taken={sponsors}
+          // Once it is in the library the kit has it on the front, unless it had that logo already.
+          onAdded={(logo) => onEdit((k) => ((k.pieces?.sponsors ?? []).some((s) => s.logo === logo) ? k : withSponsors(k, [...(k.pieces?.sponsors ?? []), { logo, on: 'front' }])))}
+        />
+      )}
     </fieldset>
   );
 }
 
-function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, onChange, onRemove }: {
+function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, onChange, onEdit, onRemove }: {
   club: KitClub; row: KitRow; picture: KitPicture | undefined; failed: boolean; ui: KitsUi;
   /** The pictures and the crests of the club's folder. */
   pictures: readonly string[]; crests: readonly string[];
@@ -351,6 +556,8 @@ function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, on
   restart?: { place: string; onDo: (colors: readonly PictureColor[]) => void };
   /** Left out: the kit is shown and cannot be changed. */
   onChange?: (kit: ClubKit) => void;
+  /** A change to the kit as it is when the change is made: for a logo that went into the library a moment after it was given. */
+  onEdit?: (change: (kit: ClubKit) => ClubKit) => void;
   onRemove?: () => void;
 }): ReactNode {
   const { kit, painted } = row;
@@ -450,6 +657,7 @@ function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, on
           <div className="kitcard-form kit-pieces">
             <PlaceField label="Crest" value={kit.pieces?.crest} places={crests} none="(none yet)" onChange={(p) => onChange(withPiece(kit, 'crest', p))} />
             <PlaceField label="Maker's logo" value={maker} places={makers} none="(none yet)" onChange={(p) => onChange(withPiece(kit, 'maker', p))} />
+            {onEdit !== undefined && <LogoAdd kind="maker" ui={ui} taken={makers} onAdded={(logo) => onEdit((k) => withPiece(k, 'maker', logo))} />}
             {maker !== undefined && (
               <div className="kit-color">
                 <label className="bfield">
@@ -464,7 +672,7 @@ function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, on
               </div>
             )}
           </div>
-          <SponsorsField kit={kit} sponsors={sponsors} onChange={onChange} />
+          <SponsorsField kit={kit} sponsors={sponsors} ui={ui} onChange={onChange} {...(onEdit !== undefined ? { onEdit } : {})} />
         </>
       )}
       <p className="kitcard-row">
@@ -588,8 +796,25 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
   );
 }
 
-/** The club's folder in the kit library, and what is in it. */
-function FolderNote({ club, ui, project }: { club: KitClub; ui: KitsUi; project: boolean }): ReactNode {
+/** A piece of the club's folder that has a tile: its crest, or the picture of a kit. */
+interface FolderPiece {
+  key: string;
+  /** "Crest", "Home kit". */
+  title: string;
+  add: LibraryAdd;
+  /** The picture it has in the folder now. */
+  place: string | undefined;
+}
+
+/** The club's folder in the kit library, and what is in it: a tile for its crest and for each of its kits, where a picture goes in. */
+function FolderNote({ club, ui, project, onMoved }: {
+  club: KitClub; ui: KitsUi; project: boolean;
+  /** A picture of a kit went in place of one of another kind of file, so it has another name: the kits that showed the old one show it. */
+  onMoved: (from: string, to: string) => void;
+}): ReactNode {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [staged, setStaged] = useState<{ piece: FolderPiece; file: File; address: string | null } | null>(null);
+  const [said, setSaid] = useState<Said | null>(null);
   const folder = clubFolder(ui.library, club.teamId);
   if (ui.library === null) {
     return ui.libraryError !== null
@@ -597,32 +822,117 @@ function FolderNote({ club, ui, project }: { club: KitClub; ui: KitsUi; project:
       : <p className="muted" role="status">Reading the kit library...</p>;
   }
   if (folder === undefined) return <p className="imp-note is-warn">The kit library has no folder for this club. Press &quot;Look in the library again&quot; and it is made.</p>;
-  const crest = crestOf(folder);
-  const pictures = folder.files.filter((f) => slotOfPicture(f.place) !== null);
+  const places = folder.files.map((f) => f.place);
+  const pieces: FolderPiece[] = [
+    { key: 'crest', title: 'Crest', add: { kind: 'crest', team: club.teamId, club: club.name }, place: crestOf(folder) },
+    ...KIT_PICTURE_NAMES.map((name): FolderPiece => ({
+      key: name, title: kitTitle(KIT_SLOTS[name]), add: { kind: 'reference', team: club.teamId, club: club.name, slot: name }, place: slotPicture(places, KIT_SLOTS[name]),
+    })),
+  ];
+  const onTiles = new Set(pieces.map((p) => p.place));
+  const others = places.filter((p) => !onTiles.has(p));
+  const sep = ui.library.root.includes('\\') ? '\\' : '/';
+
+  const put = (piece: FolderPiece, file: File, replace: string | null): void => {
+    setBusy(piece.key);
+    setSaid(null);
+    ui.onAddPicture(piece.add, file, replace).then((added) => {
+      setBusy(null);
+      setStaged((s) => (s !== null && s.file === file ? null : s));
+      if (added.replaced !== null && added.replaced !== added.place) onMoved(added.replaced, added.place);
+      setSaid(addedWords(piece.title, added, fileName));
+    }, (e: unknown) => {
+      setBusy(null);
+      // Another picture was there after all (put in by hand since the library was read): it is on the tile now, and this one waits beside it for a second click.
+      if ((e as { status?: number }).status === 409 && replace === null) {
+        setStaged({ piece, file, address: null });
+        pictureAddress(file).then((address) => setStaged((s) => (s !== null && s.file === file ? { ...s, address } : s)), () => undefined);
+      } else {
+        // Asked again it would be refused again.
+        setStaged((s) => (s !== null && s.file === file ? null : s));
+      }
+      setSaid({ text: `${piece.title}: it was not put in. ${errorText(e)}`, warn: true });
+    });
+  };
+  const take = (piece: FolderPiece) => (file: File): void => {
+    setSaid(null);
+    if (piece.place === undefined) {
+      setStaged(null);
+      put(piece, file, null);
+      return;
+    }
+    // Another picture is there: the new one is shown beside it, and goes in its place only on a second click.
+    setStaged({ piece, file, address: null });
+    pictureAddress(file).then((address) => setStaged((s) => (s !== null && s.file === file ? { ...s, address } : s)), () => undefined);
+  };
+  // The picture a staged one would replace, as the folder is now.
+  const instead = staged === null ? undefined : pieces.find((p) => p.key === staged.piece.key)?.place;
+
   return (
     <section className="kits-folder" aria-label="Its folder in the kit library">
       <p>
-        Its folder in the kit library: <code>{ui.library.root}{ui.library.root.includes('\\') ? '\\' : '/'}{folder.folder.replaceAll('/', ui.library.root.includes('\\') ? '\\' : '/')}</code>
+        Its folder in the kit library: <code>{ui.library.root}{sep}{folder.folder.replaceAll('/', sep)}</code>
       </p>
       <WikiCrest club={club} ui={ui} project={project} />
-      <div className="kits-thumbs">
-        {crest !== undefined ? (
-          <figure className="kit-thumb">
-            {ui.files.get(crest) !== undefined ? <img src={ui.files.get(crest)} alt={`${club.name}: its crest`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
-            <figcaption>{fileName(crest)}</figcaption>
-          </figure>
-        ) : (
-          <p className="bfield-hint">No crest.png yet: drop the club&apos;s crest there, a PNG on a see-through background.</p>
-        )}
-        {pictures.map((f) => (
-          <figure key={f.place} className="kit-thumb">
-            {ui.files.get(f.place) !== undefined ? <img src={ui.files.get(f.place)} alt={`${club.name}: ${fileName(f.place)}`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
-            <figcaption>{fileName(f.place)}</figcaption>
-          </figure>
-        ))}
+      <div className="kit-slots">
+        {pieces.map((piece) => {
+          const picture = piece.place !== undefined ? ui.files.get(piece.place) : undefined;
+          const thumb = (
+            <figure className="kit-thumb">
+              {piece.place === undefined
+                ? <span className="kit-thumb-blank is-empty" aria-hidden="true">+</span>
+                : picture !== undefined ? <img src={picture} alt={`${club.name}: ${fileName(piece.place)}`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
+              <figcaption><b>{piece.title}</b> · {piece.place !== undefined ? fileName(piece.place) : 'none yet'}</figcaption>
+            </figure>
+          );
+          if (!project) return <div key={piece.key} className="kit-drop">{thumb}</div>;
+          return (
+            <PictureDrop
+              key={piece.key} label={`${piece.title}: choose, drop or paste a picture`} disabled={busy !== null}
+              pick={busy === piece.key ? 'Putting it in...' : piece.place === undefined ? 'Choose a picture...' : 'Another picture...'}
+              onFile={take(piece)} onSaid={(s) => setSaid({ ...s, text: `${piece.title}: ${s.text}` })}
+            >
+              {thumb}
+            </PictureDrop>
+          );
+        })}
       </div>
+      {others.length > 0 && (
+        <div className="kits-thumbs" aria-label="Its other pictures">
+          {others.map((place) => (
+            <figure key={place} className="kit-thumb">
+              {ui.files.get(place) !== undefined ? <img src={ui.files.get(place)} alt={`${club.name}: ${fileName(place)}`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
+              <figcaption>{fileName(place)}</figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+      {staged !== null && (
+        <div className="kit-staged" role="group" aria-label={`The new picture: ${staged.piece.title}`}>
+          <figure className="kit-thumb">
+            {staged.address !== null ? <img src={staged.address} alt={`The new picture: ${staged.piece.title}`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
+            <figcaption>The new one · {staged.file.name}</figcaption>
+          </figure>
+          <div className="kit-staged-said">
+            <p>
+              {instead !== undefined
+                ? `${staged.piece.title}: the folder has ${fileName(instead)} already. The new picture can go in its place${staged.piece.add.kind === 'reference' ? ', and the kits that show it then show the new one' : ''}.`
+                : `${staged.piece.title}: the new picture.`}
+            </p>
+            <p>
+              <button type="button" className="imp-btn is-primary" disabled={busy !== null} onClick={() => put(staged.piece, staged.file, instead ?? null)}>
+                {busy !== null ? 'Putting it in...' : instead !== undefined ? `Put it in place of ${fileName(instead)}` : 'Put it in'}
+              </button>{' '}
+              <button type="button" className="imp-btn is-quiet" disabled={busy !== null} onClick={() => setStaged(null)}>Leave it</button>
+            </p>
+          </div>
+        </div>
+      )}
+      {said !== null && <p className={said.warn ? 'imp-note is-warn' : 'kit-said'} role={said.warn ? 'alert' : 'status'}>{said.text}</p>}
       <p className="hint">
-        A picture of a real kit is named by its kit: home, away, goalkeeper (or keeper, gk), third or fourth, as a png, jpg or webp (home.jpg, away-back.png). Press &quot;Look in the library again&quot; after dropping pictures in.
+        {project
+          ? 'A picture goes in on its tile: choose one, drop one onto the tile, or click the tile and paste one (Ctrl+V). It is put into the folder under its kit\'s name (home.png, away.jpg), the crest as crest.png. A crest is a PNG on a see-through background; a WebP or an SVG is saved as a PNG first. A picture that would take another\'s place waits for a second click. Pictures put into the folder by hand count too (named home, away, goalkeeper or keeper or gk, third or fourth): press "Look in the library again" after.'
+          : 'A picture of a real kit is named by its kit: home, away, goalkeeper (or keeper, gk), third or fourth, as a png, jpg or webp (home.jpg, away-back.png). Press "Look in the library again" after dropping pictures in.'}
       </p>
     </section>
   );
@@ -679,8 +989,7 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
   const pictures = useMemo(() => (folder?.files ?? []).map((f) => f.place).filter((p) => p !== crest), [folder, crest]);
   const crests = useMemo(() => (folder?.files ?? []).map((f) => f.place).filter((p) => p.toLowerCase().endsWith('.png') && slotOfPicture(p) === null), [folder]);
   // The picture a kit of a slot starts from: the first of its name, a picture of the front before one of the back.
-  const pictureFor = (slot: number): string | undefined =>
-    pictures.find((p) => slotOfPicture(p) === slot && !/back/i.test(fileName(p))) ?? pictures.find((p) => slotOfPicture(p) === slot);
+  const pictureFor = (slot: number): string | undefined => slotPicture(pictures, slot);
   const starters = club.free.flatMap((slot) => {
     const place = pictureFor(slot);
     return place === undefined ? [] : [{ slot, place }];
@@ -700,7 +1009,7 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
     if (designs.length > 0) onWant(designs);
   }, [wanted, onWant]);
   const references = [...new Set([...rows.map((r) => r.kit.pieces?.reference), ...starters.map((s) => s.place), ...restarts.values()].filter((p): p is string => p !== undefined && pictures.includes(p)))];
-  const shownFiles = [...new Set([...references, ...(crest !== undefined ? [crest] : []), ...(folder?.files ?? []).filter((f) => slotOfPicture(f.place) !== null).map((f) => f.place)])];
+  const shownFiles = [...new Set([...references, ...(folder?.files ?? []).map((f) => f.place)])];
   const filesKey = shownFiles.join('\n');
   const colorsKey = references.join('\n');
   useEffect(() => {
@@ -712,6 +1021,11 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
 
   const can = project !== undefined;
   const madeByHand = rows.some((row) => row.kit.pieces !== undefined);
+  /** A change to a kit as it is when the change is made, what is waiting to be written included. */
+  const edit = (slot: number) => (fn: (kit: ClubKit) => ClubKit): void => {
+    const current = waiting.current.get(slot) ?? latest.current.club.kits.find((r) => r.slot === slot)?.kit;
+    if (current !== undefined) change(fn(current));
+  };
   return (
     <>
       <header className="page-head">
@@ -720,7 +1034,7 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
           <Dotted parts={[`team ${club.teamId}`, `made like ${club.like.name}`, club.league]} />
         </p>
       </header>
-      <FolderNote club={club} ui={ui} project={project !== undefined} />
+      <FolderNote club={club} ui={ui} project={can} onMoved={(from, to) => write((state) => movedPicture(state, from, to))} />
       {club.error !== null && <p className="imp-note is-warn" role="alert">Its kits cannot be written: {club.error}</p>}
       {ui.error !== null && (
         <p className="imp-note is-warn" role="alert">
@@ -739,7 +1053,7 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
             <KitCard
               key={row.slot} club={club} row={row} picture={ui.pictures.get(previewKey(designs[rows.indexOf(row)]!, ui.library))} failed={ui.error !== null}
               ui={ui} pictures={pictures} crests={crests}
-              {...(can ? { onChange: change, onRemove: () => write((state) => removeKit(state, club.design, club.source, row.slot)) } : {})}
+              {...(can ? { onChange: change, onEdit: edit(row.slot), onRemove: () => write((state) => removeKit(state, club.design, club.source, row.slot)) } : {})}
               {...(can && restarts.has(row.slot)
                 ? { restart: { place: restarts.get(row.slot)!, onDo: (colors: readonly PictureColor[]) => write((state) => setKit(state, club.design, club.source, startKit(row.slot, restarts.get(row.slot)!, colors, crest))) } }
                 : {})}
@@ -772,7 +1086,7 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
       )}
       {starters.length === 0 && club.free.length > 0 && (
         <p className="hint">
-          To start {rows.length === 0 ? 'a kit' : 'another kit'}, drop a picture of the real kit into its folder, named by the kit ({club.free.map(kitSlotName).join(', ')}).
+          To start {rows.length === 0 ? 'a kit' : 'another kit'}, put a picture of the real kit on its tile above ({club.free.map(kitSlotName).join(', ')}): choose one, drop one or paste one.
         </p>
       )}
       <p className="hint">
@@ -812,6 +1126,20 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
     [ctx, state, working, kits.library],
   );
   const open = team === null ? plan.clubs[0] : plan.clubs.find((c) => c.teamId === team);
+  useEffect(() => {
+    // A picture dropped beside a tile would have the browser open it in place of the app. A tile that takes it says so first.
+    const beside = (e: DragEvent): void => {
+      if (e.defaultPrevented || e.dataTransfer === null || !e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', beside);
+    window.addEventListener('drop', beside);
+    return () => {
+      window.removeEventListener('dragover', beside);
+      window.removeEventListener('drop', beside);
+    };
+  }, []);
 
   if (plan.clubs.length === 0) {
     return (

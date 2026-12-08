@@ -92,15 +92,32 @@ describe('Kits screen', () => {
     const html = page(kitsHref(NILE), state, { ...LIB, colors: new Map([[HOME, READ]]) });
     const text = visibleText(html);
     expect(text).toContain('Its folder in the kit library: C:\\compforge\\data\\kits\\library\\clubs\\20001 Nile City');
-    expect(text).toContain('crest.png away.png home.jpg');
+    // A tile for the crest and for each kit, with the picture the folder has for it.
+    expect(text).toContain('Crest · crest.png Another picture... Home kit · home.jpg Another picture... Away kit · away.png Another picture... + Goalkeeper kit · none yet Choose a picture... + Third kit · none yet Choose a picture... + Fourth kit · none yet Choose a picture...');
     // One button for each kit the folder has a picture of; one whose colours are not read yet waits for them.
     expect(html).toContain('>Start the home kit from home.jpg</button>');
     expect(html).toMatch(/<button type="button" class="imp-btn is-primary" disabled="" title="Its colours are being read">Start the away kit from away.png \(reading its colours\.\.\.\)<\/button>/);
     // Delta Stars has no picture: it is told where they go.
     const stars = words(kitsHref(STARS), state);
-    expect(stars).toContain('No crest.png yet: drop the club\'s crest there, a PNG on a see-through background.');
-    expect(stars).toContain('To start a kit, drop a picture of the real kit into its folder, named by the kit (home, away, goalkeeper, third, fourth).');
+    expect(stars).toContain('+ Crest · none yet Choose a picture... + Home kit · none yet Choose a picture...');
+    expect(stars).toContain('To start a kit, put a picture of the real kit on its tile above (home, away, goalkeeper, third, fourth): choose one, drop one or paste one.');
     expect(stars).not.toContain('Start the');
+  });
+
+  it('has a tile for its crest and each of its kits where a picture goes in, and a way to add a logo on a kit\'s card', () => {
+    const html = page(kitsHref(NILE), withBoth, { ...LIB, colors: new Map([[HOME, READ], [AWAY, READ]]) });
+    const text = visibleText(html);
+    // Six tiles, each a place to drop or paste a picture into, with a button that opens the file picker.
+    expect(html.match(/<div class="kit-drop" tabindex="0" role="group" aria-label="[^"]+: choose, drop or paste a picture"/g)).toHaveLength(6);
+    for (const title of ['Crest', 'Home kit', 'Away kit', 'Goalkeeper kit', 'Third kit', 'Fourth kit']) expect(html).toContain(`aria-label="${title}: choose, drop or paste a picture"`);
+    expect(text).toContain('A picture goes in on its tile: choose one, drop one onto the tile, or click the tile and paste one (Ctrl+V).');
+    expect(text).toContain('A picture that would take another\'s place waits for a second click.');
+    // On each kit's card a maker's logo and a sponsor's logo can come from a file too: two kits, two of each.
+    expect(text.split("Add a maker's logo from a file...").length - 1).toBe(2);
+    expect(text.split("Add a sponsor's logo from a file...").length - 1).toBe(2);
+    expect(html.match(/<input type="file" accept="image\/\*" hidden="" tabindex="-1"\/>/g)).toHaveLength(6 + 2 * 2);
+    // A club with no kit has the six tiles and nothing else to pick a file with.
+    expect(page(kitsHref(STARS), state).match(/<input type="file"/g)).toHaveLength(6);
   });
 
   it('a draft says what it still needs, and that the club wears the like-club\'s kit until then', () => {
@@ -190,11 +207,11 @@ describe('Kits screen', () => {
       const refused = crest({ seeThrough: false, note: 'The kit maker would refuse it: it has no see-through background (every pixel of it is solid), so it would show as a square on the shirt.' });
       const text = words(kitsHref(NILE), state, { ...LIB, ...crests(refused), ...shown('none') });
       // The folder of this made-up library has a crest.png of its own, which is shown under it.
-      expect(text).toContain('so it would show as a square on the shirt. crest.png away.png home.jpg');
+      expect(text).toContain('so it would show as a square on the shirt. Crest · crest.png Another picture... Home kit · home.jpg');
       expect(text).not.toContain('Use it');
       const none = crest({ file: null, width: null, height: null, seeThrough: null, sha256: null, page: null, note: 'its Wikipedia page has no picture at the top of its infobox' });
       expect(words(kitsHref(NILE), state, { ...LIB, ...crests(none) })).toContain(
-        "No crest from Wikipedia: its Wikipedia page has no picture at the top of its infobox. crest.png",
+        'No crest from Wikipedia: its Wikipedia page has no picture at the top of its infobox. Crest · crest.png',
       );
       expect(words(kitsHref(NILE), state, { ...LIB, ...crests(null) })).toContain('No crest has been read for it from its Wikipedia page yet. The scraper reads them: npm run scraper -- crests EG');
       expect(words(kitsHref(NILE), state, { ...LIB, crestsError: 'The desktop window cannot read the world database yet.' })).toContain(

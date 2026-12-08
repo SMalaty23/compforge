@@ -2,7 +2,8 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import { missingClubTables, projectCrests, type WorldClubCrest, type WorldData } from '@compforge/engine';
 import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, refreshBlocker, startRoute } from './workspace/source.ts';
-import type { CrestPicture, KitLibrary, KitPicture, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
+import type { CrestPicture, KitLibrary, KitPicture, LibraryAdd, LibraryAdded, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
+import { libraryPicture } from './workspace/pictures.ts';
 import { NO_REFRESH, type Decision, type RefreshState } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
@@ -368,16 +369,17 @@ export function App(): ReactNode {
   const madeKey = madeForLibrary.map((c) => c.team).join(',');
   const libraryClubs = useRef(madeForLibrary);
   libraryClubs.current = madeForLibrary;
-  const readLibrary = useCallback((): void => {
-    void (async () => {
-      try {
-        setKitLibrary(await currentSource().kitLibrary(libraryClubs.current));
-        setKitLibraryError(null);
-      } catch (e) {
-        setKitLibraryError(e instanceof Error ? e.message : String(e));
-      }
-    })();
+  const reloadLibrary = useCallback(async (): Promise<void> => {
+    try {
+      setKitLibrary(await currentSource().kitLibrary(libraryClubs.current));
+      setKitLibraryError(null);
+    } catch (e) {
+      setKitLibraryError(e instanceof Error ? e.message : String(e));
+    }
   }, []);
+  const readLibrary = useCallback((): void => {
+    void reloadLibrary();
+  }, [reloadLibrary]);
   useEffect(() => {
     if (madeKey !== '') readLibrary();
   }, [madeKey, readLibrary]);
@@ -428,6 +430,23 @@ export function App(): ReactNode {
     readLibrary();
     readCrests();
   }, [readLibrary, readCrests]);
+  // Samer's pick on the Kits screen: a picture into the library. It is in the library as read again when this is done,
+  // so the screen shows it and a kit can name it at once.
+  const addPicture = useCallback(async (add: LibraryAdd, file: Blob, replace: string | null): Promise<LibraryAdded> => {
+    const ready = await libraryPicture(file, add.kind);
+    let added: LibraryAdded;
+    try {
+      added = await currentSource().addKitPicture(add, replace, ready.bytes);
+    } catch (e) {
+      // Another picture is where it would go: the screen shows it, and the second click is offered.
+      if ((e as { status?: number }).status === 409) await reloadLibrary();
+      throw e;
+    }
+    await reloadLibrary();
+    // A crest.png that came this way stands otherwise against the crest from Wikipedia now.
+    if (add.kind === 'crest') readCrests();
+    return ready.converted !== undefined ? { ...added, converted: ready.converted } : added;
+  }, [reloadLibrary, readCrests]);
 
   // Pictures of the library to show, and the colours read from pictures of real kits, each asked for once.
   const [libraryFiles, setLibraryFiles] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -532,8 +551,8 @@ export function App(): ReactNode {
     library: kitLibrary, libraryError: kitLibraryError, onLibrary: lookAgain,
     files: libraryFiles, onWantFiles: wantFiles,
     colors: pictureColors, onWantColors: wantColors,
-    crests, crestsError, crestPictures, onWantCrest: wantCrest, onUseCrest: putCrest,
-  }), [kitPictures, kitError, wantKits, kitLibrary, kitLibraryError, lookAgain, libraryFiles, wantFiles, pictureColors, wantColors, crests, crestsError, crestPictures, wantCrest, putCrest]);
+    crests, crestsError, crestPictures, onWantCrest: wantCrest, onUseCrest: putCrest, onAddPicture: addPicture,
+  }), [kitPictures, kitError, wantKits, kitLibrary, kitLibraryError, lookAgain, libraryFiles, wantFiles, pictureColors, wantColors, crests, crestsError, crestPictures, wantCrest, putCrest, addPicture]);
 
   // A new place starts at the top. Picking a round, an object on the board or a league of a country is not a new place.
   const place = route.screen === 'world' ? `world:${route.key}`

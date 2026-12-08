@@ -21,6 +21,14 @@
  *                                 write the crests of the clubs its crests.json lists into its
  *                                 crests folder as l<team id>.png. Answers with the tool's own
  *                                 report. Nothing is painted over.
+ *   POST /__kits/add?kind=...     Samer's pick on the Kits screen: the picture that is the body
+ *                                 into the library, as what the address says (`libraryAddQuery`
+ *                                 in src/workspace/kits.ts): a picture of a club's real kit
+ *                                 (`clubs/<its folder>/home.jpg`), its crest (`crest.png`), a
+ *                                 maker's or a sponsor's logo (`makers/<name>.png`). The kit
+ *                                 maker looks at it first and refuses what painting would
+ *                                 refuse. Nothing is written over unless the address names the
+ *                                 picture it replaces (his second click).
  *
  * Like the other dev plugins this exists only in the Vite dev server (`apply: 'serve'`). The
  * built desktop app cannot run the tool yet: there the command line does
@@ -31,17 +39,20 @@
  * export whose name was checked. It reads the sample kit set (reference/kits) and the kit
  * library and never changes them. What it writes goes into data/kits/preview or into the
  * export's own folder, never into the reference data. The library is written to only to make
- * a club's empty folder.
+ * a club's empty folder, and to put in a picture Samer picked, dropped or pasted on the Kits screen.
  */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IncomingMessage } from 'node:http';
 import type { Plugin } from 'vite';
-import type { KitLibrary, KitLibraryFile, KitPreviewAnswer, PictureColor } from '../src/workspace/kits.ts';
+import {
+  KIT_PICTURE_NAMES, kitOfPicture, MAX_LIBRARY_PICTURE, pictureKind,
+  type KitLibrary, type KitLibraryFile, type KitPictureName, type KitPreviewAnswer, type LibraryAdd, type LibraryAdded, type PictureColor,
+} from '../src/workspace/kits.ts';
 import { exportsRoot, exportTarget } from './reference-data.ts';
 
 const REPO = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
@@ -66,6 +77,7 @@ export const MAX_DESIGNS = 96;
 const MAX_PICTURES = 1200;
 const PREVIEW_TIMEOUT = 2 * 60 * 1000;
 const COLORS_TIMEOUT = 60 * 1000;
+const CHECK_TIMEOUT = 60 * 1000;
 /** A kit at full size takes about a quarter of a second (Egypt's 60 in 16 seconds). The time allowed is for many leagues at once on a slow machine. */
 const PAINT_TIMEOUT = 30 * 60 * 1000;
 /** A few dozen designs of a few lines each, or the clubs of a few leagues. */
@@ -239,6 +251,149 @@ export function pictureColors(place: unknown, root: string = libraryRoot()): Pro
 }
 
 // ---------------------------------------------------------------------------
+// a picture into the library (Samer's pick on the Kits screen)
+// ---------------------------------------------------------------------------
+
+/** What a picture to put in is called in a sentence. */
+const ADD_WORDS: Readonly<Record<LibraryAdd['kind'], string>> = {
+  reference: 'A picture of a kit', crest: 'A crest', maker: "A maker's logo", sponsor: "A sponsor's logo",
+};
+const KIND_WORDS = { png: 'PNG', jpg: 'JPEG', webp: 'WebP' } as const;
+
+/** What a call to put a picture in has to say, from its address; or why it does not. */
+export function parseLibraryAdd(q: URLSearchParams): { add: LibraryAdd; replace: string | null } | { error: string } {
+  const kind = q.get('kind');
+  const replace = q.get('replace');
+  if (replace !== null && !isLibraryPlace(replace)) return { error: `${JSON.stringify(replace)} is not a place in the kit library` };
+  if (kind === 'maker' || kind === 'sponsor') {
+    const name = (q.get('name') ?? '').trim().replace(/\.png$/i, '').trim();
+    if (name === '' || name.length > 80 || BAD_NAME.test(name)) {
+      return { error: 'a logo goes in under a name, as the library is to know it: up to 80 letters, none of \\ / : * ? " < > |, and not ending in a dot' };
+    }
+    return { add: { kind, name }, replace };
+  }
+  if (kind === 'reference' || kind === 'crest') {
+    const team = Number(q.get('team') ?? '');
+    if (!Number.isInteger(team) || team <= 0 || team > 999_999_999) return { error: '"team" has to be the team id of a club CompForge makes' };
+    const club = q.get('club') ?? String(team);
+    if (club.length > 200) return { error: '"club" has to be the club\'s name' };
+    if (kind === 'crest') return { add: { kind, team, club }, replace };
+    const slot = q.get('slot');
+    if (slot === null || !(KIT_PICTURE_NAMES as readonly string[]).includes(slot)) return { error: `"slot" is the kit the picture is of: ${KIT_PICTURE_NAMES.join(', ')}` };
+    return { add: { kind, team, club, slot: slot as KitPictureName }, replace };
+  }
+  return { error: '"kind" is what the picture is to be: reference, crest, maker or sponsor' };
+}
+
+/** What the kit maker says about a picture before it goes into the library: its size, and what looks wrong in it. */
+export interface PictureCheck {
+  width: number;
+  height: number;
+  warnings: string[];
+}
+/** Has the kit maker look at a picture; rejects with its sentence, and `refused` set when it looked and said no. */
+export type CheckPicture = (kind: LibraryAdd['kind'], file: string) => Promise<PictureCheck>;
+
+/** The kit maker's own look at a picture (`kits.py check`), which refuses what painting a kit with it would refuse. */
+export const checkPicture: CheckPicture = async (kind, file) => {
+  const answer = JSON.parse(await runTool(['check', kind, file], CHECK_TIMEOUT)) as PictureCheck;
+  return { width: answer.width, height: answer.height, warnings: answer.warnings };
+};
+
+/** Why a picture was not put in, with the status the dev server answers. */
+const refusal = (status: number, message: string): Error => Object.assign(new Error(message), { status });
+
+/**
+ * Samer's pick on the Kits screen: a picture into the kit library, as what `add` says.
+ *
+ * Where it goes: a picture of a club's real kit is `clubs/<its folder>/<the kit>.<png, jpg or webp,
+ * the file's own kind>`, its crest `clubs/<its folder>/crest.png`, a logo `makers/<name>.png` or
+ * `sponsors/<name>.png`. The club's folder is made when it has none, as the library makes one for
+ * every made club.
+ *
+ * Refused, with nothing written: what is not a PNG, JPEG or WebP (a crest or a logo only a PNG),
+ * what is larger than 24 MB, what the kit maker refuses (a crest or a maker's logo with no
+ * see-through background, nothing in it or too small; a file that is no picture), and a picture
+ * that would write over another unless `replace` names it (his second click). A picture of a kit
+ * that replaces one of another kind of file has another name, and the one it replaces goes.
+ *
+ * When the kit maker cannot run (no Python, no Pillow) the picture still goes in, with a warning
+ * that it is not checked: the screen then cannot paint either, and says so.
+ */
+export async function addToLibrary(root: string, add: LibraryAdd, replace: string | null, bytes: Uint8Array, check: CheckPicture = checkPicture): Promise<LibraryAdded> {
+  const what = ADD_WORDS[add.kind];
+  if (bytes.length === 0) throw refusal(400, 'No picture came with the call.');
+  if (bytes.length > MAX_LIBRARY_PICTURE) throw refusal(413, `${what} goes into the library up to ${MAX_LIBRARY_PICTURE / 1024 / 1024} MB, and this is ${Math.ceil(bytes.length / 1024 / 1024)} MB.`);
+  const kind = pictureKind(bytes);
+  if (kind === null) throw refusal(415, `${what} goes into the library as a PNG${add.kind === 'reference' ? ', a JPEG or a WebP' : ''}, and this is none of those.`);
+  if (add.kind !== 'reference' && kind !== 'png') throw refusal(415, `${what} goes into the library as a PNG on a see-through background, and this is a ${KIND_WORDS[kind]}.`);
+
+  const club = add.kind === 'reference' || add.kind === 'crest' ? add : null;
+  const library = listLibrary(root, club !== null ? [{ team: club.team, name: club.club }] : []);
+  let folder: string;
+  let files: readonly KitLibraryFile[];
+  if (club !== null) {
+    const there = library.clubs.find((c) => c.team === club.team);
+    if (there === undefined) throw refusal(500, `The kit library has no folder for team ${club.team}.`);
+    ({ folder, files } = there);
+  } else {
+    folder = add.kind === 'maker' ? 'makers' : 'sponsors';
+    files = add.kind === 'maker' ? library.makers : library.sponsors;
+  }
+  const name = add.kind === 'reference' ? `${add.slot}.${kind}` : add.kind === 'crest' ? 'crest.png' : `${add.name}.png`;
+  let place = `${folder}/${name}`;
+  if (!isLibraryPlace(place, [add.kind])) throw refusal(400, `${place} cannot be a place in the kit library.`);
+
+  // Two names that differ only in their letters' case are one file on Windows.
+  const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+  let replaced: string | null = null;
+  if (replace !== null) {
+    const old = files.find((f) => f.place === replace);
+    if (old === undefined) throw refusal(409, `${replace} is not in the kit library any more, so nothing was put in its place.`);
+    const fits = add.kind === 'reference' ? kitOfPicture(old.place) === add.slot : same(old.place, place);
+    if (!fits) throw refusal(400, `${place} cannot go in place of ${replace}.`);
+    replaced = old.place;
+    // Written over under its own name, letters and all.
+    if (same(old.place, place)) place = old.place;
+  }
+  const taken = files.find((f) => same(f.place, place));
+  if (taken !== undefined && (replaced === null || !same(taken.place, replaced))) {
+    throw refusal(409, `${taken.place} is there already. Only a second click puts another picture in its place.`);
+  }
+
+  // The kit maker looks at it where it is no part of the library yet.
+  const warnings: string[] = [];
+  let checked: PictureCheck | null = null;
+  const work = mkdtempSync(path.join(os.tmpdir(), 'compforge-add-'));
+  try {
+    const probe = path.join(work, `picture.${kind}`);
+    writeFileSync(probe, bytes);
+    try {
+      checked = await check(add.kind, probe);
+      warnings.push(...checked.warnings);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if ((e as { refused?: boolean }).refused === true) throw refusal(422, message);
+      warnings.push(`The kit maker could not look at it, so it is not checked: ${message}`);
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+
+  // Written whole or not at all: the kit maker never finds half a picture.
+  const file = path.join(root, ...place.split('/'));
+  const part = `${file}.part`;
+  try {
+    writeFileSync(part, bytes);
+    renameSync(part, file);
+  } finally {
+    rmSync(part, { force: true });
+  }
+  if (replaced !== null && !same(replaced, place)) rmSync(path.join(root, ...replaced.split('/')), { force: true });
+  return { place, replaced, width: checked?.width ?? null, height: checked?.height ?? null, warnings };
+}
+
+// ---------------------------------------------------------------------------
 // previews
 // ---------------------------------------------------------------------------
 
@@ -376,7 +531,10 @@ export function toolError(stderr: string, stdout: string): string {
   return lines.at(-1) ?? 'The kit maker stopped without saying why.';
 }
 
-/** Run the tool and hand back what it printed. Rejects with a sentence when it cannot run or says no. */
+/**
+ * Run the tool and hand back what it printed. Rejects with a sentence when it cannot run or says
+ * no; when it ran and said no in its own words, the error has `refused` set.
+ */
 export function runTool(args: readonly string[], timeout: number): Promise<string> {
   const sample = kitsSample();
   const argv = [TOOL, ...(sample === null ? [] : ['--sample', sample]), '--library', libraryRoot(), ...args];
@@ -387,7 +545,8 @@ export function runTool(args: readonly string[], timeout: number): Promise<strin
         return reject(new Error(`The kit maker is a Python tool, and "${pythonCommand()}" was not found. Install Python 3.11 or newer with Pillow (python -m pip install pillow).`));
       }
       if (error.killed === true) return reject(new Error('The kit maker took too long and was stopped.'));
-      return reject(new Error(toolError(stderr, stdout)));
+      const refused = `${stderr}\n${stdout}`.split(/\r?\n/).some((l) => l.trim().startsWith('kits: '));
+      return reject(Object.assign(new Error(toolError(stderr, stdout)), { refused }));
     });
   });
 }
@@ -468,6 +627,31 @@ export function paintExport(folder: string, exportsDir: string = exportsRoot(), 
   return inTurn(() => runTool(['paint', path.dirname(list.path)], PAINT_TIMEOUT));
 }
 
+/** The bytes of a call's body, up to `max`; or why there are none. */
+function readBytes(req: IncomingMessage, max: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let refused = false;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > max) {
+        if (!refused) reject(Object.assign(new Error(`A picture goes into the library up to ${max / 1024 / 1024} MB, and this is larger.`), { status: 413 }));
+        refused = true;
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('error', () => {
+      if (!refused) reject(Object.assign(new Error('the picture did not arrive whole'), { status: 400 }));
+      refused = true;
+    });
+    req.on('end', () => {
+      if (!refused) resolve(Buffer.concat(chunks));
+    });
+  });
+}
+
 /** The JSON body of a call, or why there is none. */
 function readJson(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
@@ -529,6 +713,17 @@ export function kitsData(): Plugin {
         if (parts.length === 2 && parts[0] === 'paint') {
           req.resume();
           paintExport(parts[1]!).then((report) => say(200, report), failed);
+          return undefined;
+        }
+        if (parts.length === 1 && parts[0] === 'add') {
+          const asked = parseLibraryAdd(new URL(req.url ?? '/', 'http://localhost').searchParams);
+          if ('error' in asked) {
+            req.resume();
+            return say(400, asked.error);
+          }
+          readBytes(req, MAX_LIBRARY_PICTURE)
+            .then((bytes) => addToLibrary(libraryRoot(), asked.add, asked.replace, bytes))
+            .then(json, failed);
           return undefined;
         }
         if (parts.length !== 1 || !['preview', 'library', 'picture', 'colors'].includes(parts[0]!)) return say(400, 'bad request');

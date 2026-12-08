@@ -472,6 +472,127 @@
   overflow-wrap: anywhere;
 }
 
+/* A tile of the club's folder: its crest or a kit's picture, where a picture is chosen, dropped or pasted. */
+.kit-slots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.kit-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border: 1px dashed transparent;
+  border-radius: var(--radius-sm);
+  background: rgb(255 255 255 / 2%);
+}
+
+.kit-slots .kit-drop {
+  width: 116px;
+}
+
+.kit-drop:focus-visible,
+.kit-drop:focus-within {
+  outline: none;
+  border-color: var(--line);
+}
+
+/* A picture being dragged over it. */
+.kit-drop.is-over {
+  border-color: var(--pitch);
+  background: var(--pitch-deep);
+}
+
+.kit-drop.is-busy {
+  opacity: 0.7;
+}
+
+/* On a kit's card: the button alone, a place to drop or paste a logo all the same. */
+.kit-drop.is-inline {
+  flex-direction: row;
+  align-items: center;
+  padding: 2px;
+  background: transparent;
+}
+
+.kit-drop-pick {
+  font-size: 12px;
+}
+
+.kit-thumb-blank.is-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px dashed var(--line);
+  font-family: var(--font-title);
+  font-size: 34px;
+  color: var(--muted);
+}
+
+.kit-thumb figcaption b {
+  font-family: var(--font);
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+/* A picture that was given and waits: beside the one it would replace, or for its name. */
+.kit-staged {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--pitch-deep);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+}
+
+.kit-staged-said {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kit-staged-said p {
+  margin: 0;
+}
+
+.kit-said {
+  margin: 0;
+  color: var(--pitch-soft);
+}
+
+.kit-logo-add {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* A logo that waits for its name takes the form's whole width. */
+.kitcard-form .kit-logo-add:has(.kit-staged) {
+  grid-column: 1 / -1;
+}
+
+.kit-staged input[type='text'] {
+  width: min(320px, 100%);
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+}
+
+.kit-staged input[type='text']:focus {
+  outline: none;
+  border-color: var(--pitch);
+}
+
 /* The club's crest from its Wikipedia page, above what is in its folder. */
 .kits-wikicrest {
   display: flex;

@@ -16,11 +16,13 @@ import {
   kitManifest, type ClubKits,
 } from '@compforge/engine';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { deflateSync } from 'node:zlib';
 import {
-  clubFolderName, CRESTS_FILE, designKey, isLibraryPlace, KITS_FILE, kitsSample, libraryFile, libraryRoot, listLibrary, MAX_DESIGNS, paintExport, parseLibraryAsk, parsePreview, pictureColors,
-  previewKits, previewRoot, pythonCommand, readLibraryPicture, runTool, teamOfFolder, toolError, toolStamp, type PreviewDesign,
+  addToLibrary, clubFolderName, CRESTS_FILE, designKey, isLibraryPlace, KITS_FILE, kitsSample, libraryFile, libraryRoot, listLibrary, MAX_DESIGNS, paintExport, parseLibraryAdd,
+  parseLibraryAsk, parsePreview, pictureColors, previewKits, previewRoot, pythonCommand, readLibraryPicture, runTool, teamOfFolder, toolError, toolStamp,
+  type CheckPicture, type PreviewDesign,
 } from '../dev/kits-data.ts';
-import { pngAddress } from '../src/workspace/kits.ts';
+import { libraryAddQuery, MAX_LIBRARY_PICTURE, pictureKind, pngAddress, type LibraryAdd } from '../src/workspace/kits.ts';
 import { REPO } from './helpers.ts';
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), 'compforge-dev-kits-'));
@@ -70,6 +72,35 @@ const DRESSED: PreviewDesign = {
   ...RED, crest: `clubs/${CLUB}/crest.png`, maker: { logo: 'makers/Maker.png', color: '#ffffff' }, sponsors: [{ logo: 'sponsors/Sponsor.png', on: 'front', width: 0.5, at: 0.4 }],
 };
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** A PNG of one colour with no see-through pixel, written here: what the kit maker refuses as a crest or a logo. */
+function solidPng(width: number, height: number): Buffer {
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes: Buffer): number => {
+    let c = 0xffffffff;
+    for (const b of bytes) c = table[(c ^ b) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(body));
+    return Buffer.concat([length, body, sum]);
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0);
+  head.writeUInt32BE(height, 4);
+  head[8] = 8; // 8 bits a channel
+  head[9] = 2; // red, green and blue: no alpha
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, 200)]);
+  return Buffer.concat([PNG, chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: height }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
+}
 
 describe('what the dev server takes for a preview', () => {
   it('is a list of designs, each written out whole so that one design is one name, with its pieces when it has them', () => {
@@ -177,6 +208,116 @@ describe('the kit library', () => {
   });
 });
 
+describe('a picture Samer gives the Kits screen, into the library', () => {
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+  const WEBP = Buffer.concat([Buffer.from('RIFF', 'latin1'), Buffer.from([20, 0, 0, 0]), Buffer.from('WEBPVP8 ', 'latin1')]);
+  const PICTURE = Buffer.concat([PNG, Buffer.from('a made-up picture', 'latin1')]);
+  const NILE: LibraryAdd = { kind: 'reference', team: 20001, club: 'Nile City', slot: 'home' };
+  const CREST: LibraryAdd = { kind: 'crest', team: 20001, club: 'Nile City' };
+  const FOLDER = path.join('clubs', '20001 Nile City');
+  /** The kit maker's look, made up: what it was asked to look at, as what. */
+  const looked: string[] = [];
+  const fine: CheckPicture = async (kind, file) => {
+    looked.push(`${kind} ${path.basename(file)} ${pictureKind(readFileSync(file))}`);
+    return { width: 300, height: 400, warnings: [] };
+  };
+  let n = 0;
+  const fresh = (): string => path.join(scratch, `add-${(n += 1)}`);
+
+  it('reads what a picture is to be from the address the app asks with', () => {
+    const adds: LibraryAdd[] = [NILE, { ...NILE, slot: 'goalkeeper' }, CREST, { kind: 'maker', name: 'Puma' }, { kind: 'sponsor', name: 'Nile Bank' }];
+    for (const add of adds) expect(parseLibraryAdd(new URLSearchParams(libraryAddQuery(add, null)))).toEqual({ add, replace: null });
+    expect(parseLibraryAdd(new URLSearchParams(libraryAddQuery(NILE, 'clubs/20001 Nile City/home.jpg')))).toEqual({ add: NILE, replace: 'clubs/20001 Nile City/home.jpg' });
+    // A logo's name may come with its ".png"; nothing a file name cannot hold.
+    expect(parseLibraryAdd(new URLSearchParams('kind=maker&name=Puma.png'))).toEqual({ add: { kind: 'maker', name: 'Puma' }, replace: null });
+    for (const bad of [
+      'kind=maker&name=a/b', 'kind=maker&name=', 'kind=sponsor&name=x.', 'kind=sponsor&name=a:b', 'kind=reference&team=20001&slot=shorts', 'kind=reference&team=x&slot=home',
+      'kind=crest', 'kind=kit&team=20001', 'kind=crest&team=20001&replace=../outside.png', 'kind=crest&team=20001&replace=clubs/x/notes.txt',
+    ]) {
+      expect(parseLibraryAdd(new URLSearchParams(bad)), bad).toHaveProperty('error');
+    }
+  });
+
+  it('tells the three kinds of picture the library takes by their first bytes', () => {
+    expect([pictureKind(PICTURE), pictureKind(JPEG), pictureKind(WEBP), pictureKind(Buffer.from('GIF89a', 'latin1')), pictureKind(new Uint8Array())]).toEqual(['png', 'jpg', 'webp', null, null]);
+  });
+
+  it('puts a picture in under the name the library knows it by, in the club\'s folder, which is made when it has none', async () => {
+    const root = fresh();
+    looked.length = 0;
+    expect(await addToLibrary(root, NILE, null, JPEG, fine)).toEqual({ place: 'clubs/20001 Nile City/home.jpg', replaced: null, width: 300, height: 400, warnings: [] });
+    expect(readFileSync(path.join(root, FOLDER, 'home.jpg'))).toEqual(JPEG);
+    // A picture of a kit keeps its own kind of file; a crest and a logo are PNGs.
+    expect((await addToLibrary(root, { ...NILE, slot: 'away' }, null, WEBP, fine)).place).toBe('clubs/20001 Nile City/away.webp');
+    expect((await addToLibrary(root, CREST, null, PICTURE, fine)).place).toBe('clubs/20001 Nile City/crest.png');
+    expect((await addToLibrary(root, { kind: 'maker', name: 'Puma' }, null, PICTURE, fine)).place).toBe('makers/Puma.png');
+    expect((await addToLibrary(root, { kind: 'sponsor', name: 'Nile Bank' }, null, PICTURE, fine)).place).toBe('sponsors/Nile Bank.png');
+    // A club's folder is the one its team id starts, whatever name it has.
+    mkdirSync(path.join(root, 'clubs', '20002 Old Name'));
+    expect((await addToLibrary(root, { kind: 'reference', team: 20002, club: 'New Name', slot: 'third' }, null, JPEG, fine)).place).toBe('clubs/20002 Old Name/third.jpg');
+    // The kit maker looked at each before it went in, as what it was to be; nothing half-written is left.
+    expect(looked).toEqual(['reference picture.jpg jpg', 'reference picture.webp webp', 'crest picture.png png', 'maker picture.png png', 'sponsor picture.png png', 'reference picture.jpg jpg']);
+    expect(readdirSync(path.join(root, FOLDER)).sort()).toEqual(['away.webp', 'crest.png', 'home.jpg']);
+    expect(readdirSync(path.join(root, 'clubs')).sort()).toEqual(['20001 Nile City', '20002 Old Name']);
+    expect(listLibrary(root).makers.map((f) => f.place)).toEqual(['makers/Puma.png']);
+  });
+
+  it('refuses what is not a picture the library takes, and writes nothing', async () => {
+    const root = fresh();
+    await expect(addToLibrary(root, NILE, null, Buffer.from('GIF89a...', 'latin1'), fine)).rejects.toMatchObject({
+      status: 415, message: 'A picture of a kit goes into the library as a PNG, a JPEG or a WebP, and this is none of those.',
+    });
+    await expect(addToLibrary(root, CREST, null, JPEG, fine)).rejects.toMatchObject({ status: 415, message: 'A crest goes into the library as a PNG on a see-through background, and this is a JPEG.' });
+    await expect(addToLibrary(root, { kind: 'sponsor', name: 'Bank' }, null, WEBP, fine)).rejects.toMatchObject({ status: 415 });
+    await expect(addToLibrary(root, NILE, null, new Uint8Array(), fine)).rejects.toMatchObject({ status: 400 });
+    await expect(addToLibrary(root, NILE, null, new Uint8Array(MAX_LIBRARY_PICTURE + 1), fine)).rejects.toMatchObject({ status: 413 });
+    expect(existsSync(root)).toBe(false);
+  });
+
+  it('writes over a picture only when the call names it: his second click', async () => {
+    const root = fresh();
+    const home = 'clubs/20001 Nile City/home.jpg';
+    await addToLibrary(root, NILE, null, JPEG, fine);
+    const again = Buffer.concat([JPEG, Buffer.from('another', 'latin1')]);
+    await expect(addToLibrary(root, NILE, null, again, fine)).rejects.toMatchObject({ status: 409, message: `${home} is there already. Only a second click puts another picture in its place.` });
+    expect(readFileSync(path.join(root, FOLDER, 'home.jpg'))).toEqual(JPEG);
+    expect(await addToLibrary(root, NILE, home, again, fine)).toMatchObject({ place: home, replaced: home });
+    expect(readFileSync(path.join(root, FOLDER, 'home.jpg'))).toEqual(again);
+    // In place of a picture of another kind of file it has a name of its own, and the one it replaces goes.
+    expect(await addToLibrary(root, NILE, home, PICTURE, fine)).toMatchObject({ place: 'clubs/20001 Nile City/home.png', replaced: home });
+    expect(readdirSync(path.join(root, FOLDER))).toEqual(['home.png']);
+    // Only in place of a picture of the same kit, and of one that is there.
+    await addToLibrary(root, { ...NILE, slot: 'away' }, null, JPEG, fine);
+    await expect(addToLibrary(root, NILE, 'clubs/20001 Nile City/away.jpg', JPEG, fine)).rejects.toMatchObject({ status: 400 });
+    await expect(addToLibrary(root, NILE, home, JPEG, fine)).rejects.toMatchObject({ status: 409, message: `${home} is not in the kit library any more, so nothing was put in its place.` });
+    // A crest or a logo only in place of the one of its name. A name in other letters is the same file on Windows: it is written over under its own name.
+    await addToLibrary(root, { kind: 'maker', name: 'Puma' }, null, PICTURE, fine);
+    await expect(addToLibrary(root, { kind: 'maker', name: 'PUMA' }, null, PICTURE, fine)).rejects.toMatchObject({ status: 409, message: 'makers/Puma.png is there already. Only a second click puts another picture in its place.' });
+    expect(await addToLibrary(root, { kind: 'maker', name: 'PUMA' }, 'makers/Puma.png', PICTURE, fine)).toMatchObject({ place: 'makers/Puma.png', replaced: 'makers/Puma.png' });
+    await expect(addToLibrary(root, { kind: 'maker', name: 'Adidas' }, 'makers/Puma.png', PICTURE, fine)).rejects.toMatchObject({ status: 400 });
+    expect(readdirSync(path.join(root, 'makers'))).toEqual(['Puma.png']);
+    expect(readdirSync(path.join(root, FOLDER)).sort()).toEqual(['away.jpg', 'home.png']);
+  });
+
+  it('puts in nothing the kit maker refuses, and a picture it could not look at with a warning', async () => {
+    const root = fresh();
+    const refuses: CheckPicture = async () => {
+      throw Object.assign(new Error('The crest has no see-through background: every pixel is solid.'), { refused: true });
+    };
+    await expect(addToLibrary(root, CREST, null, PICTURE, refuses)).rejects.toMatchObject({ status: 422, message: 'The crest has no see-through background: every pixel is solid.' });
+    expect(readdirSync(path.join(root, FOLDER))).toEqual([]);
+    const cannot: CheckPicture = async () => {
+      throw new Error('The kit maker is a Python tool, and "python" was not found.');
+    };
+    expect(await addToLibrary(root, CREST, null, PICTURE, cannot)).toEqual({
+      place: 'clubs/20001 Nile City/crest.png', replaced: null, width: null, height: null,
+      warnings: ['The kit maker could not look at it, so it is not checked: The kit maker is a Python tool, and "python" was not found.'],
+    });
+    const rim: CheckPicture = async () => ({ width: 120, height: 120, warnings: ['The crest: its edge is a dark rim.'] });
+    expect((await addToLibrary(root, CREST, 'clubs/20001 Nile City/crest.png', PICTURE, rim)).warnings).toEqual(['The crest: its edge is a dark rim.']);
+  });
+});
+
 describe('what the kit maker says when it stops', () => {
   it('is its own sentence, without its name in front', () => {
     expect(toolError('kits: There is no kits.json at C:\\x\\kits.json. An export has one when its project paints kits.\r\n', ''))
@@ -254,6 +395,25 @@ describe.skipIf(!hasTool)('the kit maker, run by the dev server on a made-up kit
     expect(colors[0]!.color).toMatch(/^#[0-9a-f]{6}$/);
     expect(colors[0]!.share).toBeGreaterThan(0.5);
     await expect(pictureColors('../outside.png')).rejects.toThrow('is not a place in the kit library');
+  });
+
+  it('has the kit maker look at a picture before it goes in, and refuses what painting a kit with it would refuse', async () => {
+    const root = path.join(scratch, 'add-looked-at');
+    const crest = readFileSync(path.join(LIBRARY, 'clubs', CLUB, 'crest.png'));
+    expect(await addToLibrary(root, { kind: 'crest', team: 20001, club: 'Nile City' }, null, crest)).toEqual({
+      place: 'clubs/20001 Nile City/crest.png', replaced: null, width: 120, height: 120, warnings: [],
+    });
+    expect(await addToLibrary(root, { kind: 'reference', team: 20001, club: 'Nile City', slot: 'home' }, null, readFileSync(path.join(LIBRARY, 'clubs', CLUB, 'home.jpg')))).toMatchObject({
+      place: 'clubs/20001 Nile City/home.jpg', width: 40, height: 60, warnings: [],
+    });
+    await expect(addToLibrary(root, { kind: 'maker', name: 'Box' }, null, solidPng(200, 120))).rejects.toMatchObject({
+      status: 422, message: expect.stringContaining("The maker's logo has no see-through background"),
+    });
+    expect(existsSync(path.join(root, 'makers', 'Box.png'))).toBe(false);
+    // A sponsor's logo with no see-through background is painted as a box: it goes in, and that is said.
+    const box = await addToLibrary(root, { kind: 'sponsor', name: 'Box' }, null, solidPng(200, 120));
+    expect(box).toMatchObject({ place: 'sponsors/Box.png', width: 200, height: 120 });
+    expect(box.warnings).toEqual(["The sponsor's logo has no see-through background, so it is painted as a box with its background in it. A PNG with a transparent background shows the logo alone."]);
   });
 
   it('paints the kits an export lists into its kits folder, a folder for each team, and never over them', async () => {

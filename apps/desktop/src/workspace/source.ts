@@ -11,8 +11,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { WorldData } from '@compforge/engine';
 import {
-  pngAddress, type CrestPicture, type CrestPictureAnswer, type CrestsLoad, type CrestUse, type KitLibrary, type KitPicture, type KitPreviewAnswer, type PictureColor,
-  type PreviewKitDesign,
+  libraryAddQuery, pngAddress, type CrestPicture, type CrestPictureAnswer, type CrestsLoad, type CrestUse, type KitLibrary, type KitPicture, type KitPreviewAnswer,
+  type LibraryAdd, type LibraryAdded, type PictureColor, type PreviewKitDesign,
 } from './kits.ts';
 import { NO_REFRESH, type Decision, type RefreshState, type WorldLoad } from './world.ts';
 
@@ -71,6 +71,13 @@ export interface DataSource {
   /** The main colours of a picture of the kit library, as the kit maker reads them. */
   kitColors(place: string): Promise<PictureColor[]>;
   /**
+   * Samer's pick on the Kits screen: a picture into the kit library, as what `add` says (a picture
+   * of a club's real kit, its crest, a maker's or a sponsor's logo). Nothing is written over unless
+   * `replace` names the picture it goes in place of. Rejects with a sentence, and the dev server's
+   * status (`status`): 409 when another picture is where it would go.
+   */
+  addKitPicture(add: LibraryAdd, replace: string | null, bytes: Uint8Array): Promise<LibraryAdded>;
+  /**
    * Have the kit maker paint the kits an export lists (its kits.json) into its `kits` folder, a
    * folder for each team. `folder` is the export's folder under `exports/`. Returns the kit
    * maker's own report. Nothing is painted over.
@@ -124,6 +131,9 @@ const tauriSource: DataSource = {
     throw new Error(NO_KITS_IN_THE_WINDOW);
   },
   kitColors: async () => {
+    throw new Error(NO_KITS_IN_THE_WINDOW);
+  },
+  addKitPicture: async () => {
     throw new Error(NO_KITS_IN_THE_WINDOW);
   },
   crests: async () => ({ state: 'none', file: null, message: NO_WORLD_IN_THE_WINDOW }),
@@ -200,6 +210,11 @@ const devServerSource: DataSource = {
     return `data:${picture.type};base64,${picture.base64}`;
   },
   kitColors: async (place) => (await askKits<{ colors: PictureColor[] }>('colors', { place })).colors,
+  addKitPicture: async (add, replace, bytes) => {
+    const res = await fetch(`/__kits/add?${libraryAddQuery(add, replace)}`, { method: 'POST', body: bytes as BodyInit });
+    if (!res.ok) throw Object.assign(new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`), { status: res.status });
+    return (await res.json()) as LibraryAdded;
+  },
   paintKits: async (folder) => {
     const res = await fetch(`/__kits/paint/${encodeURIComponent(folder)}`, { method: 'POST' });
     const text = await res.text();
