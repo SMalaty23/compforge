@@ -182,11 +182,12 @@ describe('Kits screen', () => {
     it('is not offered when the kit maker would refuse it, or when there is none', () => {
       const refused = crest({ seeThrough: false, note: 'The kit maker would refuse it: it has no see-through background (every pixel of it is solid), so it would show as a square on the shirt.' });
       const text = words(kitsHref(NILE), state, { ...LIB, ...crests(refused), ...shown('none') });
-      expect(text).toContain('it would show as a square on the shirt. Drop a crest.png with a see-through background into its folder yourself.');
+      // The folder of this made-up library has a crest.png of its own, which is shown under it.
+      expect(text).toContain('so it would show as a square on the shirt. crest.png away.png home.jpg');
       expect(text).not.toContain('Use it');
       const none = crest({ file: null, width: null, height: null, seeThrough: null, sha256: null, page: null, note: 'its Wikipedia page has no picture at the top of its infobox' });
       expect(words(kitsHref(NILE), state, { ...LIB, ...crests(none) })).toContain(
-        "No crest from Wikipedia: its Wikipedia page has no picture at the top of its infobox. Drop the club's crest into its folder yourself, as crest.png.",
+        "No crest from Wikipedia: its Wikipedia page has no picture at the top of its infobox. crest.png",
       );
       expect(words(kitsHref(NILE), state, { ...LIB, ...crests(null) })).toContain('No crest has been read for it from its Wikipedia page yet. The scraper reads them: npm run scraper -- crests EG');
       expect(words(kitsHref(NILE), state, { ...LIB, crestsError: 'The desktop window cannot read the world database yet.' })).toContain(

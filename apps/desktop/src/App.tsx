@@ -389,9 +389,10 @@ export function App(): ReactNode {
   const crestsAsked = useRef(false);
   const crestAsked = useRef(new Set<string>());
   const readCrests = useCallback((): void => {
-    crestAsked.current = new Set();
-    setCrestPictures(new Map());
     void currentSource().crests().then((load) => {
+      // The pictures are asked for again: a crest can be another picture now, and a crest.png can have been dropped in by hand.
+      crestAsked.current = new Set();
+      setCrestPictures(new Map());
       setCrests(new Map(load.state === 'ready' ? load.clubs.map((c) => [c.club, c]) : []));
       setCrestsError(load.state === 'ready' ? null : load.message);
     }, (e: unknown) => setCrestsError(e instanceof Error ? e.message : String(e)));

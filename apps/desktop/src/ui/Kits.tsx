@@ -502,9 +502,11 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
   const [failed, setFailed] = useState<string | null>(null);
   const { onWantCrest, onUseCrest } = ui;
   const shown = crest?.file ?? null;
+  // Asked for again whenever it is missing: the app forgets the pictures when it reads the crests again.
+  const missing = picture === undefined;
   useEffect(() => {
-    if (shown !== null) onWantCrest(club.source, club.teamId);
-  }, [shown, club.source, club.teamId, onWantCrest]);
+    if (shown !== null && missing) onWantCrest(club.source, club.teamId);
+  }, [shown, missing, club.source, club.teamId, onWantCrest]);
 
   if (ui.crests === null) {
     return ui.crestsError !== null ? <p className="imp-note is-warn">Its crest from Wikipedia cannot be shown: {ui.crestsError}</p> : null;
@@ -518,7 +520,7 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
     );
   }
   if (crest.file === null) {
-    return <p className="imp-note kits-wikicrest-none">No crest from Wikipedia: {crest.note ?? 'its page gave none'}. Drop the club&apos;s crest into its folder yourself, as crest.png.</p>;
+    return <p className="imp-note kits-wikicrest-none">No crest from Wikipedia: {crest.note ?? 'its page gave none'}.</p>;
   }
   const use = (replace: boolean): void => {
     setBusy(true);
@@ -547,7 +549,7 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
           {crest.page !== null && <span className="muted"> Its page says who made it and under which licence.</span>}
         </p>
         {picture !== undefined && 'error' in picture && <p className="imp-note is-warn">The picture cannot be shown: {picture.error}</p>}
-        {!usable && <p className="imp-note is-warn">{crest.note ?? 'The kit maker would refuse it.'} Drop a crest.png with a see-through background into its folder yourself.</p>}
+        {!usable && <p className="imp-note is-warn">{crest.note ?? 'The kit maker would refuse it.'}</p>}
         {usable && library === 'same' && <p className="kit-status is-real">This is its crest.png</p>}
         {usable && project && library === 'none' && (
           <p>
