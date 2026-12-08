@@ -546,3 +546,13 @@ The rules are in CLAUDE.md §4B, the screen in its §7. In short:
 - In the Builder a row "Clubs of a nation (no league)" shows the nation's pool as the dry run reads it and takes the clubs to add.
 
 That a pool is a new special league for the competition, with a teamnationlinks row for each club, is the paper's (§2.10). That CompForge writes it is Samer's answer. The list's id, what its row in leagues.txt holds and which teams can be added are Claude's reading of "look at what exists and copy it". **Not known:** whether a club of a pool has to play in the league of its list (stock has both), what a list's country and level do, and whether FET and the game take a new list. **Not built:** making a club for a pool. No African club is in the game, so a CAF pool can only be tried with clubs of other nations standing in until clubs are made for it, and that waits for question 5.
+
+## An exit that adds a way in (8 Dec 2026)
+
+The paper has the row a league or a cup needs in a continental competition (§2.5: "Egypt Cup winner → CAF Confederation Cup, or the next league team"; §2.7: "This is the CAF Champions League row for each league") and puts both on the cup's side, as entry blocks. Since 8 Dec 2026 they can also be asked for from the other side. Samer picked "Exit adds the way in" on 7 Dec 2026 (CLAUDE.md §12 item 42; its §7 has the screen).
+
+- A board has a block "Exit · continental" for the top places of a league table or the winner of the final. It names a continental competition of the project and writes nothing in its own.
+- Its form says which row that competition needs: `FillFromLeagueMaxFromCountry` league, n, n for n places of a table, and `FillFromCompTableBackupLeague` this competition, league, 1 for the winner. A button adds the row to that competition's "Who enters", in front of the rows that bring a whole league. Nothing is added without the button.
+- Once the row is there, the form names the clubs it brings, as the resolver seats them.
+- That the cap is the number of places is Claude's, read off the paper's own example ("2, cap 2") and the AFC Champions League's four rows. A cap that Samer sets by hand on the row is kept.
+- The readings are the paper's INFERRED ones, as before: a row with a cap takes the league's next clubs that are not in, and the clubs of a competition this one depends on are left out. So places below the top only come out as wired in the lower cup of a pair.
