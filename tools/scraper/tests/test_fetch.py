@@ -353,6 +353,61 @@ class FetcherTest(unittest.TestCase):
         first.close()
         self.assertEqual(self.get(other).text, "y")
 
+    # -- files that are not pages ------------------------------------------------------------
+
+    # Not a real picture: bytes that are not text, so that a file kept as text would show it.
+    PICTURE = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
+
+    def test_a_file_is_kept_as_the_bytes_the_site_sent(self) -> None:
+        url = self.world.answer("/pictures/badge.png", Reply(200, {"content-type": "image/png"}, self.PICTURE))
+        with self.fetcher() as fetcher:
+            got = fetcher.get_file(url, ["image/png"])
+        self.assertEqual((got.body, got.kind, got.cached, got.final_url), (self.PICTURE, "image/png", False, url))
+        kept = list((self.cache / HOST).glob("pictures_badge.png-*.png"))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0].read_bytes(), self.PICTURE)
+        meta = json.loads(kept[0].with_name(kept[0].stem + ".meta.json").read_text(encoding="utf-8"))
+        self.assertEqual((meta["contentType"], meta["bytes"]), ("image/png", len(self.PICTURE)))
+
+        def no_network(*_args: object) -> Reply:
+            raise AssertionError("offline must not ask")
+
+        # The second time it comes from the cache, and offline too.
+        offline = Fetcher(self.cache, hosts=[HOST], offline=True, transport=no_network)
+        again = offline.get_file(url, ["image/png", "image/jpeg"])
+        self.assertEqual((again.body, again.cached), (self.PICTURE, True))
+        with self.assertRaises(NotCached):
+            offline.get_file(f"https://{HOST}/pictures/never.png", ["image/png"])
+        self.assertEqual(self.world.urls(), [ROBOTS_URL, url])
+
+    def test_a_file_of_another_kind_is_refused_and_not_kept(self) -> None:
+        url = self.world.answer("/pictures/page.png", html("<p>not a picture</p>"))
+        with self.fetcher() as fetcher, self.assertRaises(FetchError) as caught:
+            fetcher.get_file(url, ["image/png"])
+        self.assertIn("text/html", str(caught.exception))
+        self.assertEqual(list((self.cache / HOST).glob("pictures_page*")), [])
+        # A file the cache holds as another kind than asked for is not handed over either.
+        picture = self.world.answer("/pictures/badge.jpg", Reply(200, {"content-type": "image/jpeg"}, self.PICTURE))
+        with self.fetcher() as fetcher:
+            fetcher.get_file(picture, ["image/jpeg"])
+            with self.assertRaises(FetchError):
+                fetcher.get_file(picture, ["image/png"])
+
+    def test_a_file_keeps_the_rules_a_page_keeps(self) -> None:
+        packed = self.world.answer("/pictures/packed.png", Reply(200, {"content-type": "image/png", "content-encoding": "gzip"}, gzip.compress(self.PICTURE)))
+        closed = self.world.answer("/private/scan.pdf", Reply(200, {"content-type": "application/pdf"}, b"%PDF"))
+        refused = self.world.answer("/pictures/refused.png", Reply(403, {"content-type": "text/html"}, b"<p>Use the API</p>"))
+        with self.fetcher() as fetcher:
+            self.assertEqual(fetcher.get_file(packed, ["image/png"]).body, self.PICTURE)
+            with self.assertRaises(NotAllowed):  # robots.txt closes /private/*.pdf
+                fetcher.get_file(closed, ["application/pdf"])
+            with self.assertRaises(NotAllowed):
+                fetcher.get_file(f"https://{HOST}/pictures/badge.png?width=250", ["image/png"])
+            with self.assertRaises(Blocked) as caught:
+                fetcher.get_file(refused, ["image/png"])
+        self.assertIn("Use the API", str(caught.exception))
+        self.assertNotIn(closed, self.world.urls())
+
 
 if __name__ == "__main__":
     unittest.main()

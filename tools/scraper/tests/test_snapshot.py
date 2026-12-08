@@ -108,6 +108,23 @@ class SnapshotTest(unittest.TestCase):
 
     # -- keeping -----------------------------------------------------------------------
 
+    def test_a_reading_from_before_the_crests_keeps_its_fingerprint(self) -> None:
+        # Samer's own world.db was read before crests were: the table that came with them changes nothing until it holds a crest.
+        conn = self.loaded()
+        with_table = snapshot.digest(conn)
+        conn.execute("DROP TABLE club_assets")
+        self.assertEqual(snapshot.digest(conn), with_table)
+        conn.close()
+        conn = self.open()  # the table is made again
+        conn.execute("INSERT INTO club_assets (club_id, crest_png, sha256, fetched) VALUES ('manual:harbour', 'crests/x.png', 'ab', '2026-12-08T10:00:00Z')")
+        crest = snapshot.digest(conn)
+        self.assertNotEqual(crest, with_table)
+        # Samer's word on it and the day it was read are not facts about the world; the picture is.
+        conn.execute("UPDATE club_assets SET approved = 1, fetched = '2026-12-09T10:00:00Z'")
+        self.assertEqual(snapshot.digest(conn), crest)
+        conn.execute("UPDATE club_assets SET sha256 = 'cd'")
+        self.assertNotEqual(snapshot.digest(conn), crest)
+
     def test_an_empty_database_is_not_kept(self) -> None:
         conn = self.open()
         self.assertTrue(snapshot.is_empty(conn))

@@ -5,12 +5,15 @@
     world.py crawl <seed>...         read a country's leagues from Wikipedia: pages into data/cache,
                                      a bundle into data/bundles, the bundle into data/world.db
     world.py crawl <seed> --offline  the same from the pages already in the cache, with no network
+    world.py crests <country>...     read the crests of a country's clubs from their Wikipedia pages:
+                                     pictures into data/crests, a row for each club into data/world.db
+    world.py crests <country> --offline   the same from the pages and pictures already in the cache
     world.py snapshots               list the snapshots kept next to the database
 
-A `load` or a `crawl` that changes what the database says about the world keeps a snapshot of it
-afterwards, in snapshots/ next to the database (snapshot.py).
+A `load`, a `crawl` or a `crests` that changes what the database says about the world keeps a
+snapshot of it afterwards, in snapshots/ next to the database (snapshot.py).
 
-Only `crawl` reaches the network, and only through fetch.py.
+Only `crawl` and `crests` reach the network, and only through fetch.py.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from . import crests as crest_reader
 from . import db, snapshot
 from . import wikipedia as wiki
 from .bundle import Bundle, BundleError, load_bundle, parse_bundle, read_bundle
@@ -64,6 +68,11 @@ def _parser() -> argparse.ArgumentParser:
     crawling.add_argument("--cache", type=Path, default=None, help="where pages are kept (default: cache/ next to the database)")
     crawling.add_argument("--bundles", type=Path, default=None, help="where bundles are written (default: bundles/ next to the database)")
     crawling.add_argument("--no-load", action="store_true", help="write the bundle and leave the database alone")
+    crests = commands.add_parser("crests", help="read the crests of a country's clubs from their Wikipedia pages")
+    crests.add_argument("countries", nargs="+", help="the codes of countries the database has (EG)")
+    crests.add_argument("--offline", action="store_true", help="ask the network for nothing: take the pages and pictures kept in the cache")
+    crests.add_argument("--refresh", action="store_true", help="ask for every page and picture again instead of taking it from the cache")
+    crests.add_argument("--cache", type=Path, default=None, help="where pages and pictures are kept (default: cache/ next to the database)")
     return parser
 
 
@@ -164,6 +173,55 @@ def _crawl(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int
     return 0
 
 
+def _crests(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int:
+    """The crests of the clubs of each country, from their Wikipedia pages. Nothing is written into the
+    database unless every country could be read to the end; the pictures read are kept either way."""
+    if not path.exists():
+        print(f"{path} is not there yet. Read a country first: world.py crawl EG", file=sys.stderr)
+        return 1
+    try:
+        conn = db.connect(path)
+    except db.WorldDbError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    try:
+        codes = list(dict.fromkeys(code.upper() for code in args.countries))
+        for code in codes:
+            if not crest_reader.clubs_of(conn, code):
+                print(f"Nothing was read. The database has no club of {code} in a season: read the country first (world.py crawl {code}).", file=sys.stderr)
+                return 2
+        cache = args.cache if args.cache is not None else path.parent / "cache"
+        reports: list[crest_reader.Report] = []
+        try:
+            with Fetcher(cache, hosts=[wiki.HOST, wiki.MEDIA_HOST], offline=args.offline, refresh=args.refresh, say=print, **network) as fetcher:
+                for code in codes:
+                    print(f"{code}: the crests of {db.plural(len(crest_reader.clubs_of(conn, code)), 'club')}")
+                    reports.append(crest_reader.look_for_crests(conn, path, code, fetcher, say=print))
+                asked, kept = fetcher.asked, fetcher.from_cache
+        except FetchError as e:
+            print(f"The reading stopped, and nothing was written into the database. {e}", file=sys.stderr)
+            print(f"What it had read is kept in {cache}: run it again to go on from there.", file=sys.stderr)
+            return 3
+
+        print(f"Asked the sites {db.plural(asked, 'time')}; {kept} came from the cache ({cache}).")
+        snapshots = _Snapshots(conn, path, "crests " + " ".join(codes), network.get("now"))
+        try:
+            crest_reader.write_crests(conn, [row for report in reports for row in report.rows])
+        finally:
+            snapshots.after()
+        folder = path.parent / crest_reader.FOLDER
+        for report in reports:
+            looked = len(report.outcomes)
+            print(f"{report.country_id}: {report.usable} of {looked} clubs have a crest the kit maker takes, kept in {folder}.")
+            for outcome in report.outcomes:
+                if not outcome.usable:
+                    print(f"  look at this: {outcome.name}: {outcome.said}")
+        print(f"Database: {path}")
+        return 0
+    finally:
+        conn.close()
+
+
 def main(argv: list[str] | None = None, *, network: dict[str, Any] | None = None) -> int:
     """`network` is for the tests: a made-up site and clock for the fetcher instead of the real ones."""
     _utf8_output()
@@ -172,6 +230,8 @@ def main(argv: list[str] | None = None, *, network: dict[str, Any] | None = None
 
     if args.command == "crawl":
         return _crawl(args, path, network or {})
+    if args.command == "crests":
+        return _crests(args, path, network or {})
 
     if args.command in ("show", "snapshots") and not path.exists():
         print(f"{path} is not there yet. Fill it first: world.py crawl EG (or world.py load <bundle.json>)")

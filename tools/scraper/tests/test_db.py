@@ -96,6 +96,27 @@ class WorldDbTest(unittest.TestCase):
         code, _out, err = self.run_cli_on(path, "load", str(self.bundle_file(sample.bundle())))
         self.assertEqual((code, err), (0, ""))
 
+    def test_a_database_of_version_3_gets_the_crest_table(self) -> None:
+        # A file as version 3 made it: no club_assets. Samer's own world.db of 3 Dec 2026 is older still (version 2).
+        path = self.dir / "world.db"
+        conn = db.connect(path)
+        conn.execute("INSERT INTO countries (country_id, name, source) VALUES ('ZZ', 'Testland', 'manual')")
+        conn.execute("INSERT INTO clubs (club_id, country_id, name, source, source_id) VALUES ('manual:a', 'ZZ', 'A', 'manual', 'a')")
+        conn.execute("DROP TABLE club_assets")
+        conn.execute("PRAGMA user_version = 3")
+        conn.commit()
+        conn.close()
+        conn = db.connect(path)
+        self.addCleanup(conn.close)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], SCHEMA_VERSION)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM club_assets").fetchone()[0], 0)
+        self.assertEqual(conn.execute("SELECT name FROM clubs").fetchone()[0], "A")
+        # A crest row belongs to a club of the file, and is approved or not.
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO club_assets (club_id) VALUES ('manual:nobody')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO club_assets (club_id, approved) VALUES ('manual:a', 2)")
+
     def test_a_database_from_a_newer_version_is_left_alone(self) -> None:
         path = self.dir / "world.db"
         db.connect(path).close()

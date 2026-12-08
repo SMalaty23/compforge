@@ -1,7 +1,9 @@
 """The one module that reaches the network (CLAUDE.md section 9).
 
 A page is asked for once and kept on disk, so a crawl that stops can go on where it was,
-and world.db can be built again with no network at all (`offline=True` never asks).
+and world.db can be built again with no network at all (`offline=True` never asks). A file
+that is not a page (a club's crest, `get_file`) is asked for and kept the same way, as the
+bytes the site sent.
 
 The rules it keeps, whatever the caller asks for:
 
@@ -96,6 +98,19 @@ class Page:
     #: True when this run did not have to ask the site for it.
     cached: bool
     #: Where a redirect of the site led, when it did.
+    final_url: str
+
+
+@dataclass(frozen=True)
+class File:
+    """A file that is not a page: its bytes as the site sent them, unpacked when they came packed."""
+
+    url: str
+    body: bytes
+    #: Its content type, as the site said it: "image/png".
+    kind: str
+    fetched: str
+    cached: bool
     final_url: str
 
 
@@ -264,6 +279,24 @@ def _retry_after(value: str | None, now: datetime) -> float | None:
     return max(0.0, (when - now).total_seconds())
 
 
+#: The file a body is kept in, by its content type. Anything else is kept as text (".txt").
+_EXTENSIONS = {
+    "text/html": ".html",
+    "application/json": ".json",
+    "text/plain": ".txt",
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/svg+xml": ".svg",
+}
+
+
+def _kind(reply: Reply) -> str:
+    """The content type of an answer, without its parameters: "text/html"."""
+    return reply.headers.get("content-type", "").split(";")[0].strip().lower()
+
+
 def _excerpt(body: bytes) -> str:
     """The first words of what a site sent with a refusal: it often says what it wants."""
     text = re.sub(r"<[^>]*>", " ", body[:4000].decode("utf-8", errors="replace"))
@@ -364,8 +397,8 @@ class Fetcher:
             return None
         return meta if isinstance(meta, dict) and meta.get("url") == url else None
 
-    def _cached(self, url: str) -> Page | None:
-        """The page as the cache has it; Missing when the cache knows the site has no such page."""
+    def _cached_raw(self, url: str) -> tuple[dict[str, object], bytes] | None:
+        """What the cache has for an address and its bytes; Missing when the cache knows the site has no such page."""
         meta = self._meta(url)
         if meta is None:
             return None
@@ -376,17 +409,24 @@ class Fetcher:
             body = (folder / str(meta.get("body"))).read_bytes()
         except OSError:
             return None
+        return meta, body
+
+    def _cached(self, url: str) -> Page | None:
+        """The page as the cache has it; Missing when the cache knows the site has no such page."""
+        raw = self._cached_raw(url)
+        if raw is None:
+            return None
+        meta, body = raw
         return Page(url=url, text=body.decode("utf-8", errors="replace"), fetched=str(meta.get("fetched")), cached=True, final_url=str(meta.get("finalUrl") or url))
 
-    def _store(self, url: str, status: int, reply: Reply | None, text: str | None, final_url: str) -> str:
+    def _store(self, url: str, status: int, reply: Reply | None, data: bytes | None, final_url: str) -> str:
         folder, stem = self._files(url)
         folder.mkdir(parents=True, exist_ok=True)
         fetched = _utc(self._now())
         meta: dict[str, object] = {"url": url, "status": status, "fetched": fetched, "finalUrl": final_url}
-        if text is not None and reply is not None:
-            kind = reply.headers.get("content-type", "").split(";")[0].strip().lower()
-            ext = {"text/html": ".html", "application/json": ".json", "text/plain": ".txt"}.get(kind, ".txt")
-            data = text.encode("utf-8")
+        if data is not None and reply is not None:
+            kind = _kind(reply)
+            ext = _EXTENSIONS.get(kind, ".txt")
             meta.update({"body": stem + ext, "contentType": kind, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
             self._write(folder / (stem + ext), data)
         self._write(folder / f"{stem}.meta.json", (json.dumps(meta, indent=1) + "\n").encode("utf-8"))
@@ -466,10 +506,11 @@ class Fetcher:
             log.write(json.dumps(line) + "\n")
 
     @staticmethod
-    def _text(reply: Reply) -> str:
+    def _body(reply: Reply) -> bytes:
+        """The bytes of an answer, unpacked when they came packed with gzip."""
         body = reply.body
         if len(body) > MAX_BYTES:
-            raise FetchError(f"The answer is larger than {MAX_BYTES // 1_000_000} MB, which no page this crawl reads is.")
+            raise FetchError(f"The answer is larger than {MAX_BYTES // 1_000_000} MB, which no page or picture this crawl reads is.")
         if reply.headers.get("content-encoding", "").strip().lower() == "gzip":
             inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
             try:
@@ -478,6 +519,11 @@ class Fetcher:
                 raise FetchError(f"The answer said it was gzip and is not ({e}).") from e
             if inflater.unconsumed_tail:
                 raise FetchError(f"The answer unpacks to more than {MAX_BYTES * 5 // 1_000_000} MB, which no page this crawl reads does.")
+        return body
+
+    @classmethod
+    def _text(cls, reply: Reply) -> str:
+        body = cls._body(reply)
         match = re.search(r"charset=([\w-]+)", reply.headers.get("content-type", ""), re.IGNORECASE)
         try:
             return body.decode(match.group(1) if match else "utf-8", errors="replace")
@@ -504,7 +550,7 @@ class Fetcher:
             if reply.status != 200:
                 raise Blocked(f"robots.txt of {host} could not be read (it said {reply.status}), so nothing is asked of {host}.")
             text = self._text(reply)
-            self._store(url, 200, reply, text, url)
+            self._store(url, 200, reply, text.encode("utf-8"), url)
             self._say(f"  read {url}")
         rules = Robots(text)
         delay = rules.delay(PRODUCT)
@@ -519,6 +565,34 @@ class Fetcher:
             raise NotAllowed(f"{url}: robots.txt of {parts.netloc} closes this address to programs")
 
     # -- what callers use ---------------------------------------------------------
+
+    def _answered(self, url: str) -> tuple[Reply, str]:
+        """The site's 200 for an address, and where its redirects led. robots.txt is obeyed for the address
+        and for every address a redirect leads to. Raises Missing (no such page; that is kept), Blocked (a
+        refusal: stop the crawl), NotAllowed or FetchError."""
+        self._permitted(url)
+        target = url
+        for _hop in range(MAX_REDIRECTS + 1):
+            reply = self._ask(target)
+            if reply.status in (301, 302, 303, 307, 308):
+                target = self._clean(urllib.parse.urljoin(target, reply.headers.get("location", "")))
+                self._permitted(target)  # a redirect is followed only to an address that could have been asked for
+                continue
+            break
+        else:
+            raise FetchError(f"{url}: the site sent the crawl on more than {MAX_REDIRECTS} times")
+
+        if reply.status == 200:
+            return reply, target
+        if reply.status in (404, 410):
+            self._store(url, reply.status, None, None, target)
+            self._this_run.add(url)
+            raise Missing(f"{url}: the site has no such page (it said {reply.status})")
+        said = _excerpt(reply.body)
+        raise Blocked(
+            f"{urllib.parse.urlsplit(target).netloc} refused {target} (it said {reply.status}). The crawl stops here; nothing was worked around."
+            + (f' What it sent: "{said}"' if said else "")
+        )
 
     def get(self, url: str) -> Page:
         """A page, from the cache when it is there.
@@ -536,30 +610,40 @@ class Fetcher:
         if self.offline:
             raise NotCached(f"{url} is not in the cache ({self.cache}). Run the crawl once without --offline.")
 
-        self._permitted(url)
-        target = url
-        for _hop in range(MAX_REDIRECTS + 1):
-            reply = self._ask(target)
-            if reply.status in (301, 302, 303, 307, 308):
-                target = self._clean(urllib.parse.urljoin(target, reply.headers.get("location", "")))
-                self._permitted(target)  # a redirect is followed only to an address that could have been asked for
-                continue
-            break
-        else:
-            raise FetchError(f"{url}: the site sent the crawl on more than {MAX_REDIRECTS} times")
+        reply, target = self._answered(url)
+        text = self._text(reply)
+        fetched = self._store(url, 200, reply, text.encode("utf-8"), target)
+        self._this_run.add(url)
+        self._say(f"  read {url}")
+        return Page(url=url, text=text, fetched=fetched, cached=False, final_url=target)
 
-        if reply.status == 200:
-            text = self._text(reply)
-            fetched = self._store(url, 200, reply, text, target)
-            self._this_run.add(url)
-            self._say(f"  read {url}")
-            return Page(url=url, text=text, fetched=fetched, cached=False, final_url=target)
-        if reply.status in (404, 410):
-            self._store(url, reply.status, None, None, target)
-            self._this_run.add(url)
-            raise Missing(f"{url}: the site has no such page (it said {reply.status})")
-        said = _excerpt(reply.body)
-        raise Blocked(
-            f"{urllib.parse.urlsplit(target).netloc} refused {target} (it said {reply.status}). The crawl stops here; nothing was worked around."
-            + (f' What it sent: "{said}"' if said else "")
-        )
+    def get_file(self, url: str, kinds: Iterable[str]) -> File:
+        """A file that is not a page, such as a picture, from the cache when it is there: the same rules as
+        `get`, and its bytes are kept as the site sent them. `kinds` are the content types it may be
+        ("image/png"); an answer of another kind is a FetchError and is not kept.
+        """
+        url = self._clean(url)
+        self._checked(url)
+        allowed = frozenset(kind.lower() for kind in kinds)
+        said = " or ".join(sorted(allowed))
+        if self.offline or not self.refresh or url in self._this_run:
+            raw = self._cached_raw(url)
+            if raw is not None:
+                meta, body = raw
+                kind = str(meta.get("contentType") or "")
+                if kind not in allowed:
+                    raise FetchError(f"{url} is kept as {kind or 'something of no named kind'}, not as {said}.")
+                self.from_cache += 1
+                return File(url=url, body=body, kind=kind, fetched=str(meta.get("fetched")), cached=True, final_url=str(meta.get("finalUrl") or url))
+        if self.offline:
+            raise NotCached(f"{url} is not in the cache ({self.cache}). Run it once without --offline.")
+
+        reply, target = self._answered(url)
+        kind = _kind(reply)
+        if kind not in allowed:
+            raise FetchError(f"{target}: the site sent {kind or 'something of no named kind'}, not {said}. It is not kept.")
+        body = self._body(reply)
+        fetched = self._store(url, 200, reply, body, target)
+        self._this_run.add(url)
+        self._say(f"  read {url}")
+        return File(url=url, body=body, kind=kind, fetched=fetched, cached=False, final_url=target)

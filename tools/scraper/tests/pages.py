@@ -82,6 +82,30 @@ def club_infobox(caption: str, rows: list[tuple[str, str]], kit_cell: str | None
     return box.replace("</tbody></table>", f"<tr>{kit_cell}</tr></tbody></table>")
 
 
+#: What the wiki adds to the address of every picture it shows: it only counts visits.
+VISITS = "?utm_source=en.wikipedia.org&amp;utm_campaign=parser&amp;utm_content=thumbnail"
+
+
+def crest_cell(file: str, width: int, height: int, src: str, srcset: list[str] | None = None, drawing: bool = False) -> str:
+    """The picture at the top of a club's infobox, as the wiki writes it: one size in `src`, more in
+    `srcset` ("<address> 2x"), the file's own size and kind, and a link to the file's page."""
+    page = f"https://en.wikipedia.org/wiki/File:{file}"
+    sizes = f' srcset="{", ".join(srcset)}"' if srcset else ""
+    kind = "drawing" if drawing else "bitmap"
+    return (
+        f'<tr><td colspan="2" class="infobox-image"><span class="mw-default-size" typeof="mw:File/Frameless">'
+        f'<a href="{page}" class="mw-file-description"><img resource="{page}" src="{src}" decoding="async"{sizes} '
+        f'data-file-width="{width}" data-file-height="{height}" data-file-type="{kind}" class="mw-file-element"/></a></span></td></tr>'
+    )
+
+
+def with_crest(text: str, cell: str) -> str:
+    """A page whose first infobox has `cell` as its first row."""
+    at = text.index('<table class="infobox')
+    body = text.index("<tbody>", at) + len("<tbody>")
+    return text[:body] + cell + text[body:]
+
+
 def wikitable(head: list[str], rows: list[list[str]], classes: str = "wikitable sortable") -> str:
     top = "".join(f"<th>{cell}</th>" for cell in head)
     body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)

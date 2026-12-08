@@ -43,8 +43,15 @@ REAL_WORLD: tuple[tuple[str, frozenset[str]], ...] = (
     ("standings", frozenset()),
     ("season_state", frozenset({"retrieved"})),
 )
+#: Tables added later, and counted only once they hold something, so that the fingerprint of a reading
+#: made before them is what it was. `approved` is what Samer decided and `fetched` the day of a reading.
+LATER_REAL_WORLD: tuple[tuple[str, frozenset[str]], ...] = (
+    ("club_assets", frozenset({"approved", "fetched"})),
+)
 #: What the game's side decided: not part of a snapshot.
 GAME_SIDE = ("fc_team_candidates", "fc_team_map")
+#: Columns of the real world's tables that hold a decision, and what a snapshot has in them instead.
+GAME_SIDE_COLUMNS = (("club_assets", "approved", 0),)
 
 #: The `what` of a snapshot that was kept because a reading was about to change a database no snapshot was equal to.
 AS_IT_WAS = "the database as it was before a reading"
@@ -74,7 +81,8 @@ def digest(conn: sqlite3.Connection) -> str:
     of an older reading.
     """
     sha = hashlib.sha256()
-    for table, skipped in REAL_WORLD:
+    later = [(table, skipped) for table, skipped in LATER_REAL_WORLD if _holds_rows(conn, table)]
+    for table, skipped in (*REAL_WORLD, *later):
         columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})") if row[1] not in skipped]
         rows = []
         for row in conn.execute(f"SELECT {', '.join(columns)} FROM {table}"):
@@ -83,6 +91,13 @@ def digest(conn: sqlite3.Connection) -> str:
         for line in sorted(rows):
             sha.update(line.encode("utf-8") + b"\n")
     return sha.hexdigest()
+
+
+def _holds_rows(conn: sqlite3.Connection, table: str) -> bool:
+    try:
+        return conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
+    except sqlite3.OperationalError:  # a file older than the table
+        return False
 
 
 def is_empty(conn: sqlite3.Connection) -> bool:
@@ -188,6 +203,8 @@ def keep(conn: sqlite3.Connection, db_path: str | Path, what: str, now: datetime
         conn.backup(copy)
         for table in GAME_SIDE:
             copy.execute(f"DELETE FROM {table}")
+        for table, column, value in GAME_SIDE_COLUMNS:
+            copy.execute(f"UPDATE {table} SET {column} = ?", (value,))
         _set_meta(copy, {"snapshot": name, "snapshot.taken": moment.strftime(_TAKEN), "snapshot.digest": now_digest, "snapshot.what": what})
         copy.commit()
         copy.execute("VACUUM")

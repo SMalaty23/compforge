@@ -1,9 +1,11 @@
 -- CompForge world database (CLAUDE.md section 9): data/world.db.
 --
 -- Who writes it: the scraper (tools/scraper) writes everything about the real world;
--- `compforge world match` and the app write the two fc_team_* tables. The app reads it.
+-- `compforge world match` and the app write the two fc_team_* tables, and the app marks a
+-- crest Samer put into the kit library (club_assets.approved). The app reads it.
 -- It can always be deleted and built again from the scraper's cache and bundle files,
--- except for the decisions in fc_team_map (status 'confirmed' and 'rejected').
+-- except for the decisions in fc_team_map (status 'confirmed' and 'rejected'). Crests are
+-- read again from the cache with `world.py crests <country> --offline`.
 --
 -- Ids are text. A country is its ISO 3166 code ('EG'; the four British associations are
 -- 'GB-ENG', 'GB-SCT', 'GB-WLS', 'GB-NIR'). A competition or a club is
@@ -167,6 +169,32 @@ CREATE TABLE IF NOT EXISTS fc_team_candidates (
   score      REAL NOT NULL,
   why        TEXT,
   PRIMARY KEY (club_id, rank)
+) WITHOUT ROWID;
+
+-- A club's crest, from the picture at the top of its page's infobox (CLAUDE.md section 10, KITS.md:
+-- `club_assets(crest_png, source, approved)`). One row for every club whose crest was looked for,
+-- with or without one: `note` says why there is none, or what is wrong with the one there is.
+CREATE TABLE IF NOT EXISTS club_assets (
+  club_id     TEXT PRIMARY KEY REFERENCES clubs (club_id),
+  -- The picture, a PNG, as a path from the database's folder ('crests/wikipedia_Q223566-1a2b3c4d5e6f.png').
+  -- NULL when there is none that can be had. A file there is never written over: another picture is another file.
+  crest_png   TEXT,
+  -- The address it was read from (a picture of upload.wikimedia.org), or the club's page when it has none.
+  source      TEXT,
+  -- 1 once Samer has put this very picture into the kit library ("Use it as its crest", the app's Kits screen).
+  -- A new picture of the crest starts at 0 again. What he decided is not part of a snapshot.
+  approved    INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
+  -- The wiki's page of the file, which says who made it and under which licence.
+  file_page   TEXT,
+  width       INTEGER,
+  height      INTEGER,
+  -- 1 when some of it is see-through, which a crest texture needs (the kit maker refuses one that is not).
+  see_through INTEGER CHECK (see_through IS NULL OR see_through IN (0, 1)),
+  -- SHA-256 of the picture's bytes.
+  sha256      TEXT,
+  -- When the picture was read from the site, as UTC.
+  fetched     TEXT,
+  note        TEXT
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS clubs_by_country ON clubs (country_id);

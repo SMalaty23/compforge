@@ -659,5 +659,90 @@ class KitDealTest(unittest.TestCase):
         self.assertEqual((page.kit_maker, page.sponsor, page.squad), ("Anchor", "Bay Ferries", HARBOUR_SQUAD))
 
 
+# A made-up crest of Harbour City, in the places the wiki keeps its pictures: an SVG drawing 190 x 253,
+# shown 250 and 500 pixels wide on the host a page names its thumbnails on.
+THUMB = "//thumb.wikimedia.org/wikipedia/en/thumb/a/ab/Harbour_City_crest.svg/{}px-Harbour_City_crest.svg.png" + pages.VISITS
+UPLOAD = "https://upload.wikimedia.org/wikipedia/en/thumb/a/ab/Harbour_City_crest.svg/{}px-Harbour_City_crest.svg.png"
+
+
+class CrestTest(unittest.TestCase):
+    def crest(self, cell: str) -> wiki.Crest | None:
+        return wiki.read_crest(pages.with_crest(pages.harbour_page(), cell))
+
+    def test_the_picture_at_the_top_of_the_infobox_in_the_sizes_the_page_shows(self) -> None:
+        crest = self.crest(pages.crest_cell("Harbour_City_crest.svg", 190, 253, THUMB.format(250), [THUMB.format(500) + " 2x"], drawing=True))
+        assert crest is not None
+        self.assertEqual((crest.file, crest.page, crest.width, crest.height, crest.drawing), ("Harbour_City_crest.svg", "https://en.wikipedia.org/wiki/File:Harbour_City_crest.svg", 190, 253, True))
+        # Asked of the host the Robot policy names, by the same path, and without what only counts visits.
+        self.assertEqual(crest.pictures, (wiki.Picture(UPLOAD.format(250), 250, 333, False), wiki.Picture(UPLOAD.format(500), 500, 666, False)))
+        self.assertEqual(crest.passed, ())
+        # 250 x 333 is large enough for a texture of 256: the smaller one is taken.
+        self.assertEqual(crest.pick(), crest.pictures[0])
+        # A wide crest is not: 250 x 105 is smaller than the texture on both sides, so the next size is taken.
+        wide = self.crest(pages.crest_cell("Harbour_City_crest.svg", 512, 215, THUMB.format(250), [THUMB.format(500) + " 2x"], drawing=True))
+        assert wide is not None
+        self.assertEqual((wide.pick().width, wide.pick().height), (500, 210))  # type: ignore[union-attr]
+
+    def test_a_small_file_is_shown_as_itself(self) -> None:
+        # A PNG of 316 x 316: the page shows a thumbnail 250 wide, and for twice the size the file itself.
+        original = "//upload.wikimedia.org/wikipedia/en/c/cd/Harbour_City_badge.png" + pages.VISITS.replace("thumbnail", "thumbnail_unscaled")
+        thumb = "//thumb.wikimedia.org/wikipedia/en/thumb/c/cd/Harbour_City_badge.png/250px-Harbour_City_badge.png" + pages.VISITS
+        crest = self.crest(pages.crest_cell("Harbour_City_badge.png", 316, 316, thumb, [original + " 2x"]))
+        assert crest is not None
+        self.assertEqual(
+            crest.pictures,
+            (
+                wiki.Picture("https://upload.wikimedia.org/wikipedia/en/thumb/c/cd/Harbour_City_badge.png/250px-Harbour_City_badge.png", 250, 250, False),
+                wiki.Picture("https://upload.wikimedia.org/wikipedia/en/c/cd/Harbour_City_badge.png", 316, 316, True),
+            ),
+        )
+        self.assertTrue(crest.pick().original)  # type: ignore[union-attr]
+        # A file smaller than the texture on both sides is shown as itself only, and taken as it is.
+        tiny = self.crest(pages.crest_cell("Harbour_City_badge.png", 200, 180, original))
+        assert tiny is not None
+        self.assertEqual([(p.width, p.height, p.original) for p in tiny.pictures], [(200, 180, True)])
+        self.assertEqual(tiny.pick(), tiny.pictures[0])
+
+    def test_what_is_never_asked_for(self) -> None:
+        crest = self.crest(
+            pages.crest_cell(
+                "Harbour_City_crest.svg", 190, 253,
+                # A thumbnail of a width that is no standard size: Wikimedia refuses it.
+                "//thumb.wikimedia.org/wikipedia/en/thumb/a/ab/Harbour_City_crest.svg/220px-Harbour_City_crest.svg.png",
+                [
+                    # An address that asks for something besides counting visits.
+                    "//upload.wikimedia.org/wikipedia/en/thumb/a/ab/Harbour_City_crest.svg/500px-Harbour_City_crest.svg.png?width=500 2x",
+                    # Another host altogether.
+                    "//pictures.example/Harbour_City_crest.png 3x",
+                    # The drawing itself.
+                    "//upload.wikimedia.org/wikipedia/en/a/ab/Harbour_City_crest.svg 4x",
+                ],
+                drawing=True,
+            )
+        )
+        assert crest is not None
+        self.assertEqual(crest.pictures, ())
+        self.assertIsNone(crest.pick())
+        self.assertEqual(len(crest.passed), 4)
+        for words in ("no standard size", "asks for something (width)", "not an address of Wikimedia's pictures", "the drawing itself (SVG)"):
+            self.assertTrue(any(words in why for why in crest.passed), words)
+
+    def test_no_picture_in_the_infobox(self) -> None:
+        self.assertIsNone(wiki.read_crest(pages.harbour_page()))
+        self.assertIsNone(wiki.read_crest(pages.page("Quarry Town", "Q9000014", "<p>No infobox at all.</p>")))
+        # A picture of a table inside the box (the kits) is not the crest.
+        kit_picture = '<tr><td><table><tr><td class="infobox-image"><img src="//upload.wikimedia.org/wikipedia/commons/1/1a/Kit_body.png" data-file-width="38" data-file-height="59"/></td></tr></table></td></tr>'
+        self.assertIsNone(self.crest(kit_picture))
+
+    def test_media_address(self) -> None:
+        self.assertEqual(
+            wiki.media_address("//thumb.wikimedia.org/wikipedia/commons/thumb/1/11/Crest.png/250px-Crest.png?utm_source=x&utm_content=y"),
+            ("https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Crest.png/250px-Crest.png", "250px-Crest.png"),
+        )
+        self.assertEqual(wiki.media_address("https://upload.wikimedia.org/wikipedia/en/8/87/Club_%282020%29.png"), ("https://upload.wikimedia.org/wikipedia/en/8/87/Club_%282020%29.png", "Club_(2020).png"))
+        self.assertIsInstance(wiki.media_address("http://upload.wikimedia.org/wikipedia/en/8/87/Club.png"), str)
+        self.assertIsInstance(wiki.media_address("//upload.wikimedia.org/static/images/logo.png"), str)
+
+
 if __name__ == "__main__":
     unittest.main()

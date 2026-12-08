@@ -12,7 +12,8 @@ What is read, and from where on the page:
     stand under, and its list of clubs (Team, Location, Stadium, Capacity);
   - who makes a club's kit and whose name is on its shirt: a season's table of it ("Personnel
     and kits"), and a club's own list of them period by period, of which only a period that is
-    still on counts.
+    still on counts;
+  - a club's crest: the picture at the top of its infobox, and the sizes the page shows it in.
 
 It reads what the page says and adds nothing: a number it cannot read is left out.
 """
@@ -1081,3 +1082,158 @@ def read_club(text: str) -> ClubPage | None:
         capacity=count_in(box.words("capacity")),
         colors=tuple(kit_colours(box)),
     )
+
+
+# ---------------------------------------------------------------------------
+# a club's crest
+# ---------------------------------------------------------------------------
+
+#: The host Wikimedia keeps the pictures of its pages on. Its robots.txt closes only the archive of old
+#: versions (/wikipedia/commons/archive/), and Wikimedia's Robot policy names it for pictures.
+MEDIA_HOST = "upload.wikimedia.org"
+#: The host a page names most of its thumbnails on, with the same paths as MEDIA_HOST. Its robots.txt
+#: cannot be read (8 Dec 2026: the address sends a reader on to the start page of Wikimedia Commons),
+#: so nothing is asked of it: the same picture is asked of MEDIA_HOST, by the same path.
+THUMB_HOST = "thumb.wikimedia.org"
+#: Wikimedia's standard widths of a thumbnail ("Common thumbnail sizes" on mediawiki.org, as edited on
+#: 20 October 2026). A thumbnail of another width is refused, and the Robot policy asks for one of these
+#: or for the file as it was uploaded.
+THUMB_STEPS = frozenset((20, 40, 60, 120, 250, 330, 500, 960, 1280, 1920, 3840))
+#: A crest is a texture 256 pixels square (CLAUDE.md section 10). The picture taken is the smallest the
+#: page shows that is at least this large on its longer side, so that it is never made larger.
+CREST_EDGE = 256
+
+_THUMB_NAME = re.compile(r"^(\d+)px-(.+)$")
+
+
+@dataclass(frozen=True)
+class Picture:
+    """One size a page shows a picture in."""
+
+    #: Its address on MEDIA_HOST, with no query.
+    url: str
+    width: int
+    height: int
+    #: The file as it was uploaded, not a thumbnail made from it.
+    original: bool
+
+    @property
+    def longer(self) -> int:
+        return max(self.width, self.height)
+
+
+@dataclass(frozen=True)
+class Crest:
+    """The picture at the top of a club's infobox: its crest, in the sizes the page shows it in."""
+
+    #: The file's name on the wiki: "Al_Ahly_SC_logo.svg".
+    file: str
+    #: The wiki's page of the file, which says who made it and under which licence.
+    page: str | None
+    #: The file's own size, as the page says it.
+    width: int
+    height: int
+    #: An SVG drawing. The page shows it as PNG thumbnails.
+    drawing: bool
+    #: The sizes that may be asked for, the smallest first.
+    pictures: tuple[Picture, ...]
+    #: The sizes that may not, each with why.
+    passed: tuple[str, ...] = ()
+
+    def pick(self, edge: int = CREST_EDGE) -> Picture | None:
+        """The smallest size whose longer side is at least `edge`; the largest when none is that large."""
+        if not self.pictures:
+            return None
+        return next((p for p in self.pictures if p.longer >= edge), self.pictures[-1])
+
+
+def _whole_number(value: str | None) -> int | None:
+    return int(value) if value is not None and value.isdigit() and int(value) > 0 else None
+
+
+def media_address(src: str) -> tuple[str, str] | str:
+    """The address of a picture on MEDIA_HOST, with the path the page gives, and the last part of that path:
+    or, as a text, why it is not asked for. A query that only counts visits ("utm_source=...") is left off;
+    any other query is a reason."""
+    if src.startswith("//"):
+        src = "https:" + src
+    parts = urllib.parse.urlsplit(src)
+    if parts.scheme != "https" or parts.netloc.lower() not in (MEDIA_HOST, THUMB_HOST):
+        return f"{src}: not an address of Wikimedia's pictures"
+    if parts.query:
+        other = [key for key, _value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True) if not key.startswith("utm_")]
+        if other:
+            return f"{src}: its address asks for something ({', '.join(other)}), which is never asked for"
+    if not parts.path.startswith("/wikipedia/"):
+        return f"{src}: not a picture of a wiki"
+    return f"https://{MEDIA_HOST}{parts.path}", urllib.parse.unquote(parts.path.rsplit("/", 1)[-1])
+
+
+def _sizes(img: Node) -> list[str]:
+    """The addresses an <img> gives: its src, then each of its srcset."""
+    out = [img.attrs.get("src", "")]
+    for entry in img.attrs.get("srcset", "").split(","):
+        address = entry.strip().split(" ", 1)[0]
+        if address:
+            out.append(address)
+    return [a for a in out if a]
+
+
+def read_crest(text: str) -> Crest | None:
+    """The picture at the top of a club's infobox, or None when the infobox has none.
+
+    It is the first picture of the box's image cell, as the wiki's infobox of a football club places
+    the crest there. Only the sizes the page itself shows are listed (its src and srcset), each asked of
+    MEDIA_HOST: a thumbnail of a standard width, or the file as it was uploaded. A drawing (SVG) is only
+    ever taken as a thumbnail, which the wiki makes as a PNG.
+    """
+    part = _infobox_part(text)
+    if not part:
+        return None
+    root = parse_html(part)
+    table = next((t for t in root.find_all("table") if t.has_class("infobox")), None)
+    if table is None:
+        return None
+    cell = next((c for c in table.find_all("td", "infobox-image") if c.inside("table") is table), None)
+    img = None if cell is None else cell.find("img")
+    if img is None:
+        return None
+    width = _whole_number(img.attrs.get("data-file-width"))
+    height = _whole_number(img.attrs.get("data-file-height"))
+    drawing = img.attrs.get("data-file-type", "") == "drawing"
+    resource = img.attrs.get("resource", "")
+    if not resource:
+        anchor = img.parent if img.parent is not None and img.parent.tag == "a" else None
+        resource = "" if anchor is None else anchor.attrs.get("href", "")
+    if resource.startswith("//"):
+        resource = "https:" + resource
+    file = urllib.parse.unquote(resource.rsplit("File:", 1)[1]) if "File:" in resource else None
+
+    pictures: dict[str, Picture] = {}
+    passed: list[str] = []
+    for src in _sizes(img):
+        found = media_address(src)
+        if isinstance(found, str):
+            passed.append(found)
+            continue
+        url, last = found
+        file = file or last
+        thumb = _THUMB_NAME.match(last) if "/thumb/" in url else None
+        if thumb is not None:
+            step = int(thumb.group(1))
+            if step not in THUMB_STEPS:
+                passed.append(f"{url}: a thumbnail {step} pixels wide, which is no standard size: it would be refused")
+            elif width is None or height is None:
+                passed.append(f"{url}: the page does not say how large the file is")
+            else:
+                pictures[url] = Picture(url, step, max(1, round(step * height / width)), original=False)
+        elif drawing or last.lower().endswith(".svg"):
+            passed.append(f"{url}: the drawing itself (SVG), which only a thumbnail turns into a picture")
+        elif width is None or height is None:
+            passed.append(f"{url}: the page does not say how large the file is")
+        else:
+            pictures[url] = Picture(url, width, height, original=True)
+    if file is None or width is None or height is None:
+        return None if not pictures and not passed else Crest(file or "", resource or None, width or 0, height or 0, drawing, (), tuple(passed))
+    ordered = tuple(sorted(pictures.values(), key=lambda p: (p.longer, p.width, p.url)))
+    return Crest(file=file, page=resource or None, width=width, height=height, drawing=drawing, pictures=ordered, passed=tuple(passed))

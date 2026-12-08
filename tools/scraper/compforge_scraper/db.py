@@ -24,6 +24,7 @@ TABLES = (
     "formats",
     "standings",
     "squad_players",
+    "club_assets",
     "fc_team_map",
 )
 
@@ -92,9 +93,11 @@ def overview(conn: sqlite3.Connection) -> list[str]:
     """What is in the database, as lines for a terminal: countries, then their competitions."""
     lines: list[str] = []
     totals = counts(conn)
+    crests = conn.execute("SELECT COUNT(*) FROM club_assets WHERE crest_png IS NOT NULL").fetchone()[0]
     lines.append(
         f"{plural(totals['countries'], 'country', 'countries')}, {plural(totals['competitions'], 'competition')}, "
         f"{plural(totals['clubs'], 'club')}, {totals['fc_team_map']} of them looked up in the game"
+        + (f", {crests} with a crest" if crests else "")
     )
     countries = conn.execute("SELECT country_id, name, fc_nation_id FROM countries ORDER BY name").fetchall()
     for country in countries:
