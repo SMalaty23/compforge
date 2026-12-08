@@ -266,6 +266,17 @@ Each is three textures, made the way the sample's own are (read off its files; h
 
 A picture is refused when it has no see-through background, has nothing in it, or is under 64 pixels on its longer side (the paper's check of alpha and size). A rim round it in a light or dark the rest of it does not have is said as "Look at this" (the paper's halo check, as a note: a crest can have a white rim of its own). The crest and logo are not in the shirt's texture; the app's pictures draw them on the chest, the crest on the wearer's left, the logo on the right, which is Claude's guess (CLAUDE.md §12 item 50).
 
+## Crests from Wikipedia (8 Dec 2026)
+
+Samer's answer: a club's crest comes from its Wikipedia page, read only if the picture host's robots.txt and terms allow it. CLAUDE.md §9 has the reading and §7 the screen; in short:
+
+- `npm run scraper -- crests EG` reads the picture at the top of each club's infobox, for every club of the country's newest seasons. Of the sizes the page shows (a thumbnail of a standard width, or the file itself), it takes the smallest that is at least 256 pixels on its longer side, the size of a crest's texture. It asks `upload.wikimedia.org` for it, the host Wikimedia's Robot policy names for pictures (its robots.txt closes only the archive of old versions), by the path the page gives. The page names most thumbnails on `thumb.wikimedia.org`, whose robots.txt cannot be read, so that host is never asked. One request at a time, robots.txt obeyed, a refusal stops the run.
+- The pictures are kept in `data/crests/` and each club has a row in `world.db` (`club_assets`, the paper's `crest_png`, `source`, `approved`, with the file's page on the wiki, its size and whether some of it is see-through). A crest the kit maker would refuse (every pixel solid, nothing visible, under 64 pixels) is noted as such; a JPEG is not asked for.
+- The Kits screen shows a made club's crest in its folder with **"Use it as its crest"**, which copies it into the folder as `crest.png` and marks it approved. Nothing goes there without that click, a `crest.png` of another picture is replaced only on a second click, and a crest the kit maker would refuse is not offered. From there it is a crest like any other: a kit started afterwards names it, and the kit maker makes its three textures.
+- Egypt, 8 Dec 2026: 19 of the 20 made clubs have a crest the kit maker takes. Asyut Petroleum's page has none (CLAUDE.md §12 item 52).
+
+What is Claude's: the size rule, asking `upload.wikimedia.org` for a thumbnail the page names on `thumb.wikimedia.org`, the file names, the table's other columns, and where the crest is on the screen and its words.
+
 ## Sponsors
 
 Painted into the shirt (Samer's answer to question 1), on the front, the back or a sleeve, as wide and as far down as the kit says. Left out: front 0.5 of the shirt's width at 0.4 of the way down, back 0.45 at 0.78, a sleeve 0.3 of its round at the middle (Claude's numbers). On the front a logo is upright; on the back it is turned half round, since the back lies upside down on the texture; on a sleeve it sits on the shoulder line, the outside of the arm, turned a quarter with its top to the shoulder. A logo can be put in one colour, and is cut to its part. It is painted before the sample's shading, so it has the cloth's seams and weave. How the game shows the back and the sleeves is not known until a kit is looked at in the game.
@@ -292,7 +303,7 @@ Also held: an export whose real kit names a picture that is not in the library (
 
 ## Not built yet
 
-- Crests read from the clubs' Wikipedia pages (Samer's answer). The picture host allows it (`upload.wikimedia.org/robots.txt` closes only `/wikipedia/commons/archive/`; Wikimedia's policy asks for the picture a page embeds, one request at a time).
+- A crest for a club whose Wikipedia page has none (CLAUDE.md §12 item 52).
 - The row's colours measured from the painted pixels.
 - Quarters, pinstripes, a printed pattern, shoulder stripes, the width and number of stripes, cuff widths.
 - Number fonts, collars and templates other than the sample's.

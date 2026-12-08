@@ -7,17 +7,20 @@ python tools/scraper/world.py crawl EG                read Egypt's leagues from 
 python tools/scraper/world.py crawl EG --offline      the same from the pages already on disk, with no network
 python tools/scraper/world.py load my-country.json    put a bundle written by hand into data/world.db
 python tools/scraper/world.py show                    say what is in data/world.db
+python tools/scraper/world.py crests EG               read the crests of Egypt's clubs from their Wikipedia pages
+python tools/scraper/world.py crests EG --offline     the same from the pages and pictures already on disk
 python tools/scraper/world.py snapshots               list the snapshots kept in data/snapshots
 npm run test:scraper                                  its tests (no network)
 ```
 
 `data/` is not in git. `world.db` can be deleted and built again: `crawl --offline` makes it from the pages in
-`data/cache/`, `load` from bundles. What was decided about a club on the game side (`fc_team_map`, section 9) is the
-one thing a rebuild does not bring back.
+`data/cache/`, `load` from bundles, and `crests --offline` gives it its crests again. What was decided on the game
+side (`fc_team_map`, section 9, and which crest Samer put into the kit library) is the one thing a rebuild does not
+bring back.
 
 ## Snapshots
 
-A `load` or a `crawl` that changes what `world.db` says about the world keeps a snapshot of it afterwards: a copy
+A `load`, a `crawl` or a `crests` that changes what `world.db` says about the world keeps a snapshot of it afterwards: a copy
 of the database in a file of its own, `data/snapshots/<when>-<fingerprint>.db` (`20261207T101500Z-1a2b3c4d.db`,
 the time in UTC). A reading that changes nothing keeps none. The first time, the database as it was before the
 reading is kept too, so that there is something to compare with. The app compares two snapshots to list what
@@ -27,7 +30,9 @@ changed in the real world, and a project says which snapshot it was built from (
   empty in it. What was decided about a club is always read from `world.db` itself.
 - Two databases say the same about the world when they have the same fingerprint: a SHA-256 over every row of the
   real-world tables. The day a season was read (`season_state.retrieved`) and a country's nation in the game
-  (`countries.fc_nation_id`) are not in it.
+  (`countries.fc_nation_id`) are not in it, nor the day a crest was read and whether Samer approved it
+  (`club_assets.fetched`, `approved`; a snapshot's copy has `approved` 0). `club_assets` counts only once it
+  holds a row, so a reading made before crests keeps its fingerprint.
 - `world.db` remembers which snapshot it is equal to (its `meta` table). It forgets that when a reading starts
   and says it again when the reading is done, so a reading that is cut off leaves a database that names no
   snapshot. A database that is built again from its bundles finds the snapshot that holds the same and makes
@@ -109,12 +114,42 @@ It reads what a page says and makes nothing up:
 
 Whatever does not add up is printed as a line that starts with "look at this:". Leagues only: cups are not read yet.
 
+## Crests
+
+`crests <country>` reads the crest of every club that plays in the newest season of a competition of the country
+(CLAUDE.md sections 9 and 10, KITS.md). Samer's answer of 6 Dec 2026: from the club's Wikipedia page, read only if
+the picture host's robots.txt and terms allow it.
+
+- **The crest** is the picture at the top of the page's infobox (its `infobox-image` cell). The page shows it in
+  two sizes (`src`, `srcset`): a thumbnail of one of Wikimedia's standard widths (20, 40, 60, 120, 250, 330, 500,
+  960, 1280, 1920, 3840; "Common thumbnail sizes" on mediawiki.org), or the file itself. The smallest of them that is
+  at least 256 pixels on its longer side is taken (a crest's texture is 256 square), or the largest. An SVG is
+  only ever taken as its thumbnail, which the wiki makes as a PNG. A JPEG is not asked for: a crest texture needs a
+  see-through background, which a JPEG cannot have. Code: `wikipedia.read_crest`.
+- **The host.** Every picture is asked of `upload.wikimedia.org`, which Wikimedia's Robot policy names for pictures
+  and whose robots.txt closes only `/wikipedia/commons/archive/`, by the path the page gives and without the visit
+  counters the page adds (`?utm_source=...`). The page names most thumbnails on `thumb.wikimedia.org`, which keeps
+  the same paths; its robots.txt cannot be read (8 Dec 2026: the address sends a reader on to the start page of
+  Wikimedia Commons), so it is never asked.
+- **What is kept:** the picture in `data/crests/<club>-<the start of its SHA-256>.png`, never written over, and a
+  row for every club in `club_assets` (schema version 4): the file (`crest_png`, from the database's folder), the
+  address it came from (`source`), `approved`, the wiki's page of the file, its size, whether some of it is
+  see-through, its SHA-256, when it was read, and a note: why there is none, or why the kit maker would refuse it.
+  `picture.py` reads PNG and JPEG with the standard library and applies the kit maker's own refusals (every pixel
+  solid, nothing visible, under 64 pixels).
+- **`approved`** is written by the app, never by the scraper: Samer's click on "Use it as its crest" on the Kits
+  screen copies the crest into the kit library as `crest.png` and marks it. A new picture of a crest starts at 0.
+- A run reads every country it is given before it writes anything into the database. A refusal stops it, and
+  nothing is written; the pictures read until then are in the cache, so the next run goes on from there.
+- Code: `compforge_scraper/crests.py`.
+
 ## Who may touch the network
 
 One module: `compforge_scraper/fetch.py`. Everything else works on what it kept on disk. The source is Wikipedia
 and Wikidata, which Samer approved on 3 Dec 2026 (CLAUDE.md section 9). Of that, a crawl reads only article pages of
 the English Wikipedia (`https://en.wikipedia.org/wiki/<Article>`): its robots.txt closes the APIs to programs and
-leaves the articles open. The fetcher
+leaves the articles open. `crests` also asks `upload.wikimedia.org` for the pictures those pages show, each as the
+bytes the site sent (`Fetcher.get_file`). The fetcher
 
 - asks only the hosts a crawl names, only over https, and never an address with a query in it;
 - reads the host's robots.txt first and obeys it (a copy is good for a day);
@@ -122,7 +157,7 @@ leaves the articles open. The fetcher
 - says who it is with a plain name and no contact in it: `football-data-reader/0.1 (personal use; one request at a time)`;
 - waits when the site says "later" (429 or 5xx: as long as `Retry-After` says, three tries at most), and stops the
   crawl when the site refuses (403 and the like). It reports that and works around nothing;
-- keeps every page in `data/cache/`, with a line for every request in `data/cache/requests.jsonl`.
+- keeps every page and picture in `data/cache/`, with a line for every request in `data/cache/requests.jsonl`.
 
 The tests never touch the network: the fetcher takes its transport and its clock from outside.
 
@@ -183,5 +218,6 @@ bundle twice changes nothing.
   `""` says there is nobody (a shirt with no sponsor); a key that is left out, or `null`, says nothing, and the
   database then keeps what it has. So a page that has dropped its table does not take a club's sponsor away.
 
-The tables are in `compforge_scraper/schema.sql`, with a comment on each. `world.db` is at schema version 3
-(version 2 had no kit maker and no sponsor); an older file gets what it lacks the next time the scraper opens it.
+The tables are in `compforge_scraper/schema.sql`, with a comment on each. `world.db` is at schema version 4
+(version 2 had no kit maker and no sponsor, version 3 no `club_assets`); an older file gets what it lacks the next
+time the scraper opens it.
