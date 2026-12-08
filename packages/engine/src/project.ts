@@ -9,7 +9,7 @@
 import { addClub, type ClubSpec } from './club.ts';
 import type { Db } from './db.ts';
 import { removeNode } from './edit.ts';
-import { kitManifest, type KitManifest } from './kits.ts';
+import { kitManifest, kitsReport, type ClubKitsReport, type KitManifest } from './kits.ts';
 import { addLeague, type LeagueRowSpec } from './league.ts';
 import { addNation, type NationSpec } from './nation.ts';
 import { addPool, type PoolSpec } from './pool.ts';
@@ -260,6 +260,15 @@ export function applyDbOperations(db: Db | undefined, operations: readonly Opera
  */
 export function projectKits(operations: readonly Operation[]): KitManifest | null {
   return kitManifest(operations.flatMap((op) => (op.op === 'addClub' ? [op.spec] : [])));
+}
+
+/**
+ * The kits of every club a project makes that has kits of its own, against Samer's rule
+ * (KITS.md): which are written, and what the others still need. A kit that is not written
+ * leaves its slot with the like-club's row. Clubs with no kits of their own are left out.
+ */
+export function projectKitsReport(operations: readonly Operation[]): ClubKitsReport[] {
+  return kitsReport(operations.flatMap((op) => (op.op === 'addClub' && op.spec.kits !== undefined ? [op.spec] : [])));
 }
 
 /**

@@ -12,11 +12,11 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  changedTables, checkFormat, countIssues, countMatches, dbNames, DEFAULT_LIMITS, describeFormatCheck, diffFiles, EXPORT_DIRS, exportCompdataFile, exportTableFile,
-  fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, isClubTable, KITS_DIR, KITS_FILE, LEVEL,
+  changedTables, checkFormat, countIssues, countMatches, dbNames, DEFAULT_LIMITS, describeFormatCheck, describeKitNeed, diffFiles, EXPORT_DIRS, exportCompdataFile, exportTableFile,
+  fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, isClubTable, kitSlotName, KITS_DIR, KITS_FILE, LEVEL,
   nodePath, parse, parseLimits, plural, prepareExport,
   renderText, resolvePath, setting,
-  simulate, totalLinesChanged, validate, type Db, type FcIndex, type Issue, type KitManifest, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
+  simulate, totalLinesChanged, validate, type ClubKitsReport, type Db, type FcIndex, type Issue, type KitManifest, type Limits, type Model, type Severity, type SimFinding, type SimSeason,
   type WorldClub, type WorldData,
 } from './index.ts';
 import {
@@ -24,7 +24,7 @@ import {
   writeTablesDir, type TextEncoding,
 } from './node.ts';
 import {
-  applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, projectKits, stringsToAdd, type AppliedOperation, type Project,
+  applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, projectKits, projectKitsReport, stringsToAdd, type AppliedOperation, type Project,
 } from './project.ts';
 
 export const VERSION = '0.1.0';
@@ -302,6 +302,8 @@ function cmdExport(args: Args, io: CliIo): number {
   let applied: AppliedOperation[];
   /** The kits the project's clubs have painted: the kit maker paints their textures from this list (CLAUDE.md §10). */
   let kits: KitManifest | null;
+  /** The clubs with kits of their own that are not written: those slots keep the like-club's rows (KITS.md). */
+  let kitsWaiting: ClubKitsReport[];
   try {
     const dbSide = applyDbOperations(db, project.operations);
     db = dbSide.db;
@@ -310,6 +312,7 @@ function cmdExport(args: Args, io: CliIo): number {
     applied = project.operations.flatMap((op) => done.get(op) ?? []);
     // Their rows are in teamkits.txt by now: `addClub` wrote them from the same designs.
     kits = projectKits(project.operations);
+    kitsWaiting = projectKitsReport(project.operations).filter((club) => club.waiting.length > 0);
   } catch (e) {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
@@ -380,7 +383,9 @@ function cmdExport(args: Args, io: CliIo): number {
       errors: result.errors, warnings: result.warnings, infos: result.infos, issues: result.issues,
       dryRun: dryRun === null ? null : { seasons: DRY_RUN_SEASONS, problems: dryRun.problems, warnings: dryRun.warnings, findings: dryRun.lines },
       stringsToAdd: strings.map(([id, text]) => ({ id, text })), tables: tableFiles,
-      kitsToPaint: kits === null ? 0 : kits.kits.length, written, outcome, exit,
+      kitsToPaint: kits === null ? 0 : kits.kits.length,
+      kitsNotWritten: kitsWaiting.map((club) => ({ team: club.team, name: club.name, kits: club.waiting })),
+      written, outcome, exit,
     }, null, 2));
     return exit;
   }
@@ -426,9 +431,23 @@ function cmdExport(args: Args, io: CliIo): number {
     io.out(`  ${plural(kits.kits.length, 'kit')} of ${plural(kitTeams, 'club')} to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint ${show(io, outDir)}`);
     io.out(`  The kit maker paints their textures into the export's ${KITS_DIR} folder, a folder for each team.`);
   }
+  if (kitsWaiting.length > 0) {
+    const count = kitsWaiting.reduce((n, club) => n + club.waiting.length, 0);
+    io.out('');
+    io.out(`  ${plural(count, 'kit')} of ${plural(kitsWaiting.length, 'club')} not written: a kit is written only when it has all its pieces (KITS.md), so ${count === 1 ? 'its slot keeps' : 'those slots keep'} the like-club's kit row.`);
+    for (const club of kitsWaiting) {
+      const kitsOf = club.waiting.map((kit) => `${kitSlotName(kit.slot)} kit needs ${andList(kit.needs.map(describeKitNeed))}`);
+      io.out(`    - ${club.name} (${club.team}): ${kitsOf.join('; ')}`);
+    }
+  }
   io.out('');
   io.out(`  ${outcome}`);
   return exit;
+}
+
+/** "a", "a and b", "a, b and c". */
+function andList(items: readonly string[]): string {
+  return items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 /** How many seasons the dry run in front of an export plays: the second starts from what the first left (CLAUDE.md §8). */

@@ -1,18 +1,21 @@
 /**
- * Painted kits (CLAUDE.md §10): the row of `teamkits` that goes with a kit the kit maker
- * paints, and the list of kits an export asks it to paint.
+ * Painted kits (CLAUDE.md §10, KITS.md): what a kit has to name before it is written, the row of
+ * `teamkits` that goes with a kit the kit maker paints, and the list of kits an export asks it
+ * to paint.
  *
- * Checked against the reference tables: the sample kit painted as itself is the sample's own
- * row again, and a club with painted kits adds its rows to the table and changes no other.
+ * Samer's rule (KITS.md): every kit must look like the club's real kit, so a kit is written only
+ * when it has all its pieces. Checked against the reference tables: the sample kit painted as
+ * itself is the sample's own row again, a real kit takes the place of the like-club's row for
+ * its slot and changes no other row, and a kit that still needs a piece writes nothing.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addClub, applyDbOperations, checkClub, CLUB_TABLES, clubSquad, columnIndex, formatKitManifest, KIT_CELLS_OF_LIKE_CLUB, KIT_COVERAGE, KIT_NUMBER_DARK, KIT_NUMBER_LIGHT,
-  KIT_PATTERNS, KIT_SLOTS, KIT_YEAR, kitManifest, kitRowColors, kitShares, kitSlotName, KITS_DIR, KITS_FILE, KITS_FORMAT, layOverSquad, paintedKit, parseProject, SAMPLE_KIT,
-  serializeTable, toInt, validate,
-  type ClubKit, type ClubKits, type ClubSpec, type Db, type Table,
+  addClub, applyDbOperations, checkClub, CLUB_TABLES, clubSquad, columnIndex, describeKitNeed, formatKitManifest, isLibraryPath, KIT_CELLS_OF_LIKE_CLUB, KIT_COVERAGE,
+  KIT_LEAGUE_PATCH_COLUMN, KIT_NEEDS, KIT_NUMBER_DARK, KIT_NUMBER_LIGHT, KIT_PATTERNS, KIT_SLOTS, KIT_SPONSOR_DEFAULTS, KIT_YEAR, kitManifest, kitNeeds, kitRowColors, kitShares,
+  kitSlotName, kitsReport, KITS_DIR, KITS_FILE, KITS_FORMAT, layOverSquad, paintedKit, parseProject, realKit, SAMPLE_KIT, serializeTable, toInt, validate,
+  type ClubKit, type ClubKits, type ClubSpec, type Db, type KitPieces, type Table,
 } from '../src/index.ts';
 import { DB_DIR, loadClubDb, stockModel } from './helpers.ts';
 
@@ -22,12 +25,16 @@ const kitsTable = table('teamkits');
 const cell = (row: readonly string[], column: string): string => row[columnIndex(kitsTable, column)] ?? '';
 const cells = (row: readonly string[], prefix: string): string[] => ['r', 'g', 'b'].map((c) => cell(row, `${prefix}${c}`));
 const kitRows = (from: Db, team: number): string[][] => table('teamkits', from).rows.filter((r) => toInt(cell(r, 'teamtechid')) === team);
+const slotsOf = (rows: readonly string[][]): string[] => rows.map((r) => cell(r, 'teamkittypetechid'));
 const differing = (a: readonly string[], b: readonly string[]): string[] => kitsTable.header.filter((_, i) => a[i] !== b[i]);
 const onDisk = (name: string): string => readFileSync(path.join(DB_DIR, `${name}.txt`), 'utf8');
 
 const AL_HILAL = 605;
+const SAUDI_LEAGUE = 350;
 const EGYPT = 111130;
+const ARSENAL = 1;
 const NEW_TEAM = 20000;
+const FIRST_KIT_ID = 18985;
 const sampleRow = kitRows(db, SAMPLE_KIT.team).find((r) => toInt(cell(r, 'teamkittypetechid')) === SAMPLE_KIT.slot)!;
 
 /** A club made like `like`, every player under his own name. */
@@ -49,10 +56,26 @@ function again(like: number, kits?: ClubKits, teamId = NEW_TEAM, firstPlayer = 8
 const RED = '#cc0000';
 const WHITE = '#ffffff';
 const BLACK = '#111111';
+const PIECES: KitPieces = {
+  reference: 'clubs/20000 Painted FC/home.jpg',
+  crest: 'clubs/20000 Painted FC/crest.png',
+  maker: 'makers/Puma.png',
+  sponsors: [],
+};
+/** A design that names nothing but its colours: a draft, which is not written. */
 const kit = (slot: number, more: Partial<ClubKit> = {}): ClubKit => ({ slot, pattern: 'plain', colors: { body: RED, second: WHITE, trim: WHITE, shorts: WHITE }, ...more });
+/** A kit with all its pieces, which is written. */
+const real = (slot: number, more: Partial<ClubKit> = {}): ClubKit => {
+  const draft = kit(slot, more);
+  return { ...draft, colors: { number: KIT_NUMBER_LIGHT, ...draft.colors }, pieces: { ...PIECES, ...more.pieces } };
+};
 const three = (): ClubKits => ({
   like: SAMPLE_KIT,
-  kits: [kit(0), kit(1, { pattern: 'stripes', colors: { body: WHITE, second: RED, trim: BLACK, shorts: BLACK } }), kit(2, { colors: { body: '#1c7a3c' } })],
+  kits: [
+    real(0),
+    real(1, { pattern: 'stripes', colors: { body: WHITE, second: RED, trim: BLACK, shorts: BLACK, number: KIT_NUMBER_DARK } }),
+    real(2, { colors: { body: '#1c7a3c', number: KIT_NUMBER_LIGHT } }),
+  ],
 });
 
 describe('what the stock table says about kits', () => {
@@ -87,6 +110,22 @@ describe('what the stock table says about kits', () => {
     const numbers = ofTeams.map((r) => cells(r, 'jerseynumbercolorprim').join());
     expect([numbers.filter((n) => n === '220,220,220').length, numbers.filter((n) => n === '12,12,12').length]).toEqual([1153, 692]);
   });
+
+  it('has a team\'s kits in slot order, one row for a slot, and the right sleeve the team\'s own league in most rows', () => {
+    const seen = new Set<string>();
+    for (const r of kitsTable.rows) {
+      const key = `${cell(r, 'teamtechid')}/${cell(r, 'teamkittypetechid')}`;
+      expect(seen.has(key), key).toBe(false);
+      seen.add(key);
+    }
+    const keys = kitsTable.rows.map((r) => toInt(cell(r, 'teamtechid')) * 100 + toInt(cell(r, 'teamkittypetechid')));
+    expect(keys.every((k, i) => i === 0 || keys[i - 1]! < k)).toBe(true);
+    const links = table('leagueteamlinks');
+    const leagueOf = new Map(links.rows.map((r) => [r[columnIndex(links, 'teamid')]!, r[columnIndex(links, 'leagueid')]!]));
+    const ofTeams = kitsTable.rows.filter((r) => db.teamIds!.has(toInt(cell(r, 'teamtechid'))));
+    const own = ofTeams.filter((r) => cell(r, KIT_LEAGUE_PATCH_COLUMN) === leagueOf.get(cell(r, 'teamtechid')));
+    expect([ofTeams.length, own.length]).toEqual([2686, 1621]);
+  });
 });
 
 describe('a design, spelled out', () => {
@@ -96,6 +135,8 @@ describe('a design, spelled out', () => {
     });
     const full: ClubKit = { slot: 3, pattern: 'sash', colors: { body: WHITE, second: RED, trim: BLACK, shorts: BLACK, number: '#123456' }, sleeves: 'second', panels: 'second', mirror: true };
     expect(paintedKit(full)).toEqual(full);
+    // The pieces are not part of the design.
+    expect(paintedKit({ ...full, pieces: PIECES })).toEqual(full);
   });
 
   it('writes numbers light on a dark shirt and dark on a light one', () => {
@@ -127,9 +168,72 @@ describe('a design, spelled out', () => {
     refuse({ mirror: 'yes' }, /"mirror" is true or false/);
   });
 
+  it('says what is wrong with its pieces', () => {
+    const refuse = (pieces: unknown, pattern: RegExp): void => {
+      expect(() => paintedKit({ ...kit(0), pieces } as ClubKit, 'the home kit')).toThrow(pattern);
+      expect(() => kitNeeds({ ...kit(0), pieces } as ClubKit, 'the home kit')).toThrow(pattern);
+    };
+    refuse('crest.png', /the home kit: "pieces" must be an object/);
+    refuse({ reference: 'home.jpg' }, /the picture of the real kit "home\.jpg" is not a place in the kit library; write it as clubs\/<the club's folder>\/<a png, jpg, jpeg or webp>/);
+    refuse({ crest: 'clubs/20000 Painted FC/crest.jpg' }, /the crest "clubs\/20000 Painted FC\/crest\.jpg" is not a place in the kit library; write it as clubs\/<the club's folder>\/<a png>/);
+    refuse({ crest: 'clubs/../crest.png' }, /the crest "clubs\/\.\.\/crest\.png" is not a place/);
+    refuse({ maker: 'clubs/20000 Painted FC/puma.png' }, /the maker's logo .* write it as makers\/<a png>/);
+    refuse({ maker: 'makers/Puma.png', makerColor: 'gold' }, /the colour of the maker's logo "gold" is not a colour/);
+    refuse({ sponsors: 'none' }, /"sponsors" must be a list; an empty one says that the kit has no sponsor/);
+    refuse({ sponsors: [{ logo: 'sponsors/WE.png', on: 'chest' }] }, /sponsor 1 is on "chest"; a sponsor is on one of front, back, sleeve_left, sleeve_right/);
+    refuse({ sponsors: [{ logo: 'WE.png', on: 'front' }] }, /the logo of sponsor 1 "WE\.png" is not a place in the kit library; write it as sponsors\/<a png>/);
+    refuse({ sponsors: [{ logo: 'sponsors/WE.png', on: 'front', width: 2 }] }, /the width of sponsor 1 is a number from 0\.05 to 1, got 2/);
+    refuse({ sponsors: [{ logo: 'sponsors/WE.png', on: 'back', at: -0.1 }] }, /the place \("at"\) of sponsor 1 is a number from 0 to 1, got -0\.1/);
+    refuse({ sponsors: [{ logo: 'sponsors/WE.png', on: 'front', color: 'white' }] }, /the colour of sponsor 1 "white" is not a colour/);
+  });
+
   it('names the slots', () => {
     expect([0, 1, 2, 3, 4, 7].map(kitSlotName)).toEqual(['home', 'away', 'goalkeeper', 'third', 'fourth', 'kit 7']);
     expect(KIT_SLOTS).toEqual({ home: 0, away: 1, goalkeeper: 2, third: 3, fourth: 4 });
+  });
+});
+
+describe('what a kit still needs before it is written', () => {
+  it('needs a picture of the real kit, the crest, the maker\'s logo, its sponsors and the colour of its numbers', () => {
+    expect(kitNeeds(kit(0))).toEqual(['reference', 'crest', 'maker', 'sponsors', 'number']);
+    expect(KIT_NEEDS).toEqual(['reference', 'crest', 'maker', 'sponsors', 'number']);
+    expect(kitNeeds(real(0))).toEqual([]);
+    expect(kitNeeds(real(0, { pieces: { sponsors: undefined } }))).toEqual(['sponsors']);
+    expect(kitNeeds({ ...real(0), colors: { body: RED } })).toEqual(['number']);
+    expect(kitNeeds({ ...real(0), pieces: { crest: PIECES.crest! } })).toEqual(['reference', 'maker', 'sponsors']);
+    expect(KIT_NEEDS.map(describeKitNeed)).toEqual([
+      'a picture of the real kit', "the club's crest", "the maker's logo", 'its sponsors (or that it has none)', 'the colour of its numbers and names',
+    ]);
+  });
+
+  it('spells a real kit out with its pieces, and gives nothing for a draft', () => {
+    expect(realKit(kit(0))).toBeNull();
+    const sponsored = real(0, { pieces: { makerColor: '#FFFFFF', sponsors: [{ logo: 'sponsors/WE.png', on: 'front' }, { logo: 'sponsors/Fawry.png', on: 'sleeve_left', width: 0.25, color: '#FFD700' }] } });
+    expect(realKit(sponsored)).toEqual({
+      ...paintedKit(sponsored),
+      reference: PIECES.reference,
+      crest: PIECES.crest,
+      maker: { logo: PIECES.maker, color: WHITE },
+      sponsors: [
+        { logo: 'sponsors/WE.png', on: 'front', ...KIT_SPONSOR_DEFAULTS.front },
+        { logo: 'sponsors/Fawry.png', on: 'sleeve_left', width: 0.25, at: KIT_SPONSOR_DEFAULTS.sleeve_left.at, color: '#ffd700' },
+      ],
+    });
+  });
+
+  it('knows the places of the kit library', () => {
+    expect(isLibraryPath('clubs/20000 Al Ahly/home.webp', 'reference')).toBe(true);
+    expect(isLibraryPath('clubs/20000 Al Ahly/home.JPG', 'reference')).toBe(true);
+    expect(isLibraryPath('clubs/20000 Al Ahly/crest.png', 'crest')).toBe(true);
+    expect(isLibraryPath('makers/Puma.png', 'maker')).toBe(true);
+    expect(isLibraryPath('sponsors/WE.png', 'sponsor')).toBe(true);
+    for (const bad of ['clubs/20000 Al Ahly/home.gif', 'clubs/home.png', 'clubs/a/b/home.png', 'clubs//home.png', 'clubs/../home.png', 'clubs/a\\b/home.png', 'clubs/a:b/home.png',
+      'clubs/a./home.png', 'clubs/ a/home.png', 'clubs/a/.png', '/clubs/a/home.png', 'makers/a/home.png']) {
+      expect(isLibraryPath(bad, 'reference'), bad).toBe(false);
+    }
+    expect(isLibraryPath('makers/Puma.jpg', 'maker')).toBe(false);
+    expect(isLibraryPath('sponsors/WE.png', 'maker')).toBe(false);
+    expect(isLibraryPath(7, 'crest')).toBe(false);
   });
 });
 
@@ -172,24 +276,28 @@ describe('how much of a shirt is in each colour', () => {
   });
 });
 
-describe('addClub with painted kits', () => {
+describe('addClub with kits of its own', () => {
   it('writes the sample kit painted as itself as the sample kit\'s row again', () => {
     // Egypt made again like itself, in the colours of its own away kit.
-    const own: ClubKit = { slot: 1, pattern: 'plain', colors: { body: '#dddddd', trim: '#1e1e1e', shorts: '#dedede' } };
+    const own = real(1, { colors: { body: '#dddddd', trim: '#1e1e1e', shorts: '#dedede', number: KIT_NUMBER_DARK } });
     const made = addClub(db, again(EGYPT, { like: SAMPLE_KIT, kits: [{ ...own, slot: 0 }, own] }));
     const rows = kitRows(made, NEW_TEAM);
-    expect(rows.map((r) => cell(r, 'teamkittypetechid'))).toEqual(['0', '1']);
+    // Home and away are its own; the goalkeeper's is Egypt's row.
+    expect(slotsOf(rows)).toEqual(['0', '1', '2']);
     // The armband is the like-club's home kit's (78, type 0); the sample's own is 79, type 1. Both have a chest number.
-    expect(differing(sampleRow, rows[1]!).sort()).toEqual(['armbandtype', 'captainarmband', 'teamkitid', 'teamtechid']);
-    expect(differing(sampleRow, rows[0]!).sort()).toEqual(['armbandtype', 'captainarmband', 'teamkitid', 'teamkittypetechid', 'teamtechid']);
-    expect(['teamkitid', 'teamtechid', 'captainarmband', 'armbandtype', 'jerseyfrontnumberplacementcode'].map((c) => cell(rows[1]!, c))).toEqual(['18986', '20000', '78', '0', '1']);
+    // The right sleeve names the club's league: the national teams' list, 78.
+    expect(differing(sampleRow, rows[1]!).sort()).toEqual(['armbandtype', 'captainarmband', 'jerseyrightsleevebadge', 'teamkitid', 'teamtechid']);
+    expect(differing(sampleRow, rows[0]!).sort()).toEqual(['armbandtype', 'captainarmband', 'jerseyrightsleevebadge', 'teamkitid', 'teamkittypetechid', 'teamtechid']);
+    expect(['teamkitid', 'teamtechid', 'captainarmband', 'armbandtype', 'jerseyfrontnumberplacementcode', 'jerseyrightsleevebadge'].map((c) => cell(rows[1]!, c))).toEqual(['18986', '20000', '78', '0', '1', '78']);
+    const egyptKeeper = kitRows(db, EGYPT).find((r) => cell(r, 'teamkittypetechid') === '2')!;
+    expect(differing(egyptKeeper, rows[2]!).sort()).toEqual(['teamkitid', 'teamtechid']);
   });
 
   const spec = again(AL_HILAL, three());
   const made = addClub(db, spec);
   const rows = kitRows(made, NEW_TEAM);
 
-  it('gives the club a row for each painted kit, in slot order, with the next ids', () => {
+  it('gives the club a row for each real kit, in slot order, with the next ids', () => {
     expect(rows.map((r) => [cell(r, 'teamkitid'), cell(r, 'teamtechid'), cell(r, 'teamkittypetechid'), cell(r, 'year')])).toEqual([
       ['18985', '20000', '0', '0'], ['18986', '20000', '1', '0'], ['18987', '20000', '2', '0'],
     ]);
@@ -216,34 +324,51 @@ describe('addClub with painted kits', () => {
     expect(cells(keeper, 'teamcolortert')).toEqual(['28', '122', '60']);
   });
 
-  it('keeps every other cell the sample kit\'s, but for the chest number and the armband of the like-club', () => {
+  it('keeps every other cell the sample kit\'s, but for the league\'s patch and the chest number and armband of the like-club', () => {
     const hilalHome = kitRows(db, AL_HILAL).find((r) => cell(r, 'teamkittypetechid') === '0')!;
     const colours = ['teamcolorprim', 'teamcolorsec', 'teamcolortert', 'jerseynumbercolorprim', 'jerseynumbercolorsec', 'jerseynumbercolorter', 'jerseynamecolor', 'jerseynameoutlinecolor', 'shortsnumbercolorprim', 'shortsnumbercolorsec', 'shortsnumbercolorter']
       .flatMap((p) => [`${p}r`, `${p}g`, `${p}b`]);
-    const own = new Set(['teamkitid', 'teamtechid', 'teamkittypetechid', 'teamcolorprimpercent', 'teamcolorsecpercent', ...colours, ...KIT_CELLS_OF_LIKE_CLUB]);
+    const own = new Set(['teamkitid', 'teamtechid', 'teamkittypetechid', 'teamcolorprimpercent', 'teamcolorsecpercent', KIT_LEAGUE_PATCH_COLUMN, ...colours, ...KIT_CELLS_OF_LIKE_CLUB]);
     for (const row of rows) {
       expect(differing(sampleRow, row).filter((c) => !own.has(c))).toEqual([]);
       for (const c of KIT_CELLS_OF_LIKE_CLUB) expect(cell(row, c), c).toBe(cell(hilalHome, c));
       // What the sample's row says about the shorts' share stays: no shorts are painted.
       expect(cell(row, 'teamcolortertpercent')).toBe('99');
+      // The club's league on the right sleeve (Samer, 6 Dec 2026); the left stays the sample's 0.
+      expect([cell(row, KIT_LEAGUE_PATCH_COLUMN), cell(row, 'jerseyleftsleevebadge')]).toEqual([String(SAUDI_LEAGUE), '0']);
     }
     // A club kit: no number on the chest, and the armband Al Hilal has. The sample's own are 1, 79 and 1.
     expect(KIT_CELLS_OF_LIKE_CLUB.map((c) => cell(rows[0]!, c))).toEqual(['0', '100', '0']);
     expect(KIT_CELLS_OF_LIKE_CLUB.map((c) => cell(sampleRow, c))).toEqual(['1', '79', '1']);
-    // Sewn like the sample, not like Al Hilal's shirt.
-    expect(['jerseycollargeometrytype', 'numberfonttype', 'jerseyrightsleevebadge'].map((c) => cell(hilalHome, c))).not.toEqual(['0', '1', '0']);
-    expect(['jerseycollargeometrytype', 'numberfonttype', 'jerseyrightsleevebadge'].map((c) => cell(rows[0]!, c))).toEqual(['0', '1', '0']);
+    // Sewn like the sample, not like Al Hilal's shirt, which wears the league on its left sleeve.
+    expect(['jerseycollargeometrytype', 'numberfonttype', 'jerseyleftsleevebadge'].map((c) => cell(hilalHome, c))).not.toEqual(['0', '1', '0']);
+    expect(['jerseycollargeometrytype', 'numberfonttype', 'jerseyleftsleevebadge'].map((c) => cell(rows[0]!, c))).toEqual(['0', '1', '0']);
   });
 
-  it('has the painted kits and no other, whatever kits the like-club has', () => {
-    // A club with a third kit.
-    const withThird = db.teamIds!.has(1) && kitRows(db, 1).length > 3 ? 1 : [...db.teamIds!].find((id) => kitRows(db, id).length > 3)!;
-    expect(kitRows(db, withThird).length).toBeGreaterThan(3);
-    const two = addClub(db, again(withThird, { like: SAMPLE_KIT, kits: [kit(0), kit(1)] }));
-    expect(kitRows(two, NEW_TEAM).map((r) => cell(r, 'teamkittypetechid'))).toEqual(['0', '1']);
-    // Without painted kits it has the like-club's, as before.
-    const plain = addClub(db, again(withThird));
-    expect(kitRows(plain, NEW_TEAM).length).toBe(kitRows(db, withThird).length);
+  it('keeps the like-club\'s row for every slot that has no real kit', () => {
+    // Arsenal has a third kit.
+    expect(slotsOf(kitRows(db, ARSENAL))).toEqual(['0', '1', '2', '3']);
+    const plain = kitRows(addClub(db, again(ARSENAL)), NEW_TEAM);
+    expect(plain.map((r) => cell(r, 'teamkitid'))).toEqual(['18985', '18986', '18987', '18988']);
+    // Home and away of its own: goalkeeper and third kit stay Arsenal's.
+    const two = kitRows(addClub(db, again(ARSENAL, { like: SAMPLE_KIT, kits: [real(0), real(1)] })), NEW_TEAM);
+    expect(slotsOf(two)).toEqual(['0', '1', '2', '3']);
+    expect(two.slice(2)).toEqual(plain.slice(2));
+    expect(differing(sampleRow, two[0]!)).toContain('teamtechid');
+    expect(cell(two[0]!, KIT_LEAGUE_PATCH_COLUMN)).toBe('13');
+    // A kit that still needs a piece writes nothing: its slot keeps Arsenal's row.
+    const draft = kitRows(addClub(db, again(ARSENAL, { like: SAMPLE_KIT, kits: [real(0), kit(1), { ...real(2), pieces: { ...PIECES, crest: undefined } }] })), NEW_TEAM);
+    expect(draft.slice(1)).toEqual(plain.slice(1));
+    expect(draft[0]).toEqual(two[0]);
+    // No real kit at all, or no kit: the like-club's rows, as for a club that has no kits of its own.
+    expect(kitRows(addClub(db, again(ARSENAL, { like: SAMPLE_KIT, kits: [kit(0), kit(1)] })), NEW_TEAM)).toEqual(plain);
+    expect(kitRows(addClub(db, again(ARSENAL, { like: SAMPLE_KIT, kits: [] })), NEW_TEAM)).toEqual(plain);
+    // A real fourth kit, which Arsenal has none for, is one more row.
+    const four = kitRows(addClub(db, again(ARSENAL, { like: SAMPLE_KIT, kits: [real(4)] })), NEW_TEAM);
+    expect(slotsOf(four)).toEqual(['0', '1', '2', '3', '4']);
+    expect(four.slice(0, 4)).toEqual(plain);
+    // A real away kit and no home kit of its own: the home kit is Arsenal's.
+    expect(slotsOf(kitRows(addClub(db, again(ARSENAL, { like: SAMPLE_KIT, kits: [real(1)] })), NEW_TEAM))).toEqual(['0', '1', '2', '3']);
   });
 
   it('adds its rows where they belong and changes nothing else', () => {
@@ -258,7 +383,7 @@ describe('addClub with painted kits', () => {
     expect(serializeTable({ ...after, rows: kept })).toBe(onDisk('teamkits'));
     // The loaded table is as it was read.
     expect(serializeTable(kitsTable)).toBe(onDisk('teamkits'));
-    // Every other table is what the club would be without painted kits.
+    // Every other table is what the club would be without kits of its own.
     const plain = addClub(db, again(AL_HILAL));
     for (const name of CLUB_TABLES) if (name !== 'teamkits') expect(serializeTable(table(name, made)), name).toBe(serializeTable(table(name, plain)));
   });
@@ -271,9 +396,12 @@ describe('addClub with painted kits', () => {
   });
 
   it('gives a second club the ids after the first one\'s', () => {
-    const both = addClub(made, again(112139, { like: SAMPLE_KIT, kits: [kit(0), kit(2)] }, 20001, 88300));
-    expect(kitRows(both, 20001).map((r) => [cell(r, 'teamkitid'), cell(r, 'teamkittypetechid')])).toEqual([['18988', '0'], ['18989', '2']]);
+    const both = addClub(made, again(112139, { like: SAMPLE_KIT, kits: [real(0), real(2)] }, 20001, 88300));
+    expect(kitRows(both, 20001).map((r) => [cell(r, 'teamkitid'), cell(r, 'teamkittypetechid')])).toEqual([['18988', '0'], ['18989', '1'], ['18990', '2']]);
+    // Its away kit is the like-club's row.
+    expect(differing(kitRows(db, 112139)[1]!, kitRows(both, 20001)[1]!).sort()).toEqual(['teamkitid', 'teamtechid']);
     expect(kitRows(both, NEW_TEAM)).toEqual(rows);
+    expect(FIRST_KIT_ID).toBe(18985);
   });
 
   it('says what is wrong with the kits', () => {
@@ -282,12 +410,14 @@ describe('addClub with painted kits', () => {
       expect(() => checkClub(db, bad)).toThrow(pattern);
       expect(() => addClub(db, bad)).toThrow(pattern);
     };
-    refuse({ like: SAMPLE_KIT, kits: [kit(1), kit(2)] }, /addClub: its painted kits have no home kit \(slot 0\), and every team has one/);
-    refuse({ like: SAMPLE_KIT, kits: [kit(0), kit(0)] }, /addClub: it has two home kits; a club has one kit for a slot/);
-    refuse({ like: SAMPLE_KIT, kits: [] }, /addClub: its painted kits must be a list with at least a home kit/);
+    refuse({ like: SAMPLE_KIT, kits: [real(0), real(0)] }, /addClub: it has two home kits; a club has one kit for a slot/);
+    // Two kits for a slot are refused whether they are real or not.
+    refuse({ like: SAMPLE_KIT, kits: [kit(2), kit(2)] }, /addClub: it has two goalkeeper kits/);
+    refuse({ like: SAMPLE_KIT, kits: 'all of them' }, /addClub: its kits must be a list/);
     refuse({ like: SAMPLE_KIT, kits: [kit(0), kit(1, { colors: { body: 'white' } })] }, /addClub: the away kit: the body colour "white" is not a colour/);
-    refuse({ like: SAMPLE_KIT, kits: [kit(0), { ...kit(1), slot: 9 }] }, /addClub: kit 2 of its painted kits: the kit slot must be 0 \(home\)/);
-    refuse({ like: { team: 987654, slot: 1, year: 0 }, kits: [kit(0)] }, /addClub: the sample kit 987654_1_0 has no row in teamkits\.txt, so there is no row to make a painted kit's from/);
+    refuse({ like: SAMPLE_KIT, kits: [kit(0), { ...kit(1), slot: 9 }] }, /addClub: kit 2 of its kits: the kit slot must be 0 \(home\)/);
+    refuse({ like: SAMPLE_KIT, kits: [kit(0, { pieces: { maker: 'Puma.png' } })] }, /addClub: the home kit: the maker's logo "Puma\.png" is not a place in the kit library/);
+    refuse({ like: { team: 987654, slot: 1, year: 0 }, kits: [real(0)] }, /addClub: the sample kit 987654_1_0 has no row in teamkits\.txt, so there is no row to make a painted kit's from/);
     refuse({ like: { team: 111130 }, kits: [kit(0)] }, /addClub: the sample kit of its painted kits must name a team, a kit slot and a year/);
     refuse([kit(0)], /addClub: "kits" must be an object/);
     // Nothing was changed by any of it.
@@ -295,44 +425,60 @@ describe('addClub with painted kits', () => {
   });
 });
 
-describe('a project that paints kits', () => {
+describe('a project with kits of its own', () => {
   it('reads a club\'s kits from the project file and writes their rows', () => {
     const spec = again(AL_HILAL, three());
     const project = parseProject(JSON.parse(JSON.stringify({ version: 2, compdata: 'stock', operations: [{ op: 'addClub', spec }] })));
     const { db: next } = applyDbOperations(db, project.operations);
     expect(kitRows(next!, NEW_TEAM)).toEqual(kitRows(addClub(db, spec), NEW_TEAM));
-    const bad = { ...spec, kits: { like: SAMPLE_KIT, kits: [kit(1)] } };
-    expect(() => applyDbOperations(db, [{ op: 'addClub', spec: bad }])).toThrow(/operation 1 \(addClub\): its painted kits have no home kit/);
+    const bad = { ...spec, kits: { like: SAMPLE_KIT, kits: [real(1, { pieces: { crest: '../crest.png' } })] } };
+    expect(() => applyDbOperations(db, [{ op: 'addClub', spec: bad }])).toThrow(/operation 1 \(addClub\): the away kit: the crest "\.\.\/crest\.png" is not a place in the kit library/);
   });
 });
 
 describe('kits.json: what an export asks the kit maker to paint', () => {
+  const zamalek: ClubKits = {
+    like: SAMPLE_KIT,
+    kits: [
+      real(2, { colors: { body: '#FFD700', number: KIT_NUMBER_DARK } }),
+      real(0, { colors: { body: WHITE, trim: RED, number: '#CC0000' }, pieces: { sponsors: [{ logo: 'sponsors/Hyundai.png', on: 'front', color: '#CC0000' }] } }),
+      // A draft: not painted.
+      kit(1),
+    ],
+  };
   const clubs = [
-    { teamId: 20001, name: 'Zamalek', kits: { like: SAMPLE_KIT, kits: [kit(2, { colors: { body: '#FFD700' } }), kit(0, { colors: { body: WHITE, trim: RED } })] } },
-    { teamId: 20002, name: 'No painted kits' },
+    { teamId: 20001, name: 'Zamalek', kits: zamalek },
+    { teamId: 20002, name: 'No kits of its own' },
+    { teamId: 20003, name: 'Drafts only', kits: { like: SAMPLE_KIT, kits: [kit(0), kit(1)] } },
     { teamId: 20000, name: 'Al Ahly', kits: three() },
   ];
 
-  it('lists every painted kit with nothing left out, the clubs in the order given', () => {
+  it('lists every real kit with nothing left out, the clubs in the order given', () => {
     const manifest = kitManifest(clubs)!;
     expect(manifest.format).toBe(KITS_FORMAT);
+    expect(KITS_FORMAT).toBe('compforge-kits/2');
     expect(manifest.sample).toEqual(SAMPLE_KIT);
     expect(manifest.kits.map((k) => `${k.team}/${k.slot}/${k.year} ${k.name}`)).toEqual(['20001/0/0 Zamalek', '20001/2/0 Zamalek', '20000/0/0 Al Ahly', '20000/1/0 Al Ahly', '20000/2/0 Al Ahly']);
     expect(manifest.kits[0]).toEqual({
       team: 20001, slot: 0, year: 0, name: 'Zamalek', pattern: 'plain',
-      colors: { body: WHITE, second: WHITE, trim: RED, shorts: WHITE, number: KIT_NUMBER_DARK }, sleeves: 'body', panels: 'body', mirror: false,
+      colors: { body: WHITE, second: WHITE, trim: RED, shorts: WHITE, number: RED }, sleeves: 'body', panels: 'body', mirror: false,
+      reference: PIECES.reference, crest: PIECES.crest, maker: { logo: PIECES.maker },
+      sponsors: [{ logo: 'sponsors/Hyundai.png', on: 'front', ...KIT_SPONSOR_DEFAULTS.front, color: RED }],
     });
     expect(manifest.kits[1]!.colors.body).toBe('#ffd700');
   });
 
-  it('is nothing when no club has painted kits', () => {
+  it('is nothing when no club has a real kit', () => {
     expect(kitManifest([])).toBeNull();
-    expect(kitManifest([{ teamId: 20002, name: 'No painted kits' }])).toBeNull();
+    expect(kitManifest([{ teamId: 20002, name: 'No kits of its own' }])).toBeNull();
+    expect(kitManifest([clubs[2]!])).toBeNull();
   });
 
   it('is painted from one sample kit', () => {
-    const other = { teamId: 20003, name: 'Other', kits: { like: { team: 1, slot: 0, year: 0 }, kits: [kit(0)] } };
-    expect(() => kitManifest([...clubs, other])).toThrow(/the kits of team 20003 \(Other\) are made from the sample kit 1_0_0, and the kits before it from 111130_1_0/);
+    const other = { teamId: 20004, name: 'Other', kits: { like: { team: 1, slot: 0, year: 0 }, kits: [real(0)] } };
+    expect(() => kitManifest([...clubs, other])).toThrow(/the kits of team 20004 \(Other\) are made from the sample kit 1_0_0, and the kits before it from 111130_1_0/);
+    // A club whose kits are drafts only is not painted, so its sample kit does not count.
+    expect(kitManifest([...clubs, { ...other, kits: { ...other.kits, kits: [kit(0)] } }])).toEqual(kitManifest(clubs));
   });
 
   it('is written as JSON the kit maker reads', () => {
@@ -341,5 +487,14 @@ describe('kits.json: what an export asks the kit maker to paint', () => {
     expect(text.includes('\r')).toBe(false);
     expect(JSON.parse(text)).toEqual(kitManifest(clubs));
     expect([KITS_FILE, KITS_DIR]).toEqual(['kits.json', 'kits']);
+  });
+
+  it('says for every club which kits are written and what the others still need', () => {
+    expect(kitsReport(clubs)).toEqual([
+      { team: 20001, name: 'Zamalek', real: [0, 2], waiting: [{ slot: 1, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }] },
+      { team: 20002, name: 'No kits of its own', real: [], waiting: [] },
+      { team: 20003, name: 'Drafts only', real: [], waiting: [{ slot: 0, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }, { slot: 1, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }] },
+      { team: 20000, name: 'Al Ahly', real: [0, 1, 2], waiting: [] },
+    ]);
   });
 });

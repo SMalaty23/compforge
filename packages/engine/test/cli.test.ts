@@ -362,20 +362,22 @@ describe('compforge export', () => {
     expect(blind.err).toContain('operation 2 (addLeague): it writes the leagues table, and no database tables are loaded');
   });
 
-  it('lists the painted kits of a made club for the kit maker: kits.json, with their rows in teamkits.txt', () => {
+  it('lists the real kits of a made club for the kit maker: kits.json, with their rows in teamkits.txt, and says what the others need', () => {
     const db = loadClubDb();
     const links = db.tables.get('leagueteamlinks')!;
     const restOfWorld = links.rows.filter((r) => r[columnIndex(links, 'leagueid')] === '76').map((r) => Number(r[columnIndex(links, 'teamid')]));
     let nextPlayer = FIRST_NEW_PLAYER_ID;
     const laid = layOverSquad(clubSquad(db, 605), [], { nextPlayerId: () => nextPlayer++ });
-    // A made-up club with two painted kits, written the way a project file may have them: away first, capitals in a colour.
+    // A made-up club with two kits, written the way a project file may have them: away first, capitals in a colour.
+    // The home kit has all its pieces; the away kit is a design with nothing else, which is not written.
+    const pieces = { reference: 'clubs/20000 Nile City/home.jpg', crest: 'clubs/20000 Nile City/crest.png', maker: 'makers/Puma.png', sponsors: [{ logo: 'sponsors/Nile.png', on: 'front' as const }] };
     const club: ClubSpec = {
       teamId: 20000, like: 605, name: 'Nile City', leagueId: 9001, tablePosition: 18, squad: laid.players.map((p) => p.spec),
       kits: {
         like: SAMPLE_KIT,
         kits: [
           { slot: 1, pattern: 'plain', colors: { body: '#FFFFFF', trim: '#cc0000' } },
-          { slot: 0, pattern: 'stripes', colors: { body: '#cc0000', second: '#ffffff', shorts: '#ffffff' } },
+          { slot: 0, pattern: 'stripes', colors: { body: '#cc0000', second: '#ffffff', shorts: '#ffffff', number: '#0C0C0C' }, pieces },
         ],
       },
     };
@@ -396,8 +398,10 @@ describe('compforge export', () => {
     const r = run('export', project, out, '--accept-warnings');
     expect(r.err).toBe('');
     expect(r.code).toBe(EXIT.OK);
-    expect(r.out).toContain(`2 kits of 1 club to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint `);
+    expect(r.out).toContain(`1 kit of 1 club to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint `);
     expect(r.out).toContain("The kit maker paints their textures into the export's kits folder, a folder for each team.");
+    expect(r.out).toContain("1 kit of 1 club not written: a kit is written only when it has all its pieces (KITS.md), so its slot keeps the like-club's kit row.");
+    expect(r.out).toContain("    - Nile City (20000): away kit needs a picture of the real kit, the club's crest, the maker's logo, its sponsors (or that it has none) and the colour of its numbers and names");
     // Eleven tables: every player keeps a name the game has, so playernames.txt is as it was.
     expect(r.out).toContain(`: 11 compdata files in compdata, 11 database tables in squadfiles, ${STRINGS_TO_ADD}, ${KITS_FILE}`);
     // The list is at the top of the export. The textures are the kit maker's to paint: no folder for them yet.
@@ -406,28 +410,31 @@ describe('compforge export', () => {
     expect(text.endsWith('}\n')).toBe(true);
     expect(text).not.toContain('\r');
     expect(JSON.parse(text)).toEqual({
-      format: 'compforge-kits/1',
+      format: 'compforge-kits/2',
       sample: { team: 111130, slot: 1, year: 0 },
-      // In slot order, with everything spelled out: a colour that was left out is the body colour, numbers are dark on a light shirt.
+      // The real kit alone, with everything spelled out: a colour that was left out is the body colour, a sponsor is where most are.
       kits: [
         {
           team: 20000, slot: 0, year: 0, name: 'Nile City', pattern: 'stripes',
           colors: { body: '#cc0000', second: '#ffffff', trim: '#cc0000', shorts: '#ffffff', number: '#0c0c0c' }, sleeves: 'body', panels: 'body', mirror: false,
-        },
-        {
-          team: 20000, slot: 1, year: 0, name: 'Nile City', pattern: 'plain',
-          colors: { body: '#ffffff', second: '#ffffff', trim: '#cc0000', shorts: '#ffffff', number: '#0c0c0c' }, sleeves: 'body', panels: 'body', mirror: false,
+          reference: pieces.reference, crest: pieces.crest, maker: { logo: 'makers/Puma.png' },
+          sponsors: [{ logo: 'sponsors/Nile.png', on: 'front', width: 0.5, at: 0.4 }],
         },
       ],
     });
 
-    // The rows that go with the textures are in the table that goes out with the list: these two kits and no other.
+    // The row that goes with the textures is in the table that goes out with the list. Away and goalkeeper are Al Hilal's rows.
     const [header, ...rows] = readFileSync(path.join(tablesOf(out), 'teamkits.txt'), 'utf8').split('\r\n').map((line) => line.split('\t'));
     const cell = (row: string[], name: string): string => row[header!.indexOf(name)]!;
     const mine = rows.filter((row) => cell(row, 'teamtechid') === '20000');
-    expect(mine.map((row) => cell(row, 'teamkittypetechid'))).toEqual(['0', '1']);
-    expect(mine.map((row) => ['r', 'g', 'b'].map((c) => cell(row, `teamcolorprim${c}`)).join(','))).toEqual(['204,0,0', '255,255,255']);
-    expect(mine.map((row) => ['r', 'g', 'b'].map((c) => cell(row, `teamcolorsec${c}`)).join(','))).toEqual(['255,255,255', '204,0,0']);
+    const hilal = rows.filter((row) => cell(row, 'teamtechid') === '605');
+    expect(mine.map((row) => cell(row, 'teamkittypetechid'))).toEqual(['0', '1', '2']);
+    expect(['r', 'g', 'b'].map((c) => cell(mine[0]!, `teamcolorprim${c}`)).join(',')).toBe('204,0,0');
+    expect(['r', 'g', 'b'].map((c) => cell(mine[0]!, `teamcolorsec${c}`)).join(',')).toBe('255,255,255');
+    expect(cell(mine[0]!, 'jerseyrightsleevebadge')).toBe('9001');
+    const apart = (a: string[], b: string[]): string[] => header!.filter((_, i) => a[i] !== b[i]);
+    expect(apart(hilal[1]!, mine[1]!)).toEqual(['teamkitid', 'teamtechid']);
+    expect(apart(hilal[2]!, mine[2]!)).toEqual(['teamkitid', 'teamtechid']);
 
     // A second run into the same folder is stopped by the list too.
     const stopped = run('export', project, out, '--accept-warnings');

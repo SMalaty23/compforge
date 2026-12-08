@@ -1,8 +1,18 @@
 /**
- * Painted kits (CLAUDE.md §10). The kit maker (tools/kits) paints a kit's textures from a
- * design: a pattern and a few colours. This is the engine's side of it: what a design is, the
- * row of `teamkits` that goes with a painted kit, and the list of kits an export asks the tool
- * to paint (kits.json). Row and texture agree because both are made from the same design.
+ * Painted kits (CLAUDE.md §10, KITS.md). The kit maker (tools/kits) paints a kit's textures from
+ * a design: a pattern and a few colours, with the club's crest, the maker's logo and the
+ * sponsors' logos. This is the engine's side of it: what a design is, what a kit has to name
+ * before it is written, the row of `teamkits` that goes with a painted kit, and the list of
+ * kits an export asks the tool to paint (kits.json). Row and texture agree because both are
+ * made from the same design.
+ *
+ * Samer's rule (KITS.md, 6 Dec 2026): every kit must look like the club's real kit. A plain
+ * coloured shirt is a failure, never an output. So a kit is written only when it names its
+ * pieces: the picture of the real kit it was made from, the club's crest, the maker's logo, its
+ * sponsors (or the word that it has none) and the colour of its numbers. A kit that does not is
+ * kept with the club and not written: its slot has the kit row of the club it is made like, as
+ * a club without kits of its own has for every slot (Samer: "Export it unpainted, say so").
+ * What exactly a kit has to name is Claude's reading of the rule (`kitNeeds`).
  *
  * What Samer decided (6 Dec 2026):
  *  - A painted kit's row is the row of the sample kit, the kit whose seam and fabric maps its
@@ -13,6 +23,9 @@
  *  - The game finds a kit's textures by the club's own team id, so that id is in the row and in
  *    the names of the texture files.
  *  - Kit slots: 0 home, 1 away, 2 goalkeeper, 3 third, 4 fourth.
+ *  - A sponsor is painted into the shirt's own texture; crest and maker's logo are textures of
+ *    their own, which the game places.
+ *  - The row names the club's league on the right sleeve (`jerseyrightsleevebadge`).
  *
  * What is read off the stock table (INFERRED, nobody has said it):
  *  - `teamcolorprim` and `teamcolorsec` are the two colours a shirt has most of, and their
@@ -76,10 +89,64 @@ export interface KitDesign {
   mirror?: boolean;
 }
 
-/** One painted kit of a club. */
+/** Where on a shirt a sponsor's logo can be painted. The two sleeves are named as the texture lies, not as the shirt is worn. */
+export const KIT_SPONSOR_PLACES = ['front', 'back', 'sleeve_left', 'sleeve_right'] as const;
+export type KitSponsorPlace = (typeof KIT_SPONSOR_PLACES)[number];
+
+/**
+ * How wide a sponsor's logo is and where it sits when the kit does not say. `width` is a share
+ * of the part it is on: of the front or back from side to side, of a sleeve round the arm. `at`
+ * is how far its middle is from the shoulder: 0 at the shoulder line (a sleeve: where it meets
+ * the shirt), 1 at the lower edge (a sleeve: the cuff). Claude's numbers, for Samer to change
+ * kit by kit against the picture of the real kit.
+ */
+export const KIT_SPONSOR_DEFAULTS: Readonly<Record<KitSponsorPlace, { width: number; at: number }>> = {
+  front: { width: 0.5, at: 0.4 },
+  back: { width: 0.45, at: 0.78 },
+  sleeve_left: { width: 0.3, at: 0.5 },
+  sleeve_right: { width: 0.3, at: 0.5 },
+};
+/** The narrowest a sponsor's logo can be: below this nothing of it is left on the shirt. */
+export const KIT_SPONSOR_MIN_WIDTH = 0.05;
+
+/** A sponsor's logo on a shirt. It is painted into the shirt's own texture (Samer, 6 Dec 2026). */
+export interface KitSponsor {
+  /** Its picture in the kit library: `sponsors/<name>.png`, with a see-through background. */
+  logo: string;
+  on: KitSponsorPlace;
+  /** Left out: `KIT_SPONSOR_DEFAULTS`. */
+  width?: number;
+  /** Left out: `KIT_SPONSOR_DEFAULTS`. */
+  at?: number;
+  /** The whole logo in this one colour (`#rrggbb`): its shape is kept, its own colours are not. Left out: its own colours. */
+  color?: string;
+}
+
+/**
+ * The pieces of a real kit. Each is a place in the kit library (`data/kits/library`), written
+ * with forward slashes: `clubs/<the club's folder>/<file>`, `makers/<file>`, `sponsors/<file>`.
+ * The engine checks how a place is written; whether the file is there is for whoever reads the
+ * library, the app and the kit maker.
+ */
+export interface KitPieces {
+  /** The picture of the real kit this design was made from: a png, jpg, jpeg or webp in the club's folder. */
+  reference?: string;
+  /** The club's crest: a png in the club's folder. */
+  crest?: string;
+  /** The maker's logo: `makers/<name>.png`. */
+  maker?: string;
+  /** The maker's logo in this one colour. Left out: the picture's own colours. */
+  makerColor?: string;
+  /** The sponsors on the shirt. An empty list says that the kit has none; left out, nobody has said. */
+  sponsors?: readonly KitSponsor[];
+}
+
+/** One kit of a club. */
 export interface ClubKit extends KitDesign {
   /** 0 home, 1 away, 2 goalkeeper, 3 third, 4 fourth. */
   slot: number;
+  /** The pieces of the real kit. A kit is written only when it has them all (`kitNeeds`). */
+  pieces?: KitPieces;
 }
 
 /** A kit as its texture files name it: `jersey_<team>_<slot>_<year>_color.png`. */
@@ -96,15 +163,19 @@ export interface KitRef {
  */
 export const SAMPLE_KIT: KitRef = { team: 111130, slot: 1, year: 0 };
 
-/** The painted kits of a club. With them a club has these kits and no other: a row without textures would show nothing. */
+/**
+ * The kits of a club. A kit that has all its pieces takes the place of the like-club's row for
+ * its slot, or is one more row when the like-club has no kit for that slot. Every other row is
+ * the like-club's, as it is for a club with no kits of its own.
+ */
 export interface ClubKits {
   /** The kit whose row every painted kit's row is made from: the kit of the sample set the textures are painted from. */
   like: KitRef;
-  /** The kits, one for a slot. A home kit has to be among them. */
+  /** The kits, one for a slot. */
   kits: readonly ClubKit[];
 }
 
-/** A kit with nothing left out. */
+/** A design with nothing left out. */
 export interface PaintedKit {
   slot: number;
   pattern: KitPattern;
@@ -112,6 +183,43 @@ export interface PaintedKit {
   sleeves: KitPartColor;
   panels: KitPartColor;
   mirror: boolean;
+}
+
+/** A sponsor's logo with nothing left out but its colour, which is the picture's own when it is not named. */
+export interface PaintedSponsor {
+  logo: string;
+  on: KitSponsorPlace;
+  width: number;
+  at: number;
+  color?: string;
+}
+
+/** The pieces of a kit that has them all. */
+export interface RealPieces {
+  reference: string;
+  crest: string;
+  maker: { logo: string; color?: string };
+  sponsors: PaintedSponsor[];
+}
+
+/** A kit that has all its pieces: the only kind that is written and painted. */
+export interface RealKit extends PaintedKit, RealPieces {}
+
+/** What a kit can still need before it is written (KITS.md: crest, maker's logo, sponsors, design, number colours). */
+export const KIT_NEEDS = ['reference', 'crest', 'maker', 'sponsors', 'number'] as const;
+export type KitNeed = (typeof KIT_NEEDS)[number];
+
+const NEED_WORDS: Readonly<Record<KitNeed, string>> = {
+  reference: 'a picture of the real kit',
+  crest: "the club's crest",
+  maker: "the maker's logo",
+  sponsors: 'its sponsors (or that it has none)',
+  number: 'the colour of its numbers and names',
+};
+
+/** A need in words that finish "it still needs ...". */
+export function describeKitNeed(need: KitNeed): string {
+  return NEED_WORDS[need];
 }
 
 /** The two colours most numbers of the game are written in. */
@@ -146,6 +254,31 @@ const ON_THE_BACK: ReadonlySet<KitPattern> = new Set(['stripes', 'hoops', 'halve
 type Rgb = readonly [r: number, g: number, b: number];
 
 const COLOR = /^#[0-9a-fA-F]{6}$/;
+
+/** The folders of the kit library, and what a file in each has to end in. */
+const LIBRARY = {
+  reference: { folder: 'clubs', deep: 3, ends: ['.png', '.jpg', '.jpeg', '.webp'], shape: "clubs/<the club's folder>/<a png, jpg, jpeg or webp>" },
+  crest: { folder: 'clubs', deep: 3, ends: ['.png'], shape: "clubs/<the club's folder>/<a png>" },
+  maker: { folder: 'makers', deep: 2, ends: ['.png'], shape: 'makers/<a png>' },
+  sponsor: { folder: 'sponsors', deep: 2, ends: ['.png'], shape: 'sponsors/<a png>' },
+} as const;
+/** The kinds of file the kit library holds. */
+export type LibraryKind = keyof typeof LIBRARY;
+
+/** A name no folder or file of the library can have: Windows refuses these characters, and a name that begins with a space or ends in a dot or a space. */
+// eslint-disable-next-line no-control-regex
+const BAD_NAME = /[\u0000-\u001f\\/:*?"<>|]|^\.{1,2}$|[. ]$|^ /;
+
+/** True when `value` is a place in the kit library where a file of this kind can be. */
+export function isLibraryPath(value: unknown, kind: LibraryKind): value is string {
+  if (typeof value !== 'string') return false;
+  const { folder, deep, ends } = LIBRARY[kind];
+  const parts = value.split('/');
+  if (parts.length !== deep || parts[0] !== folder) return false;
+  if (parts.some((part) => part === '' || BAD_NAME.test(part))) return false;
+  const file = parts[parts.length - 1]!.toLowerCase();
+  return ends.some((end) => file.length > end.length && file.endsWith(end));
+}
 const isInt = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -192,6 +325,7 @@ export function paintedKit(kit: ClubKit, what = 'the kit'): PaintedKit {
   };
   if (kit.mirror !== undefined && typeof kit.mirror !== 'boolean') fail(`"mirror" is true or false, got ${JSON.stringify(kit.mirror)}`);
   const shorts = color('shorts', 'the colour of the shorts') ?? body;
+  checkedPieces(kit.pieces, fail);
   return {
     slot: kit.slot,
     pattern,
@@ -206,6 +340,83 @@ export function paintedKit(kit: ClubKit, what = 'the kit'): PaintedKit {
     panels: part('panels'),
     mirror: kit.mirror === true,
   };
+}
+
+/** A kit's pieces as they are written, checked: each place is one the library can have, each number in its range. */
+function checkedPieces(pieces: unknown, fail: (msg: string) => never): Partial<RealPieces> {
+  if (pieces === undefined) return {};
+  if (!isRecord(pieces)) return fail('"pieces" must be an object: the picture of the real kit, the crest, the maker\'s logo and the sponsors');
+  const place = (key: 'reference' | 'crest' | 'maker', name: string): string | undefined => {
+    const value: unknown = pieces[key];
+    if (value === undefined) return undefined;
+    if (!isLibraryPath(value, key)) fail(`${name} ${JSON.stringify(value)} is not a place in the kit library; write it as ${LIBRARY[key].shape}`);
+    return value as string;
+  };
+  const tint = (value: unknown, name: string): string | undefined => {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !COLOR.test(value)) fail(`${name} ${JSON.stringify(value)} is not a colour; write it as #rrggbb`);
+    return (value as string).toLowerCase();
+  };
+  const out: Partial<RealPieces> = {};
+  const reference = place('reference', 'the picture of the real kit');
+  if (reference !== undefined) out.reference = reference;
+  const crest = place('crest', 'the crest');
+  if (crest !== undefined) out.crest = crest;
+  const maker = place('maker', "the maker's logo");
+  const makerColor = tint(pieces.makerColor, "the colour of the maker's logo");
+  if (maker !== undefined) out.maker = { logo: maker, ...(makerColor !== undefined ? { color: makerColor } : {}) };
+  const listed: unknown = pieces.sponsors;
+  if (listed !== undefined) {
+    if (!Array.isArray(listed)) return fail('"sponsors" must be a list; an empty one says that the kit has no sponsor');
+    out.sponsors = listed.map((sponsor: unknown, i): PaintedSponsor => {
+      const what = `sponsor ${i + 1}`;
+      if (!isRecord(sponsor)) return fail(`${what} must be an object with its logo and where it is`);
+      if (!isLibraryPath(sponsor.logo, 'sponsor')) fail(`the logo of ${what} ${JSON.stringify(sponsor.logo)} is not a place in the kit library; write it as ${LIBRARY.sponsor.shape}`);
+      const on = (KIT_SPONSOR_PLACES as readonly unknown[]).includes(sponsor.on)
+        ? (sponsor.on as KitSponsorPlace)
+        : fail(`${what} is on ${JSON.stringify(sponsor.on)}; a sponsor is on one of ${KIT_SPONSOR_PLACES.join(', ')}`);
+      const share = (key: 'width' | 'at', least: number, words: string): number => {
+        const value: unknown = sponsor[key];
+        if (value === undefined) return KIT_SPONSOR_DEFAULTS[on][key];
+        if (typeof value !== 'number' || !(value >= least && value <= 1)) fail(`${words} of ${what} is a number from ${least} to 1, got ${JSON.stringify(value)}`);
+        return value as number;
+      };
+      const color = tint(sponsor.color, `the colour of ${what}`);
+      return {
+        logo: sponsor.logo as string,
+        on,
+        width: share('width', KIT_SPONSOR_MIN_WIDTH, 'the width'),
+        at: share('at', 0, 'the place ("at")'),
+        ...(color !== undefined ? { color } : {}),
+      };
+    });
+  }
+  return out;
+}
+
+/**
+ * What a kit still needs before it is written, in the order of `KIT_NEEDS`; nothing when it is
+ * a real kit. Throws, like `paintedKit`, when the kit is not one that can be read at all.
+ */
+export function kitNeeds(kit: ClubKit, what = 'the kit'): KitNeed[] {
+  paintedKit(kit, what);
+  const pieces: KitPieces = kit.pieces ?? {};
+  const needs: KitNeed[] = [];
+  if (pieces.reference === undefined) needs.push('reference');
+  if (pieces.crest === undefined) needs.push('crest');
+  if (pieces.maker === undefined) needs.push('maker');
+  if (pieces.sponsors === undefined) needs.push('sponsors');
+  if (kit.colors.number === undefined) needs.push('number');
+  return needs;
+}
+
+/** A kit with all its pieces and nothing left out, or null when it still needs something (`kitNeeds`). */
+export function realKit(kit: ClubKit, what = 'the kit'): RealKit | null {
+  if (kitNeeds(kit, what).length > 0) return null;
+  const fail = (msg: string): never => {
+    throw new Error(`${what}: ${msg}`);
+  };
+  return { ...paintedKit(kit, what), ...(checkedPieces(kit.pieces, fail) as RealPieces) };
 }
 
 /** How much of the shirt's texture is in each colour of a design, in percent. The four add up to 100. */
@@ -268,13 +479,18 @@ const SHORTS_NUMBER_CELLS = ['shortsnumbercolorprim', 'shortsnumbercolorsec', 's
 const SLOT_COLUMN = 'teamkittypetechid';
 const TEAM_COLUMN = 'teamtechid';
 
+/** The cell that names the league whose patch is on the right sleeve (Samer, 6 Dec 2026: "Yes, right sleeve"). */
+export const KIT_LEAGUE_PATCH_COLUMN = 'jerseyrightsleevebadge';
+
 /**
- * The rows of a club's painted kits, in slot order: each the sample kit's row with its own
- * `teamkitid` (from `firstKitId` up), team, slot and year, the colours of its design, and the
- * cells of `KIT_CELLS_OF_LIKE_CLUB` from the like-club's home kit. Everything is checked first;
- * an error is a sentence that says what to change.
+ * The rows of a club's real kits, in slot order: the kits that have all their pieces, and no
+ * other (`kitNeeds`). Each is the sample kit's row with the club as its team, its slot and
+ * year, the colours of its design, the club's league on the right sleeve, and the cells of
+ * `KIT_CELLS_OF_LIKE_CLUB` from the like-club's home kit. `teamkitid` is still the sample's:
+ * whoever puts the rows into the table gives each its own. Every kit of the club is checked
+ * first, written or not; an error is a sentence that says what to change.
  */
-export function paintedKitRows(table: Table, club: { teamId: number; like: number; kits: ClubKits }, firstKitId: number): string[][] {
+export function paintedKitRows(table: Table, club: { teamId: number; like: number; leagueId: number; kits: ClubKits }): { slot: number; row: string[] }[] {
   const fail = (msg: string): never => {
     throw new Error(msg);
   };
@@ -289,17 +505,21 @@ export function paintedKitRows(table: Table, club: { teamId: number; like: numbe
     fail(`the sample kit of its painted kits must name a team, a kit slot and a year, got ${JSON.stringify(like)}`);
   }
   const sample = club.kits.like;
+  if (!isInt(club.leagueId)) fail(`the league whose patch its kits wear must be a whole number, got ${JSON.stringify(club.leagueId)}`);
   const listed: unknown = club.kits.kits;
-  if (!Array.isArray(listed) || listed.length === 0) fail('its painted kits must be a list with at least a home kit');
-  const kits = (listed as ClubKit[]).map((kit, i) => paintedKit(kit, isRecord(kit) && isInt(kit.slot) && SLOT_NAMES[kit.slot] !== undefined ? `the ${kitSlotName(kit.slot)} kit` : `kit ${i + 1} of its painted kits`));
+  if (!Array.isArray(listed)) fail('its kits must be a list');
+  const named = (kit: unknown, i: number): string => (isRecord(kit) && isInt(kit.slot) && SLOT_NAMES[kit.slot] !== undefined ? `the ${kitSlotName(kit.slot)} kit` : `kit ${i + 1} of its kits`);
   const slots = new Set<number>();
-  for (const kit of kits) {
+  const kits: RealKit[] = [];
+  (listed as ClubKit[]).forEach((kit, i) => {
+    const real = realKit(kit, named(kit, i));
     if (slots.has(kit.slot)) fail(`it has two ${kitSlotName(kit.slot)} kits; a club has one kit for a slot`);
     slots.add(kit.slot);
-  }
-  if (!slots.has(KIT_SLOTS.home)) fail('its painted kits have no home kit (slot 0), and every team has one');
+    if (real !== null) kits.push(real);
+  });
+  if (kits.length === 0) return [];
 
-  const at = { id: column('teamkitid'), team: column(TEAM_COLUMN), slot: column(SLOT_COLUMN), year: column('year') };
+  const at = { team: column(TEAM_COLUMN), slot: column(SLOT_COLUMN), year: column('year'), patch: column(KIT_LEAGUE_PATCH_COLUMN) };
   const rowsOf = (team: number, slot: number, year?: number): string[][] =>
     table.rows.filter((r) => toInt(r[at.team]) === team && toInt(r[at.slot]) === slot && (year === undefined || toInt(r[at.year]) === year));
   const sampleRows = rowsOf(sample.team, sample.slot, sample.year);
@@ -324,13 +544,13 @@ export function paintedKitRows(table: Table, club: { teamId: number; like: numbe
     row[where[1]] = String(g);
     row[where[2]] = String(b);
   };
-  return [...kits].sort((a, b) => a.slot - b.slot).map((kit, i) => {
+  return [...kits].sort((a, b) => a.slot - b.slot).map((kit) => {
     const colors = kitRowColors(kit);
     const row = [...sampleRow];
-    row[at.id] = String(firstKitId + i);
     row[at.team] = String(club.teamId);
     row[at.slot] = String(kit.slot);
     row[at.year] = String(KIT_YEAR);
+    row[at.patch] = String(club.leagueId);
     paint(row, cells.prim, colors.prim);
     row[cells.primPercent] = String(colors.primPercent);
     paint(row, cells.sec, colors.sec);
@@ -340,7 +560,7 @@ export function paintedKitRows(table: Table, club: { teamId: number; like: numbe
     for (const where of cells.number) paint(row, where, colors.number);
     for (const where of cells.shortsNumber) paint(row, where, colors.shortsNumber);
     for (const where of cells.ofLikeClub) row[where] = home[where] ?? '';
-    return row;
+    return { slot: kit.slot, row };
   });
 }
 
@@ -352,11 +572,19 @@ export function paintedKitRows(table: Table, club: { teamId: number; like: numbe
 export const KITS_FILE = 'kits.json';
 /** The folder of an export the kit maker paints into, a folder for each team in it (Samer, 6 Dec 2026). */
 export const KITS_DIR = 'kits';
-/** What the kit maker reads (`MANIFEST_FORMAT` in tools/kits). */
-export const KITS_FORMAT = 'compforge-kits/1';
+/**
+ * What the kit maker reads (`MANIFEST_FORMAT` in tools/kits). Format 2 names the pieces of every
+ * kit; format 1 (6 Dec 2026, in the morning) had designs alone, and the kit maker no longer
+ * paints it.
+ */
+export const KITS_FORMAT = 'compforge-kits/2';
 
-/** One kit of kits.json. The kit maker reads the design; the shorts and the number colour are for whoever reads the file. */
-export interface KitOrder extends Omit<PaintedKit, 'slot'> {
+/**
+ * One kit of kits.json. The kit maker reads the design, the crest, the maker's logo and the
+ * sponsors; the picture of the real kit, the shorts and the number colour are for whoever reads
+ * the file.
+ */
+export interface KitOrder extends Omit<RealKit, 'slot'> {
   team: number;
   slot: number;
   year: number;
@@ -371,16 +599,26 @@ export interface KitManifest {
   kits: KitOrder[];
 }
 
+/** A club as the lists of kits take it: the spec of an `addClub` operation will do. */
+export interface KitClubRef {
+  teamId: number;
+  name: string;
+  kits?: ClubKits;
+}
+
 /**
- * The list of kits to paint for these clubs, or null when none of them has painted kits. The
- * kits of a club are in slot order, the clubs in the order given. Throws when two clubs name
- * different sample kits: the kit maker paints an export from one sample set.
+ * The list of kits to paint for these clubs: the kits that have all their pieces, and no other.
+ * Null when there is none. The kits of a club are in slot order, the clubs in the order given.
+ * Throws when two clubs name different sample kits: the kit maker paints an export from one
+ * sample set.
  */
-export function kitManifest(clubs: readonly { teamId: number; name: string; kits?: ClubKits }[]): KitManifest | null {
+export function kitManifest(clubs: readonly KitClubRef[]): KitManifest | null {
   let sample: KitRef | undefined;
   const kits: KitOrder[] = [];
   for (const club of clubs) {
     if (club.kits === undefined) continue;
+    const real = club.kits.kits.flatMap((kit) => realKit(kit, `team ${club.teamId} (${club.name})`) ?? []).sort((a, b) => a.slot - b.slot);
+    if (real.length === 0) continue;
     const like = club.kits.like;
     if (sample === undefined) sample = { team: like.team, slot: like.slot, year: like.year };
     else if (sample.team !== like.team || sample.slot !== like.slot || sample.year !== like.year) {
@@ -388,10 +626,36 @@ export function kitManifest(clubs: readonly { teamId: number; name: string; kits
         `the kits of team ${club.teamId} (${club.name}) are made from the sample kit ${like.team}_${like.slot}_${like.year}, and the kits before it from ${sample.team}_${sample.slot}_${sample.year}. An export is painted from one sample kit set`,
       );
     }
-    const painted = club.kits.kits.map((kit) => paintedKit(kit, `team ${club.teamId} (${club.name})`)).sort((a, b) => a.slot - b.slot);
-    for (const { slot, ...design } of painted) kits.push({ team: club.teamId, slot, year: KIT_YEAR, name: club.name, ...design });
+    for (const { slot, ...kit } of real) kits.push({ team: club.teamId, slot, year: KIT_YEAR, name: club.name, ...kit });
   }
   return sample === undefined ? null : { format: KITS_FORMAT, sample, kits };
+}
+
+/** The kits of one club against the rule: which are written, and what the others still need. */
+export interface ClubKitsReport {
+  team: number;
+  name: string;
+  /** The slots it has a real kit for, in slot order: these are written and painted. */
+  real: number[];
+  /** Its kits that are not written, in slot order, each with what it still needs. */
+  waiting: { slot: number; needs: KitNeed[] }[];
+}
+
+/**
+ * Every club given with its kits against the rule, in the order given. A club with nothing
+ * under `real` has no kit of its own in the game: every kit row it has is the like-club's.
+ */
+export function kitsReport(clubs: readonly KitClubRef[]): ClubKitsReport[] {
+  return clubs.map((club) => {
+    const kits = [...(club.kits?.kits ?? [])].sort((a, b) => a.slot - b.slot);
+    const needs = kits.map((kit) => ({ slot: kit.slot, needs: kitNeeds(kit, `team ${club.teamId} (${club.name})`) }));
+    return {
+      team: club.teamId,
+      name: club.name,
+      real: needs.filter((k) => k.needs.length === 0).map((k) => k.slot),
+      waiting: needs.filter((k) => k.needs.length > 0),
+    };
+  });
 }
 
 /** kits.json as text: two spaces, a line for each kit's cells, LF. */
