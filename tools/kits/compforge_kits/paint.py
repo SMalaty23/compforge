@@ -4,12 +4,14 @@ The sample's own colour map is plain: one light grey with a dark trim. Whatever 
 grey is shading, the fine lines the game's artists drew along the seams and the weave of the
 three patches. A painted shirt keeps that shading: each pixel is the design's colour there,
 made as much darker or lighter as the sample's pixel is against its own plain colour.
-The hem label is not painted at all: it is the sample's, mark and all.
+The hem label is not painted at all: it is the sample's, mark and all. Sponsors' logos are
+painted onto the design's colours before the shading is laid over them (sponsors.py).
 """
 
 from __future__ import annotations
 
 import struct
+from collections.abc import Sequence
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter, ImageStat
@@ -19,6 +21,7 @@ from .design import Design
 from .patterns import Geometry, body_mask, measure, sleeve_mask
 from .regions import REGION_ID, SAMPLE_LAYOUT, Layout, _only, _raw, build_regions, region_mask
 from .sample import KitError, SampleSet
+from .sponsors import Sponsor, print_on
 
 BODY_PARTS = ("front", "back", "hem")
 SLEEVES = ("sleeve_left", "sleeve_right")
@@ -147,9 +150,9 @@ class Painter:
         flat.paste(design.trim, mask=self._trim)
         return flat
 
-    def paint(self, design: Design) -> Image.Image:
-        """The shirt's colour map."""
-        flat = self.flat(design)
+    def paint(self, design: Design, sponsors: Sequence[Sponsor] = ()) -> Image.Image:
+        """The shirt's colour map, with the sponsors' logos painted into it."""
+        flat = print_on(self.flat(design), self.regions, self.geometry.shoulder, list(sponsors))
         shirt = ImageChops.add(Image.composite(flat, self._black, self._left), ImageChops.multiply(flat, self._added))
         shirt.paste(self.stock, mask=self._label)
         return shirt

@@ -3,11 +3,13 @@
     kits.py regions                 work out where the parts of the shirt lie in the sample kit's
                                     texture, and write a picture of it to look at (data/kits)
     kits.py paint <export>          paint every kit an export asks for (its kits.json) into the
-                                    export's kits folder, a folder per team
+                                    export's kits folder, a folder per team, with the crests,
+                                    makers' logos and sponsors of the kit library
     kits.py preview <designs.json>  paint designs small, each as the flat texture and as a shirt,
                                     for the app to show
 
-Nothing here reaches the network. The sample kit set is read and never changed.
+Nothing here reaches the network. The sample kit set and the kit library are read and never
+changed.
 """
 
 from __future__ import annotations
@@ -19,14 +21,19 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
+from .badge import Badge, make_badge
 from .check import LEGEND, render_check
-from .design import design_from_json
+from .design import Rgb, design_from_json, parse_color
 from .kitset import kit_folder, write_kit
-from .manifest import KITS_DIR, MANIFEST_NAME, SLOT_NAMES, KitOrder, read_manifest
-from .mock import shirt_views
+from .library import library_file, open_picture
+from .manifest import KITS_DIR, MANIFEST_NAME, SLOT_NAMES, KitOrder, SponsorOrder, place_from_json, read_manifest, sponsors_from_json
+from .mock import shirt_views, with_badges
 from .paint import Painter, save_png
 from .regions import SAMPLE_LAYOUT, build_regions, seam_mask, shares
-from .sample import KIT_FILES, KitError, file_name, find_sample
+from .sample import KIT_FILES, KitError, SampleSet, file_name, find_sample
+from .sponsors import Sponsor
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -43,6 +50,41 @@ def default_out() -> Path:
     return REPO / "data" / "kits"
 
 
+def default_library() -> Path:
+    """The kit library: the crests, makers' logos, sponsors' logos and pictures of real kits (data/kits/library)."""
+    return REPO / "data" / "kits" / "library"
+
+
+class Pieces:
+    """The pictures of the kit library, each read once, and the badges made from them."""
+
+    def __init__(self, library: Path, sample: SampleSet) -> None:
+        self.library = library
+        self.sample = sample
+        self._pictures: dict[str, Image.Image] = {}
+        self._badges: dict[tuple[str, str, Rgb | None], Badge] = {}
+        self.warnings: list[str] = []
+
+    def picture(self, place: str, kind: str, what: str) -> Image.Image:
+        if place not in self._pictures:
+            self._pictures[place] = open_picture(library_file(self.library, place, kind, what), what)
+        return self._pictures[place]
+
+    def badge(self, place: str, part: str, what: str, color: Rgb | None = None) -> Badge:
+        key = (place, part, color)
+        if key not in self._badges:
+            badge = make_badge(self.picture(place, "crest" if part == "crest" else "maker", what), self.sample, part, what, color)
+            self._badges[key] = badge
+            self.warnings.extend(badge.warnings)
+        return self._badges[key]
+
+    def sponsors(self, listed: tuple[SponsorOrder, ...], what: str) -> list[Sponsor]:
+        return [
+            Sponsor(self.picture(s.logo, "sponsor", f"{what}: the logo of sponsor {i + 1}"), s.on, s.width, s.at, s.color)
+            for i, s in enumerate(listed)
+        ]
+
+
 def _utf8_output() -> None:
     # A Windows terminal is often not UTF-8, and club names are full of letters it lacks.
     for stream in (sys.stdout, sys.stderr):
@@ -54,6 +96,7 @@ def _utf8_output() -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="kits.py", description="CompForge: kit textures painted from a club's colours.")
     parser.add_argument("--sample", type=Path, default=None, help="the sample kit set FET exported (default: reference/kits)")
+    parser.add_argument("--library", type=Path, default=None, help="the kit library: crests, makers' and sponsors' logos (default: data/kits/library)")
     commands = parser.add_subparsers(dest="command", required=True)
     regions = commands.add_parser("regions", help="work out where the parts of the shirt lie in the sample's texture")
     regions.add_argument("--out", type=Path, default=None, help="where the pictures go (default: data/kits)")
@@ -62,7 +105,7 @@ def _parser() -> argparse.ArgumentParser:
     paint.add_argument("--out", type=Path, default=None, help=f"where the kits go (default: {KITS_DIR}/ next to {MANIFEST_NAME})")
     paint.add_argument("--again", action="store_true", help="paint kits again that are there already")
     preview = commands.add_parser("preview", help="paint designs small, for the app to show")
-    preview.add_argument("designs", type=Path, help='a JSON file: {"designs": [{"key": "...", "pattern": ..., "colors": ...}]}')
+    preview.add_argument("designs", type=Path, help='a JSON file: {"designs": [{"key": "...", "pattern": ..., "colors": ..., and crest, maker and sponsors when it has them}]}')
     preview.add_argument("--out", type=Path, required=True, help="where the pictures go: <key>-flat.png and <key>-shirt.png")
     preview.add_argument("--size", type=int, default=512, help="the edge of the flat picture (default: 512)")
     return parser
@@ -84,7 +127,7 @@ def _regions(sample_dir: Path, out: Path) -> int:
     return 0
 
 
-def _paint(sample_dir: Path, export: Path, out: Path | None, again: bool) -> int:
+def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, again: bool) -> int:
     manifest_path = export / MANIFEST_NAME if export.is_dir() else export
     if not manifest_path.is_file():
         raise KitError(f"There is no {MANIFEST_NAME} at {manifest_path}. An export has one when its project paints kits.")
@@ -96,6 +139,23 @@ def _paint(sample_dir: Path, export: Path, out: Path | None, again: bool) -> int
     sample = find_sample(sample_dir)
     if manifest.sample is not None and manifest.sample != sample.kit:
         raise KitError(f"These kits were made for the sample kit {manifest.sample}, and {sample.folder} holds kit {sample.kit}. Their rows in teamkits and these textures would not agree.")
+    # Every piece is read before anything is written: an export is painted whole or not at all.
+    pieces = Pieces(library, sample)
+    problems: list[str] = []
+    ready: dict[KitOrder, tuple[Badge, Badge, list[Sponsor]]] = {}
+    for order in manifest.kits:
+        try:
+            ready[order] = (
+                pieces.badge(order.crest, "crest", f"{order.label}: the crest"),
+                pieces.badge(order.maker, "brand_jersey", f"{order.label}: the maker's logo", order.maker_color),
+                pieces.sponsors(order.sponsors, order.label),
+            )
+        except KitError as error:
+            problems.append(str(error))
+    if problems:
+        shown = "\n  ".join(problems[:12])
+        more = f"\n  ... and {len(problems) - 12} more" if len(problems) > 12 else ""
+        raise KitError(f"Nothing was painted: {len(problems)} kit{'' if len(problems) == 1 else 's'} cannot be made from the kit library ({library}):\n  {shown}{more}")
     painter = Painter(sample)
     teams: dict[int, list[KitOrder]] = {}
     for order in manifest.kits:
@@ -110,16 +170,34 @@ def _paint(sample_dir: Path, export: Path, out: Path | None, again: bool) -> int
     written = 0
     for team, orders in teams.items():
         for order in orders:
-            written += len(write_kit(painter, order.kit, order.design, target, again=again))
+            crest, maker, sponsors = ready[order]
+            written += len(write_kit(painter, order.kit, order.design, target, crest=crest, maker=maker, sponsors=sponsors, again=again))
         name = orders[0].name or f"team {team}"
         slots = ", ".join(SLOT_NAMES.get(order.kit.slot, f"kit {order.kit.slot}") for order in orders)
         print(f"  {team}  {name}: {slots}")
     print(f"Painted {len(manifest.kits)} kit{'' if len(manifest.kits) == 1 else 's'} of {len(teams)} team{'' if len(teams) == 1 else 's'} into {target} ({written} files).")
-    print("Shirts only: shorts and socks need a sample set of their own, and crest and maker's logo are blank.")
+    print("Shirts only: shorts and socks need a sample set of their own.")
+    for warning in pieces.warnings:
+        print(f"Look at this: {warning}")
     return 0
 
 
-def _preview(sample_dir: Path, designs_file: Path, out: Path, size: int) -> int:
+def _preview_pieces(entry: dict[str, object], what: str) -> tuple[str | None, str | None, Rgb | None, tuple[SponsorOrder, ...]]:
+    """The pieces a design to look at names, each of them only when it is there."""
+    crest = place_from_json(entry["crest"], "crest", f"{what}: the crest") if "crest" in entry else None
+    maker = entry.get("maker")
+    logo: str | None = None
+    color: Rgb | None = None
+    if maker is not None:
+        if not isinstance(maker, dict):
+            raise KitError(f"{what}: \"maker\" has to be an object with its logo.")
+        logo = place_from_json(maker.get("logo"), "maker", f"{what}: the maker's logo")
+        color = parse_color(maker["color"], f"{what}: the colour of the maker's logo") if "color" in maker else None
+    sponsors = sponsors_from_json(entry["sponsors"], what) if "sponsors" in entry else ()
+    return crest, logo, color, sponsors
+
+
+def _preview(sample_dir: Path, library: Path, designs_file: Path, out: Path, size: int) -> int:
     try:
         data: Any = json.loads(designs_file.read_text(encoding="utf-8"))
     except OSError as error:
@@ -136,16 +214,30 @@ def _preview(sample_dir: Path, designs_file: Path, out: Path, size: int) -> int:
         key = entry.get("key") if isinstance(entry, dict) else None
         if not isinstance(key, str) or _KEY.match(key) is None:
             raise KitError(f"Design {index + 1} needs a \"key\" of letters, digits, - and _ to name its pictures by.")
-        wanted.append((key, design_from_json(entry, f"Design {index + 1}")))
+        what = f"Design {index + 1}"
+        wanted.append((key, design_from_json(entry, what), _preview_pieces(entry, what), what))
     if len(wanted) == 0:
         print("No designs to paint.")
         return 0
-    painter = Painter(find_sample(sample_dir), size=size)
+    sample = find_sample(sample_dir)
+    painter = Painter(sample, size=size)
+    pieces = Pieces(library, sample)
+    # Every picture is read before anything is painted.
+    loaded = []
+    for key, design, (crest, logo, color, listed), what in wanted:
+        loaded.append((
+            key,
+            design,
+            pieces.picture(crest, "crest", f"{what}: the crest") if crest else None,
+            pieces.picture(logo, "maker", f"{what}: the maker's logo") if logo else None,
+            color,
+            pieces.sponsors(listed, what),
+        ))
     out.mkdir(parents=True, exist_ok=True)
-    for key, design in wanted:
-        texture = painter.paint(design)
+    for key, design, crest_picture, logo_picture, color, sponsors in loaded:
+        texture = painter.paint(design, sponsors)
         save_png(texture, out / f"{key}-flat.png")
-        save_png(shirt_views(painter, texture), out / f"{key}-shirt.png")
+        save_png(shirt_views(painter, with_badges(painter, texture, crest_picture, logo_picture, color)), out / f"{key}-shirt.png")
     print(f"Painted {len(wanted)} design{'' if len(wanted) == 1 else 's'} into {out}.")
     return 0
 
@@ -154,13 +246,14 @@ def main(argv: list[str] | None = None) -> int:
     _utf8_output()
     args = _parser().parse_args(argv)
     sample_dir = args.sample if args.sample is not None else default_sample()
+    library = args.library if args.library is not None else default_library()
     try:
         if args.command == "regions":
             return _regions(sample_dir, args.out if args.out is not None else default_out())
         if args.command == "paint":
-            return _paint(sample_dir, args.export, args.out, args.again)
+            return _paint(sample_dir, library, args.export, args.out, args.again)
         if args.command == "preview":
-            return _preview(sample_dir, args.designs, args.out, args.size)
+            return _preview(sample_dir, library, args.designs, args.out, args.size)
     except KitError as error:
         print(f"kits: {error}", file=sys.stderr)
         return 1

@@ -14,9 +14,11 @@ from pathlib import Path
 from compforge_kits import MANIFEST_FORMAT
 from compforge_kits.cli import REPO, default_sample
 from compforge_kits.design import PART_COLORS, PATTERNS, Design
+from compforge_kits.library import KINDS
 from compforge_kits.manifest import KITS_DIR, MANIFEST_NAME, SLOT_NAMES
 from compforge_kits.paint import Painter
 from compforge_kits.sample import find_sample
+from compforge_kits.sponsors import DEFAULTS, MIN_WIDTH, PLACES
 
 ENGINE = REPO / "packages" / "engine" / "src" / "kits.ts"
 
@@ -53,6 +55,17 @@ class SharedWordsTest(unittest.TestCase):
         self.assertIn("export type KitPartColor = " + " | ".join(f"'{part}'" for part in PART_COLORS) + ";", source)
         slots = ", ".join(f"{slot}: '{name}'" for slot, name in SLOT_NAMES.items())
         self.assertIn(f"const SLOT_NAMES: Readonly<Record<number, string>> = {{ {slots} }};", source)
+
+    def test_sponsors_and_the_kit_library_are_written_the_same(self) -> None:
+        source = engine_source()
+        places = ", ".join(f"'{place}'" for place in PLACES)
+        self.assertIn(f"export const KIT_SPONSOR_PLACES = [{places}] as const;", source)
+        self.assertIn(f"export const KIT_SPONSOR_MIN_WIDTH = {MIN_WIDTH};", source)
+        for place, (width, at) in DEFAULTS.items():
+            self.assertIn(f"  {place}: {{ width: {width}, at: {at} }},", source)
+        for kind, shape in KINDS.items():
+            ends = ", ".join(f"'{end}'" for end in shape.ends)
+            self.assertRegex(source, rf"\n  {kind}: \{{ folder: '{shape.folder}', deep: {shape.parts}, ends: \[{re.escape(ends)}\], shape: [\"']{re.escape(shape.shape)}[\"'] \}},", kind)
 
     def test_the_engines_numbers_are_read(self) -> None:
         coverage = engine_coverage(engine_source())

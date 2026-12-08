@@ -1,10 +1,14 @@
 # CompForge kit maker
 
-Paints kit textures from a club's colours (CLAUDE.md §10). Python 3.11 or newer and
+Paints the textures of a club's real kits (CLAUDE.md §10, KITS.md). Python 3.11 or newer and
 [Pillow](https://python-pillow.org/) (`python -m pip install Pillow`); nothing else, and no network.
 
 It works from one **sample kit set** that FET exported: `reference/kits/`, the Egypt away kit. That
 folder is game data and is never in the repository. The tool reads it and never changes it.
+
+Samer's rule (KITS.md): every kit must look like the club's real kit, with the real crest, maker's
+logo and sponsors. So a kit is painted only when it names all of them, from the **kit library**
+(below); CompForge does not list any other kit in an export.
 
 ```
 npm run kits -- regions                    where the parts of the shirt lie in the sample's texture
@@ -12,7 +16,24 @@ npm run kits -- paint <export folder>      paint every kit an export asks for
 npm run kits -- preview <designs.json> --out <folder>     small pictures of designs, for the app
 ```
 
-`--sample <folder>` before the command names another sample kit set.
+`--sample <folder>` before the command names another sample kit set, `--library <folder>` another
+kit library.
+
+## The kit library
+
+The pictures a real kit is made from, all in `data/kits/library/` (git leaves `data/` alone: crests
+and logos belong to their owners and are for personal use only, KITS.md §2):
+
+```
+clubs/<team id> <club name>/crest.png      the club's crest, on a see-through background
+clubs/<team id> <club name>/home.jpg       a picture of the real kit (png, jpg, jpeg or webp), to make the design from
+makers/<name>.png                          a maker's logo, on a see-through background
+sponsors/<name>.png                        a sponsor's logo, on a see-through background
+```
+
+A kit names its pieces by their place in the library, with forward slashes (`makers/Puma.png`). The
+engine checks the same shapes (`isLibraryPath` in `packages/engine/src/kits.ts`), and a test holds
+the two together.
 
 ## The region map
 
@@ -63,10 +84,47 @@ What is painted and what is not:
 - **The sample's, byte for byte:** the jersey's `normal`, `coeff` and `taa` maps and the eight
   weave tiles.
 - **The sample's, pixel for pixel:** the label at the hem, inside the painted colour map.
-- **Blank:** crest and maker's logo (`crest_*`, `brand_jersey_*`): see-through, with no relief.
-  They are Samer's to supply.
+- **Painted into the shirt:** the sponsors' logos (Samer, 6 Dec 2026: sponsors are painted into the
+  jersey), before the sample's shading, so that they have the cloth's seams and weave (below).
+- **Made from the library's pictures:** crest and maker's logo (`crest_*`, `brand_jersey_*`), below.
 - **Not made at all:** shorts and socks. They have texture sets of their own, and the tool has no
   sample of either yet.
+
+## Crest and maker's logo
+
+The game puts them on the shirt itself, so each is three textures of its own. They are made the way
+the sample's own are (read off its files on 6 Dec 2026; how is Claude's reading, `badge.py`):
+
+- `color`, 256 × 256 RGBA: the picture fitted into the square with the sample crest's margin (12 of
+  256 pixels), scaled with its colours weighed by their alpha so that no colour of its background
+  leaks into the edge. Under every see-through pixel goes the colour of the nearest pixel that is
+  not, as the sample keeps a colour there: the game reads a texture smaller too, and a black ground
+  would give the badge a dark rim. A maker's logo can be put in one colour (`"maker": {"color": ...}`),
+  as the sample's is: one colour, its shape drawn by its alpha.
+- `normal`, 256 × 256 RGBA: blue 0 and alpha 255 everywhere, flat where the sample's is flat
+  ((127,127) for the crest, (128,128) for the logo), and tilted along the badge's edge with the
+  sample crest's signs and strength (48 from side to side, 24 from top to bottom).
+- `coeff`: the sample's file, byte for byte (one value in every pixel).
+
+A picture is refused, with a sentence, when it has no see-through background, when there is nothing
+in it, or when it is under 64 pixels on its longer side. A rim round the shape in a light or a dark
+the rest of it does not have (the trace of a white or black background it was cut out of) is said
+as "Look at this", and the kit is still painted.
+
+## Sponsors
+
+A sponsor is on `front`, `back`, `sleeve_left` or `sleeve_right` (the sleeves as the texture lies),
+`width` wide (a share of the front's width, or of a sleeve's round) with its middle `at` from the
+shoulder (0) to the lower edge or the cuff (1). Left out, they are the engine's
+`KIT_SPONSOR_DEFAULTS`: front 0.5 at 0.4, back 0.45 at 0.78, sleeves 0.3 at 0.5, Claude's numbers to
+be set against the picture of the real kit. `color` puts the whole logo in one colour.
+
+- On the front a logo is upright. On the back, which lies upside down above the shoulder line, it
+  is turned half round, so that it reads the right way seen from behind. On a sleeve it sits on
+  the shoulder line (the outside of the arm), turned a quarter round, its top towards the shoulder.
+- A logo is cut to its part: it never runs on to a collar, a cuff or the part beside it.
+- How the game shows the back and the sleeves is not known until a kit is looked at in the game
+  (CLAUDE.md §12, item 37).
 
 ## Painting an export
 
@@ -74,14 +132,21 @@ An export of a project that paints kits has a `kits.json` at its top:
 
 ```json
 {
-  "format": "compforge-kits/1",
+  "format": "compforge-kits/2",
   "sample": { "team": 111130, "slot": 1, "year": 0 },
   "kits": [
     { "team": 20000, "slot": 0, "year": 0, "name": "Al Ahly",
-      "pattern": "plain", "colors": { "body": "#cc0000", "second": "#ffffff", "trim": "#ffffff" } }
+      "pattern": "plain", "colors": { "body": "#cc0000", "second": "#ffffff", "trim": "#ffffff" },
+      "reference": "clubs/20000 Al Ahly/home.jpg",
+      "crest": "clubs/20000 Al Ahly/crest.png",
+      "maker": { "logo": "makers/Adidas.png", "color": "#ffffff" },
+      "sponsors": [{ "logo": "sponsors/WE.png", "on": "front", "width": 0.5, "at": 0.4 }] }
   ]
 }
 ```
+
+It lists the real kits only, those with all their pieces. A list in the old form
+(`compforge-kits/1`, kits painted by rule before 6 Dec 2026's paper) is refused: export again.
 
 `paint <export folder>` (or `paint <path of a kits.json>`) writes each kit's 18 files into
 `kits/<team id>/` inside the export, named by the team's own id, its kit slot (0 home, 1 away,
@@ -89,9 +154,11 @@ An export of a project that paints kits has a `kits.json` at its top:
 
 - `sample` is the kit the rows in `teamkits.txt` were made like. When the sample set on the machine
   is another kit, nothing is painted: rows and textures would not agree.
-- An export is painted whole or not at all. A kit file that is there already stops the run before
-  anything is written; `--again` paints over.
-- What else a kit's entry says is not read.
+- An export is painted whole or not at all. Every piece is read from the library first: a picture
+  that is not there or cannot be a badge stops the run with a list of what is wrong, and nothing is
+  written. A kit file that is there already stops it too; `--again` paints over.
+- The picture of the real kit (`reference`) is not read: it is what the design was made from. What
+  else a kit's entry says (shorts, numbers) is not read either.
 
 ## Pictures for the app
 
@@ -101,9 +168,15 @@ front and the back cut out along the seams and set side by side, see-through aro
 shirt is a flat picture of the cloth, not the game's shirt on a body; hem and side panels are not
 in it.
 
+A design may also name `crest`, `maker` and `sponsors` as kits.json does, each only when it is in
+the library. The sponsors are painted into the texture; crest and logo are drawn on the shirt's
+chest only (they are textures of their own in the game): the crest on the wearer's left, the logo
+on the right. That place is Claude's guess; where the game puts them is not known (CLAUDE.md §12,
+item 41).
+
 ## Tests
 
-`npm run test:kits` (also part of `npm test`). The tests draw a small kit set of their own
-(`tests/made_up.py`), so no picture of the game is needed or kept. One test class also holds the
+`npm run test:kits` (also part of `npm test`). The tests draw a small kit set and a kit library of
+their own (`tests/made_up.py`), so no picture of the game, a club or a company is needed or kept. One test class also holds the
 layout against the real sample set when `reference/kits/` is on the machine, and is skipped when
 it is not.
