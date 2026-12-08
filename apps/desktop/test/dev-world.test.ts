@@ -11,7 +11,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import type { WorldData } from '@compforge/engine';
-import { readWorld } from '@compforge/engine/node';
+import { readWorld, WORLD_SCHEMA_VERSION } from '@compforge/engine/node';
 import { decide, loadGame, parseDecision, refreshArgs, refresher, refreshPlan, snapshotAnswer, worldAnswer, worldFile, type RunScraper } from '../dev/world-data.ts';
 import { tempDir, writeWorld } from '../../../packages/engine/test/worlddb-helpers.ts';
 import { DB_DIR, REPO } from './helpers.ts';
@@ -85,7 +85,7 @@ describe('the dev server and the world database', () => {
     db.exec('PRAGMA user_version = 99');
     db.close();
     const other = worldAnswer(older, game);
-    expect(other.state === 'none' && other.message).toContain('is version 99 of the world database, and this CompForge reads version 3');
+    expect(other.state === 'none' && other.message).toContain(`is version 99 of the world database, and this CompForge reads version ${WORLD_SCHEMA_VERSION}`);
   });
 
   it('writes a decision, with what the matcher found, and takes it back', () => {

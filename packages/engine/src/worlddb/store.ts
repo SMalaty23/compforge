@@ -10,22 +10,28 @@
  * The tables are defined once, in `tools/scraper/compforge_scraper/schema.sql`. A test
  * builds a database from that file and runs every statement of this one against it.
  */
-import { existsSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Db } from '../db.ts';
 import { fcIndex } from './fc.ts';
 import { matchWorld, type MatchRun } from './match.ts';
-import type { ClubMatch, MatchCandidate, MatchStatus, WorldClub, WorldCompetition, WorldCountry, WorldData, WorldFormat, WorldKind, WorldPlayer, WorldPosition, WorldSeason, WorldSnapshot, WorldTable } from './types.ts';
+import type {
+  ClubMatch, MatchCandidate, MatchStatus, WorldClub, WorldClubCrest, WorldCompetition, WorldCountry, WorldCrest, WorldData, WorldFormat, WorldKind, WorldPlayer, WorldPosition,
+  WorldSeason, WorldSnapshot, WorldTable,
+} from './types.ts';
 
 /**
  * `PRAGMA user_version` of a world.db as the scraper makes it now: its `SCHEMA_VERSION`.
- * Version 2 added the squads (`squad_players`), version 3 a club's kit maker and sponsor.
+ * Version 2 added the squads (`squad_players`), version 3 a club's kit maker and sponsor,
+ * version 4 a club's crest (`club_assets`).
  */
-export const WORLD_SCHEMA_VERSION = 3;
+export const WORLD_SCHEMA_VERSION = 4;
 /**
  * The oldest version this code still reads. A file of version 2 says nothing about kit makers
- * and sponsors, and is read as that: it does not have to be brought up to date first.
+ * and sponsors, nor one of version 2 or 3 about crests, and each is read as that: it does not
+ * have to be brought up to date first.
  */
 export const WORLD_SCHEMA_OLDEST = 2;
 
@@ -326,6 +332,82 @@ export function decideClub(file: string, clubId: string, decision: number | null
 export function matchWorldFile(file: string, db: Db): { world: WorldData; saved: SaveResult } {
   const saved = saveMatches(file, matchWorld(readWorld(file), fcIndex(db)));
   return { world: readWorld(file), saved };
+}
+
+// -- crests ------------------------------------------------------------------------
+
+/** The folder next to a world database that holds the crests the scraper read (its crests.py). */
+export const CRESTS_FOLDER = 'crests';
+/** How the scraper names a crest's file: the club, then the start of the picture's fingerprint. */
+const CREST_FILE = /^crests\/[A-Za-z0-9_]+-[0-9a-f]{12}\.png$/;
+
+const hasTable = (db: DatabaseSync, name: string): boolean => all(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", name).length > 0;
+
+function crestOf(r: Row): WorldCrest {
+  return {
+    file: text(r.crest_png), source: text(r.source), page: text(r.file_page), width: num(r.width), height: num(r.height),
+    seeThrough: r.see_through === null || r.see_through === undefined ? null : r.see_through === 1, sha256: text(r.sha256), fetched: text(r.fetched),
+    note: text(r.note), approved: r.approved === 1,
+  };
+}
+
+const CREST_COLUMNS = 'crest_png, source, approved, file_page, width, height, see_through, sha256, fetched, note';
+
+/**
+ * Every club of the file with its crest, by name: null where nobody has looked for one yet. A file
+ * older than version 4 has no crests and is read as that. Nothing is written.
+ */
+export function readCrests(file: string): WorldClubCrest[] {
+  return using(file, true, (db) => {
+    const crests = new Map<string, WorldCrest>(
+      hasTable(db, 'club_assets') ? all(db, `SELECT club_id, ${CREST_COLUMNS} FROM club_assets`).map((r) => [String(r.club_id), crestOf(r)]) : [],
+    );
+    return all(db, 'SELECT club_id, name, country_id FROM clubs ORDER BY name, club_id').map((r) => ({
+      club: String(r.club_id), name: String(r.name), country: text(r.country_id), crest: crests.get(String(r.club_id)) ?? null,
+    }));
+  });
+}
+
+/** One club's crest, or null when the file has none for it. */
+export function readCrest(file: string, clubId: string): WorldCrest | null {
+  return using(file, true, (db) => {
+    if (!hasTable(db, 'club_assets')) return null;
+    const row = all(db, `SELECT ${CREST_COLUMNS} FROM club_assets WHERE club_id = ?`, clubId)[0];
+    return row === undefined ? null : crestOf(row);
+  });
+}
+
+/**
+ * The file of a crest's picture on disk, next to the database. Only a path the scraper writes is
+ * made into one (`crests/<club>-<fingerprint>.png`): anything else in the column is refused.
+ */
+export function crestPath(file: string, crest: Pick<WorldCrest, 'file'>): string {
+  if (crest.file === null || !CREST_FILE.test(crest.file)) throw new WorldDbError(`"${crest.file}" is not where the scraper keeps a crest`);
+  return path.join(path.dirname(file), ...crest.file.split('/'));
+}
+
+/** The bytes of a crest's picture, checked against the fingerprint the database has for it. */
+export function readCrestPicture(file: string, crest: WorldCrest): Buffer {
+  const where = crestPath(file, crest);
+  if (!existsSync(where)) throw new WorldDbError(`The picture of this crest is not there any more (${where}). Read it again: npm run scraper -- crests <country> --offline`);
+  const bytes = readFileSync(where);
+  if (crest.sha256 !== null && createHash('sha256').update(bytes).digest('hex') !== crest.sha256) {
+    throw new WorldDbError(`${where} is not the picture the world database says it is. Read the crests again: npm run scraper -- crests <country> --offline`);
+  }
+  return bytes;
+}
+
+/**
+ * Samer put a club's crest into the kit library: mark this very picture as his (`approved`). A
+ * crest that has become another picture since it was looked at is not marked, and says so.
+ */
+export function approveCrest(file: string, clubId: string, sha256: string): WorldCrest {
+  return using(file, false, (db) => inTransaction(db, () => {
+    if (!hasTable(db, 'club_assets')) throw new WorldDbError(`${file} has no crests yet. Read them first: npm run scraper -- crests <country>`);
+    const changed = db.prepare('UPDATE club_assets SET approved = 1 WHERE club_id = ? AND sha256 = ? AND crest_png IS NOT NULL').run(clubId, sha256);
+    if (Number(changed.changes) === 0) throw new WorldDbError(`The crest of ${clubId} is not that picture any more: look at it again.`);
+    return crestOf(all(db, `SELECT ${CREST_COLUMNS} FROM club_assets WHERE club_id = ?`, clubId)[0]!);
+  }));
 }
 
 /** The tables of the FET export the matcher reads. */

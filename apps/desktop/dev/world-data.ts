@@ -17,6 +17,16 @@
  *                                "Only on a button"): have the scraper read the countries of the
  *                                file again. Answers at once with where the reading stands.
  *   GET  /__world/refresh        where it stands now.
+ *   GET  /__world/crests         every club of the file with its crest, as the scraper read
+ *                                it from the club's Wikipedia page (KITS.md). Writes nothing.
+ *   POST /__world/crest          `{ "club": "<id>", "team": 20001 }`: that crest's picture, and
+ *                                how the club's crest.png in the kit library stands against it.
+ *                                Writes nothing.
+ *   POST /__world/crest/use      `{ "club", "team", "name", "replace": false }`: Samer's click on
+ *                                "Use it as its crest". The picture is copied into the club's
+ *                                folder of the kit library as crest.png, and marked as his in the
+ *                                file. A crest.png that is another picture is replaced only when
+ *                                the call says `"replace": true` (his second click).
  *
  * A reading is the one thing here that reaches the network, and this server does not do it
  * itself: it starts the scraper (tools/scraper), which asks one page at a time, obeys
@@ -27,17 +37,22 @@
  * Like dev/reference-data.ts this exists only in the Vite dev server (`apply: 'serve'`).
  * The built desktop app has no world database yet: that takes a Rust command of its own.
  * `reference/` is only ever read. What is written is the world database, and by the scraper
- * what it keeps next to it (the pages, the bundles, the snapshots).
+ * what it keeps next to it (the pages, the bundles, the snapshots, the crests); and, on
+ * Samer's click, a club's crest.png in the kit library.
  */
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { fcIndex, matchWorld, withMatches, type Db, type FcIndex, type WorldData } from '@compforge/engine';
-import { decideClub, isSnapshotId, isWorldTable, loadDbDir, matchWorldFile, readSnapshot, readWorld, WorldDbError, worldSnapshots } from '@compforge/engine/node';
+import {
+  approveCrest, decideClub, isSnapshotId, isWorldTable, loadDbDir, matchWorldFile, readCrest, readCrestPicture, readCrests, readSnapshot, readWorld, WorldDbError, worldSnapshots,
+} from '@compforge/engine/node';
+import type { CrestInLibrary, CrestPictureAnswer, CrestsLoad, CrestUse } from '../src/workspace/kits.ts';
 import { NO_REFRESH, type Decision, type RefreshState, type WorldLoad } from '../src/workspace/world.ts';
-import { pythonCommand } from './kits-data.ts';
+import { libraryRoot, listLibrary, pythonCommand } from './kits-data.ts';
 
 const REPO = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 const GAME_DB = path.join(REPO, 'reference', 'db');
@@ -132,6 +147,126 @@ export function decide(file: string, game: Game, club: string, decision: Decisio
     if (e instanceof WorldDbError) return { error: e.message };
     throw e;
   }
+}
+
+// -- crests: from the clubs' Wikipedia pages into the kit library ---------------------------
+
+/** Every club of the world database with its crest, for the Kits screen. Nothing is written. */
+export function crestsAnswer(file: string): CrestsLoad {
+  try {
+    return { state: 'ready', file, clubs: readCrests(file) };
+  } catch (e) {
+    if (e instanceof WorldDbError) return { state: 'none', file, message: e.message };
+    throw e;
+  }
+}
+
+/** What a crest call has to say: a club of the world database and the team id CompForge made it as; to use it, the club's name and whether to replace. */
+export interface CrestAsk {
+  club: string;
+  team: number;
+  name: string;
+  replace: boolean;
+}
+
+export function parseCrestAsk(body: unknown): CrestAsk | { error: string } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return { error: 'a crest is asked for as { "club": "...", "team": ... }' };
+  const { club, team, name, replace } = body as Record<string, unknown>;
+  if (typeof club !== 'string' || club === '' || club.length > 200) return { error: '"club" has to be the id of a club of the world database' };
+  if (typeof team !== 'number' || !Number.isInteger(team) || team <= 0) return { error: '"team" has to be the team id of the club CompForge made' };
+  if (name !== undefined && (typeof name !== 'string' || name.length > 200)) return { error: '"name" has to be the club\'s name' };
+  if (replace !== undefined && typeof replace !== 'boolean') return { error: '"replace" is true or false' };
+  return { club, team, name: typeof name === 'string' ? name : String(team), replace: replace === true };
+}
+
+/** A club's crest.png in the kit library, when its folder has one: the folder's place and the file. */
+function libraryCrest(root: string, team: number): { folder: string; file: string } | null {
+  const folder = listLibrary(root).clubs.find((c) => c.team === team);
+  if (folder === undefined) return null;
+  return { folder: folder.folder, file: path.join(root, ...folder.folder.split('/'), 'crest.png') };
+}
+
+function compared(file: string, bytes: Buffer): CrestInLibrary {
+  if (!existsSync(file) || !statSync(file).isFile()) return 'none';
+  return readFileSync(file).equals(bytes) ? 'same' : 'other';
+}
+
+/** A crest's picture for the screen, and how the club's crest.png stands against it. Nothing is written. */
+export function crestPictureAnswer(file: string, root: string, club: string, team: number): CrestPictureAnswer | { error: string; status: number } {
+  try {
+    const crest = readCrest(file, club);
+    if (crest === null || crest.file === null) return { error: `The world database has no crest picture of ${club}`, status: 404 };
+    const bytes = readCrestPicture(file, crest);
+    const there = libraryCrest(root, team);
+    return { type: 'image/png', base64: bytes.toString('base64'), library: there === null ? 'none' : compared(there.file, bytes) };
+  } catch (e) {
+    if (e instanceof WorldDbError) return { error: e.message, status: 409 };
+    throw e;
+  }
+}
+
+/**
+ * Samer's click on "Use it as its crest": the club's crest from Wikipedia into its folder of the
+ * kit library as crest.png, and marked as his in the world database. Refused, with nothing
+ * written: a crest the kit maker would refuse, and a crest.png of another picture unless the
+ * call says to replace it (his second click). A crest.png that is this picture already is only
+ * marked. The club's folder is made when it has none, as the library makes one for every made club.
+ */
+export function useCrest(file: string, root: string, ask: CrestAsk): CrestUse | { error: string; status: number } {
+  try {
+    const crest = readCrest(file, ask.club);
+    if (crest === null || crest.file === null || crest.sha256 === null) return { error: `The world database has no crest picture of ${ask.club}`, status: 404 };
+    if (crest.note !== null || crest.seeThrough !== true) return { error: crest.note ?? 'The kit maker would refuse this crest: it has no see-through background.', status: 409 };
+    const bytes = readCrestPicture(file, crest);
+    const there = libraryCrest(root, ask.team) ?? libraryCrest(listLibrary(root, [{ team: ask.team, name: ask.name }]).root, ask.team);
+    if (there === null) return { error: `The kit library has no folder for team ${ask.team}`, status: 500 };
+    const place = `${there.folder}/crest.png`;
+    const before = compared(there.file, bytes);
+    if (before === 'other' && !ask.replace) {
+      return { error: `${place} is there already, and it is another picture. Only a second click puts the crest from Wikipedia in its place.`, status: 409 };
+    }
+    if (before !== 'same') {
+      // Written whole or not at all: the kit maker never finds half a crest.
+      const part = `${there.file}.part`;
+      try {
+        writeFileSync(part, bytes);
+        renameSync(part, there.file);
+      } finally {
+        rmSync(part, { force: true });
+      }
+    }
+    return { place, replaced: before === 'other', crest: approveCrest(file, ask.club, crest.sha256) };
+  } catch (e) {
+    if (e instanceof WorldDbError) return { error: e.message, status: 409 };
+    throw e;
+  }
+}
+
+/** The JSON body of a call, or why there is none. */
+function jsonBody(req: IncomingMessage, max: number): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let refused = false;
+    const refuse = (status: number, message: string): void => {
+      if (!refused) reject(Object.assign(new Error(message), { status }));
+      refused = true;
+    };
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > max) return refuse(413, 'that is too long to be asked of the world database');
+      chunks.push(chunk);
+    });
+    req.on('error', () => refuse(400, 'the call did not arrive whole'));
+    req.on('end', () => {
+      if (refused) return;
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        refuse(400, 'the world database is asked in JSON');
+      }
+    });
+  });
 }
 
 // -- "Check for updates": the scraper reads the real world again ---------------------------
@@ -321,6 +456,28 @@ export function worldData(): Plugin {
           } catch (e) {
             return failed(e);
           }
+        }
+
+        if (parts.length === 1 && parts[0] === 'crests') {
+          if (req.method !== 'GET') return say(405, 'the crests are read with GET');
+          try {
+            return json(crestsAnswer(worldFile()));
+          } catch (e) {
+            return failed(e);
+          }
+        }
+
+        if ((parts.length === 1 && parts[0] === 'crest') || (parts.length === 2 && parts[0] === 'crest' && parts[1] === 'use')) {
+          if (req.method !== 'POST') return say(405, 'a crest is asked for with POST');
+          if (foreign) return say(403, 'crests are handed to the app only');
+          const using = parts.length === 2;
+          jsonBody(req, MAX_BODY).then((body) => {
+            const asked = parseCrestAsk(body);
+            if ('error' in asked) return say(400, asked.error);
+            const answer = using ? useCrest(worldFile(), libraryRoot(), asked) : crestPictureAnswer(worldFile(), libraryRoot(), asked.club, asked.team);
+            return 'error' in answer ? say(answer.status, answer.error) : json(answer);
+          }).catch((e: unknown) => say((e as { status?: number }).status ?? 500, e instanceof Error ? e.message : String(e)));
+          return undefined;
         }
 
         if (parts.length === 1 && parts[0] === 'refresh') {

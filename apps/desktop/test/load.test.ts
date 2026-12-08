@@ -96,7 +96,7 @@ describe('the tables a club has rows in', () => {
       return new Uint8Array(readFileSync(path.join(DB_DIR, `${name}.txt`)));
     },
     write: never, world: never, decideClub: never, snapshot: never, refreshWorld: never, refreshState: never, previewKits: never, paintKits: never,
-    kitLibrary: never, kitLibraryPicture: never, kitColors: never,
+    kitLibrary: never, kitLibraryPicture: never, kitColors: never, crests: never, crestPicture: never, useCrest: never,
   });
 
   it('are left on disk until a club is made, and then read once', async () => {

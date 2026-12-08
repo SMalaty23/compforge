@@ -6,7 +6,7 @@
  * so what is on screen is what the tool paints and what is on disk.
  */
 
-import type { KitDesign, KitSponsorPlace } from '@compforge/engine';
+import type { KitDesign, KitSponsorPlace, WorldClubCrest, WorldCrest } from '@compforge/engine';
 
 /** A design as the kit maker is asked for its pictures: the shirt, and the crest, maker's logo and sponsors it has, as places of the kit library. */
 export interface PreviewKitDesign extends KitDesign {
@@ -56,4 +56,36 @@ export interface PictureColor {
   color: string;
   share: number;
   background?: boolean;
+}
+
+/**
+ * The crests the scraper read from the clubs' Wikipedia pages (`npm run scraper -- crests EG`),
+ * every club of the world database with its crest; or why there are none to show.
+ */
+export type CrestsLoad =
+  | { state: 'ready'; file: string; clubs: WorldClubCrest[] }
+  | { state: 'none'; file: string | null; message: string };
+
+/** How a club's crest.png in the kit library stands against its crest from Wikipedia. */
+export type CrestInLibrary = 'none' | 'same' | 'other';
+
+/** A crest's picture for the screen, and how the club's crest.png stands against it. */
+export interface CrestPicture {
+  /** A PNG as a `data:` address. */
+  address: string;
+  library: CrestInLibrary;
+}
+
+/** What the dev server answers a crest's picture with. */
+export interface CrestPictureAnswer {
+  type: string;
+  base64: string;
+  library: CrestInLibrary;
+}
+
+/** What putting a crest into the kit library did: where it is, whether another crest.png went, and the crest as the world database has it now. */
+export interface CrestUse {
+  place: string;
+  replaced: boolean;
+  crest: WorldCrest;
 }

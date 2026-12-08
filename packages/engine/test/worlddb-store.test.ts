@@ -2,12 +2,16 @@
  * world.db on disk: read as plain data, and written only where it is about the game.
  * Every database here is made from the scraper's own schema file (worlddb-helpers.ts).
  */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { countMatches, fcIndex, mappedTeam, matchWorld, type MatchRun, type WorldData, type WorldPlayer } from '../src/index.ts';
-import { decideClub, isSnapshotId, isWorldTable, matchWorldFile, readSnapshot, readWorld, saveMatches, snapshotFile, WORLD_SCHEMA_VERSION, WorldDbError, worldSnapshots } from '../src/node.ts';
+import {
+  approveCrest, crestPath, decideClub, isSnapshotId, isWorldTable, matchWorldFile, readCrest, readCrestPicture, readCrests, readSnapshot, readWorld, saveMatches, snapshotFile,
+  WORLD_SCHEMA_VERSION, WorldDbError, worldSnapshots,
+} from '../src/node.ts';
 import { club, competition, country, loadWorldDb, SCHEMA_FILE, season, tempDir, writeWorld } from './worlddb-helpers.ts';
 
 const dir = tempDir();
@@ -96,7 +100,7 @@ describe('world.db: reading', () => {
     old.exec('PRAGMA user_version = 1');
     old.close();
     expect(() => readWorld(older)).toThrow(WorldDbError);
-    expect(() => readWorld(older)).toThrow('is version 1 of the world database, and this CompForge reads version 3. The scraper brings it up to date: npm run scraper -- show');
+    expect(() => readWorld(older)).toThrow(`is version 1 of the world database, and this CompForge reads version ${WORLD_SCHEMA_VERSION}. The scraper brings it up to date: npm run scraper -- show`);
   });
 
   it('reads who makes a kit and who is on the shirt: a name, nobody, or not said', () => {
@@ -149,9 +153,85 @@ describe('world.db: reading', () => {
 
   it('reads the very schema file the scraper makes the database from', () => {
     const sql = readFileSync(SCHEMA_FILE, 'utf8');
-    for (const table of ['countries', 'competitions', 'seasons', 'clubs', 'squad_players', 'club_competition', 'formats', 'standings', 'season_state', 'fc_team_map', 'fc_team_candidates']) {
+    for (const table of ['countries', 'competitions', 'seasons', 'clubs', 'squad_players', 'club_competition', 'formats', 'standings', 'season_state', 'fc_team_map', 'fc_team_candidates', 'club_assets']) {
       expect(sql, table).toContain(`CREATE TABLE IF NOT EXISTS ${table} (`);
     }
+  });
+});
+
+describe('world.db: crests', () => {
+  // Not a picture: the store does not look into it, only at its fingerprint.
+  const PICTURE = Buffer.from('a made-up crest');
+  const SHA = createHash('sha256').update(PICTURE).digest('hex');
+  const FILE = `crests/test_harbour-${SHA.slice(0, 12)}.png`;
+
+  /** Testland, with Harbour City's crest read and kept, and Northgate United's looked for and not found. */
+  function withCrests(): string {
+    const file = newFile();
+    writeWorld(file, testland());
+    const db = new DatabaseSync(file);
+    const add = db.prepare(`INSERT INTO club_assets (club_id, crest_png, source, approved, file_page, width, height, see_through, sha256, fetched, note)
+      VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`);
+    add.run('test:harbour', FILE, 'https://upload.wikimedia.org/wikipedia/en/thumb/a/ab/Harbour.svg/250px-Harbour.svg.png', 'https://en.wikipedia.org/wiki/File:Harbour.svg', 250, 333, 1, SHA, '2026-12-08T10:00:00Z', null);
+    add.run('test:north', null, 'https://example.org/north', null, null, null, null, null, null, 'its Wikipedia page has no picture at the top of its infobox');
+    db.close();
+    mkdirSync(path.join(path.dirname(file), 'crests'), { recursive: true });
+    writeFileSync(path.join(path.dirname(file), ...FILE.split('/')), PICTURE);
+    return file;
+  }
+
+  it('gives every club its crest, and null where nobody has looked for one', () => {
+    const file = withCrests();
+    const crests = readCrests(file);
+    expect(crests.map((c) => [c.club, c.name, c.country])).toEqual([['test:harbour', 'Harbour City', 'ZZ'], ['test:mill', 'Mill Town', 'ZZ'], ['test:north', 'Northgate United', 'ZZ']]);
+    expect(crests[0]!.crest).toEqual({
+      file: FILE, source: 'https://upload.wikimedia.org/wikipedia/en/thumb/a/ab/Harbour.svg/250px-Harbour.svg.png', page: 'https://en.wikipedia.org/wiki/File:Harbour.svg',
+      width: 250, height: 333, seeThrough: true, sha256: SHA, fetched: '2026-12-08T10:00:00Z', note: null, approved: false,
+    });
+    expect(crests[1]!.crest).toBeNull();
+    expect(crests[2]!.crest).toMatchObject({ file: null, seeThrough: null, note: 'its Wikipedia page has no picture at the top of its infobox', approved: false });
+    expect(readCrest(file, 'test:harbour')).toEqual(crests[0]!.crest);
+    expect(readCrest(file, 'test:mill')).toBeNull();
+  });
+
+  it('reads a file older than version 4 as one with no crests', () => {
+    const file = newFile();
+    writeWorld(file, testland());
+    const raw = new DatabaseSync(file);
+    raw.exec('DROP TABLE club_assets');
+    raw.exec('PRAGMA user_version = 3');
+    raw.close();
+    expect(readCrests(file).map((c) => c.crest)).toEqual([null, null, null]);
+    expect(readCrest(file, 'test:harbour')).toBeNull();
+    expect(() => approveCrest(file, 'test:harbour', SHA)).toThrow(WorldDbError);
+    expect(readWorld(file).clubs).toHaveLength(3);
+  });
+
+  it('makes a path only out of what the scraper writes', () => {
+    const file = withCrests();
+    expect(crestPath(file, { file: FILE })).toBe(path.join(path.dirname(file), 'crests', `test_harbour-${SHA.slice(0, 12)}.png`));
+    for (const bad of [null, '../world.db', 'crests/../world.db', 'crests/a.png', `snapshots/test_harbour-${SHA.slice(0, 12)}.png`, `/crests/x-${SHA.slice(0, 12)}.png`, 'crests\\x-' + SHA.slice(0, 12) + '.png']) {
+      expect(() => crestPath(file, { file: bad }), String(bad)).toThrow(WorldDbError);
+    }
+  });
+
+  it('hands over the picture only while it is the one the database says it is', () => {
+    const file = withCrests();
+    const crest = readCrest(file, 'test:harbour')!;
+    expect(readCrestPicture(file, crest).equals(PICTURE)).toBe(true);
+    writeFileSync(crestPath(file, crest), 'another picture');
+    expect(() => readCrestPicture(file, crest)).toThrow('is not the picture the world database says it is');
+  });
+
+  it("marks Samer's word on this very picture, and on no other", () => {
+    const file = withCrests();
+    expect(() => approveCrest(file, 'test:harbour', 'f'.repeat(64))).toThrow('is not that picture any more');
+    expect(() => approveCrest(file, 'test:north', SHA)).toThrow(WorldDbError);
+    expect(readCrest(file, 'test:harbour')!.approved).toBe(false);
+    expect(approveCrest(file, 'test:harbour', SHA)).toMatchObject({ file: FILE, approved: true });
+    expect(readCrests(file).find((c) => c.club === 'test:harbour')!.crest!.approved).toBe(true);
+    // The rest of the file is as it was.
+    expect(readWorld(file).clubs).toEqual(readWorld(withCrests()).clubs);
   });
 });
 

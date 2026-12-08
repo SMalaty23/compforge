@@ -10,7 +10,10 @@
  */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { WorldData } from '@compforge/engine';
-import { pngAddress, type KitLibrary, type KitPicture, type KitPreviewAnswer, type PictureColor, type PreviewKitDesign } from './kits.ts';
+import {
+  pngAddress, type CrestPicture, type CrestPictureAnswer, type CrestsLoad, type CrestUse, type KitLibrary, type KitPicture, type KitPreviewAnswer, type PictureColor,
+  type PreviewKitDesign,
+} from './kits.ts';
 import { NO_REFRESH, type Decision, type RefreshState, type WorldLoad } from './world.ts';
 
 export type DataKind = 'compdata' | 'db';
@@ -73,6 +76,15 @@ export interface DataSource {
    * maker's own report. Nothing is painted over.
    */
   paintKits(folder: string): Promise<string>;
+  /** Every club of the world database with the crest the scraper read from its Wikipedia page (KITS.md). Reading writes nothing. */
+  crests(): Promise<CrestsLoad>;
+  /** A club's crest from Wikipedia, and how its crest.png in the kit library stands against it. `team` is the team id CompForge made the club as. */
+  crestPicture(club: string, team: number): Promise<CrestPicture>;
+  /**
+   * Samer's click on "Use it as its crest": the crest into the club's folder of the kit library as
+   * crest.png. A crest.png of another picture is replaced only with `replace` (his second click).
+   */
+  useCrest(club: string, team: number, name: string, replace: boolean): Promise<CrestUse>;
 }
 
 /** The desktop window has no command that reads the world database yet (it would be a fifth Rust command). */
@@ -114,7 +126,21 @@ const tauriSource: DataSource = {
   kitColors: async () => {
     throw new Error(NO_KITS_IN_THE_WINDOW);
   },
+  crests: async () => ({ state: 'none', file: null, message: NO_WORLD_IN_THE_WINDOW }),
+  crestPicture: async () => {
+    throw new Error(NO_WORLD_IN_THE_WINDOW);
+  },
+  useCrest: async () => {
+    throw new Error(NO_WORLD_IN_THE_WINDOW);
+  },
 };
+
+/** A call to the dev server's world database: its JSON answer, or its own words on why there is none. */
+async function askWorld<T>(what: string, body: unknown): Promise<T> {
+  const res = await fetch(`/__world/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
+  return (await res.json()) as T;
+}
 
 /** A call to the dev server's kit maker: its JSON answer, or its own words on why there is none. */
 async function askKits<T>(what: string, body: unknown): Promise<T> {
@@ -180,6 +206,16 @@ const devServerSource: DataSource = {
     if (!res.ok) throw new Error(text || `dev server: ${res.status} ${res.statusText}`);
     return text;
   },
+  crests: async () => {
+    const res = await fetch('/__world/crests');
+    if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
+    return (await res.json()) as CrestsLoad;
+  },
+  crestPicture: async (club, team) => {
+    const answer = await askWorld<CrestPictureAnswer>('crest', { club, team });
+    return { address: `data:${answer.type};base64,${answer.base64}`, library: answer.library };
+  },
+  useCrest: (club, team, name, replace) => askWorld<CrestUse>('crest/use', { club, team, name, replace }),
 };
 
 /**

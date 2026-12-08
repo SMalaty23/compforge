@@ -163,6 +163,42 @@ export interface WorldData {
 }
 
 /**
+ * A club's crest as the world database has it (`club_assets`, schema version 4): the picture at
+ * the top of its Wikipedia page's infobox, which the scraper read with `crests` (CLAUDE.md
+ * sections 9 and 10, KITS.md). A club whose crest was looked for and not found has one too,
+ * with no file and a note that says why.
+ */
+export interface WorldCrest {
+  /** The picture, a PNG, as a path from the database's folder (`crests/wikipedia_Q223566-1a2b3c4d5e6f.png`); null when there is none. */
+  file: string | null;
+  /** The address the picture was read from, or the club's page when it has none. */
+  source: string | null;
+  /** The wiki's page of the file, which says who made it and under which licence. */
+  page: string | null;
+  width: number | null;
+  height: number | null;
+  /** Some of it is see-through, as a crest texture needs; null when there is no picture. */
+  seeThrough: boolean | null;
+  /** SHA-256 of the picture. */
+  sha256: string | null;
+  /** When the picture was read from the site, as UTC. */
+  fetched: string | null;
+  /** Why there is no picture, or why the kit maker would refuse the one there is. */
+  note: string | null;
+  /** Samer put this very picture into the kit library ("Use it as its crest" on the Kits screen). */
+  approved: boolean;
+}
+
+/** A club of the world database and its crest: null when nobody has looked for one yet. */
+export interface WorldClubCrest {
+  club: string;
+  name: string;
+  /** The country it plays in, by its code (`EG`): the scraper's `crests` is run for a country. */
+  country: string | null;
+  crest: WorldCrest | null;
+}
+
+/**
  * One snapshot of the world database: what it held after a reading that changed it
  * (CLAUDE.md section 9). The scraper keeps them as files next to world.db.
  */
