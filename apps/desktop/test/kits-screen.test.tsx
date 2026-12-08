@@ -6,7 +6,7 @@
  */
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { KIT_NUMBER_LIGHT, type ClubKit } from '@compforge/engine';
+import { KIT_NUMBER_LIGHT, type ClubKit, type WorldCrest } from '@compforge/engine';
 import { Screens, type ProjectProps } from '../src/App.tsx';
 import { teamName } from '../src/model/names.ts';
 import type { ProjectState } from '../src/project/design.ts';
@@ -147,6 +147,54 @@ describe('Kits screen', () => {
     // Without the library a kit that names pictures is still real by its pieces; the library is checked before an export.
     expect(blind).toContain('Home kit Real: written on export');
     expect(words(kitsHref(NILE), withHome, { library: null })).toContain('Reading the kit library...');
+  });
+
+  describe("a club's crest from its Wikipedia page", () => {
+    const nile = clubOf(state, NILE).source;
+    const PAGE = 'https://en.wikipedia.org/wiki/File:Nile_City_FC_logo.svg';
+    const crest = (more: Partial<WorldCrest> = {}): WorldCrest => ({
+      file: 'crests/test_nile-0123456789ab.png', source: 'https://upload.wikimedia.org/wikipedia/en/thumb/a/ab/Nile_City_FC_logo.svg/250px-Nile_City_FC_logo.svg.png',
+      page: PAGE, width: 250, height: 333, seeThrough: true, sha256: 'ab'.repeat(32), fetched: '2026-12-08T10:00:00Z', note: null, approved: false, ...more,
+    });
+    const crests = (c: WorldCrest | null): Partial<KitsUi> => ({ crests: new Map([[nile, { club: nile, name: 'Nile City', country: 'EG', crest: c }]]) });
+    const shown = (library: 'none' | 'same' | 'other'): Partial<KitsUi> => ({ crestPictures: new Map([[nile, { address: 'data:image/png;base64,Q1JFU1Q=', library }]]) });
+
+    it('is shown in its folder with one button that puts it there', () => {
+      const html = page(kitsHref(NILE), state, { ...LIB, ...crests(crest()), ...shown('none') });
+      const text = visibleText(html);
+      expect(html).toContain('<img src="data:image/png;base64,Q1JFU1Q=" alt="Nile City: its crest on Wikipedia"/>');
+      expect(text).toContain('From Wikipedia Its crest on its Wikipedia page: Nile City FC logo.svg , 250 × 333 pixels. Its page says who made it and under which licence.');
+      expect(html).toContain(`<a href="${PAGE}" target="_blank" rel="noreferrer">Nile City FC logo.svg</a>`);
+      expect(html).toContain('>Use it as its crest</button>');
+      expect(text).toContain('It is copied into the folder as crest.png.');
+    });
+
+    it('asks for a second click before it replaces another crest.png, and says when it is there already', () => {
+      const other = page(kitsHref(NILE), state, { ...LIB, ...crests(crest()), ...shown('other') });
+      expect(other).toContain('>Use it in place of crest.png</button>');
+      expect(visibleText(other)).toContain('The folder has a crest.png already, and it is another picture.');
+      expect(other).not.toContain('>Use it as its crest</button>');
+      const same = page(kitsHref(NILE), state, { ...LIB, ...crests(crest({ approved: true })), ...shown('same') });
+      expect(visibleText(same)).toContain('This is its crest.png');
+      expect(same).not.toContain('Use it');
+    });
+
+    it('is not offered when the kit maker would refuse it, or when there is none', () => {
+      const refused = crest({ seeThrough: false, note: 'The kit maker would refuse it: it has no see-through background (every pixel of it is solid), so it would show as a square on the shirt.' });
+      const text = words(kitsHref(NILE), state, { ...LIB, ...crests(refused), ...shown('none') });
+      expect(text).toContain('it would show as a square on the shirt. Drop a crest.png with a see-through background into its folder yourself.');
+      expect(text).not.toContain('Use it');
+      const none = crest({ file: null, width: null, height: null, seeThrough: null, sha256: null, page: null, note: 'its Wikipedia page has no picture at the top of its infobox' });
+      expect(words(kitsHref(NILE), state, { ...LIB, ...crests(none) })).toContain(
+        "No crest from Wikipedia: its Wikipedia page has no picture at the top of its infobox. Drop the club's crest into its folder yourself, as crest.png.",
+      );
+      expect(words(kitsHref(NILE), state, { ...LIB, ...crests(null) })).toContain('No crest has been read for it from its Wikipedia page yet. The scraper reads them: npm run scraper -- crests EG');
+      expect(words(kitsHref(NILE), state, { ...LIB, crestsError: 'The desktop window cannot read the world database yet.' })).toContain(
+        'Its crest from Wikipedia cannot be shown: The desktop window cannot read the world database yet.',
+      );
+      // A club the world database does not know, or crests that are not read yet: nothing is said.
+      expect(words(kitsHref(NILE), state, LIB)).not.toContain('Wikipedia');
+    });
   });
 
   it('an address that names no made club says so', () => {

@@ -472,6 +472,35 @@
   overflow-wrap: anywhere;
 }
 
+/* The club's crest from its Wikipedia page, above what is in its folder. */
+.kits-wikicrest {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.kits-wikicrest-said {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kits-wikicrest-said p {
+  margin: 0;
+}
+
+.kits-wikicrest-said a {
+  color: var(--pitch-soft);
+}
+
+.kits-wikicrest-said .kit-status {
+  align-self: flex-start;
+}
+
 .kitcard-row {
   padding-top: 9px;
   border-top: 1px solid var(--line-soft);

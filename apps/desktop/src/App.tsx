@@ -1,8 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { missingClubTables, type WorldData } from '@compforge/engine';
+import { missingClubTables, type WorldClubCrest, type WorldData } from '@compforge/engine';
 import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, refreshBlocker, startRoute } from './workspace/source.ts';
-import type { KitLibrary, KitPicture, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
+import type { CrestPicture, KitLibrary, KitPicture, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
 import { NO_REFRESH, type Decision, type RefreshState } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
@@ -381,6 +381,52 @@ export function App(): ReactNode {
     if (madeKey !== '') readLibrary();
   }, [madeKey, readLibrary]);
 
+  // The crests the scraper read from the clubs' Wikipedia pages (KITS.md): read when the Kits screen is first opened, and
+  // again with the library. One goes into the library only on Samer's click ("Use it as its crest").
+  const [crests, setCrests] = useState<ReadonlyMap<string, WorldClubCrest> | null>(null);
+  const [crestsError, setCrestsError] = useState<string | null>(null);
+  const [crestPictures, setCrestPictures] = useState<ReadonlyMap<string, CrestPicture | { error: string }>>(() => new Map());
+  const crestsAsked = useRef(false);
+  const crestAsked = useRef(new Set<string>());
+  const readCrests = useCallback((): void => {
+    crestAsked.current = new Set();
+    setCrestPictures(new Map());
+    void currentSource().crests().then((load) => {
+      setCrests(new Map(load.state === 'ready' ? load.clubs.map((c) => [c.club, c]) : []));
+      setCrestsError(load.state === 'ready' ? null : load.message);
+    }, (e: unknown) => setCrestsError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  useEffect(() => {
+    if (route.screen !== 'kits' || crestsAsked.current) return;
+    crestsAsked.current = true;
+    readCrests();
+  }, [route.screen, readCrests]);
+  const wantCrest = useCallback((club: string, team: number): void => {
+    if (crestAsked.current.has(club)) return;
+    crestAsked.current.add(club);
+    void currentSource().crestPicture(club, team).then(
+      (picture) => setCrestPictures((prev) => new Map(prev).set(club, picture)),
+      (e: unknown) => setCrestPictures((prev) => new Map(prev).set(club, { error: e instanceof Error ? e.message : String(e) })),
+    );
+  }, []);
+  const putCrest = useCallback(async (club: string, team: number, name: string, replace: boolean): Promise<void> => {
+    const used = await currentSource().useCrest(club, team, name, replace);
+    setCrests((prev) => {
+      const entry = prev?.get(club);
+      return entry === undefined ? prev : new Map(prev).set(club, { ...entry, crest: used.crest });
+    });
+    setCrestPictures((prev) => {
+      const was = prev.get(club);
+      return was === undefined || 'error' in was ? prev : new Map(prev).set(club, { ...was, library: 'same' });
+    });
+    // The folder has its crest.png now: the screen lists it, and a kit can name it.
+    readLibrary();
+  }, [readLibrary]);
+  const lookAgain = useCallback((): void => {
+    readLibrary();
+    readCrests();
+  }, [readLibrary, readCrests]);
+
   // Pictures of the library to show, and the colours read from pictures of real kits, each asked for once.
   const [libraryFiles, setLibraryFiles] = useState<ReadonlyMap<string, string>>(() => new Map());
   const filesAsked = useRef(new Set<string>());
@@ -481,10 +527,11 @@ export function App(): ReactNode {
   }, [paintWanted, kitLibrary]);
   const kitsUi = useMemo<KitsUi>(() => ({
     pictures: kitPictures, error: kitError, onWant: wantKits,
-    library: kitLibrary, libraryError: kitLibraryError, onLibrary: readLibrary,
+    library: kitLibrary, libraryError: kitLibraryError, onLibrary: lookAgain,
     files: libraryFiles, onWantFiles: wantFiles,
     colors: pictureColors, onWantColors: wantColors,
-  }), [kitPictures, kitError, wantKits, kitLibrary, kitLibraryError, readLibrary, libraryFiles, wantFiles, pictureColors, wantColors]);
+    crests, crestsError, crestPictures, onWantCrest: wantCrest, onUseCrest: putCrest,
+  }), [kitPictures, kitError, wantKits, kitLibrary, kitLibraryError, lookAgain, libraryFiles, wantFiles, pictureColors, wantColors, crests, crestsError, crestPictures, wantCrest, putCrest]);
 
   // A new place starts at the top. Picking a round, an object on the board or a league of a country is not a new place.
   const place = route.screen === 'world' ? `world:${route.key}`

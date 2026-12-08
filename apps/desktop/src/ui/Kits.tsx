@@ -14,6 +14,11 @@
  * come the same way. The screen asks for all of it through `KitsUi`, which the app wires to its
  * data source; it makes no call of its own.
  *
+ * A club's crest can come from its Wikipedia page (Samer, 6 Dec 2026): the scraper reads it into
+ * the world database (`npm run scraper -- crests EG`), and the club's folder shows it with "Use
+ * it as its crest", which copies it into the folder as crest.png. Nothing is put there without
+ * that click, and a crest.png of another picture is replaced only on a second one.
+ *
  * A change is shown at once and written into the project a moment later: writing twenty clubs
  * into the tables again takes about half a second, too long for every step of a colour that is
  * being dragged.
@@ -31,7 +36,8 @@ import {
 } from '../project/kits.ts';
 import type { ProjectState } from '../project/design.ts';
 import { importHref, kitsHref } from '../router.ts';
-import type { KitLibrary, KitPicture, PictureColor, PreviewKitDesign } from '../workspace/kits.ts';
+import type { WorldClubCrest } from '@compforge/engine';
+import type { CrestPicture, KitLibrary, KitPicture, PictureColor, PreviewKitDesign } from '../workspace/kits.ts';
 import { Dotted } from './bits.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
 
@@ -55,6 +61,15 @@ export interface KitsUi {
   /** The main colours of pictures of the library by their place, or why they could not be read. */
   colors: ReadonlyMap<string, readonly PictureColor[] | { error: string }>;
   onWantColors: (places: readonly string[]) => void;
+  /** The crests the scraper read from the clubs' Wikipedia pages, by the club's id in the world database; null while they are not read. */
+  crests: ReadonlyMap<string, WorldClubCrest> | null;
+  /** Why the crests could not be read, or null. */
+  crestsError: string | null;
+  /** A crest's picture, and how the club's crest.png stands against it, by the club's id in the world database. */
+  crestPictures: ReadonlyMap<string, CrestPicture | { error: string }>;
+  onWantCrest: (club: string, team: number) => void;
+  /** Samer's click: the crest into the club's folder as crest.png. Rejects with a sentence. `replace` is his second click on another crest.png. */
+  onUseCrest: (club: string, team: number, name: string, replace: boolean) => Promise<void>;
 }
 
 /** A screen with no kit maker and no library behind it. */
@@ -63,6 +78,7 @@ export const NO_KIT_PICTURES: KitsUi = {
   library: null, libraryError: null, onLibrary: () => {},
   files: new Map(), onWantFiles: () => {},
   colors: new Map(), onWantColors: () => {},
+  crests: null, crestsError: null, crestPictures: new Map(), onWantCrest: () => {}, onUseCrest: async () => {},
 };
 
 /** How long a change waits before it is written into the project. */
@@ -469,8 +485,92 @@ function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, on
 
 const NO_DRAFTS: ReadonlyMap<number, ClubKit> = new Map();
 
+/** The last part of an address, as the wiki names a file there. */
+const fileOfPage = (page: string): string => decodeURIComponent(page.slice(page.lastIndexOf(':') + 1)).replaceAll('_', ' ');
+
+/**
+ * The club's crest from its Wikipedia page, as the scraper read it, and "Use it as its crest".
+ * What is Claude's: where it is shown, the words, and that a crest the kit maker would refuse is
+ * shown with why and not offered.
+ */
+function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: boolean }): ReactNode {
+  const entry = ui.crests?.get(club.source);
+  const crest = entry?.crest ?? null;
+  const picture = ui.crestPictures.get(club.source);
+  const usable = crest !== null && crest.file !== null && crest.note === null && crest.seeThrough === true;
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const { onWantCrest, onUseCrest } = ui;
+  const shown = crest?.file ?? null;
+  useEffect(() => {
+    if (shown !== null) onWantCrest(club.source, club.teamId);
+  }, [shown, club.source, club.teamId, onWantCrest]);
+
+  if (ui.crests === null) {
+    return ui.crestsError !== null ? <p className="imp-note is-warn">Its crest from Wikipedia cannot be shown: {ui.crestsError}</p> : null;
+  }
+  if (entry === undefined) return null;
+  if (crest === null) {
+    return (
+      <p className="hint kits-wikicrest-none">
+        No crest has been read for it from its Wikipedia page yet. The scraper reads them: <code>npm run scraper -- crests {entry.country ?? '<country>'}</code>
+      </p>
+    );
+  }
+  if (crest.file === null) {
+    return <p className="imp-note kits-wikicrest-none">No crest from Wikipedia: {crest.note ?? 'its page gave none'}. Drop the club&apos;s crest into its folder yourself, as crest.png.</p>;
+  }
+  const use = (replace: boolean): void => {
+    setBusy(true);
+    setFailed(null);
+    onUseCrest(club.source, club.teamId, club.name, replace).then(
+      () => setBusy(false),
+      (e: unknown) => {
+        setBusy(false);
+        setFailed(e instanceof Error ? e.message : String(e));
+      },
+    );
+  };
+  const library = picture === undefined || 'error' in picture ? undefined : picture.library;
+  const name = crest.page !== null ? fileOfPage(crest.page) : 'its crest';
+  return (
+    <div className="kits-wikicrest" aria-label="Its crest from Wikipedia">
+      <figure className="kit-thumb">
+        {picture !== undefined && !('error' in picture) ? <img src={picture.address} alt={`${club.name}: its crest on Wikipedia`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
+        <figcaption>From Wikipedia</figcaption>
+      </figure>
+      <div className="kits-wikicrest-said">
+        <p>
+          Its crest on its Wikipedia page:{' '}
+          {crest.page !== null ? <a href={crest.page} target="_blank" rel="noreferrer">{name}</a> : name}
+          {crest.width !== null && crest.height !== null && <>, {crest.width} × {crest.height} pixels</>}.
+          {crest.page !== null && <span className="muted"> Its page says who made it and under which licence.</span>}
+        </p>
+        {picture !== undefined && 'error' in picture && <p className="imp-note is-warn">The picture cannot be shown: {picture.error}</p>}
+        {!usable && <p className="imp-note is-warn">{crest.note ?? 'The kit maker would refuse it.'} Drop a crest.png with a see-through background into its folder yourself.</p>}
+        {usable && library === 'same' && <p className="kit-status is-real">This is its crest.png</p>}
+        {usable && project && library === 'none' && (
+          <p>
+            <button type="button" className="imp-btn is-primary" disabled={busy} onClick={() => use(false)}>{busy ? 'Putting it into the folder...' : 'Use it as its crest'}</button>{' '}
+            <span className="bfield-hint">It is copied into the folder as crest.png.</span>
+          </p>
+        )}
+        {usable && project && library === 'other' && (
+          <p>
+            {busy
+              ? <button type="button" className="imp-btn" disabled>Putting it into the folder...</button>
+              : <TwoClicks label="Use it in place of crest.png" again="Click again: crest.png is replaced" careful title="The crest.png in the folder is another picture" onDo={() => use(true)} />}{' '}
+            <span className="bfield-hint">The folder has a crest.png already, and it is another picture.</span>
+          </p>
+        )}
+        {failed !== null && <p className="imp-note is-warn" role="alert">It was not put into the folder: {failed}</p>}
+      </div>
+    </div>
+  );
+}
+
 /** The club's folder in the kit library, and what is in it. */
-function FolderNote({ club, ui }: { club: KitClub; ui: KitsUi }): ReactNode {
+function FolderNote({ club, ui, project }: { club: KitClub; ui: KitsUi; project: boolean }): ReactNode {
   const folder = clubFolder(ui.library, club.teamId);
   if (ui.library === null) {
     return ui.libraryError !== null
@@ -485,6 +585,7 @@ function FolderNote({ club, ui }: { club: KitClub; ui: KitsUi }): ReactNode {
       <p>
         Its folder in the kit library: <code>{ui.library.root}{ui.library.root.includes('\\') ? '\\' : '/'}{folder.folder.replaceAll('/', ui.library.root.includes('\\') ? '\\' : '/')}</code>
       </p>
+      <WikiCrest club={club} ui={ui} project={project} />
       <div className="kits-thumbs">
         {crest !== undefined ? (
           <figure className="kit-thumb">
@@ -600,7 +701,7 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
           <Dotted parts={[`team ${club.teamId}`, `made like ${club.like.name}`, club.league]} />
         </p>
       </header>
-      <FolderNote club={club} ui={ui} />
+      <FolderNote club={club} ui={ui} project={project !== undefined} />
       {club.error !== null && <p className="imp-note is-warn" role="alert">Its kits cannot be written: {club.error}</p>}
       {ui.error !== null && (
         <p className="imp-note is-warn" role="alert">
