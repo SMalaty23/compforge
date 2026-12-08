@@ -13,9 +13,15 @@ from PIL import Image, ImageDraw
 
 from compforge_kits.cli import main
 from compforge_kits.colors import main_colors
+from compforge_kits.design import parse_color
 from compforge_kits.sample import KitError
 
 RED, WHITE, NAVY = (200, 16, 47), (255, 255, 255), (20, 30, 90)
+
+
+def near(a: tuple[int, ...], b: tuple[int, ...], by: float = 8) -> bool:
+    """A colour read off a picture is close to what it is, not exact: shade and edges mix in."""
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 < by
 
 
 def photo(ground: tuple[int, int, int, int] = (*WHITE, 255)) -> Image.Image:
@@ -32,17 +38,24 @@ def photo(ground: tuple[int, int, int, int] = (*WHITE, 255)) -> Image.Image:
 class ColorsTest(unittest.TestCase):
     def test_a_photo_gives_its_colours_and_marks_its_background(self) -> None:
         found = main_colors(photo())
-        self.assertEqual(found[0].color, RED)
+        self.assertTrue(near(found[0].color, RED), found)
         self.assertFalse(found[0].background)
         # White is the stripes and the ground: it is offered, last, marked as maybe the background.
-        self.assertEqual((found[-1].color, found[-1].background), (WHITE, True))
-        # The collar is small, and its colour is read close to what it is (a few of its pixels are its edge, mixed).
-        self.assertTrue(any(sum((x - y) ** 2 for x, y in zip(c.color, NAVY)) ** 0.5 < 30 for c in found), [c.color for c in found])
+        self.assertTrue(near(found[-1].color, WHITE) and found[-1].background, found)
+        # The collar is small, and its colour is read close to what it is.
+        self.assertTrue(any(near(c.color, NAVY, 30) for c in found), found)
         self.assertAlmostEqual(sum(c.share for c in found), 1.0, delta=0.03)
+
+    def test_the_edge_between_two_colours_is_not_a_colour_of_its_own(self) -> None:
+        # Anti-aliased: the edges of the stripes are mixes of red and white, which are left out.
+        smooth = photo((0, 0, 0, 0)).resize((150, 150), Image.Resampling.LANCZOS)
+        found = main_colors(smooth)
+        for c in found:
+            self.assertTrue(any(near(c.color, known, 40) for known in (RED, WHITE, NAVY)), found)
 
     def test_a_cut_out_picture_has_no_background(self) -> None:
         found = main_colors(photo((0, 0, 0, 0)))
-        self.assertEqual([c.color for c in found][:2], [RED, WHITE])
+        self.assertTrue(near(found[0].color, RED) and near(found[1].color, WHITE), found)
         self.assertFalse(any(c.background for c in found))
         # Its shares are of the shirt alone.
         self.assertGreater(found[0].share, 0.6)
@@ -60,8 +73,8 @@ class ColorsTest(unittest.TestCase):
                 code = main(["colors", str(path), "--count", "4"])
             self.assertEqual((code, err.getvalue()), (0, ""))
             answer = json.loads(out.getvalue())
-            self.assertEqual(answer["colors"][0]["color"], "#c8102f")
-            self.assertEqual(answer["colors"][-1], {**answer["colors"][-1], "color": "#ffffff", "background": True})
+            self.assertTrue(near(parse_color(answer["colors"][0]["color"], "it"), RED), answer)
+            self.assertTrue(answer["colors"][-1]["background"])
             self.assertNotIn("background", answer["colors"][0])
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 self.assertEqual(main(["colors", str(Path(tmp) / "gone.png")]), 1)

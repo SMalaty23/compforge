@@ -179,8 +179,10 @@ item 41).
 
 A kit is made from a picture of the real one, and no colour is made up (KITS.md §4). `colors
 <picture>` reads the picture's main colours for the app to offer: the picture made small, its
-see-through pixels left out, the rest cut down to a few colours (Pillow's median cut, `--count`,
-6 unless said), each with its share. A photo has a background, often white like many shirts' own
+see-through pixels left out, then the most common colour taken with every pixel near it (its
+shade, a photo's noise), then the most common of what is left, and so on (`--count`, 6 unless
+said), each with its share. A small colour between two larger ones is where they meet, and is
+left out. A photo has a background, often white like many shirts' own
 stripes, so nothing is taken out for it: a colour close to what most of the picture's border is
 gets `"background": true` and comes after the others. A colour read from a photo is close to the
 real one, not exact: shade and the edges of things mix in. How it is done is Claude's.
