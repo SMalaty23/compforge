@@ -395,7 +395,7 @@ describe('the rows of other boards', () => {
     expect(lines.filter((l) => l.kind === 'keep').map((l) => l.cells.slice(5).join(','))).toEqual(['1,1', '2,2', '3,3', '4,4']);
   });
 
-  it('a continental exit: no line at all, because its row is written in the competition its places lead into', () => {
+  it('a continental exit: no line of its own; the label next to its places is the table\'s or the tie\'s line (Samer, 8 Dec 2026: "Write the label")', () => {
     const plain = zonedLeague();
     const leading: BlocksOptions = {
       ...plain,
@@ -405,8 +405,19 @@ describe('the rows of other boards', () => {
     const without = expectWhole(buildUnder(plain, 'UEFA/SCOT'), 'league');
     const lines = expectWhole(buildUnder(leading, 'UEFA/SCOT'), 'league with a continental exit');
     const told = (l: BoardLine): string => `${l.file} ${l.cells.join(',')} ${l.block} ${l.also ?? ''} ${l.kind}`;
-    expect(lines.map(told)).toEqual(without.map(told));
-    expect(lines.filter((l) => l.block === 'cont' || l.also === 'cont')).toEqual([]);
+    // Every line the board has without it, and the label: place 1 is the champion's and keeps its own label alone, as on stock's three Asian tables.
+    expect(lines.filter((l) => l.also !== 'cont').map(told)).toEqual(without.map(told));
+    expect(lines.filter((l) => l.block === 'cont')).toEqual([]);
+    expect(lines.filter((l) => l.also === 'cont').map((l) => `${l.block} ${l.kind} ${l.cells.slice(1).join(',')}`)).toEqual(['table setting info_label_slot_acl,2']);
+    // The winner of a cup's final: a line of the final's tie.
+    const { options: scottish } = scottishCupBoard();
+    const cup: BlocksOptions = {
+      ...scottish, assetId: 9311,
+      blocks: [...scottish.blocks, { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310', backupLeague: 50 }],
+      wires: [...scottish.wires, wire('f', 'cont', 1, 1)],
+    };
+    const cupLines = expectWhole(buildUnder(cup, 'UEFA/SCOT'), 'cup with a continental exit');
+    expect(cupLines.filter((l) => l.also === 'cont').map((l) => `${l.block} ${l.kind} ${l.on} ${l.cells.slice(1).join(',')}`)).toEqual(['f setting G:KO1LEG info_label_slot_uel,1']);
   });
 
   it('entries of every kind: each fill row is the entry\'s it stands for, in the order of the wires', () => {

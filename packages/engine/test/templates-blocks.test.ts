@@ -10,11 +10,11 @@ import { describe, expect, it } from 'vitest';
 import {
   addCompetition, addLeague, blockOutputs, blocksFromOptions, blockSlots, cloneModel, columnIndex, continentalWays, inspectBlocks, nodePath, pairOf, prepareExport, renumber, resolveEntries,
   resolvePath, SEASON, stockStart, validate, WEEKDAY,
-  type Block, type BlocksOptions, type BlockWire, type CustomSpec, type Db, type KnockoutPairing, type Model,
+  type Block, type BlocksOptions, type BlockWire, type ContinentalLabel, type CustomSpec, type Db, type ExitBlock, type KnockoutPairing, type Model,
 } from '../src/index.ts';
 import { euroBoard, ligaMxAperturaBoard, NEW_LEAGUE, randomCup, randomLeague, scottishCupBoard, threeGroupsBoard, wire } from './boards.ts';
 import { loadEntryDb, loadStockDb, pick, randInt, rng, stockModel } from './helpers.ts';
-import { rebuildIn, signature } from './templates-helpers.ts';
+import { rebuildIn, signature, type Signature } from './templates-helpers.ts';
 
 const stock = stockModel();
 
@@ -481,31 +481,79 @@ describe('a continental exit: places that lead into another competition (Samer, 
     ],
   });
 
-  it('writes nothing in its own competition: the board builds what it builds without it', () => {
+  it('writes a label next to its places in its own competition, and nothing else (Samer, 8 Dec 2026: "Write the label")', () => {
     const o = leading();
     expect(inspectBlocks(o).ok).toBe(true);
     expect(inspectBlocks(o).blocks.cont).toMatchObject({ stage: null, filled: 3, problems: [] });
-    expect(blocksFromOptions(o)).toEqual(blocksFromOptions(league()));
-    // The same in the files: every line of the competition is a line the board has without the exit.
-    const built = (options: BlocksOptions): object => {
+    // In the files: every line of the competition is a line the board has without the exit, and the labels come on top.
+    const built = (options: BlocksOptions): Signature => {
       const model = cloneModel(stock);
       addCompetition(model, resolvePath(model, 'UEFA/SCOT')!, blocksFromOptions(options));
       return signature(model, ['UEFA/SCOT/C9300']);
     };
-    expect(built(o)).toEqual(built(league()));
-    // A cup, with the winner of its final: again nothing of its own.
+    const isLabel = (row: string): boolean => /^info_label_slot_(acl|uel),/.test(row);
+    /** The settings of every object, the rows that `keep` says yes to, objects with none left out. */
+    const only = (s: Signature, keep: (row: string) => boolean): Record<string, string[]> => Object.fromEntries(
+      Object.entries(s.settings).map(([p, rows]): [string, string[]] => [p, (rows ?? []).filter(keep)]).filter(([, rows]) => rows.length > 0),
+    );
+    const unlabelled = (s: Signature): Signature => ({ ...s, settings: only(s, (r) => !isLabel(r)) });
+    const labels = (s: Signature): Record<string, string[]> => only(s, isLabel);
+    expect(unlabelled(built(o))).toEqual(built(league()));
+    // Its places of the table get `acl`, the winner of the final `uel`: what stock writes for the same places. The table's
+    // place 1 is no champion's place here (the title is the final's), so it gets the label too.
+    expect(labels(built(o))).toEqual({ 'UEFA/SCOT/C9300/S1/G1': ['info_label_slot_acl,1', 'info_label_slot_acl,2'], 'UEFA/SCOT/C9300/S4/G1': ['info_label_slot_uel,1'] });
+    // Either label, or none, when the exit says so.
+    const as = (label: ContinentalLabel): Record<string, string[]> => labels(built(leading((x) => { (x.blocks[x.blocks.length - 1] as ExitBlock).label = label; })));
+    expect(as('uel')).toEqual({ 'UEFA/SCOT/C9300/S1/G1': ['info_label_slot_uel,1', 'info_label_slot_uel,2'], 'UEFA/SCOT/C9300/S4/G1': ['info_label_slot_uel,1'] });
+    expect(as('acl')).toEqual({ 'UEFA/SCOT/C9300/S1/G1': ['info_label_slot_acl,1', 'info_label_slot_acl,2'], 'UEFA/SCOT/C9300/S4/G1': ['info_label_slot_acl,1'] });
+    expect(as('none')).toEqual({});
+    expect(built(leading((x) => { (x.blocks[x.blocks.length - 1] as ExitBlock).label = 'none'; }))).toEqual(built(league()));
+    // A cup, with the winner of its final: the label on the final's tie, after its other rows.
     const won = cup({ backupLeague: 50 }, wire('f', 'cont', 1, 1));
     expect(inspectBlocks(won).ok).toBe(true);
-    expect(blocksFromOptions(won)).toEqual(blocksFromOptions({ ...won, blocks: won.blocks.filter((b) => b.id !== 'cont'), wires: won.wires.filter((w) => w.to !== 'cont') }));
+    const final = blocksFromOptions(won).stages.at(-1)!.groups[0]!;
+    expect(final.settings).toEqual([['info_label_slot_uel', 1]]);
+    expect({ ...final, settings: undefined }).toEqual({ ...blocksFromOptions({ ...won, blocks: won.blocks.filter((b) => b.id !== 'cont'), wires: won.wires.filter((w) => w.to !== 'cont') }).stages.at(-1)!.groups[0]!, settings: undefined });
+  });
+
+  it('writes the label rows stock has for the same places: the Saudi league\'s table and the Romanian cup\'s final', () => {
+    /** The settings rows of a group, as `key,value`. */
+    const rowsOf = (model: Model, path: string): string[] => model.rows.settings.filter((r) => r[0] === String(resolvePath(model, path))).map((r) => `${r[1]},${r[2]}`);
+    // The ROSHN Saudi League (C350): one table of 18 that meet twice, its champion, and its top four into the AFC Champions League.
+    const saudi: BlocksOptions = {
+      assetId: 9306, compType: 'LEAGUE', leagueId: 350, season: SEASON.JUL, yearReal: 2026,
+      blocks: [
+        { id: 'clubs', type: 'entryLeague', league: 350, clubs: 18 }, { id: 'table', type: 'table', clubs: 18, games: 2 },
+        { id: 'title', type: 'exit', exit: 'champion' }, { id: 'asia', type: 'exit', exit: 'continental', into: 'AFC/C3005' },
+      ],
+      wires: [wire('clubs', 'table'), wire('table', 'title', 1, 1), wire('table', 'asia', 1, 4)],
+    };
+    // The Romanian cup's final (C1004): its winner is the champion and leads into the Europa League.
+    const won = cup({ into: 'UEFA/C224', backupLeague: 50 }, wire('f', 'cont', 1, 1), { assetId: 9307 });
+    const romania: BlocksOptions = { ...won, blocks: [...won.blocks, { id: 'title', type: 'exit', exit: 'champion' }], wires: [...won.wires, wire('f', 'title', 1, 1)] };
+    const model = cloneModel(stock);
+    expect(inspectBlocks(saudi).ok).toBe(true);
+    expect(inspectBlocks(romania).ok).toBe(true);
+    const a = addCompetition(model, resolvePath(model, 'AFC/SARB')!, blocksFromOptions(saudi));
+    const b = addCompetition(model, resolvePath(model, 'UEFA/ROMA')!, blocksFromOptions(romania));
+    // The same rows, in the same order: the place 1 is the champion's, with its own label alone; 2 to 4 are labelled acl.
+    expect(rowsOf(model, `${nodePath(model, a.comp)}/S1/G1`)).toEqual(rowsOf(stock, 'AFC/SARB/C350/S1/G1'));
+    expect(rowsOf(stock, 'AFC/SARB/C350/S1/G1')).toEqual(['num_games,2', 'info_slot_champ,1', 'info_label_slot_champ,1', 'info_label_slot_acl,2', 'info_label_slot_acl,3', 'info_label_slot_acl,4']);
+    expect(rowsOf(model, `${nodePath(model, b.comp)}/S5/G1`)).toEqual(rowsOf(stock, 'UEFA/ROMA/C1004/S6/G1'));
+    expect(rowsOf(stock, 'UEFA/ROMA/C1004/S6/G1')).toEqual(['num_games,1', 'info_slot_champ,1', 'info_label_slot_uel,1']);
+    // What the exit says about them.
+    expect(continentalWays(saudi, 'X/C1')).toMatchObject([{ of: 'table', places: [1, 2, 3, 4], label: 'info_label_slot_acl', labelled: [2, 3, 4] }]);
+    expect(continentalWays(romania, 'X/C1')).toMatchObject([{ of: 'final', places: [1], label: 'info_label_slot_uel', labelled: [1] }]);
   });
 
   it('names the row that brings its clubs into the other competition', () => {
     // Places of the table: the league's next clubs, as many as there are places, and no more of its country (ENTRY.md §2.7: "2, cap 2").
     // The winner of the final: the first place of this competition's table, and the league it is played in to fall back on.
     expect(continentalWays(leading(), 'UEFA/SCOT/C9300').map(({ exit, ...way }) => ({ ...way, exit: exit.id }))).toEqual([
-      { exit: 'cont', of: 'table', source: 'table', places: [1, 2], fill: { league: 50, top: 2, cap: 2 } },
-      { exit: 'cont', of: 'final', source: 'final', places: [1], fill: { comp: 'UEFA/SCOT/C9300', places: 1, backupLeague: 50 } },
+      { exit: 'cont', of: 'table', source: 'table', places: [1, 2], fill: { league: 50, top: 2, cap: 2 }, label: 'info_label_slot_acl', labelled: [1, 2] },
+      { exit: 'cont', of: 'final', source: 'final', places: [1], fill: { comp: 'UEFA/SCOT/C9300', places: 1, backupLeague: 50 }, label: 'info_label_slot_uel', labelled: [1] },
     ]);
+    expect(continentalWays(leading((o) => { (o.blocks[o.blocks.length - 1] as ExitBlock).label = 'none'; }), 'X/C1')).toMatchObject([{ label: null, labelled: [] }, { label: null, labelled: [] }]);
     // Another league to fall back on, when the exit names one.
     const other = leading((o) => { o.blocks[o.blocks.length - 1] = { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310', backupLeague: 14 }; });
     expect(continentalWays(other, 'X/C1')[1]!.fill).toEqual({ comp: 'X/C1', places: 1, backupLeague: 14 });
@@ -542,6 +590,8 @@ describe('a continental exit: places that lead into another competition (Samer, 
     expect(says(leading((o) => { o.wires = o.wires.filter((w) => w.to !== 'cont'); }))).toEqual(['nothing is wired into it yet']);
     expect(says(leading((o) => { o.blocks[o.blocks.length - 1] = { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310', backupLeague: 0 }; })))
       .toEqual(['the league to fall back on must be a league id']);
+    expect(says(leading((o) => { (o.blocks[o.blocks.length - 1] as ExitBlock).label = 'caf' as ContinentalLabel; })))
+      .toEqual(['the label is acl, uel or none: the two stock has, or no label']);
     // Of a knockout round only the winner of the final: not the loser, not a semi-final.
     const notTheWinner = 'of a knockout round, a continental place is the winner of the final';
     expect(wireSays(leading((o) => { o.wires[o.wires.length - 1] = { id: 'w8', from: 'final', to: 'cont', first: 2, count: 1 }; }), 'w8')).toEqual([notTheWinner]);

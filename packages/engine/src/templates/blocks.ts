@@ -41,11 +41,13 @@
  * Samer) + standings_sort"). A club that comes in by its rank can meet a club of its own
  * group again, as in the EURO: KNOCKOUT.md accepts that, and the validator notes it.
  *
- * A continental exit is the one exit that writes nothing in its own competition. It says that
- * places of a league table, or the winner of a final, lead into another competition, and the
- * clubs get there by a fill row of that competition (ENTRY.md, Samer's paper: "This is the CAF
- * Champions League row for each league"). Samer, 7 Dec 2026: "Exit adds the way in". Which row
- * that is, is `continentalWays`; putting it into the other competition is the app's business.
+ * A continental exit says that places of a league table, or the winner of a final, lead into
+ * another competition, and the clubs get there by a fill row of that competition (ENTRY.md,
+ * Samer's paper: "This is the CAF Champions League row for each league"). Samer, 7 Dec 2026:
+ * "Exit adds the way in". Which row that is, is `continentalWays`; putting it into the other
+ * competition is the app's business. In its own competition it writes no `info_slot_*` row,
+ * only a label next to its places (Samer, 8 Dec 2026: "Write the label"): one of the two that
+ * stock has, `info_label_slot_acl` or `info_label_slot_uel` (`continentalLabels`).
  */
 import { fail, isInt, type SettingRow, type Zones } from './common.ts';
 import { fillCount, type CustomGroupSpec, type CustomSettingRow, type CustomSpec, type CustomStageSpec, type FillSpec, type SlotSource } from './custom.ts';
@@ -110,16 +112,27 @@ export interface EntryRuleBlock { id: BlockId; type: 'entryRule'; fill: FillSpec
 export type ExitKind = 'champion' | 'promotion' | 'promotionPlayoff' | 'relegationPlayoff' | 'relegation' | 'continental';
 /** The exits that say what a place means in its own competition (`info_slot_*`). A continental exit is none of them. */
 export type ZoneExit = Exclude<ExitKind, 'continental'>;
+/**
+ * The label a continental exit writes next to its places (Samer, 8 Dec 2026: "Write the label").
+ * Stock has two (CLAUDE.md §4.8): `acl` on three league tables, whose places lead into the AFC
+ * Champions League, and `uel` on two cup finals, whose winner leads into the Europa League.
+ */
+export type ContinentalLabel = 'acl' | 'uel' | 'none';
+export const CONTINENTAL_LABEL_KEY: Readonly<Record<Exclude<ContinentalLabel, 'none'>, string>> = { acl: 'info_label_slot_acl', uel: 'info_label_slot_uel' };
 export interface ExitBlock {
   id: BlockId; type: 'exit'; exit: ExitKind;
   /** Promotion and relegation: asset id of the league the clubs go to (`info_league_promo`, `info_league_releg`). */
   league?: number;
   /**
-   * A continental exit: the competition its places lead into, by its path (`CAF/C9010`). The
-   * exit writes no line of its own. Its clubs come into that competition by a fill row there
-   * (`continentalWays`).
+   * A continental exit: the competition its places lead into, by its path (`CAF/C9010`). Its
+   * clubs come into that competition by a fill row there (`continentalWays`).
    */
   into?: string;
+  /**
+   * A continental exit: the label next to its places. Left out, it is the one stock has for the
+   * same places: `acl` for places of a league table, `uel` for the winner of a final.
+   */
+  label?: ContinentalLabel;
   /**
    * A continental exit that takes the winner of a final: the league whose best-placed club comes
    * in when the winner is in that competition already (`FillFromCompTableBackupLeague`). Left
@@ -315,6 +328,7 @@ export function planBoard(o: BlocksOptions): BoardPlan {
         if (b.exit === 'continental') {
           if (typeof b.into !== 'string' || b.into === '') say('pick the competition its places lead into');
           if (b.backupLeague !== undefined && (!isInt(b.backupLeague) || b.backupLeague <= 0)) say('the league to fall back on must be a league id');
+          if (b.label !== undefined && !(['acl', 'uel', 'none'] as readonly string[]).includes(b.label)) say('the label is acl, uel or none: the two stock has, or no label');
         }
         break;
     }
@@ -621,7 +635,7 @@ export function leagueExit(plan: Pick<BoardPlan, 'exits'>, up: boolean): ExitBlo
   return [...plan.exits.values()].flat().find((e) => kinds.includes(e.exit.exit) && e.exit.league !== undefined)?.exit;
 }
 
-/** The zone of a table or a tie that each kind of exit stands for. A continental exit stands for none: it writes no line. */
+/** The zone of a table or a tie that each kind of exit stands for. A continental exit stands for none: it writes a label alone (`continentalLabels`). */
 export const ZONE_OF: Readonly<Record<ZoneExit, keyof Zones>> = {
   champion: 'champion', promotion: 'promotion', promotionPlayoff: 'promotionPlayoff', relegationPlayoff: 'relegationPlayoff', relegation: 'relegation',
 };
@@ -646,6 +660,48 @@ export interface ContinentalWay {
    * Null while the board does not say enough: no league.
    */
   fill: FillSpec | null;
+  /** The label written next to these places in this competition (`info_label_slot_acl`...), or null when it writes none. */
+  label: string | null;
+  /** The places that get it: all of them but a place that carries the champion's label (`continentalLabels`). */
+  labelled: number[];
+}
+
+/** A label a continental exit writes next to one of its places: on group `group` (from 0) of stage block `block`, at place `position` (from 1). */
+export interface ContinentalLabelRow { exit: BlockId; block: BlockId; group: number; position: number; key: string }
+
+/**
+ * The labels a board's continental exits write next to their places (Samer, 8 Dec 2026: "Write
+ * the label"), in the order they are written: block by block, then group by group and place by
+ * place. The key is the exit's `label`, or what stock writes for the same places: `acl` for
+ * places of a league table (China, Korea and Saudi Arabia), `uel` for the winner of a final
+ * (Denmark and Romania). A place that carries the champion's label keeps that one alone, as on
+ * stock's three Asian tables (`info_label_slot_champ 1`, then `info_label_slot_acl` 2, 3 and 4).
+ * A tie carries no champion's label (as stock), so the winner of a final gets the exit's
+ * (stock's two finals: `info_slot_champ 1` and `info_label_slot_uel 1`).
+ */
+export function continentalLabels(plan: Pick<BoardPlan, 'stages' | 'exits' | 'final'>): ContinentalLabelRow[] {
+  const out: ContinentalLabelRow[] = [];
+  plan.stages.forEach((b, s) => {
+    if (b.type !== 'table' && b.type !== 'knockout') return;
+    const list = plan.exits.get(b.id) ?? [];
+    const placesOf = (e: { first: number; count: number }): SlotSource[] => Array.from({ length: e.count }, (_, i) => sourceOf(b, s, e.first - 1 + i));
+    // A table writes the labels of its zones, a tie does not: only on a table does a place carry the champion's label.
+    const champion = new Set(b.type === 'table' ? list.filter((e) => e.exit.exit === 'champion').flatMap(placesOf).map((p) => `${p.group}:${p.position}`) : []);
+    const rows = new Map<string, ContinentalLabelRow>();
+    for (const e of list) {
+      if (e.exit.exit !== 'continental') continue;
+      if (b.type === 'knockout' && !isWinnerOfFinal(b, plan.final, e)) continue;
+      const label = e.exit.label ?? (b.type === 'table' ? 'acl' : 'uel');
+      if (label !== 'acl' && label !== 'uel') continue;
+      const key = CONTINENTAL_LABEL_KEY[label];
+      for (const p of placesOf(e)) {
+        if (champion.has(`${p.group}:${p.position}`)) continue;
+        rows.set(`${p.group}:${p.position}:${key}`, { exit: e.exit.id, block: b.id, group: p.group, position: p.position, key });
+      }
+    }
+    out.push(...[...rows.values()].sort((x, y) => x.group - y.group || x.position - y.position));
+  });
+  return out;
 }
 
 /**
@@ -655,22 +711,28 @@ export interface ContinentalWay {
  */
 export function continentalWays(o: BlocksOptions, self: string): ContinentalWay[] {
   const plan = planBoard(o);
+  const labels = continentalLabels(plan);
   const league = o.compType === 'LEAGUE' && isInt(o.leagueId) && o.leagueId > 0 ? o.leagueId : undefined;
   const out: ContinentalWay[] = [];
   for (const exit of o.blocks) {
     if (exit.type !== 'exit' || exit.exit !== 'continental') continue;
     const wired = [...plan.exits].flatMap(([source, list]) => list.filter((e) => e.exit.id === exit.id).map((e) => ({ source, ...e })));
+    const labelOf = (source: BlockId, shape: 'acl' | 'uel'): Pick<ContinentalWay, 'label' | 'labelled'> => {
+      const label = exit.label ?? shape;
+      const mine = labels.filter((l) => l.exit === exit.id && l.block === source);
+      return { label: label === 'none' ? null : CONTINENTAL_LABEL_KEY[label] ?? null, labelled: mine.map((l) => l.position) };
+    };
     for (const table of plan.stages) {
       if (table.type !== 'table') continue;
       const places = [...new Set(wired.filter((e) => e.source === table.id).flatMap((e) => Array.from({ length: e.count }, (_, i) => e.first + i)))].sort((a, b) => a - b);
       if (places.length === 0) continue;
-      out.push({ exit, of: 'table', source: table.id, places, fill: league !== undefined ? { league, top: places.length, cap: places.length } : null });
+      out.push({ exit, of: 'table', source: table.id, places, fill: league !== undefined ? { league, top: places.length, cap: places.length } : null, ...labelOf(table.id, 'acl') });
     }
     for (const e of wired) {
       const source = plan.stages[plan.stageOf.get(e.source)!]!;
       if (!isWinnerOfFinal(source, plan.final, e)) continue;
       const backup = exit.backupLeague ?? league;
-      out.push({ exit, of: 'final', source: source.id, places: [1], fill: backup !== undefined ? { comp: self, places: 1, backupLeague: backup } : null });
+      out.push({ exit, of: 'final', source: source.id, places: [1], fill: backup !== undefined ? { comp: self, places: 1, backupLeague: backup } : null, ...labelOf(source.id, 'uel') });
     }
   }
   return out;
@@ -704,6 +766,9 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
   const days = total > 0 ? leagueDays(total, o.season) : [];
   let nextDay = 0;
 
+  // The labels of the continental exits, after a group's other rows (stock's Asian tables and cup finals have them last).
+  const labels = continentalLabels({ stages, exits, final });
+  const labelsOf = (b: StageBlock, group: number): SettingRow[] => labels.filter((l) => l.block === b.id && l.group === group).map((l): SettingRow => [l.key, l.position]);
   const zonesOf = (b: StageBlock, group: number): Zones | undefined => {
     const zones: { -readonly [K in keyof Zones]: number[] } = {};
     for (const e of exits.get(b.id) ?? []) {
@@ -760,14 +825,15 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
         champion: zones?.champion?.includes(1) ?? false, promotion: fromTop ? promoted.length : 0, promotionPlayoff: 0,
         relegation: fromBottom ? relegated.length : 0, relegationPlayoff: 0,
       });
+      // Stock labels the places of a table that play on (Liga MX: 1 to 10), and those that lead into a continental cup.
+      const settings = [...advancing.map((k): SettingRow => ['info_label_slot_adv_group', k + 1]), ...labelsOf(b, 0)];
       return {
         type: 'league', sort: o.sort ?? DEFAULT_SORT, ...(s === firstTable ? { yearReal: o.yearReal } : {}), rounds,
         groups: [oneGroup({
           games: b.games,
           ...(zones ? { zones } : {}),
           ...(objectives.length > 0 ? { objectives } : {}),
-          // Stock labels the places of a table that play on (Liga MX: 1 to 10).
-          ...(advancing.length > 0 ? { settings: advancing.map((k): SettingRow => ['info_label_slot_adv_group', k + 1]) } : {}),
+          ...(settings.length > 0 ? { settings } : {}),
         })],
       };
     }
@@ -796,7 +862,8 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
         const [one, two] = pairOf(b.pairing, b.ties, t);
         const pair = [sources[one]!, sources[two]!];
         const zones = zonesOf(b, t);
-        return { from: pair, ...(zones ? { zones } : {}), ...(objectives ? { objectives } : {}) };
+        const settings = labelsOf(b, t);
+        return { from: pair, ...(zones ? { zones } : {}), ...(objectives ? { objectives } : {}), ...(settings.length > 0 ? { settings } : {}) };
       }),
     };
   });

@@ -16,9 +16,11 @@
  *  - an entry: its fill tasks.
  *  - an exit: `info_league_promo` or `info_league_releg`, when it is the one that names the
  *    league. What its places mean (`info_slot_*`) is written on the table or the tie and is
- *    that block's ("League table -> info_slot_*"). A continental exit writes no line here at
- *    all: its clubs come into the other competition by a fill row of that competition ("Exit
- *    continental -> entry rules in the continental comp").
+ *    that block's ("League table -> info_slot_*"). So is the label a continental exit writes
+ *    next to its places (`info_label_slot_acl` or `_uel`; Samer, 8 Dec 2026: "Write the
+ *    label"). A continental exit has no line of its own: its clubs come into the other
+ *    competition by a fill row of that competition ("Exit continental -> entry rules in the
+ *    continental comp").
  *  - a pot that is drawn: also `advance_random_draw_event` on the round it is drawn into
  *    ("Draw / pots -> advance_random_draw_event").
  *  - the competition itself: its object, `asset_id`, `comp_type`, its line in compids.txt
@@ -38,7 +40,7 @@ import { compOf, indexes, isLiveNode, nodeCells, nodePath, resolvePath, setting,
 import { DATA_FILES, LEVEL, REF_KEYS, refColumns, TASK_COL, type FileName } from '../schema.ts';
 import { toInt } from '../util.ts';
 import { zoneKeys } from './common.ts';
-import { entryFills, leagueExit, planBoard, sourceOf, ZONE_OF, type BlockId, type BlocksOptions, type StageBlock } from './blocks.ts';
+import { continentalLabels, entryFills, leagueExit, planBoard, sourceOf, ZONE_OF, type BlockId, type BlocksOptions, type StageBlock } from './blocks.ts';
 import { fillRows } from './custom.ts';
 
 /** What a line of a board's competition is. */
@@ -145,7 +147,7 @@ export function boardRows(model: Model, comp: number, o: BlocksOptions): BoardLi
   stages.forEach((b, s) => {
     for (const e of plan.exits.get(b.id) ?? []) {
       const kind = e.exit.exit;
-      // A continental exit marks no place: nothing of this competition is written for it.
+      // A continental exit marks no place with a zone; its label comes below.
       if (kind === 'continental') continue;
       for (let k = e.first - 1; k < e.first - 1 + e.count; k++) {
         const source = sourceOf(b, s, k);
@@ -155,6 +157,11 @@ export function boardRows(model: Model, comp: number, o: BlocksOptions): BoardLi
       }
     }
   });
+  // The label a continental exit writes next to its places is the table's or the tie's line, as a zone's is.
+  for (const l of continentalLabels(plan)) {
+    const group = groupIds[plan.stageOf.get(l.block)!]?.[l.group];
+    if (group !== undefined) means.set(`${group}:${l.key}:${l.position}`, l.exit);
+  }
   const goesUp = leagueExit(plan, true)?.id ?? null;
   const goesDown = leagueExit(plan, false)?.id ?? null;
 
