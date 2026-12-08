@@ -1493,3 +1493,33 @@
   color: var(--pitch-soft);
   white-space: nowrap;
 }
+
+/* A continental exit: each run of its places with the row it asks of the other competition. */
+.bway {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--zone-ucl);
+}
+
+.bway + .bway {
+  margin-top: 4px;
+}
+
+.bway-what {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.bway .bnote,
+.bway .entry-say {
+  margin: 0;
+  padding: 0;
+}
+
+.bway .blink {
+  text-decoration: underline;
+}

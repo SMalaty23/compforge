@@ -7,14 +7,14 @@
  * are, each with what the engine says is still wrong with it.
  */
 import {
-  blockOutputs, inspectBlocks, isEntryBlock, isStageBlock, leagueRounds,
+  blockOutputs, inspectBlocks, isEntryBlock, isStageBlock, leagueRounds, resolvePath,
   type Block, type BlockId, type BlocksOptions, type BlocksReport, type BlockWire, type ExitKind,
 } from '@compforge/engine';
 import type { Ctx } from './context.ts';
 import { entryKindInfo, fillKind, fillTitle } from './entries.ts';
 import type { FlowBlock, FlowVM, FlowWire } from './flow.ts';
 import { ordinalRanges, plural } from './format.ts';
-import { teamName } from './names.ts';
+import { compName, teamName } from './names.ts';
 import type { Tone } from './routes.ts';
 import { leagueLabel } from './structure.ts';
 
@@ -35,6 +35,7 @@ export interface BlocksFlow {
 
 export const EXIT_TONE: Readonly<Record<ExitKind, Tone>> = {
   champion: 'champion', promotion: 'promotion', promotionPlayoff: 'playoff', relegationPlayoff: 'relegation-playoff', relegation: 'relegation',
+  continental: 'continental-1',
 };
 
 export const EXIT_WORDS: Readonly<Record<ExitKind, { label: string; title: string }>> = {
@@ -43,7 +44,20 @@ export const EXIT_WORDS: Readonly<Record<ExitKind, { label: string; title: strin
   promotionPlayoff: { label: 'Exit · play-off', title: 'Promotion play-off' },
   relegationPlayoff: { label: 'Exit · may go down', title: 'May go down' },
   relegation: { label: 'Exit · relegation', title: 'Relegated' },
+  continental: { label: 'Exit · continental', title: 'Continental place' },
 };
+
+/**
+ * The competition a continental exit leads into, as the board names it: its name when it is in
+ * the working model, else the last part of its path (`C9010`) while it cannot be built. '' when
+ * none is picked.
+ */
+export function leadsIntoName(ctx: Ctx, into: string | undefined): string {
+  if (into === undefined || into === '') return '';
+  const id = resolvePath(ctx.model, into);
+  const node = id === undefined ? undefined : ctx.model.nodes.get(id);
+  return node ? compName(ctx, node) : into.slice(into.lastIndexOf('/') + 1);
+}
 
 const ROUND_WORDS: Readonly<Record<string, string>> = {
   FINAL: 'Final', SEMI: 'Semi-finals', QUARTER: 'Quarter-finals', ROUND16: 'Round of 16', ROUND32: 'Round of 32', ROUND64: 'Round of 64',
@@ -170,8 +184,8 @@ export function blocksFlow(ctx: Ctx, o: BlocksOptions): BlocksFlow {
       const target = byId.get(w.to);
       if (target && isStageBlock(target)) paint(w, 'knockout', true);
     }
-    // An exit says more than "plays on", and the title more than promotion.
-    for (const kind of ['relegation', 'relegationPlayoff', 'promotionPlayoff', 'promotion', 'champion'] as const) {
+    // An exit says more than "plays on", and the title more than promotion or a continental place.
+    for (const kind of ['relegation', 'relegationPlayoff', 'promotionPlayoff', 'promotion', 'continental', 'champion'] as const) {
       for (const w of o.wires) {
         const target = byId.get(w.to);
         if (w.from === block.id && target?.type === 'exit' && target.exit === kind) paint(w, EXIT_TONE[kind], true);
@@ -219,8 +233,10 @@ export function blocksFlow(ctx: Ctx, o: BlocksOptions): BlocksFlow {
         return source ? takeWords(source, w.first ?? 1, w.count ?? blockOutputs(source) - (w.first ?? 1) + 1) : '';
       }).filter((t) => t !== '');
       const goesTo = block.league !== undefined && (block.exit === 'promotion' || block.exit === 'relegation') ? ` to ${leagueLabel(ctx, block.league)}` : '';
+      // A continental exit is named by where it leads.
+      const leadsInto = block.exit === 'continental' ? leadsIntoName(ctx, block.into) : '';
       blocks.push({
-        key: block.id, kind: 'exit', label: words.label, title: `${words.title}${goesTo}`, sub: what.length > 0 ? what.join(', ') : 'nothing wired in yet',
+        key: block.id, kind: 'exit', label: words.label, title: leadsInto !== '' ? `Into ${leadsInto}` : `${words.title}${goesTo}`, sub: what.length > 0 ? what.join(', ') : 'nothing wired in yet',
         tone: EXIT_TONE[block.exit], dots: [], column: stages.length, band: 'exit', focus: null, problem,
       });
     }

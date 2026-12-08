@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DEFAULT_SORT, FORMAT_RUNS, HALF_SEASON_SORT, isStageBlock, LEAGUE_PHASE_SIZES, type BlocksOptions, type CupEntry, type ZoneCounts } from '@compforge/engine';
 import { boardRowsView, type BoardRowsVM } from '../model/block-rows.ts';
 import { blocksFlow, type BlocksFlow } from '../model/blocks-flow.ts';
+import { continentalExitView } from '../model/continental.ts';
 import {
   builderView, cupPairView, FORMATS, leaguePhaseView, nearestGroupCount, phaseSizeKey, THROUGH,
   type BuilderVM, type Choice, type LastSeasonPart, type OpenDesign, type Original,
@@ -21,13 +22,14 @@ import type { FlowBlock } from '../model/flow.ts';
 import { formatCheckView, type FormatCheckVM } from '../model/format-check.ts';
 import { plural } from '../model/format.ts';
 import { addBlock, connect, makeBlock, moveBlock, removeBlock, removeWire, type PaletteKind } from '../project/blocks.ts';
+import { addWayIn, continentalTargets } from '../project/continental.ts';
 import { newDesign } from '../project/defaults.ts';
 import { partsOf, removeDesign, updateDesign, withLastSeason, withPool, type Design, type DesignKind, type ProjectState } from '../project/design.ts';
 import type { Working } from '../project/working.ts';
 import { bracketHref, builderHref, competitionHref } from '../router.ts';
 import { Guard } from './Crash.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField, TextField } from './fields.tsx';
-import { BlockPalette, BlocksForm, PickedInspector } from './BlocksEditor.tsx';
+import { BlockPalette, BlocksForm, PickedInspector, type ContinentalEdit } from './BlocksEditor.tsx';
 import { EntryList, type PoolEdit } from './EntryList.tsx';
 import { FlowBoard, type Picked } from './FlowBoard.tsx';
 import { ImportedNote } from './ImportedNote.tsx';
@@ -773,9 +775,12 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
   const addFromPalette = (kind: PaletteKind, column?: number): void => {
     if (!hand) return;
     const top = vm.leagues[0];
+    // A continental exit leads into the one competition of the project it can lead into, when there is exactly one.
+    const leads = kind === 'continental' ? continentalTargets(state, hand.id) : [];
     const block = makeBlock(hand.options, kind, {
       league: hand.options.leagueId ?? top?.value ?? 0, clubs: top?.clubs ?? 16,
       comp: tableChoices(ctx, builtPath)[0]?.value ?? '', nation: nationChoices(ctx)[0]?.value ?? 0,
+      ...(leads.length === 1 ? { into: leads[0]!.path } : {}),
     });
     setOptions(addBlock(hand.options, block, column));
     setPicked({ kind: 'block', id: block.id });
@@ -796,8 +801,18 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
   });
   // A board is one competition: the clubs it adds to nations' pools are changed on its "clubs of a nation" entries.
   const boardPool = open && hand ? poolEdit(open, 0, (next) => onChange(updateDesign(state, hand.id, next))) : undefined;
+  // A continental exit of the board: where it can lead, what it asks of that competition, and the one click that changes another design.
+  const continental: ContinentalEdit | undefined = hand ? {
+    view: (block) => continentalExitView(ctx, state, hand, hand.options, block, builtPath),
+    add: (target, fill) => onChange(addWayIn(state, target, fill)),
+  } : undefined;
   const pickedInspector = hand && flow && picked !== null
-    ? <PickedInspector ctx={ctx} vm={vm} options={hand.options} flow={flow} setOptions={setOptions} onPick={setPicked} picked={picked} entries={entries} self={builtPath} pool={boardPool} rows={rows} />
+    ? (
+      <PickedInspector
+        ctx={ctx} vm={vm} options={hand.options} flow={flow} setOptions={setOptions} onPick={setPicked} picked={picked}
+        entries={entries} self={builtPath} pool={boardPool} rows={rows} continental={continental}
+      />
+    )
     : null;
 
   return (

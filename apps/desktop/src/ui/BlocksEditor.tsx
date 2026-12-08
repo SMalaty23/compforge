@@ -10,18 +10,20 @@
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   blockOutputs, DEFAULT_SORT, isEntryBlock, isStageBlock,
-  type Block, type BlocksOptions, type BlockWire, type CollectorKeep, type ExitKind, type KnockoutPairing,
+  type Block, type BlocksOptions, type BlockWire, type CollectorKeep, type ExitBlock, type ExitKind, type FillSpec, type KnockoutPairing,
 } from '@compforge/engine';
 import { rowOrder, rowsOfBlock, type BlockRowsVM, type BoardRowsVM, type RowFileVM, type RowLineVM, type RowSourceVM } from '../model/block-rows.ts';
 import { EXIT_WORDS, ROUND_CHOICES, takeWords, type BlocksFlow, type FlowLink } from '../model/blocks-flow.ts';
 import type { BuilderVM, Choice } from '../model/builder.ts';
 import type { Ctx } from '../model/context.ts';
+import type { ContinentalExitVM, ExitWayVM } from '../model/continental.ts';
 import { entryKindInfo, fillKind, type BoardEntries } from '../model/entries.ts';
-import { fold, plural } from '../model/format.ts';
+import { fold, ordinalRanges, plural } from '../model/format.ts';
 import { teamName } from '../model/names.ts';
 import {
   blockOf, BLOCK_PALETTE, connect, moveBlock, moveWire, removeBlock, removeWire, setBlock, setLeague, setWire, stagesOf, type PaletteKind,
 } from '../project/blocks.ts';
+import type { ContinentalTarget } from '../project/continental.ts';
 import { Dotted } from './bits.tsx';
 import { EntryOutcomeView, FillForm, type PoolEdit } from './EntryList.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField } from './fields.tsx';
@@ -115,6 +117,18 @@ interface EditProps {
   pool?: PoolEdit | undefined;
   /** The lines every block writes, once the board is built (SMART.md section 6). */
   rows?: BoardRowsVM;
+  /** What a continental exit needs of the project around its board. */
+  continental?: ContinentalEdit | undefined;
+}
+
+/**
+ * A continental exit and the rest of the project: where it can lead and what it asks of that
+ * competition, and the one thing a board changes outside itself, on a click: the row put among
+ * that competition's ways in.
+ */
+export interface ContinentalEdit {
+  view: (block: ExitBlock) => ContinentalExitVM;
+  add: (target: ContinentalTarget, fill: FillSpec) => void;
 }
 
 /** A block as the board names it: "League", "Semi-finals", "Draw". */
@@ -157,7 +171,7 @@ export function collectorSizeWords(clubs: number, on: number): string {
   return `The best ${on} of ${clubs} is a size stock does not have (stock: ${stock}). It can be built; the validator warns at export, because nobody has seen the game play it. Try it in the game.`;
 }
 
-const EXITS: readonly Choice[] = (['champion', 'promotion', 'promotionPlayoff', 'relegationPlayoff', 'relegation'] as const).map((value) => ({ value, label: EXIT_WORDS[value].label.replace('Exit · ', '') }));
+const EXITS: readonly Choice[] = (['champion', 'promotion', 'promotionPlayoff', 'relegationPlayoff', 'relegation', 'continental'] as const).map((value) => ({ value, label: EXIT_WORDS[value].label.replace('Exit · ', '') }));
 
 /** Named clubs: the ones chosen, and a search over the database to add more. */
 export function ClubPicker({ ctx, teams, onChange, label = 'Clubs, in the order they take their places', exclude, about }: {
@@ -251,6 +265,140 @@ function ComesIn({ options, flow, block, setOptions, onPick, entries }: EditProp
         <p className="bnote">The order matters: each entry takes the next free places, and a club that is in already does not come again.</p>
       )}
     </fieldset>
+  );
+}
+
+/** A run of a continental exit's places, in words: "1st – 2nd of League", "The winner of Final". */
+function wayWords(flow: BlocksFlow, way: ExitWayVM): string {
+  return way.of === 'final' ? `The winner of ${blockName(flow, way.source)}` : `${ordinalRanges(way.places)} of ${blockName(flow, way.source)}`;
+}
+
+/** Whether the competition an exit leads into has the row one of its ways asks for, and the button that puts it there. */
+function WayIn({ way, view, flow, onAdd }: { way: ExitWayVM; view: ContinentalExitVM; flow: BlocksFlow; onAdd: (fill: FillSpec) => void }): ReactNode {
+  const { target } = view;
+  const name = target?.label ?? '';
+  const open = target ? <a className="blink" href={target.href}>Open {name}</a> : null;
+  const board = target?.ways === 'board';
+  let status: ReactNode;
+  switch (way.state) {
+    case 'nowhere':
+      status = <p className="entry-say is-open">Pick the competition these places lead into.</p>;
+      break;
+    case 'unsaid':
+      status = <p className="entry-say is-open">Pick the league to fall back on first: the row names it.</p>;
+      break;
+    case 'unbuilt':
+      status = <p className="entry-say">It can be put into {name} once this board is finished and built.</p>;
+      break;
+    case 'there':
+      status = (
+        <>
+          <p className="entry-say is-fallback">✓ It is among the ways into {name}. {open}</p>
+          {way.brings !== null && <p className="entry-say">{way.brings}</p>}
+        </>
+      );
+      break;
+    case 'several':
+      status = <p className="entry-say is-open">{name} has {way.rows} rows of this kind, and together they say something else. Change them there. {open}</p>;
+      break;
+    case 'differs':
+      status = (
+        <>
+          <p className="entry-say is-open">{name} has this instead: {way.has}.</p>
+          {board
+            ? <p className="entry-say">It is put together from blocks: change that entry on its own board. {open}</p>
+            : <button type="button" className="bcheck-btn" onClick={() => way.fill && onAdd(way.fill)}>Change that row to this one</button>}
+        </>
+      );
+      break;
+    default:
+      status = board ? (
+        <p className="entry-say is-open">
+          {name} is put together from blocks, so its ways in are entry blocks on its own board. Put this one there: &quot;Entry · {way.row?.entry.charAt(0).toLowerCase()}{way.row?.entry.slice(1)}&quot;. {open}
+        </p>
+      ) : (
+        <>
+          <button type="button" className="bcheck-btn" onClick={() => way.fill && onAdd(way.fill)}>Add it to the ways into {name}</button>
+          <p className="entry-say">Nothing is written into {name} until you press it. The row goes in front of the rows that bring a whole league, so it has a place.</p>
+        </>
+      );
+  }
+  return (
+    <div className="bway">
+      <p className="bway-what"><b>{wayWords(flow, way)}</b></p>
+      {way.row && <p className="bnote">{way.row.words}. It is written there as {way.row.action}.</p>}
+      {status}
+      {way.warn !== null && <p className="entry-say is-open">{way.warn}</p>}
+    </div>
+  );
+}
+
+/**
+ * A continental exit (Samer, 7 Dec 2026: "Exit adds the way in"), what is picked on it: the
+ * competition of the project its places lead into, and the league to fall back on for the
+ * winner of a final.
+ */
+function ContinentalForm({ vm, options, block, setOptions, continental }: EditProps & { block: ExitBlock }): ReactNode {
+  const view = continental?.view(block);
+  const ofFinal = options.compType === 'CUP' || (view?.ways.some((way) => way.of === 'final') ?? false) || block.backupLeague !== undefined;
+  const targets: Choice[] = [
+    { value: '', label: 'Pick a competition' },
+    ...(view?.targets ?? []),
+    ...(view?.gone ? [{ value: view.gone, label: `${view.gone} · not in this project any more` }] : []),
+  ];
+  return (
+    <>
+      <SelectField
+        label="Leads into" value={block.into ?? ''} choices={targets}
+        hint="A competition of this project that sits under a confederation and takes its clubs by ways in: a league phase, a group cup, two cups that hang together, or a cup from blocks."
+        onChange={(into) => setOptions(setBlock(options, block.id, (b) => {
+          const { into: _old, ...rest } = b as ExitBlock;
+          return into === '' ? rest : { ...rest, into };
+        }))}
+      />
+      {view && view.targets.length === 0 && (
+        <p className="entry-say is-open">
+          This project has no competition these places can lead into yet. Add one under a confederation from the formats on the left:
+          &quot;League phase, then knockout&quot;, &quot;Groups, then knockout&quot;, &quot;Two cups that hang together&quot;, or a cup from blocks.
+        </p>
+      )}
+      {ofFinal && (
+        <SelectField
+          label="When the winner is in already" value={block.backupLeague ?? 0}
+          choices={[{ value: 0, label: options.compType === 'LEAGUE' ? 'The next club of its own league' : 'Not said' }, ...vm.leagues.map((l) => ({ value: l.value, label: `The next club of ${l.label}` }))]}
+          hint="The winner of the final is in that competition already when it also came in by its league place. The best-placed club of this league that is not in comes instead."
+          onChange={(league) => setOptions(setBlock(options, block.id, (b) => {
+            const { backupLeague: _old, ...rest } = b as ExitBlock;
+            return league === 0 ? rest : { ...rest, backupLeague: league };
+          }))}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A continental exit, what it asks of the other competition: for each run of its places the
+ * row that brings those clubs in, whether that competition has it, and the button that adds it.
+ */
+function ContinentalWays({ flow, block, continental }: EditProps & { block: ExitBlock }): ReactNode {
+  const view = continental?.view(block);
+  return (
+    <>
+      <fieldset className="bgroup">
+        <legend>The way in it asks for</legend>
+        {!view && <p className="bnote">Shown in the Builder.</p>}
+        {view && view.ways.length === 0 && <p className="bnote">Wire places of a league table into it, or the winner of the final: drag from the dot on that block onto this one.</p>}
+        {view?.ways.map((way) => (
+          <WayIn key={`${way.of}:${way.source}`} way={way} view={view} flow={flow} onAdd={(fill) => view.target && continental?.add(view.target, fill)} />
+        ))}
+      </fieldset>
+      <p className="bnote">
+        It writes nothing in this competition. What brings these clubs into the other one is a row of that competition, read when a season starts.
+        No label is written on the places either: stock has one on three league tables and two cup finals (info_label_slot_acl, info_label_slot_uel),
+        and what the game does with it is not known.
+      </p>
+    </>
   );
 }
 
@@ -370,7 +518,7 @@ function BlockForm(props: EditProps & { block: Block }): ReactNode {
               }))}
             />
           )}
-          <p className="bnote">Continental places are not offered: where a league&apos;s European places come from is not known yet, so nothing can be written for them.</p>
+          {block.exit === 'continental' && <ContinentalForm {...props} block={block} />}
         </>
       );
     }
@@ -489,6 +637,7 @@ function rowsUnlisted(rows: BoardRowsVM | undefined): string | null {
 /** What a block that writes no line of its own says instead. */
 function noRowsWords(block: Block): string {
   if (block.type === 'exit') {
+    if (block.exit === 'continental') return 'No line in this competition. Its row is a line of the competition these places lead into (above).';
     return block.exit === 'champion'
       ? 'No line of its own. That these places are the champion is written on the block they are places of.'
       : 'No line of its own: it names no league, or another exit names the same one first. What its places mean is written on the block they are places of.';
@@ -599,6 +748,7 @@ function PickedBlock(props: EditProps & { block: Block }): ReactNode {
         </fieldset>
       )}
       <ComesIn {...props} />
+      {block.type === 'exit' && block.exit === 'continental' && <ContinentalWays {...props} block={block} />}
       <BlockRows {...props} />
       {column !== -1 && stages.length > 1 && (
         <div className="bgrid">

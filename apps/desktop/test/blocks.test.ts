@@ -105,11 +105,11 @@ describe('adding blocks', () => {
 
   it('offers a league table in a league and groups in a cup', () => {
     const offered = (type: 'LEAGUE' | 'CUP'): string[] => BLOCK_PALETTE.filter((i) => i.only === undefined || i.only === type).map((i) => i.kind);
-    expect(offered('LEAGUE')).toEqual(['entryLeague', 'entryClubs', 'table', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation']);
+    expect(offered('LEAGUE')).toEqual(['entryLeague', 'entryClubs', 'table', 'knockout', 'twoLeg', 'pot', 'champion', 'promotion', 'relegation', 'continental']);
     // The other ways in go into a pot, and stock has them in cups only (ENTRY.md §5.2).
     expect(offered('CUP')).toEqual([
       'entryLeague', 'entryClubs', 'entryTable', 'entryCupWinner', 'entryOwnLeague', 'entryCapped', 'entryNation',
-      'groups', 'knockout', 'twoLeg', 'pot', 'collector', 'champion', 'promotion', 'relegation',
+      'groups', 'knockout', 'twoLeg', 'pot', 'collector', 'champion', 'promotion', 'relegation', 'continental',
     ]);
   });
 });

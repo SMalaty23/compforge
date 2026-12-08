@@ -14,7 +14,7 @@ import {
   type SimplifyEffect, type Table,
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
-import { changesNothing, extraNamesOf, partsOf, specOf, type MadeClub, type ProjectState, type Simplification } from './design.ts';
+import { buildOrder, changesNothing, extraNamesOf, partsOf, specOf, type MadeClub, type ProjectState, type Simplification } from './design.ts';
 import { leagueIdOf, leagueRowOf } from './league.ts';
 import { poolPlanOf } from './pool.ts';
 
@@ -271,7 +271,8 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
       nations.push({ id: nation.id, path: null, error: clean(e) });
     }
   }
-  for (const design of state.designs) {
+  // In the project's order, but a design that reads another design's competition after that one (`buildOrder`).
+  for (const design of buildOrder(state.designs)) {
     // Built on a copy, so a design that fails half-way (the second of a pair, say) leaves nothing behind.
     const trial = cloneModel(model);
     try {
@@ -324,6 +325,10 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
       for (const club of design.clubs ?? []) toMake.push({ design: design.id, club, leagueId: null });
     }
   }
+
+  // What was built is listed in the project's own order, whatever order it was built in.
+  const listed = new Map(state.designs.map((design, i) => [design.id, i]));
+  designs.sort((a, b) => (listed.get(a.id) ?? 0) - (listed.get(b.id) ?? 0));
 
   // The clubs the project makes: into the league of their design, whatever their own spec says.
   const clubs: BuiltClub[] = [];
