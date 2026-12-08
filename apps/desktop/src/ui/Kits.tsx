@@ -485,6 +485,22 @@ function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, on
 
 const NO_DRAFTS: ReadonlyMap<number, ClubKit> = new Map();
 
+/** The wikis of other languages a crest can come from (the scraper's CREST_LANGUAGES), by name. */
+const WIKI_LANGUAGES: Readonly<Record<string, string>> = { ar: 'Arabic' };
+
+/** The language of the wiki a page is on, by name; null for the English one, or an address that is not a wiki's. */
+function wikiLanguage(page: string | null): string | null {
+  if (page === null) return null;
+  try {
+    const host = new URL(page).hostname;
+    if (!host.endsWith('.wikipedia.org')) return null;
+    const code = host.slice(0, -'.wikipedia.org'.length);
+    return code === 'en' ? null : WIKI_LANGUAGES[code] ?? code;
+  } catch {
+    return null;
+  }
+}
+
 /** The last part of an address, as the wiki names a file there. */
 const fileOfPage = (page: string): string => decodeURIComponent(page.slice(page.lastIndexOf(':') + 1)).replaceAll('_', ' ');
 
@@ -535,6 +551,7 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
   };
   const library = picture === undefined || 'error' in picture ? undefined : picture.library;
   const name = crest.page !== null ? fileOfPage(crest.page) : 'its crest';
+  const language = wikiLanguage(crest.page);
   return (
     <div className="kits-wikicrest" aria-label="Its crest from Wikipedia">
       <figure className="kit-thumb">
@@ -543,7 +560,7 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
       </figure>
       <div className="kits-wikicrest-said">
         <p>
-          Its crest on its Wikipedia page:{' '}
+          Its crest on its {language !== null ? `${language} ` : ''}Wikipedia page:{' '}
           {crest.page !== null ? <a href={crest.page} target="_blank" rel="noreferrer">{name}</a> : name}
           {crest.width !== null && crest.height !== null && <>, {crest.width} × {crest.height} pixels</>}.
           {crest.page !== null && <span className="muted"> Its page says who made it and under which licence.</span>}

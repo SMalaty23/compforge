@@ -734,6 +734,20 @@ class CrestTest(unittest.TestCase):
         kit_picture = '<tr><td><table><tr><td class="infobox-image"><img src="//upload.wikimedia.org/wikipedia/commons/1/1a/Kit_body.png" data-file-width="38" data-file-height="59"/></td></tr></table></td></tr>'
         self.assertIsNone(self.crest(kit_picture))
 
+    def test_the_same_article_in_another_language(self) -> None:
+        arabic = "https://ar.wikipedia.org/wiki/%D9%86%D8%A7%D8%AF%D9%8A"
+        page = pages.harbour_page().replace("</body>", pages.language_links({"fr": "https://fr.wikipedia.org/wiki/Harbour", "ar": arabic}) + "</body>")
+        self.assertEqual(wiki.language_link(page, "ar"), arabic)
+        self.assertEqual(wiki.language_link(page, "fr"), "https://fr.wikipedia.org/wiki/Harbour")
+        self.assertIsNone(wiki.language_link(page, "de"))
+        self.assertIsNone(wiki.language_link(pages.harbour_page(), "ar"))
+        # Written without its scheme, it is an https address all the same; its fragment is not part of it.
+        self.assertEqual(wiki.language_link(pages.language_links({"ar": "//ar.wikipedia.org/wiki/X#Top"}), "ar"), "https://ar.wikipedia.org/wiki/X")
+        # Anything but an article of that language's wiki is not taken: another host, a query, a link that is not in the list.
+        for href in ("https://ar.example/wiki/X", "https://ar.wikipedia.org/w/index.php?title=X", "https://ar.wikipedia.org/wiki/X?action=edit"):
+            self.assertIsNone(wiki.language_link(pages.language_links({"ar": href}), "ar"), href)
+        self.assertIsNone(wiki.language_link(f'<a href="{arabic}" hreflang="ar">in Arabic</a>', "ar"))
+
     def test_media_address(self) -> None:
         self.assertEqual(
             wiki.media_address("//thumb.wikimedia.org/wikipedia/commons/thumb/1/11/Crest.png/250px-Crest.png?utm_source=x&utm_content=y"),

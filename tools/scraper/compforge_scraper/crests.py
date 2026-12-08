@@ -9,7 +9,8 @@ For every club that plays in the newest season of one of the country's competiti
 
   1. its page, from the cache (the crawl read it) or from the wiki;
   2. the picture at the top of its infobox, in the smallest size the page shows that is at least
-     256 pixels on its longer side (wikipedia.read_crest);
+     256 pixels on its longer side (wikipedia.read_crest). When the page shows none, the same article
+     on the Arabic Wikipedia, which the page links (Samer, 8 Dec 2026: "Read the Arabic page");
   3. that picture from upload.wikimedia.org, through the fetcher: one request at a time, three
      seconds apart, robots.txt obeyed, a refusal stops the run;
   4. kept under crests/ next to the database, named by the club and the picture's fingerprint, and
@@ -37,6 +38,11 @@ from .picture import PictureError, inspect
 FOLDER = "crests"
 #: What a crest is asked for as. A thumbnail of a drawing or of a PNG is a PNG.
 KINDS = ("image/png",)
+#: The languages of wikipedia.CREST_LANGUAGES by name, for what a run says.
+LANGUAGE_NAMES = {"ar": "Arabic"}
+#: The hosts a run may ask: the English wiki, the wikis of the other languages a crest is looked for on, and
+#: the host of the pictures.
+HOSTS = (wiki.HOST, *(f"{language}.wikipedia.org" for language in wiki.CREST_LANGUAGES), wiki.MEDIA_HOST)
 
 
 @dataclass(frozen=True)
@@ -135,8 +141,31 @@ def _crest_of(club: sqlite3.Row, fetcher: Fetcher, folder: Path) -> tuple[Row | 
         return outcome(None, f"its page may not be asked for: {e}")
 
     crest = wiki.read_crest(page.text)
+    # Where the crest was read: "" is the English page. A page with none sends the reader on to the same
+    # article in Arabic, when it links one (Samer, 8 Dec 2026: "Read the Arabic page").
+    where = ""
+    looked: list[str] = []
+    for language in wiki.CREST_LANGUAGES if crest is None else ():
+        other = wiki.language_link(page.text, language)
+        if other is None:
+            continue
+        other_name = LANGUAGE_NAMES.get(language, language)
+        try:
+            other_page = fetcher.get(other)
+        except NotCached:
+            return outcome(None, f"its Wikipedia page has no picture at the top of its infobox, and its {other_name} page is not in the cache, and this run asks the network for nothing")
+        except (Missing, NotAllowed) as e:
+            looked.append(f"its {other_name} page could not be had ({e})")
+            continue
+        crest = wiki.read_crest(other_page.text)
+        if crest is not None:
+            where = language
+            break
+        looked.append(f"nor has its {other_name} page")
     if crest is None:
-        return nothing("its Wikipedia page has no picture at the top of its infobox")
+        languages = " or ".join(LANGUAGE_NAMES.get(language, language) for language in wiki.CREST_LANGUAGES)
+        why = ", " + ", ".join(looked) if looked else f", and it links no page in {languages}"
+        return nothing(f"its Wikipedia page has no picture at the top of its infobox{why}")
     picture = crest.pick()
     if picture is None:
         why = "; ".join(crest.passed) or "the page shows it in no size"
@@ -166,7 +195,7 @@ def _crest_of(club: sqlite3.Row, fetcher: Fetcher, folder: Path) -> tuple[Row | 
     _keep(folder, name_on_disk, got.body)
     refusal = facts.refusal()
     size = f"{facts.width} x {facts.height}"
-    said = f"{crest.file}, {size}" + (f"; the kit maker would refuse it: {refusal}" if refusal else "")
+    said = f"{crest.file}, {size}" + (f", from its {LANGUAGE_NAMES.get(where, where)} Wikipedia page" if where else "") + (f"; the kit maker would refuse it: {refusal}" if refusal else "")
     row = Row(
         club_id, f"{FOLDER}/{name_on_disk}", picture.url, crest.page, facts.width, facts.height,
         1 if facts.see_through else 0, sha, got.fetched, None if refusal is None else f"The kit maker would refuse it: {refusal}.",

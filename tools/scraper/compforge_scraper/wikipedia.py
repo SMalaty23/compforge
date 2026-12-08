@@ -13,13 +13,15 @@ What is read, and from where on the page:
   - who makes a club's kit and whose name is on its shirt: a season's table of it ("Personnel
     and kits"), and a club's own list of them period by period, of which only a period that is
     still on counts;
-  - a club's crest: the picture at the top of its infobox, and the sizes the page shows it in.
+  - a club's crest: the picture at the top of its infobox, and the sizes the page shows it in;
+  - where the same article is in another language: the page's own list of languages.
 
 It reads what the page says and adds nothing: a number it cannot read is left out.
 """
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import urllib.parse
@@ -1104,6 +1106,29 @@ THUMB_STEPS = frozenset((20, 40, 60, 120, 250, 330, 500, 960, 1280, 1920, 3840))
 CREST_EDGE = 256
 
 _THUMB_NAME = re.compile(r"^(\d+)px-(.+)$")
+
+#: The other wikis a crest is looked for on, in this order, when a club's English page shows none (Samer,
+#: 8 Dec 2026: "Read the Arabic page"). Only their article pages are read, by the same rules.
+CREST_LANGUAGES = ("ar",)
+_ANCHOR = re.compile(r"<a\b[^>]*>", re.IGNORECASE)
+_ATTRIBUTE = re.compile(r'([\w-]+)="([^"]*)"')
+
+
+def language_link(text: str, language: str) -> str | None:
+    """The address of the same article on the wiki of another language, as the page's own list of languages
+    gives it ("ar": https://ar.wikipedia.org/wiki/...), or None when the page names none."""
+    host = f"{language}.wikipedia.org"
+    for tag in _ANCHOR.findall(text):
+        attributes = {name.lower(): html.unescape(value) for name, value in _ATTRIBUTE.findall(tag)}
+        if attributes.get("hreflang") != language or "interlanguage-link-target" not in attributes.get("class", "").split():
+            continue
+        href = attributes.get("href", "")
+        if href.startswith("//"):
+            href = "https:" + href
+        parts = urllib.parse.urlsplit(href)
+        if parts.scheme == "https" and parts.netloc == host and parts.path.startswith("/wiki/") and not parts.query:
+            return urllib.parse.urldefrag(href).url
+    return None
 
 
 @dataclass(frozen=True)

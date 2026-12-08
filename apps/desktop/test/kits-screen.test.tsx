@@ -169,6 +169,13 @@ describe('Kits screen', () => {
       expect(text).toContain('It is copied into the folder as crest.png.');
     });
 
+    it('says when the crest is from the Arabic Wikipedia, which a page with none sends the scraper on to', () => {
+      const arabic = crest({ page: 'https://ar.wikipedia.org/wiki/ملف:Nile_City.png', source: 'https://upload.wikimedia.org/wikipedia/ar/1/17/Nile_City.png', width: 240, height: 240 });
+      const text = words(kitsHref(NILE), state, { ...LIB, ...crests(arabic), ...shown('none') });
+      expect(text).toContain('Its crest on its Arabic Wikipedia page: Nile City.png , 240 × 240 pixels.');
+      expect(text).toContain('Use it as its crest');
+    });
+
     it('asks for a second click before it replaces another crest.png, and says when it is there already', () => {
       const other = page(kitsHref(NILE), state, { ...LIB, ...crests(crest()), ...shown('other') });
       expect(other).toContain('>Use it in place of crest.png</button>');

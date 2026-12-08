@@ -120,7 +120,10 @@ Whatever does not add up is printed as a line that starts with "look at this:". 
 (CLAUDE.md sections 9 and 10, KITS.md). Samer's answer of 6 Dec 2026: from the club's Wikipedia page, read only if
 the picture host's robots.txt and terms allow it.
 
-- **The crest** is the picture at the top of the page's infobox (its `infobox-image` cell). The page shows it in
+- **The crest** is the picture at the top of the page's infobox (its `infobox-image` cell). A page that shows none
+  sends the reader on to the club's article on the Arabic Wikipedia, which the page links in its list of
+  languages (`wikipedia.language_link`; Samer, 8 Dec 2026: "Read the Arabic page"), and its infobox is read the
+  same way. `ar.wikipedia.org` is asked by the same rules as the English wiki, its own robots.txt first. The page shows it in
   two sizes (`src`, `srcset`): a thumbnail of one of Wikimedia's standard widths (20, 40, 60, 120, 250, 330, 500,
   960, 1280, 1920, 3840; "Common thumbnail sizes" on mediawiki.org), or the file itself. The smallest of them that is
   at least 256 pixels on its longer side is taken (a crest's texture is 256 square), or the largest. An SVG is
@@ -149,7 +152,8 @@ One module: `compforge_scraper/fetch.py`. Everything else works on what it kept 
 and Wikidata, which Samer approved on 3 Dec 2026 (CLAUDE.md section 9). Of that, a crawl reads only article pages of
 the English Wikipedia (`https://en.wikipedia.org/wiki/<Article>`): its robots.txt closes the APIs to programs and
 leaves the articles open. `crests` also asks `upload.wikimedia.org` for the pictures those pages show, each as the
-bytes the site sent (`Fetcher.get_file`). The fetcher
+bytes the site sent (`Fetcher.get_file`), and the Arabic Wikipedia (`ar.wikipedia.org`) for the article of a club
+whose English page shows no crest. The fetcher
 
 - asks only the hosts a crawl names, only over https, and never an address with a query in it;
 - reads the host's robots.txt first and obeys it (a copy is good for a day);

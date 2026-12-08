@@ -193,7 +193,7 @@ def _crests(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> in
         cache = args.cache if args.cache is not None else path.parent / "cache"
         reports: list[crest_reader.Report] = []
         try:
-            with Fetcher(cache, hosts=[wiki.HOST, wiki.MEDIA_HOST], offline=args.offline, refresh=args.refresh, say=print, **network) as fetcher:
+            with Fetcher(cache, hosts=crest_reader.HOSTS, offline=args.offline, refresh=args.refresh, say=print, **network) as fetcher:
                 for code in codes:
                     print(f"{code}: the crests of {db.plural(len(crest_reader.clubs_of(conn, code)), 'club')}")
                     reports.append(crest_reader.look_for_crests(conn, path, code, fetcher, say=print))

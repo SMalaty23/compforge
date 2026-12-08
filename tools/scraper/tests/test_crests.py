@@ -41,10 +41,30 @@ PORT_PICTURE = "https://upload.wikimedia.org/wikipedia/en/c/cd/Port_Vale_Bay_bad
 #: Northgate United's: a JPEG photo, which is never asked for.
 NORTHGATE_PICTURE = "https://upload.wikimedia.org/wikipedia/commons/e/ef/Northgate_United_crest.jpg"
 
+#: Riverside Athletic's article on the Arabic Wikipedia, made up, and the crest it shows: a file of 240 x 240.
+ARABIC_HOST = "ar.wikipedia.org"
+ARABIC_ROBOTS_URL = f"https://{ARABIC_HOST}/robots.txt"
+ARABIC_PAGE = f"https://{ARABIC_HOST}/wiki/%D8%B1%D9%8A%D9%81%D8%B1%D8%B3%D8%A7%D9%8A%D8%AF"
+ARABIC_FILE_PAGE = f"https://{ARABIC_HOST}/wiki/ملف:Riverside_crest.png"
+ARABIC_PICTURE = "https://upload.wikimedia.org/wikipedia/ar/1/1a/Riverside_crest.png"
 
-def site_with_crests() -> dict[str, str]:
-    """Testland, where three of the four clubs of the season that is on show a crest. Riverside Athletic shows none."""
+
+def arabic_page(with_crest: bool) -> str:
+    """Riverside Athletic on the Arabic Wikipedia: an infobox, with the crest at its top or without one."""
+    text = pages.page("ريفرسايد", None, pages.club_infobox("ريفرسايد", [("تأسس", "2019")]))
+    if not with_crest:
+        return text
+    cell = pages.crest_cell("Riverside_crest.png", 240, 240, "//upload.wikimedia.org/wikipedia/ar/1/1a/Riverside_crest.png" + pages.VISITS, file_page=ARABIC_FILE_PAGE)
+    return pages.with_crest(text, cell)
+
+
+def site_with_crests(arabic: bool = False) -> dict[str, str]:
+    """Testland, where three of the four clubs of the season that is on show a crest. Riverside Athletic shows none;
+    with `arabic` its page links its article on the Arabic Wikipedia."""
     site = pages.site()
+    if arabic:
+        river = wiki.url_for("Riverside Athletic")
+        site[river] = site[river].replace("</body>", pages.language_links({"ar": ARABIC_PAGE}) + "</body>")
 
     def crest(title: str, cell: str) -> None:
         url = wiki.url_for(title)
@@ -65,12 +85,17 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-class CrestsTest(unittest.TestCase):
+class Harness(unittest.TestCase):
+    """Testland crawled into a database of its own, and Wikimedia's picture host made up next to it."""
+
+    #: Whether Riverside Athletic's page links its article on the Arabic Wikipedia.
+    ARABIC = False
+
     def setUp(self) -> None:
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.db = self.dir / "data" / "world.db"
         self.world = FakeWorld(wiki.HOST, pages.ROBOTS)
-        for url, text in site_with_crests().items():
+        for url, text in site_with_crests(self.ARABIC).items():
             self.world.answer(url, html(text))
         seed = self.dir / "ZZ.json"
         seed.write_text(json.dumps(pages.SEED), encoding="utf-8")
@@ -117,6 +142,8 @@ class CrestsTest(unittest.TestCase):
         finally:
             conn.close()
 
+
+class CrestsTest(Harness):
     # -- the whole way ------------------------------------------------------------------------
 
     def test_the_crests_of_a_country_are_read_kept_and_said(self) -> None:
@@ -150,7 +177,7 @@ class CrestsTest(unittest.TestCase):
         self.assertIn("JPEG", north[8])
         river = rows[RIVERSIDE]
         self.assertEqual((river[0], river[1]), (None, wiki.url_for("Riverside Athletic")))
-        self.assertIn("no picture at the top of its infobox", river[8])
+        self.assertEqual(river[8], "its Wikipedia page has no picture at the top of its infobox, and it links no page in Arabic")
         self.assertEqual(sorted(p.name for p in (self.db.parent / FOLDER).iterdir()), sorted([Path(harbour[0]).name, Path(port[0]).name]))
 
         self.assertIn("ZZ: the crests of 4 clubs", out)
@@ -255,6 +282,55 @@ class CrestsTest(unittest.TestCase):
         self.addCleanup(copy.close)
         self.assertEqual(copy.execute("SELECT SUM(approved) FROM club_assets").fetchone()[0], 0)
         self.assertEqual(conn.execute("SELECT approved FROM club_assets WHERE club_id = ?", (HARBOUR,)).fetchone()[0], 1)
+
+
+
+class ArabicPageTest(Harness):
+    """Samer, 8 Dec 2026: a club whose English page shows no crest takes the one of its Arabic page ("Read the Arabic page")."""
+
+    ARABIC = True
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.world.answer(ARABIC_ROBOTS_URL, Reply(200, {"content-type": "text/plain"}, pages.ROBOTS.encode()))
+        self.crest = badge(240, 240, box=(10, 10, 230, 230))
+        self.world.answer(ARABIC_PICTURE, Reply(200, {"content-type": "image/png"}, self.crest))
+
+    def test_a_club_whose_page_shows_no_crest_takes_the_one_of_its_arabic_page(self) -> None:
+        self.world.answer(ARABIC_PAGE, html(arabic_page(with_crest=True)))
+        code, out, err = self.run_cli("crests", "ZZ")
+        self.assertEqual((code, err), (0, ""))
+        # The Arabic wiki's robots.txt, then its article, then the crest from the picture host. Nothing else of it.
+        self.assertEqual(self.asked(), [MEDIA_ROBOTS_URL, HARBOUR_PICTURE, PORT_PICTURE, ARABIC_ROBOTS_URL, ARABIC_PAGE, ARABIC_PICTURE])
+        river = self.rows()[RIVERSIDE]
+        self.assertEqual(river[0], f"crests/wikipedia_title_Riverside_Athletic-{sha(self.crest)[:12]}.png")
+        self.assertEqual(river[1:8], (ARABIC_PICTURE, 0, ARABIC_FILE_PAGE, 240, 240, 1, sha(self.crest)))
+        self.assertIsNone(river[8])
+        self.assertIn("Riverside Athletic: Riverside_crest.png, 240 x 240, from its Arabic Wikipedia page", out)
+        self.assertIn("ZZ: 2 of 4 clubs have a crest the kit maker takes", out)
+        # Offline, the same from the cache.
+        self.sql("DELETE FROM club_assets")
+        self.assertEqual(self.run_cli("crests", "ZZ", "--offline", network=self.no_network())[0], 0)
+        self.assertEqual(self.rows()[RIVERSIDE][0], river[0])
+
+    def test_an_arabic_page_without_one_is_said(self) -> None:
+        self.world.answer(ARABIC_PAGE, html(arabic_page(with_crest=False)))
+        self.assertEqual(self.run_cli("crests", "ZZ")[0], 0)
+        self.assertEqual(self.rows()[RIVERSIDE][8], "its Wikipedia page has no picture at the top of its infobox, nor has its Arabic page")
+        self.assertNotIn(ARABIC_PICTURE, self.asked())
+
+    def test_offline_with_the_arabic_page_not_on_disk_writes_nothing_for_the_club(self) -> None:
+        code, out, _err = self.run_cli("crests", "ZZ", "--offline", network=self.no_network())
+        self.assertEqual(code, 0)
+        self.assertIn("its Arabic page is not in the cache", out)
+        self.assertNotIn(RIVERSIDE, self.rows())
+
+    def test_the_arabic_wiki_keeps_its_robots_txt(self) -> None:
+        self.world.answer(ARABIC_ROBOTS_URL, Reply(200, {"content-type": "text/plain"}, b"User-agent: *\nDisallow: /wiki/\n"))
+        self.world.answer(ARABIC_PAGE, html(arabic_page(with_crest=True)))
+        self.assertEqual(self.run_cli("crests", "ZZ")[0], 0)
+        self.assertNotIn(ARABIC_PAGE, self.asked())
+        self.assertIn("robots.txt", self.rows()[RIVERSIDE][8])
 
 
 if __name__ == "__main__":

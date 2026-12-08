@@ -86,10 +86,11 @@ def club_infobox(caption: str, rows: list[tuple[str, str]], kit_cell: str | None
 VISITS = "?utm_source=en.wikipedia.org&amp;utm_campaign=parser&amp;utm_content=thumbnail"
 
 
-def crest_cell(file: str, width: int, height: int, src: str, srcset: list[str] | None = None, drawing: bool = False) -> str:
+def crest_cell(file: str, width: int, height: int, src: str, srcset: list[str] | None = None, drawing: bool = False, file_page: str | None = None) -> str:
     """The picture at the top of a club's infobox, as the wiki writes it: one size in `src`, more in
-    `srcset` ("<address> 2x"), the file's own size and kind, and a link to the file's page."""
-    page = f"https://en.wikipedia.org/wiki/File:{file}"
+    `srcset` ("<address> 2x"), the file's own size and kind, and a link to the file's page (on another
+    wiki its namespace has another name: `file_page`)."""
+    page = file_page or f"https://en.wikipedia.org/wiki/File:{file}"
     sizes = f' srcset="{", ".join(srcset)}"' if srcset else ""
     kind = "drawing" if drawing else "bitmap"
     return (
@@ -97,6 +98,16 @@ def crest_cell(file: str, width: int, height: int, src: str, srcset: list[str] |
         f'<a href="{page}" class="mw-file-description"><img resource="{page}" src="{src}" decoding="async"{sizes} '
         f'data-file-width="{width}" data-file-height="{height}" data-file-type="{kind}" class="mw-file-element"/></a></span></td></tr>'
     )
+
+
+def language_links(links: dict[str, str]) -> str:
+    """The list of the same article in other languages, as a page has it beside its text: language -> address."""
+    items = "".join(
+        f'<li class="interlanguage-link interwiki-{lang} mw-list-item"><a href="{href}" title="the article in {lang}" lang="{lang}" '
+        f'hreflang="{lang}" data-language-local-name="{lang}" class="interlanguage-link-target"><span>{lang}</span></a></li>'
+        for lang, href in links.items()
+    )
+    return f'<ul class="vector-menu-content-list">{items}</ul>'
 
 
 def with_crest(text: str, cell: str) -> str:
