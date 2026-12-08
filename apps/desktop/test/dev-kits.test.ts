@@ -11,10 +11,13 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { formatKitManifest, isLibraryPath, KIT_NUMBER_LIGHT, KITS_DIR, KITS_FILE as ENGINE_KITS_FILE, KITS_FORMAT, kitManifest, type ClubKits } from '@compforge/engine';
+import {
+  crestManifest, CRESTS_DIR, CRESTS_FILE as ENGINE_CRESTS_FILE, formatCrestManifest, formatKitManifest, isLibraryPath, KIT_NUMBER_LIGHT, KITS_DIR, KITS_FILE as ENGINE_KITS_FILE, KITS_FORMAT,
+  kitManifest, type ClubKits,
+} from '@compforge/engine';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  clubFolderName, designKey, isLibraryPlace, KITS_FILE, kitsSample, libraryFile, libraryRoot, listLibrary, MAX_DESIGNS, paintExport, parseLibraryAsk, parsePreview, pictureColors,
+  clubFolderName, CRESTS_FILE, designKey, isLibraryPlace, KITS_FILE, kitsSample, libraryFile, libraryRoot, listLibrary, MAX_DESIGNS, paintExport, parseLibraryAsk, parsePreview, pictureColors,
   previewKits, previewRoot, pythonCommand, readLibraryPicture, runTool, teamOfFolder, toolError, toolStamp, type PreviewDesign,
 } from '../dev/kits-data.ts';
 import { pngAddress } from '../src/workspace/kits.ts';
@@ -120,6 +123,7 @@ describe('what the dev server takes for a preview', () => {
   it('spells the name of the list of kits and the places of the kit library as the engine does', () => {
     expect(KITS_FILE).toBe(ENGINE_KITS_FILE);
     expect(KITS_FILE).toBe('kits.json');
+    expect(CRESTS_FILE).toBe(ENGINE_CRESTS_FILE);
     const places = [
       'clubs/20000 Al Ahly/home.webp', 'clubs/20000 Al Ahly/crest.png', 'clubs/20000 Al Ahly/home.gif', 'clubs/home.png', 'clubs/a/b/home.png', 'clubs/../x/home.png',
       'makers/Puma.png', 'makers/Puma.jpg', 'sponsors/WE.png', 'sponsors/a/WE.png', 'clubs/a:b/x.png', 'clubs/a./x.png', 7,
@@ -202,7 +206,9 @@ describe('painting the kits of an export', () => {
     }
     await expect(paintExport('x', REFERENCE, REFERENCE)).rejects.toThrow('is inside the reference data, which is never written to');
     mkdirSync(path.join(EXPORTS, 'no-kits'), { recursive: true });
-    await expect(paintExport('no-kits', EXPORTS, REFERENCE)).rejects.toThrow(`${path.join(EXPORTS, 'no-kits', 'kits.json')} is not there: this export lists no kits to paint`);
+    await expect(paintExport('no-kits', EXPORTS, REFERENCE)).rejects.toThrow(
+      `${path.join(EXPORTS, 'no-kits', 'kits.json')} is not there, nor crests.json: this export lists no kits to paint and no crests to write`,
+    );
   });
 });
 
@@ -290,5 +296,19 @@ describe.skipIf(!hasTool)('the kit maker, run by the dev server on a made-up kit
     await expect(paintExport('compforge-20261206-120000', EXPORTS, REFERENCE)).rejects.toThrow(/Nile City \(home\) is painted already: .+ Nothing is written over; say --again to paint the kits again\./);
     expect(statSync(path.join(folder, KITS_DIR, '20000', 'jersey_20000_0_0_color.png')).mtimeMs).toBe(painted);
     expect(existsSync(path.join(SAMPLE, `jersey_${sampleTeam}_${sampleSlot}_${sampleYear}_color.png`))).toBe(true);
+  });
+
+  it('writes the crests an export lists, with no kit to paint, as l and the team id (Samer, 8 Dec 2026)', async () => {
+    const folder = path.join(EXPORTS, 'compforge-20261208-120000');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, CRESTS_FILE), formatCrestManifest(crestManifest([{ teamId: 20000, name: 'Nile City' }, { teamId: 20009, name: 'No crest yet' }])!));
+    const report = await paintExport('compforge-20261208-120000', EXPORTS, REFERENCE);
+    expect(report).toContain(`Wrote the crests of 1 club into ${path.join(folder, CRESTS_DIR)} (l20000.png), 256x256 on a see-through ground, for FET.`);
+    expect(report).toContain('for: No crest yet (20009).');
+    expect(readdirSync(folder).sort()).toEqual([CRESTS_DIR, CRESTS_FILE]);
+    expect(readdirSync(path.join(folder, CRESTS_DIR))).toEqual(['l20000.png']);
+    const png = readFileSync(path.join(folder, CRESTS_DIR, 'l20000.png'));
+    // A PNG of 256 x 256: its header says so.
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([256, 256]);
   });
 });

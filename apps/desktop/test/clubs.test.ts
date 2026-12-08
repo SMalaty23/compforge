@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  applyDbOperations, applyOperations, CLUB_TABLES, columnIndex, exportTableFile, FILES, parse, parseProject, prepareExport, resolvePath, serializeTable, toInt,
+  applyDbOperations, applyOperations, CLUB_TABLES, columnIndex, CRESTS_FILE, exportTableFile, FILES, parse, parseProject, prepareExport, resolvePath, serializeTable, toInt,
   type WorldData, type WorldSeason, type WorldTableRow,
 } from '@compforge/engine';
 import { loadCompdataDir } from '@compforge/engine/node';
@@ -859,12 +859,13 @@ describe('an export with made clubs', () => {
     expect([...check.plan.tables].sort()).toEqual(tables);
     expect(check.plan).toMatchObject({ strings: 19, warnings: 1 });
     expect(files).toHaveLength(exportFileCount(working));
-    expect(files).toHaveLength(11 + 12 + 2);
-    // Sorted (Samer): 11 compdata files in the export's compdata folder, the 12 tables in its squadfiles folder, the other two at the top.
+    expect(files).toHaveLength(11 + 12 + 3);
+    // Sorted (Samer): 11 compdata files in the export's compdata folder, the 12 tables in its squadfiles folder, the other three at the top.
     const inFolder = (folder: string): string[] => files.map((f) => f.name).filter((n) => n.startsWith(`${folder}/`)).map((n) => n.slice(folder.length + 1));
     expect(inFolder('compdata').sort()).toEqual(FILES.map((f) => `${f}.txt`).sort());
     expect(inFolder('squadfiles').sort()).toEqual(tables);
-    expect(files.map((f) => f.name).filter((n) => !n.includes('/'))).toEqual([STRINGS_TO_ADD, PROJECT_FILE]);
+    // crests.json lists the four made clubs, for the kit maker to write their crests as l<team id>.png.
+    expect(files.map((f) => f.name).filter((n) => !n.includes('/'))).toEqual([STRINGS_TO_ADD, CRESTS_FILE, PROJECT_FILE]);
     expect(decodeBytes(file(files, STRINGS_TO_ADD))).toContain('TeamName_20000\tDelta Stars\r\nTeamName_Abbr15_20000\tDelta Stars\r\nTeamName_Abbr10_20000\tDelta\r\nTeamName_Abbr3_20000\tDEL\r\n');
 
     // A table goes out whole and in FET's form: the four new rows where their ids belong, every other row as FET exported it.

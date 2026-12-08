@@ -160,6 +160,15 @@ def _halo(image: Image.Image) -> str | None:
     return None
 
 
+def game_crest(picture: Image.Image, edge: int, what: str) -> tuple[Image.Image, str | None]:
+    """A club's crest as the game names a club's badge (l<team id>.png; Samer, 8 Dec 2026: "256x256 PNG,
+    see-through"): fitted into a see-through square of `edge` pixels with the sample crest's margin and its
+    colours bled out under the see-through pixels, as a kit's crest texture is. With what looks wrong in it."""
+    fitted = _fit(picture, edge, what)
+    halo = _halo(fitted)
+    return _bleed(fitted), (f"{what}: {halo}" if halo else None)
+
+
 def make_badge(picture: Image.Image, sample: SampleSet, part: str, what: str, color: Rgb | None = None) -> Badge:
     """The colour and relief maps of a crest (`part` "crest") or a maker's logo ("brand_jersey") made from a picture."""
     with sample.open(part, "color") as stock:

@@ -161,6 +161,30 @@ It lists the real kits only, those with all their pieces. A list in the old form
 - The picture of the real kit (`reference`) is not read: it is what the design was made from. What
   else a kit's entry says (shorts, numbers) is not read either.
 
+## The clubs' crests (crests.json)
+
+An export of a project that makes clubs also has a `crests.json` at its top: every club it makes,
+whether it has kits or not, and the edge of the square a crest is fitted into.
+
+```json
+{ "format": "compforge-crests/1", "edge": 256, "clubs": [{ "team": 20001, "name": "Al Ahly" }] }
+```
+
+The same `paint <export folder>` (or `paint <path of a crests.json>`, which writes the crests alone)
+writes the `crest.png` of each club's folder of the kit library into `crests/` inside the export as
+`l<team id>.png` (Al Ahly: `l20001.png`), the way the game names a club's badge. Samer, 8 Dec 2026:
+"Only the file l<teamid>.png" and "256x256 PNG, see-through".
+
+- A crest is fitted into the square the way a kit's crest texture is (`badge.game_crest`): the sample
+  crest's margin, its colours weighed by their alpha when it is scaled, and its colour bled out under the
+  see-through pixels. A crest.png with no see-through pixel, nothing visible, or under 64 pixels stops the
+  run, and nothing is written; a rim in a light or dark the rest of it does not have is a note.
+- A club's folder is found by its team id (`20001 Al Ahly`). A club with no crest.png yet is named, and
+  the run goes on.
+- Nothing is written over; `--again` writes the crests again.
+- A made club's `assetid` stays the like-club's (Samer, 3 Dec 2026, kept on 8 Dec), so the game shows
+  the like-club's badge until that cell names the club. The files are for him to import in FET.
+
 ## Pictures for the app
 
 `preview` takes `{"designs": [{"key": "a1", ...a design...}]}` and writes, for each design,

@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { missingClubTables, type WorldClubCrest, type WorldData } from '@compforge/engine';
+import { missingClubTables, projectCrests, type WorldClubCrest, type WorldData } from '@compforge/engine';
 import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, refreshBlocker, startRoute } from './workspace/source.ts';
 import type { CrestPicture, KitLibrary, KitPicture, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
@@ -135,6 +135,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     tables: working.tables.map((t) => tableFile(t.name)),
     kits: painted.kits,
     kitClubs: painted.clubs,
+    crestClubs: projectCrests(working.operations)?.clubs.length ?? 0,
     kitsWaiting: waiting,
     // The dry run of what would be written: the same run the Simulate season screen opens on.
     dryRun: () => exportDryRun(ctx),
@@ -615,20 +616,20 @@ export function App(): ReactNode {
           dir = exportDirOf(written, file.name);
         }
         const files = check.plan.files.length;
-        if (check.plan.kits === 0) {
+        if (check.plan.kits === 0 && check.plan.crests === 0) {
           setPhase({ step: 'done', dir, files });
           return;
         }
-        // The kits the export lists are painted last. The files are written either way: kits that
-        // could not be painted are said so, with the command that paints them later.
-        setPhase({ step: 'painting', dir, files, kits: check.plan.kits });
+        // The kits the export lists are painted last, and the made clubs' crests written. The files are written either
+        // way: what could not be made is said so, with the command that makes it later.
+        setPhase({ step: 'painting', dir, files, kits: check.plan.kits, crests: check.plan.crests });
         let kits: KitsOutcome;
         try {
           kits = { painted: true, report: await source.paintKits(check.plan.folder) };
         } catch (e) {
           kits = { painted: false, why: e instanceof Error ? e.message : String(e) };
         }
-        setPhase({ step: 'done', dir, files, kits });
+        setPhase({ step: 'done', dir, files, kits, painted: { kits: check.plan.kits, crests: check.plan.crests } });
       } catch (e) {
         setPhase({ step: 'failed', message: e instanceof Error ? e.message : String(e) });
       }

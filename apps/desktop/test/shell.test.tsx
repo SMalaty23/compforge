@@ -144,7 +144,7 @@ describe('shell', () => {
       expect(visibleText(panel({ step: 'none' }))).not.toContain('kits');
 
       // While the kit maker runs the files are there already, and there is no button to press.
-      const painting = panel({ step: 'none' }, { phase: { step: 'painting', dir, files: 26, kits: 60 }, kits: 60, kitClubs: 20 });
+      const painting = panel({ step: 'none' }, { phase: { step: 'painting', dir, files: 26, kits: 60, crests: 0 }, kits: 60, kitClubs: 20 });
       expect(visibleText(painting)).toContain(`Wrote 26 files to a new folder: ${dir}`);
       expect(visibleText(painting)).toContain('The kit maker is painting 60 kits into its kits folder. That takes a few seconds for every ten kits...');
       expect(painting).not.toContain('<button');
@@ -164,8 +164,29 @@ describe('shell', () => {
       // Not painted: the export is whole all the same, and the command that paints it later is named.
       const failed = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: false, why: 'The kit maker is a Python tool, and "python" was not found.' } } }));
       expect(failed).toContain(`Wrote 26 files to a new folder: ${dir}`);
-      expect(failed).toContain('The kits were not painted: The kit maker is a Python tool, and "python" was not found.');
-      expect(failed).toContain(`The export itself is whole, and kits.json in it lists the kits. To paint them later: npm run kits -- paint ${dir}`);
+      expect(failed).toContain('The kits were not made: The kit maker is a Python tool, and "python" was not found.');
+      expect(failed).toContain(`The export itself is whole: kits.json lists the kits. To make them later: npm run kits -- paint ${dir}`);
+    });
+
+    it('says what becomes of the made clubs\' crests: listed, then written as l and the team id (Samer, 8 Dec 2026)', () => {
+      const dir = 'exports/compforge-20261208-101500';
+      const before = visibleText(panel({ step: 'none' }, { files: 26, designs: 1, crestClubs: 20 }));
+      expect(before).toContain("20 made clubs are listed in crests.json. When the files are written, the kit maker writes the crest.png of each in the kit library into the export's crests folder as l and its team id (l20001.png), 256 × 256 on a see-through ground, for FET.");
+      expect(before).toContain("Their assetid stays the like-club's, so the game shows the like-club's badge until that cell names the club.");
+
+      // With no kit to paint the kit maker runs for the crests alone.
+      const writing = visibleText(panel({ step: 'none' }, { phase: { step: 'painting', dir, files: 26, kits: 0, crests: 20 }, crestClubs: 20 }));
+      expect(writing).toContain('The kit maker is writing the crests of 20 clubs into its crests folder...');
+      const both = visibleText(panel({ step: 'none' }, { phase: { step: 'painting', dir, files: 27, kits: 3, crests: 20 }, kits: 3, kitClubs: 1, crestClubs: 20 }));
+      expect(both).toContain('The kit maker is painting 3 kits into its kits folder and writing the crests of the clubs into its crests folder.');
+
+      const report = `Wrote the crests of 19 clubs into ${dir}/crests (l20000.png, l20001.png, l20002.png, ...), 256x256 on a see-through ground, for FET.`;
+      const done = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: true, report }, painted: { kits: 0, crests: 20 } } }));
+      expect(done).toContain(`The crests are in its crests folder, each named l and the club's team id. ${report} Import them in FET.`);
+      expect(done).not.toContain('kits folder');
+      const failed = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: false, why: 'no Python' }, painted: { kits: 0, crests: 20 } } }));
+      expect(failed).toContain('The crests were not made: no Python');
+      expect(failed).toContain(`The export itself is whole: crests.json lists the clubs whose crests are written. To make them later: npm run kits -- paint ${dir}`);
     });
 
     it('says which kits it does not write, and that those clubs wear the like-clubs\' kits (KITS.md)', () => {

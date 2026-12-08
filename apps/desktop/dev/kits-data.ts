@@ -17,8 +17,10 @@
  *                                 as the flat texture and as a shirt, PNG in base64. A design
  *                                 is painted once: its pictures are kept in data/kits/preview.
  *   POST /__kits/paint/<folder>   paint the kits the export `exports/<folder>` lists (its
- *                                 kits.json) into its kits folder, a folder for each team.
- *                                 Answers with the tool's own report. Nothing is painted over.
+ *                                 kits.json) into its kits folder, a folder for each team, and
+ *                                 write the crests of the clubs its crests.json lists into its
+ *                                 crests folder as l<team id>.png. Answers with the tool's own
+ *                                 report. Nothing is painted over.
  *
  * Like the other dev plugins this exists only in the Vite dev server (`apply: 'serve'`). The
  * built desktop app cannot run the tool yet: there the command line does
@@ -53,6 +55,8 @@ const TOOL = path.join(TOOL_DIR, 'kits.py');
  * started with). A test holds the two together.
  */
 export const KITS_FILE = 'kits.json';
+/** The file of an export that lists the clubs whose crests the kit maker writes: the engine's `CRESTS_FILE`, spelled out the same way. */
+export const CRESTS_FILE = 'crests.json';
 
 /** The edge of the flat picture, in pixels. The shirt is as high as half of it. */
 export const PREVIEW_SIZE = 512;
@@ -450,14 +454,17 @@ export function previewKits(designs: readonly PreviewDesign[], size: number = PR
 }
 
 /**
- * Paint the kits an export lists into its kits folder, and hand back the tool's report. The
- * export is `<exports>/<folder>`, by the same rules as a file of an export: a plain folder
- * name, never inside the reference data.
+ * Paint the kits an export lists into its kits folder and write the crests it lists into its
+ * crests folder, and hand back the tool's report. The export is `<exports>/<folder>`, by the same
+ * rules as a file of an export: a plain folder name, never inside the reference data.
  */
 export function paintExport(folder: string, exportsDir: string = exportsRoot(), referenceDir: string = REFERENCE): Promise<string> {
   const list = exportTarget(exportsDir, referenceDir, folder, KITS_FILE);
   if ('error' in list) return Promise.reject(new Error(list.error));
-  if (!existsSync(list.path)) return Promise.reject(new Error(`${list.path} is not there: this export lists no kits to paint`));
+  const crests = path.join(path.dirname(list.path), CRESTS_FILE);
+  if (!existsSync(list.path) && !existsSync(crests)) {
+    return Promise.reject(new Error(`${list.path} is not there, nor ${CRESTS_FILE}: this export lists no kits to paint and no crests to write`));
+  }
   return inTurn(() => runTool(['paint', path.dirname(list.path)], PAINT_TIMEOUT));
 }
 

@@ -13,12 +13,12 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  changedTables, checkFormat, countIssues, countMatches, dbNames, DEFAULT_LIMITS, describeFormatCheck, describeKitsWaiting, diffFiles, EQUIVALENCE_LABEL, EXPORT_DIRS,
-  exportCompdataFile, exportTableFile,
+  changedTables, checkFormat, countIssues, countMatches, CREST_EDGE, crestFileName, CRESTS_DIR, CRESTS_FILE, dbNames, DEFAULT_LIMITS, describeFormatCheck, describeKitsWaiting,
+  diffFiles, EQUIVALENCE_LABEL, EXPORT_DIRS, exportCompdataFile, exportTableFile, formatCrestManifest,
   fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, isClubTable, KITS_DIR, KITS_FILE, LEVEL,
   nodePath, parse, parseLimits, plainNames, plural, prepareExport,
   renderText, resolvePath, setting, SIMPLIFY_REPLAYS, SIMPLIFY_RULE_LABEL, simplifyPlan,
-  simulate, totalLinesChanged, validate, type ClubKitsReport, type Db, type FcIndex, type Issue, type KitManifest, type Limits, type Model, type Severity, type SimFinding,
+  simulate, totalLinesChanged, validate, type ClubKitsReport, type CrestManifest, type Db, type FcIndex, type Issue, type KitManifest, type Limits, type Model, type Severity, type SimFinding,
   type SimSeason, type SimplifyPlan, type WorldClub, type WorldData,
 } from './index.ts';
 import {
@@ -26,7 +26,8 @@ import {
   writeTablesDir, type TextEncoding,
 } from './node.ts';
 import {
-  applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, projectKits, projectKitsReport, stringsToAdd, type AppliedOperation, type Project,
+  applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, projectCrests, projectKits, projectKitsReport, stringsToAdd, type AppliedOperation,
+  type Project,
 } from './project.ts';
 
 export const VERSION = '0.1.0';
@@ -57,7 +58,9 @@ Usage
              "${EXPORT_DIRS.tables}" folder. The source files are never changed.
              When the project's clubs have painted kits, ${KITS_FILE} lists them for the
              kit maker (npm run kits -- paint <out-dir>), which paints their textures
-             into the export's "${KITS_DIR}" folder.
+             into the export's "${KITS_DIR}" folder. When the project makes clubs,
+             ${CRESTS_FILE} lists them, and the same command writes the crest.png of each
+             in the kit library into the export's "${CRESTS_DIR}" folder as l<team id>.png.
              <project> is a project .json file, or just a compdata folder.
   simulate   Dry-run whole seasons of what an export would write: every competition
              played, clubs moved up and down, and a list of what that caught.
@@ -317,6 +320,8 @@ function cmdExport(args: Args, io: CliIo): number {
   let kits: KitManifest | null;
   /** The clubs with kits of their own that are not written: those slots keep the like-club's rows (KITS.md). */
   let kitsWaiting: ClubKitsReport[];
+  /** The clubs the project makes: the kit maker writes their crests as the game names a club's badge (Samer, 8 Dec 2026). */
+  let crests: CrestManifest | null;
   try {
     const dbSide = applyDbOperations(db, project.operations);
     db = dbSide.db;
@@ -326,6 +331,7 @@ function cmdExport(args: Args, io: CliIo): number {
     // Their rows are in teamkits.txt by now: `addClub` wrote them from the same designs.
     kits = projectKits(project.operations);
     kitsWaiting = projectKitsReport(project.operations).filter((club) => club.waiting.length > 0);
+    crests = projectCrests(project.operations);
   } catch (e) {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
@@ -348,7 +354,7 @@ function cmdExport(args: Args, io: CliIo): number {
   let exit: number = EXIT.OK;
   let outcome: string;
   let written: string[] = [];
-  const existing = [...FILES.map(exportCompdataFile), ...tables.map((t) => exportTableFile(t.name)), STRINGS_TO_ADD, ...(kits === null ? [] : [KITS_FILE])]
+  const existing = [...FILES.map(exportCompdataFile), ...tables.map((t) => exportTableFile(t.name)), STRINGS_TO_ADD, ...(kits === null ? [] : [KITS_FILE]), ...(crests === null ? [] : [CRESTS_FILE])]
     .filter((name) => existsSync(path.join(outDir, name)));
 
   if (!result.ok || result.files === null) {
@@ -384,6 +390,12 @@ function cmdExport(args: Args, io: CliIo): number {
       written.push(target);
       sorted.push(KITS_FILE);
     }
+    if (crests !== null) {
+      const target = path.join(outDir, CRESTS_FILE);
+      writeFileSync(target, encodeText(formatCrestManifest(crests), 'utf8'));
+      written.push(target);
+      sorted.push(CRESTS_FILE);
+    }
     outcome = `Wrote ${plural(written.length, 'file')} to ${show(io, outDir)}: ${sorted.join(', ')}`;
   }
 
@@ -397,6 +409,7 @@ function cmdExport(args: Args, io: CliIo): number {
       dryRun: dryRun === null ? null : { seasons: DRY_RUN_SEASONS, problems: dryRun.problems, warnings: dryRun.warnings, findings: dryRun.lines },
       stringsToAdd: strings.map(([id, text]) => ({ id, text })), tables: tableFiles,
       kitsToPaint: kits === null ? 0 : kits.kits.length,
+      crestsOf: crests === null ? 0 : crests.clubs.length,
       kitsNotWritten: kitsWaiting.map((club) => ({ team: club.team, name: club.name, kits: club.waiting })),
       written, outcome, exit,
     }, null, 2));
@@ -443,6 +456,11 @@ function cmdExport(args: Args, io: CliIo): number {
     io.out('');
     io.out(`  ${plural(kits.kits.length, 'kit')} of ${plural(kitTeams, 'club')} to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint ${show(io, outDir)}`);
     io.out(`  The kit maker paints their textures into the export's ${KITS_DIR} folder, a folder for each team.`);
+  }
+  if (crests !== null) {
+    io.out('');
+    io.out(`  ${plural(crests.clubs.length, 'made club')} listed in ${CRESTS_FILE}: npm run kits -- paint ${show(io, outDir)} writes the crest.png of each in the kit library`);
+    io.out(`  into the export's ${CRESTS_DIR} folder as ${crestFileName(crests.clubs[0]!.team)} and so on, ${CREST_EDGE}x${CREST_EDGE} on a see-through ground, for FET.`);
   }
   if (kitsWaiting.length > 0) {
     const count = kitsWaiting.reduce((n, club) => n + club.waiting.length, 0);

@@ -681,3 +681,54 @@ export function kitsReport(clubs: readonly KitClubRef[]): ClubKitsReport[] {
 export function formatKitManifest(manifest: KitManifest): string {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
+
+// ---------------------------------------------------------------------------
+// crests.json: the clubs' crests as the game names a club's badge
+// ---------------------------------------------------------------------------
+
+/** The file of an export that lists the clubs CompForge makes, for the kit maker to write their crests. At the top of the export's folder. */
+export const CRESTS_FILE = 'crests.json';
+/** The folder of an export the crests go into. */
+export const CRESTS_DIR = 'crests';
+/** What the kit maker reads (`CRESTS_FORMAT` in tools/kits). */
+export const CRESTS_FORMAT = 'compforge-crests/1';
+/** A crest is written as a square of this many pixels, see-through round the crest (Samer, 8 Dec 2026: "256×256 PNG, see-through"). */
+export const CREST_EDGE = 256;
+
+/** A club whose crest the kit maker writes: its team id and, for its report, its name. */
+export interface CrestOrder {
+  team: number;
+  name: string;
+}
+
+export interface CrestManifest {
+  format: typeof CRESTS_FORMAT;
+  /** The edge of the square each crest is fitted into. */
+  edge: number;
+  clubs: CrestOrder[];
+}
+
+/**
+ * The name a club's crest is written under: `l` and its team id (Samer, 8 Dec 2026), the way
+ * the game names a club's badge. A made club's `assetid` stays the like-club's (his answer of
+ * 3 Dec 2026, kept that day: "Only the file l<teamid>.png"), so the game goes on showing the
+ * like-club's badge until that cell names the club itself.
+ */
+export function crestFileName(team: number): string {
+  return `l${team}.png`;
+}
+
+/**
+ * The clubs an export asks the kit maker for crests of: every club CompForge makes, in team id
+ * order. The kit maker writes `crests/l<team id>.png` for each whose folder of the kit library
+ * has its crest.png, and says which have none. Null when no club is made.
+ */
+export function crestManifest(clubs: readonly Pick<KitClubRef, 'teamId' | 'name'>[]): CrestManifest | null {
+  if (clubs.length === 0) return null;
+  const sorted = [...clubs].sort((a, b) => a.teamId - b.teamId);
+  return { format: CRESTS_FORMAT, edge: CREST_EDGE, clubs: sorted.map((club) => ({ team: club.teamId, name: club.name })) };
+}
+
+export function formatCrestManifest(manifest: CrestManifest): string {
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}

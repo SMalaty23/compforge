@@ -12,7 +12,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addClub, applyDbOperations, checkClub, CLUB_TABLES, clubSquad, columnIndex, describeKitNeed, describeKitsWaiting, formatKitManifest, isLibraryPath, KIT_CELLS_OF_LIKE_CLUB, KIT_COVERAGE,
+  addClub, applyDbOperations, checkClub, CLUB_TABLES, clubSquad, columnIndex, CREST_EDGE, crestFileName, crestManifest, CRESTS_DIR, CRESTS_FILE, CRESTS_FORMAT, describeKitNeed,
+  describeKitsWaiting, formatCrestManifest, formatKitManifest, isLibraryPath, KIT_CELLS_OF_LIKE_CLUB, KIT_COVERAGE, projectCrests,
   KIT_LEAGUE_PATCH_COLUMN, KIT_NEEDS, KIT_NUMBER_DARK, KIT_NUMBER_LIGHT, KIT_PATTERNS, KIT_SLOTS, KIT_SPONSOR_DEFAULTS, KIT_YEAR, kitManifest, kitNeeds, kitRowColors, kitShares,
   kitSlotName, kitsReport, KITS_DIR, KITS_FILE, KITS_FORMAT, layOverSquad, paintedKit, parseProject, realKit, SAMPLE_KIT, serializeTable, toInt, validate,
   type ClubKit, type ClubKits, type ClubSpec, type Db, type KitPieces, type Table,
@@ -505,5 +506,31 @@ describe('kits.json: what an export asks the kit maker to paint', () => {
       { team: 20003, name: 'Drafts only', real: [], waiting: [{ slot: 0, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }, { slot: 1, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }] },
       { team: 20000, name: 'Al Ahly', real: [0, 1, 2], waiting: [] },
     ]);
+  });
+});
+
+describe('crests.json: the made clubs, for the kit maker to write their crests', () => {
+  it('lists every made club in team id order, kits or not, with the edge of the square (Samer, 8 Dec 2026)', () => {
+    const clubs = [{ teamId: 20003, name: 'Drafts only', kits: { like: SAMPLE_KIT, kits: [kit(0)] } }, { teamId: 20001, name: 'Zamalek' }, { teamId: 20002, name: 'No kits of its own' }];
+    const manifest = crestManifest(clubs)!;
+    expect(manifest).toEqual({
+      format: 'compforge-crests/1', edge: 256,
+      clubs: [{ team: 20001, name: 'Zamalek' }, { team: 20002, name: 'No kits of its own' }, { team: 20003, name: 'Drafts only' }],
+    });
+    expect([CRESTS_FORMAT, CREST_EDGE, CRESTS_FILE, CRESTS_DIR]).toEqual(['compforge-crests/1', 256, 'crests.json', 'crests']);
+    expect(crestManifest([])).toBeNull();
+  });
+
+  it('names a crest as the game names a club\'s badge: l and the team id', () => {
+    expect(crestFileName(20001)).toBe('l20001.png');
+  });
+
+  it('is written as JSON the kit maker reads, from a project\'s made clubs', () => {
+    const text = formatCrestManifest(crestManifest([{ teamId: 20000, name: 'Al Ahly' }])!);
+    expect(text.endsWith('}\n')).toBe(true);
+    expect(text.includes('\r')).toBe(false);
+    const project = parseProject(JSON.parse(JSON.stringify({ version: 2, compdata: 'stock', operations: [{ op: 'addClub', spec: { teamId: 20000, like: 605, name: 'Al Ahly', leagueId: 9001 } }] })));
+    expect(projectCrests(project.operations)).toEqual(crestManifest([{ teamId: 20000, name: 'Al Ahly' }]));
+    expect(projectCrests([])).toBeNull();
   });
 });

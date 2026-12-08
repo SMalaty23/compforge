@@ -8,3 +8,5 @@ reaches the network, and the only thing it needs besides Python is Pillow.
 
 #: The form of kits.json, the list of kits an export asks for.
 MANIFEST_FORMAT = "compforge-kits/2"
+#: The form of crests.json, the list of clubs whose crests an export asks for (CRESTS_FORMAT in the engine).
+CRESTS_FORMAT = "compforge-crests/1"

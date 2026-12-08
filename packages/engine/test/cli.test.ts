@@ -9,7 +9,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { EXIT, runCli, STRINGS_TO_ADD, VERSION } from '../src/cli.ts';
 import {
-  clubNames, clubSquad, columnIndex, cupFromOptions, EXPORT_DIRS, FILES, FIRST_NEW_PLAYER_ID, KITS_FILE, layOverSquad, leagueFromOptions, NO_ZONES, parse, resolvePath,
+  clubNames, clubSquad, columnIndex, CRESTS_FILE, cupFromOptions, EXPORT_DIRS, FILES, FIRST_NEW_PLAYER_ID, KITS_FILE, layOverSquad, leagueFromOptions, NO_ZONES, parse, resolvePath,
   SAMPLE_KIT, SEASON, subtreeIds, teamNameStrings, validate, type ClubSpec, type CupSpec, type ListedPlayer,
 } from '../src/index.ts';
 import { loadCompdataDir } from '../src/node.ts';
@@ -314,13 +314,19 @@ describe('compforge export', () => {
     expect(r.out).toContain('0 errors, 1 warning, 7 notes');
     expect(r.out).toContain('9 strings to add in FET');
     expect(r.out).toContain("12 database tables to import in FET (folder squadfiles), with the project's rows in them");
-    expect(r.out).toContain('Wrote 24 files');
-    expect(r.out).toContain(`: 11 compdata files in compdata, 12 database tables in squadfiles, ${STRINGS_TO_ADD}`);
+    expect(r.out).toContain('Wrote 25 files');
+    expect(r.out).toContain(`: 11 compdata files in compdata, 12 database tables in squadfiles, ${STRINGS_TO_ADD}, ${CRESTS_FILE}`);
+    // The made clubs are listed for the kit maker, which writes the crest.png of each that the kit library has as l<team id>.png.
+    expect(r.out).toContain(`2 made clubs listed in ${CRESTS_FILE}: npm run kits -- paint `);
+    expect(r.out).toContain("into the export's crests folder as l20000.png and so on, 256x256 on a see-through ground, for FET.");
+    expect(JSON.parse(readFileSync(path.join(out, CRESTS_FILE), 'utf8'))).toEqual({
+      format: 'compforge-crests/1', edge: 256, clubs: [{ team: 20000, name: 'Nile City' }, { team: 20001, name: 'Delta Stars' }],
+    });
     const tables = [
       'default_mentalities', 'default_teamsheets', 'defaultteamdata', 'formations', 'leagues', 'leagueteamlinks', 'playernames', 'players', 'teamkits', 'teamplayerlinks',
       'teams', 'teamstadiumlinks',
     ];
-    expect(readdirSync(out).sort()).toEqual(['compdata', 'squadfiles', STRINGS_TO_ADD]);
+    expect(readdirSync(out).sort()).toEqual(['compdata', CRESTS_FILE, 'squadfiles', STRINGS_TO_ADD]);
     expect(readdirSync(compdataOf(out)).sort()).toEqual(COMPDATA_NAMES);
     expect(readdirSync(tablesOf(out)).sort()).toEqual(tables.map((t) => `${t}.txt`).sort());
     expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8').split('\r\n')).toEqual([
@@ -405,7 +411,7 @@ describe('compforge export', () => {
     // Eleven tables: every player keeps a name the game has, so playernames.txt is as it was.
     expect(r.out).toContain(`: 11 compdata files in compdata, 11 database tables in squadfiles, ${STRINGS_TO_ADD}, ${KITS_FILE}`);
     // The list is at the top of the export. The textures are the kit maker's to paint: no folder for them yet.
-    expect(readdirSync(out).sort()).toEqual(['compdata', KITS_FILE, 'squadfiles', STRINGS_TO_ADD]);
+    expect(readdirSync(out).sort()).toEqual(['compdata', CRESTS_FILE, KITS_FILE, 'squadfiles', STRINGS_TO_ADD]);
     const text = readFileSync(path.join(out, KITS_FILE), 'utf8');
     expect(text.endsWith('}\n')).toBe(true);
     expect(text).not.toContain('\r');
@@ -439,7 +445,7 @@ describe('compforge export', () => {
     // A second run into the same folder is stopped by the list too.
     const stopped = run('export', project, out, '--accept-warnings');
     expect(stopped.code).toBe(EXIT.USAGE);
-    expect(stopped.out).toContain(`, ${STRINGS_TO_ADD}, ${KITS_FILE}. Pick an empty folder or pass --overwrite. Nothing was written.`);
+    expect(stopped.out).toContain(`, ${STRINGS_TO_ADD}, ${KITS_FILE}, ${CRESTS_FILE}. Pick an empty folder or pass --overwrite. Nothing was written.`);
   });
 
   it('refuses to export while there are errors, and writes nothing', () => {

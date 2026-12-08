@@ -4,7 +4,9 @@
                                     texture, and write a picture of it to look at (data/kits)
     kits.py paint <export>          paint every kit an export asks for (its kits.json) into the
                                     export's kits folder, a folder per team, with the crests,
-                                    makers' logos and sponsors of the kit library
+                                    makers' logos and sponsors of the kit library; and write the
+                                    crest of every club its crests.json lists into its crests
+                                    folder as l<team id>.png
     kits.py preview <designs.json>  paint designs small, each as the flat texture and as a shirt,
                                     for the app to show
     kits.py colors <picture>        the main colours of a picture of a real kit, as JSON, for the
@@ -25,12 +27,13 @@ from typing import Any
 
 from PIL import Image
 
-from .badge import Badge, make_badge
+from .badge import Badge, game_crest, make_badge
 from .check import LEGEND, render_check
 from .colors import COUNT, main_colors
 from .design import Rgb, design_from_json, format_color, parse_color
 from .kitset import kit_folder, write_kit
-from .library import library_file, open_picture
+from .crests import CREST_FILE, CRESTS_DIR, CRESTS_NAME, CrestList, CrestOrder, crest_name, read_crests
+from .library import club_folder, library_file, open_picture
 from .manifest import KITS_DIR, MANIFEST_NAME, SLOT_NAMES, KitOrder, SponsorOrder, place_from_json, read_manifest, sponsors_from_json
 from .mock import shirt_views, with_badges
 from .paint import Painter, save_png
@@ -103,8 +106,8 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     regions = commands.add_parser("regions", help="work out where the parts of the shirt lie in the sample's texture")
     regions.add_argument("--out", type=Path, default=None, help="where the pictures go (default: data/kits)")
-    paint = commands.add_parser("paint", help="paint every kit an export asks for")
-    paint.add_argument("export", type=Path, help=f"an export's folder, or its {MANIFEST_NAME}")
+    paint = commands.add_parser("paint", help="paint every kit an export asks for, and write its clubs' crests")
+    paint.add_argument("export", type=Path, help=f"an export's folder, or its {MANIFEST_NAME} or its {CRESTS_NAME}")
     paint.add_argument("--out", type=Path, default=None, help=f"where the kits go (default: {KITS_DIR}/ next to {MANIFEST_NAME})")
     paint.add_argument("--again", action="store_true", help="paint kits again that are there already")
     preview = commands.add_parser("preview", help="paint designs small, for the app to show")
@@ -133,14 +136,84 @@ def _regions(sample_dir: Path, out: Path) -> int:
     return 0
 
 
+def _lists(export: Path) -> tuple[Path | None, Path | None]:
+    """The lists an export asks the kit maker for: kits.json and crests.json in its folder, or the one list given."""
+    if export.is_dir():
+        kits, crests = export / MANIFEST_NAME, export / CRESTS_NAME
+        return (kits if kits.is_file() else None, crests if crests.is_file() else None)
+    if export.name == CRESTS_NAME:
+        return (None, export if export.is_file() else None)
+    return (export if export.is_file() else None, None)
+
+
+def _crests(library: Path, listed: CrestList, target: Path, again: bool) -> tuple[list[tuple[CrestOrder, Image.Image]], list[CrestOrder], list[str], list[str]]:
+    """The crests to write, the clubs with no crest.png in the library, what stops it, and what to look at.
+    Every crest is made before anything is written."""
+    made: list[tuple[CrestOrder, Image.Image]] = []
+    without: list[CrestOrder] = []
+    problems: list[str] = []
+    warnings: list[str] = []
+    for club in listed.clubs:
+        folder = club_folder(library, club.team)
+        if folder is None or not (folder / CREST_FILE).is_file():
+            without.append(club)
+            continue
+        what = f"{club.label}: the crest"
+        try:
+            image, warning = game_crest(open_picture(folder / CREST_FILE, what), listed.edge, what)
+        except KitError as error:
+            problems.append(str(error))
+            continue
+        if not again and (target / crest_name(club.team)).exists():
+            problems.append(f"{club.label}: its crest is written already: {target / crest_name(club.team)} is there. Nothing is written over; say --again to write the crests again.")
+            continue
+        made.append((club, image))
+        if warning is not None:
+            warnings.append(warning)
+    return made, without, problems, warnings
+
+
 def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, again: bool) -> int:
-    manifest_path = export / MANIFEST_NAME if export.is_dir() else export
-    if not manifest_path.is_file():
-        raise KitError(f"There is no {MANIFEST_NAME} at {manifest_path}. An export has one when its project paints kits.")
+    manifest_path, crests_path = _lists(export)
+    if manifest_path is None and crests_path is None:
+        raise KitError(
+            f"There is no {MANIFEST_NAME} or {CRESTS_NAME} at {export}. An export has {MANIFEST_NAME} when its project paints kits, "
+            f"and {CRESTS_NAME} when it makes clubs."
+        )
+    # The clubs' crests (crests.json): made before anything is written, kits or crests.
+    crests_target = crests_path.parent / CRESTS_DIR if crests_path is not None else None
+    crests: list[tuple[CrestOrder, Image.Image]] = []
+    without: list[CrestOrder] = []
+    crest_warnings: list[str] = []
+    if crests_path is not None and crests_target is not None:
+        crests, without, crest_problems, crest_warnings = _crests(library, read_crests(crests_path), crests_target, again)
+        if crest_problems:
+            shown = "\n  ".join(crest_problems[:12])
+            more = f"\n  ... and {len(crest_problems) - 12} more" if len(crest_problems) > 12 else ""
+            raise KitError(f"Nothing was painted: {len(crest_problems)} crest{'' if len(crest_problems) == 1 else 's'} cannot be written from the kit library ({library}):\n  {shown}{more}")
+
+    def write_crests() -> None:
+        if crests_path is None or crests_target is None:
+            return
+        for club, image in crests:
+            save_png(image, crests_target / crest_name(club.team))
+        if crests:
+            names = ", ".join(crest_name(club.team) for club, _image in crests[:3]) + (", ..." if len(crests) > 3 else "")
+            edge = crests[0][1].size[0]
+            print(f"Wrote the crests of {len(crests)} club{'' if len(crests) == 1 else 's'} into {crests_target} ({names}), {edge}x{edge} on a see-through ground, for FET.")
+        if without:
+            print(f"No {CREST_FILE} in the kit library ({library}) for: {', '.join(club.label for club in without)}.")
+        for warning in crest_warnings:
+            print(f"Look at this: {warning}")
+
+    if manifest_path is None:
+        write_crests()
+        return 0
     manifest = read_manifest(manifest_path)
     target = out if out is not None else manifest_path.parent / KITS_DIR
     if len(manifest.kits) == 0:
         print(f"{manifest_path} asks for no kits. Nothing to paint.")
+        write_crests()
         return 0
     sample = find_sample(sample_dir)
     if manifest.sample is not None and manifest.sample != sample.kit:
@@ -185,6 +258,7 @@ def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, agai
     print("Shirts only: shorts and socks need a sample set of their own.")
     for warning in pieces.warnings:
         print(f"Look at this: {warning}")
+    write_crests()
     return 0
 
 

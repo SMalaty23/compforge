@@ -21,7 +21,8 @@
  * This file only decides what goes out. Writing is the data source's job.
  */
 import {
-  describeKitsWaiting, exportCompdataFile, exportTableFile, FILES, formatKitManifest, formatStringsToAdd, KITS_FILE, PROJECT_VERSION, projectKits, projectKitsReport,
+  CRESTS_FILE, describeKitsWaiting, exportCompdataFile, exportTableFile, FILES, formatCrestManifest, formatKitManifest, formatStringsToAdd, KITS_FILE, PROJECT_VERSION, projectCrests,
+  projectKits, projectKitsReport,
   serializeTable, type KitManifest, type Project,
 } from '@compforge/engine';
 import type { KitLibrary } from '../workspace/kits.ts';
@@ -49,6 +50,8 @@ export interface ExportPlan {
   /** Kits the export lists for the kit maker to paint (kits.json), and how many clubs they are of. Both 0 when the project paints none. */
   kits: number;
   kitClubs: number;
+  /** Made clubs the export lists for the kit maker to write their crests (crests.json); 0 when the project makes none. */
+  crests: number;
   warnings: number;
 }
 
@@ -183,7 +186,7 @@ export function exportDirOf(written: string, name: string): string {
  */
 export function exportFileCount(working: Working): number {
   return FILES.filter((f) => working.files?.[f] !== undefined).length + working.tables.length + (working.strings.length > 0 ? 1 : 0)
-    + (kitsToPaint(working).manifest !== null ? 1 : 0) + 1;
+    + (kitsToPaint(working).manifest !== null ? 1 : 0) + (projectCrests(working.operations) !== null ? 1 : 0) + 1;
 }
 
 export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEncodings'>, state: ProjectState, working: Working, when: Date): ExportCheck {
@@ -203,6 +206,9 @@ export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEnc
   // The kits to paint: their rows are in teamkits.txt above, written from the same designs.
   const kits = kitsToPaint(working);
   if (kits.manifest !== null) files.push({ name: KITS_FILE, bytes: encodeText(formatKitManifest(kits.manifest), 'utf8') });
+  // The made clubs, for the kit maker to write their crests as the game names a club's badge (Samer, 8 Dec 2026).
+  const crests = projectCrests(working.operations);
+  if (crests !== null) files.push({ name: CRESTS_FILE, bytes: encodeText(formatCrestManifest(crests), 'utf8') });
 
   // The project as the command line reads it: `compforge export project.json <out>` gives the same compdata again.
   const project: Project = {
@@ -219,7 +225,7 @@ export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEnc
     ok: true,
     plan: {
       folder: exportFolder(when), files, strings: working.strings.length, tables: working.tables.map((t) => tableFile(t.name)),
-      kits: kits.kits, kitClubs: kits.clubs, warnings: working.counts.warnings,
+      kits: kits.kits, kitClubs: kits.clubs, crests: crests?.clubs.length ?? 0, warnings: working.counts.warnings,
     },
   };
 }

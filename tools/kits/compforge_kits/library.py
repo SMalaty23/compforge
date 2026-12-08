@@ -74,6 +74,19 @@ def library_file(library: Path, place: str, kind: str, what: str) -> Path:
     return path
 
 
+def club_folder(library: Path, team: int) -> Path | None:
+    """A club's folder of the library: the one whose name is its team id, or starts with it and a space
+    ("20001 Al Ahly"), as the app makes them. None when the library has none."""
+    clubs = library / "clubs"
+    if not clubs.is_dir():
+        return None
+    for folder in sorted(clubs.iterdir()):
+        name = folder.name
+        if folder.is_dir() and not _BAD_NAME.search(name) and (name == str(team) or name.startswith(f"{team} ")):
+            return folder
+    return None
+
+
 def open_picture(path: Path, what: str) -> Image.Image:
     """A picture of the library, read whole."""
     try:

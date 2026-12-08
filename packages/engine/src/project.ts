@@ -10,7 +10,7 @@ import { applySimplify } from './analyze/simplify.ts';
 import { addClub, type ClubSpec } from './club.ts';
 import type { Db } from './db.ts';
 import { removeNode } from './edit.ts';
-import { kitManifest, kitsReport, type ClubKitsReport, type KitManifest } from './kits.ts';
+import { crestManifest, kitManifest, kitsReport, type ClubKitsReport, type CrestManifest, type KitManifest } from './kits.ts';
 import { addLeague, type LeagueRowSpec } from './league.ts';
 import { addNation, type NationSpec } from './nation.ts';
 import { addPool, type PoolSpec } from './pool.ts';
@@ -288,6 +288,11 @@ export function applyDbOperations(db: Db | undefined, operations: readonly Opera
  */
 export function projectKits(operations: readonly Operation[]): KitManifest | null {
   return kitManifest(operations.flatMap((op) => (op.op === 'addClub' ? [op.spec] : [])));
+}
+
+/** The clubs a project makes, for the kit maker to write their crests (`crests.json`); null when it makes none. */
+export function projectCrests(operations: readonly Operation[]): CrestManifest | null {
+  return crestManifest(operations.flatMap((op) => (op.op === 'addClub' ? [op.spec] : [])));
 }
 
 /**

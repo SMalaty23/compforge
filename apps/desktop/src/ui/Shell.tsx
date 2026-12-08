@@ -8,7 +8,7 @@
  * refuses an export: the simulator is approximate (Samer: "warn, then let me export").
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { compOf, EXPORT_DIRS, KITS_DIR, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
+import { compOf, CRESTS_DIR, EXPORT_DIRS, KITS_DIR, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
 import type { KitsWaiting } from '../project/export.ts';
@@ -31,9 +31,9 @@ export interface NavTargets {
 export type ExportPhase =
   | { step: 'idle' }
   | { step: 'writing' }
-  /** The files are written, and the kit maker is painting the kits they list (CLAUDE.md section 10). */
-  | { step: 'painting'; dir: string; files: number; kits: number }
-  | { step: 'done'; dir: string; files: number; kits?: KitsOutcome }
+  /** The files are written, and the kit maker is painting the kits they list and writing the clubs' crests (CLAUDE.md section 10). */
+  | { step: 'painting'; dir: string; files: number; kits: number; crests: number }
+  | { step: 'done'; dir: string; files: number; kits?: KitsOutcome; painted?: { kits: number; crests: number } }
   | { step: 'failed'; message: string };
 
 /** What became of the kits an export lists: the kit maker's own report, or why they are not painted. The export's files are written either way. */
@@ -83,6 +83,8 @@ export interface ExportUi {
    */
   kits?: number;
   kitClubs?: number;
+  /** Made clubs the export lists in crests.json: the kit maker writes the crest.png of each that the kit library has as crests/l<team id>.png. */
+  crestClubs?: number;
   /** The made clubs' kits the export does not write: clubs with no real kit, and drafts with what each still needs (KITS.md). */
   kitsWaiting?: KitsWaiting;
   /**
@@ -271,14 +273,16 @@ function Status({ ws, simplifier }: { ws: Workspace; simplifier?: SimplifierUi |
   );
 }
 
-/** What became of an export's kits, under the folder it was written to. */
-function KitsNote({ kits, dir }: { kits: KitsOutcome; dir: string }): ReactNode {
+/** What became of an export's kits and crests, under the folder it was written to. */
+function KitsNote({ kits, dir, counts }: { kits: KitsOutcome; dir: string; counts: { kits: number; crests: number } }): ReactNode {
+  const what = counts.kits > 0 ? (counts.crests > 0 ? 'The kits and the crests' : 'The kits') : 'The crests';
   if (!kits.painted) {
+    const lists = [counts.kits > 0 && 'kits.json lists the kits', counts.crests > 0 && 'crests.json lists the clubs whose crests are written'].filter(Boolean).join(' and ');
     return (
       <>
-        <p className="export-warn">The kits were not painted: {kits.why}</p>
+        <p className="export-warn">{what} were not made: {kits.why}</p>
         <p className="muted">
-          The export itself is whole, and kits.json in it lists the kits. To paint them later: <code>npm run kits -- paint {dir}</code>
+          The export itself is whole: {lists}. To make them later: <code>npm run kits -- paint {dir}</code>
         </p>
       </>
     );
@@ -288,8 +292,11 @@ function KitsNote({ kits, dir }: { kits: KitsOutcome; dir: string }): ReactNode 
   const said = lines.filter((line) => !/^\d+\s/.test(line));
   return (
     <p className="muted">
-      <span className="export-ok">The kit maker painted the kits into its <code>{KITS_DIR}</code> folder, a folder for each team.</span>{' '}
-      {said.join(' ')} Import the textures in FET; their rows are in teamkits.txt, among the tables.
+      <span className="export-ok">
+        {counts.kits > 0 && <>The kit maker painted the kits into its <code>{KITS_DIR}</code> folder, a folder for each team. </>}
+        {counts.crests > 0 && <>The crests are in its <code>{CRESTS_DIR}</code> folder, each named l and the club&apos;s team id.</>}
+      </span>{' '}
+      {said.join(' ')} {counts.kits > 0 ? 'Import the textures in FET; their rows are in teamkits.txt, among the tables.' : 'Import them in FET.'}
     </p>
   );
 }
@@ -333,7 +340,11 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
         <>
           <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
           <p className="export-path">{phase.dir}</p>
-          <p className="muted" role="status">The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder. That takes a few seconds for every ten kits...</p>
+          <p className="muted" role="status">
+            {phase.kits > 0
+              ? <>The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder{phase.crests > 0 && <> and writing the crests of the clubs into its <code>{CRESTS_DIR}</code> folder</>}. That takes a few seconds for every ten kits...</>
+              : <>The kit maker is writing the crests of {plural(phase.crests, 'club')} into its <code>{CRESTS_DIR}</code> folder...</>}
+          </p>
         </>
       ) : phase.step === 'done' ? (
         <>
@@ -349,7 +360,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
               in {ui.tables!.length === 1 ? 'it' : 'them'}: import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
             </p>
           )}
-          {phase.kits !== undefined && <KitsNote kits={phase.kits} dir={phase.dir} />}
+          {phase.kits !== undefined && <KitsNote kits={phase.kits} dir={phase.dir} counts={phase.painted ?? { kits: 1, crests: 0 }} />}
           <button type="button" className="export-again" onClick={ui.onConfirm}>Export again, to another new folder</button>
         </>
       ) : ui.blocked !== null ? (
@@ -372,6 +383,13 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
             <p className="muted">
               {plural(kits, 'real kit')} of {plural(ui.kitClubs ?? 0, 'club')} {kits === 1 ? 'is' : 'are'} listed in kits.json. When the files are written, the kit maker
               paints {kits === 1 ? 'its' : 'their'} textures into the export&apos;s <code>{KITS_DIR}</code> folder, a folder for each team.
+            </p>
+          )}
+          {(ui.crestClubs ?? 0) > 0 && (
+            <p className="muted">
+              {plural(ui.crestClubs ?? 0, 'made club')} {ui.crestClubs === 1 ? 'is' : 'are'} listed in crests.json. When the files are written, the kit maker writes the crest.png of each
+              in the kit library into the export&apos;s <code>{CRESTS_DIR}</code> folder as l and its team id (l20001.png), 256 × 256 on a see-through ground, for FET.
+              Their assetid stays the like-club&apos;s, so the game shows the like-club&apos;s badge until that cell names the club.
             </p>
           )}
           <KitsWaitingNote waiting={ui.kitsWaiting} />

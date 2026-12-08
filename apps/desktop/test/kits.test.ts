@@ -9,10 +9,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  applyDbOperations, columnIndex, exportTableFile, formatKitManifest, KIT_NUMBER_LIGHT, KITS_FILE, KITS_FORMAT, parseProject, projectKits, SAMPLE_KIT, serializeTable, toInt,
+  applyDbOperations, columnIndex, CRESTS_FILE, exportTableFile, formatCrestManifest, formatKitManifest, KIT_NUMBER_LIGHT, KITS_FILE, KITS_FORMAT, parseProject, projectCrests, projectKits,
+  SAMPLE_KIT, serializeTable, toInt,
   type ClubKit, type Db,
 } from '@compforge/engine';
-import { parseProjectState, type ProjectState } from '../src/project/design.ts';
+import { madeClubsOf, parseProjectState, type ProjectState } from '../src/project/design.ts';
 import { exportBlocker, exportFileCount, kitFilesBlocker, kitsToPaint, kitsWaiting, planExport, PROJECT_FILE, STRINGS_TO_ADD } from '../src/project/export.ts';
 import {
   clearAllKits, clearKits, clubFolder, crestOf, kitRow, missingFiles, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, sourceColors, startKit,
@@ -255,11 +256,16 @@ describe('an export with kits of its own', () => {
     const check = planExport(base, project, working, WHEN);
     if (!check.ok) throw new Error(check.reason);
     const { files } = check.plan;
-    expect(check.plan).toMatchObject({ kits: 1, kitClubs: 1, folder: 'compforge-20261206-101500' });
+    expect(check.plan).toMatchObject({ kits: 1, kitClubs: 1, crests: 4, folder: 'compforge-20261206-101500' });
     // One file more than without kits: the list. The textures are the kit maker's to write.
     expect(files).toHaveLength(exportFileCount(working));
     expect(exportFileCount(working)).toBe(exportFileCount(at(state).working) + 1);
-    expect(files.map((f) => f.name).filter((n) => !n.includes('/'))).toEqual([STRINGS_TO_ADD, KITS_FILE, PROJECT_FILE]);
+    expect(files.map((f) => f.name).filter((n) => !n.includes('/'))).toEqual([STRINGS_TO_ADD, KITS_FILE, CRESTS_FILE, PROJECT_FILE]);
+    // Every made club is listed for its crest, kits or not (Samer, 8 Dec 2026): the kit maker writes the ones the library has as l<team id>.png.
+    expect(JSON.parse(decodeBytes(file(files, CRESTS_FILE)))).toEqual({
+      format: 'compforge-crests/1', edge: 256,
+      clubs: madeClubsOf(project).map((c) => ({ team: c.spec.teamId, name: c.spec.name })).sort((a, b) => a.team - b.team),
+    });
 
     const listed = JSON.parse(decodeBytes(file(files, KITS_FILE))) as { format: string; sample: unknown; kits: Record<string, unknown>[] };
     expect(listed.format).toBe(KITS_FORMAT);
@@ -274,6 +280,7 @@ describe('an export with kits of its own', () => {
     const again = parseProject(JSON.parse(decodeBytes(file(files, PROJECT_FILE))));
     expect(again.builder).toEqual(JSON.parse(JSON.stringify(project)));
     expect(decodeBytes(file(files, KITS_FILE))).toBe(formatKitManifest(projectKits(again.operations)!));
+    expect(decodeBytes(file(files, CRESTS_FILE))).toBe(formatCrestManifest(projectCrests(again.operations)!));
     const db = applyDbOperations(base.db, again.operations).db!;
     expect(decodeBytes(file(files, exportTableFile('teamkits'))) === serializeTable(db.tables.get('teamkits')!)).toBe(true);
   });
