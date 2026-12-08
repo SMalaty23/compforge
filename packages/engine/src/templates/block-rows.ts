@@ -16,7 +16,9 @@
  *  - an entry: its fill tasks.
  *  - an exit: `info_league_promo` or `info_league_releg`, when it is the one that names the
  *    league. What its places mean (`info_slot_*`) is written on the table or the tie and is
- *    that block's ("League table -> info_slot_*").
+ *    that block's ("League table -> info_slot_*"). A continental exit writes no line here at
+ *    all: its clubs come into the other competition by a fill row of that competition ("Exit
+ *    continental -> entry rules in the continental comp").
  *  - a pot that is drawn: also `advance_random_draw_event` on the round it is drawn into
  *    ("Draw / pots -> advance_random_draw_event").
  *  - the competition itself: its object, `asset_id`, `comp_type`, its line in compids.txt
@@ -142,11 +144,14 @@ export function boardRows(model: Model, comp: number, o: BlocksOptions): BoardLi
   const means = new Map<string, BlockId>();
   stages.forEach((b, s) => {
     for (const e of plan.exits.get(b.id) ?? []) {
+      const kind = e.exit.exit;
+      // A continental exit marks no place: nothing of this competition is written for it.
+      if (kind === 'continental') continue;
       for (let k = e.first - 1; k < e.first - 1 + e.count; k++) {
         const source = sourceOf(b, s, k);
         const group = groupIds[s]![source.group];
         if (group === undefined) continue;
-        for (const key of zoneKeys(ZONE_OF[e.exit.exit])) means.set(`${group}:${key}:${source.position}`, e.exit.id);
+        for (const key of zoneKeys(ZONE_OF[kind])) means.set(`${group}:${key}:${source.position}`, e.exit.id);
       }
     }
   });

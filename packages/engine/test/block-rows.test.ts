@@ -395,6 +395,20 @@ describe('the rows of other boards', () => {
     expect(lines.filter((l) => l.kind === 'keep').map((l) => l.cells.slice(5).join(','))).toEqual(['1,1', '2,2', '3,3', '4,4']);
   });
 
+  it('a continental exit: no line at all, because its row is written in the competition its places lead into', () => {
+    const plain = zonedLeague();
+    const leading: BlocksOptions = {
+      ...plain,
+      blocks: [...plain.blocks, { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310' }],
+      wires: [...plain.wires, wire('table', 'cont', 1, 2)],
+    };
+    const without = expectWhole(buildUnder(plain, 'UEFA/SCOT'), 'league');
+    const lines = expectWhole(buildUnder(leading, 'UEFA/SCOT'), 'league with a continental exit');
+    const told = (l: BoardLine): string => `${l.file} ${l.cells.join(',')} ${l.block} ${l.also ?? ''} ${l.kind}`;
+    expect(lines.map(told)).toEqual(without.map(told));
+    expect(lines.filter((l) => l.block === 'cont' || l.also === 'cont')).toEqual([]);
+  });
+
   it('entries of every kind: each fill row is the entry\'s it stands for, in the order of the wires', () => {
     const lines = expectWhole(buildUnder(entriesCup(), 'AFC'), 'entries cup');
     expect(lines.filter((l) => l.kind === 'fill').map((l) => `${l.block}>${l.also} ${l.cells[2]}`)).toEqual([

@@ -40,6 +40,12 @@
  * the EURO's pot is (SMART.md §6, his paper: "SETUP group with advance_pointskeep (default,
  * Samer) + standings_sort"). A club that comes in by its rank can meet a club of its own
  * group again, as in the EURO: KNOCKOUT.md accepts that, and the validator notes it.
+ *
+ * A continental exit is the one exit that writes nothing in its own competition. It says that
+ * places of a league table, or the winner of a final, lead into another competition, and the
+ * clubs get there by a fill row of that competition (ENTRY.md, Samer's paper: "This is the CAF
+ * Champions League row for each league"). Samer, 7 Dec 2026: "Exit adds the way in". Which row
+ * that is, is `continentalWays`; putting it into the other competition is the app's business.
  */
 import { fail, isInt, type SettingRow, type Zones } from './common.ts';
 import { fillCount, type CustomGroupSpec, type CustomSettingRow, type CustomSpec, type CustomStageSpec, type FillSpec, type SlotSource } from './custom.ts';
@@ -101,11 +107,25 @@ export interface EntryClubsBlock { id: BlockId; type: 'entryClubs'; teams: reado
  * Champions League asks for 45 clubs for 28 places; CLAUDE.md §4.5).
  */
 export interface EntryRuleBlock { id: BlockId; type: 'entryRule'; fill: FillSpec; spare?: boolean }
-export type ExitKind = 'champion' | 'promotion' | 'promotionPlayoff' | 'relegationPlayoff' | 'relegation';
+export type ExitKind = 'champion' | 'promotion' | 'promotionPlayoff' | 'relegationPlayoff' | 'relegation' | 'continental';
+/** The exits that say what a place means in its own competition (`info_slot_*`). A continental exit is none of them. */
+export type ZoneExit = Exclude<ExitKind, 'continental'>;
 export interface ExitBlock {
   id: BlockId; type: 'exit'; exit: ExitKind;
   /** Promotion and relegation: asset id of the league the clubs go to (`info_league_promo`, `info_league_releg`). */
   league?: number;
+  /**
+   * A continental exit: the competition its places lead into, by its path (`CAF/C9010`). The
+   * exit writes no line of its own. Its clubs come into that competition by a fill row there
+   * (`continentalWays`).
+   */
+  into?: string;
+  /**
+   * A continental exit that takes the winner of a final: the league whose best-placed club comes
+   * in when the winner is in that competition already (`FillFromCompTableBackupLeague`). Left
+   * out in a league competition, it is the league the competition is played in.
+   */
+  backupLeague?: number;
 }
 
 export type StageBlock = TableBlock | GroupsBlock | KnockoutBlock | PotBlock | CollectorBlock;
@@ -211,9 +231,18 @@ export interface BoardPlan {
   /** Per source block: its exit wires. */
   exits: Map<BlockId, { wire: BlockWire; exit: ExitBlock; first: number; count: number }[]>;
   situations: Map<BlockId, string>;
+  /** The final whose clubs are the competition's first places for next season: the first stage that is one. Null when it has none. */
+  final: BlockId | null;
 }
 
 const ROUND_BY_TIES: Readonly<Record<number, string>> = { 2: 'SEMI', 4: 'QUARTER', 8: 'ROUND16', 16: 'ROUND32', 32: 'ROUND64' };
+
+/** How many places of its final a board keeps for next season (`UpdateTable`), when it has a final: the finalists of a cup, the champion of a league. */
+const keptOfFinal = (o: Pick<BlocksOptions, 'recordPlaces' | 'compType'>): number => Math.min(2, Math.max(0, o.recordPlaces ?? (o.compType === 'CUP' ? 2 : 1)));
+
+/** An exit wire that takes the winner of the final and nothing else. `final` is the round the competition's first places are read from. */
+const isWinnerOfFinal = (source: Block, final: BlockId | null, e: { first: number; count: number }): boolean =>
+  source.type === 'knockout' && source.id === final && e.first === 1 && e.count === 1;
 
 export function planBoard(o: BlocksOptions): BoardPlan {
   const blocks: Record<BlockId, BlockReport> = {};
@@ -283,6 +312,10 @@ export function planBoard(o: BlocksOptions): BoardPlan {
       }
       case 'exit':
         if (b.league !== undefined && (!isInt(b.league) || b.league <= 0)) say('the league must be a league id');
+        if (b.exit === 'continental') {
+          if (typeof b.into !== 'string' || b.into === '') say('pick the competition its places lead into');
+          if (b.backupLeague !== undefined && (!isInt(b.backupLeague) || b.backupLeague <= 0)) say('the league to fall back on must be a league id');
+        }
         break;
     }
   }
@@ -374,8 +407,12 @@ export function planBoard(o: BlocksOptions): BoardPlan {
   for (const [id, taken] of takenBy) {
     const twice = taken.stage.findIndex((n) => n > 1);
     if (twice !== -1) blocks[id]!.problems.push(`number ${twice + 1} of what it gives goes to two places`);
-    const clash = taken.exit.findIndex((kinds) => kinds.filter((k) => k !== 'champion').length > 1 || kinds.filter((k) => k === 'champion').length > 1);
+    // A place has one meaning in its own competition (the title can come on top of another, as in stock), and leads into one continental competition at most.
+    const zone = (kinds: readonly ExitKind[]): ExitKind[] => kinds.filter((k) => k !== 'champion' && k !== 'continental');
+    const clash = taken.exit.findIndex((kinds) => zone(kinds).length > 1 || kinds.filter((k) => k === 'champion').length > 1);
     if (clash !== -1) blocks[id]!.problems.push(`number ${clash + 1} of what it gives has two meanings`);
+    const twoCups = taken.exit.findIndex((kinds) => kinds.filter((k) => k === 'continental').length > 1);
+    if (twoCups !== -1) blocks[id]!.problems.push(`number ${twoCups + 1} of what it gives leads into two continental competitions`);
   }
 
   // --- every place filled exactly once; entries first ---
@@ -500,6 +537,28 @@ export function planBoard(o: BlocksOptions): BoardPlan {
     blocks[b.id]!.situation = situations.get(b.id)!;
   }
 
+  // --- a continental exit: places of a league table, or the winner of the final ---
+  const finalId = stages.find((b) => situations.get(b.id) === 'FINAL')?.id ?? null;
+  const kept = keptOfFinal(o);
+  for (const [sourceId, list] of exits) {
+    const source = byId.get(sourceId)!;
+    for (const e of list) {
+      if (e.exit.exit !== 'continental' || source.type !== 'knockout') continue;
+      if (!isWinnerOfFinal(source, finalId, e)) {
+        wires[e.wire.id]!.problems.push('of a knockout round, a continental place is the winner of the final');
+        continue;
+      }
+      const say = (msg: string): void => {
+        if (!blocks[e.exit.id]!.problems.includes(msg)) blocks[e.exit.id]!.problems.push(msg);
+      };
+      // The competition that takes the winner reads it from this one's final table of last season.
+      if (kept < 1) say('this competition keeps no place of its final for next season, so no other competition can read its winner: keep at least 1');
+      if (e.exit.backupLeague === undefined && !(o.compType === 'LEAGUE' && isInt(o.leagueId) && o.leagueId > 0)) {
+        say('pick the league whose next club comes in when the winner is in that competition already');
+      }
+    }
+  }
+
   // --- the competition as a whole ---
   if (stages.length === 0) problems.push('there is no stage yet: add a league table, groups, a knockout round or a pot');
   if (o.compType === 'LEAGUE') {
@@ -515,7 +574,7 @@ export function planBoard(o: BlocksOptions): BoardPlan {
   if (leagueOf(['relegation', 'relegationPlayoff']).size > 1) problems.push('its relegation exits name different leagues');
 
   const ok = problems.length === 0 && Object.values(blocks).every((b) => b.problems.length === 0) && Object.values(wires).every((w) => w.problems.length === 0);
-  return { report: { blocks, wires, problems, ok }, stages, stageOf, incoming, exits, situations };
+  return { report: { blocks, wires, problems, ok }, stages, stageOf, incoming, exits, situations, final: finalId };
 }
 
 /** What is filled, what is taken and what is wrong, block by block and wire by wire. Never throws. */
@@ -562,10 +621,60 @@ export function leagueExit(plan: Pick<BoardPlan, 'exits'>, up: boolean): ExitBlo
   return [...plan.exits.values()].flat().find((e) => kinds.includes(e.exit.exit) && e.exit.league !== undefined)?.exit;
 }
 
-/** The zone of a table or a tie that each kind of exit stands for. */
-export const ZONE_OF: Readonly<Record<ExitKind, keyof Zones>> = {
+/** The zone of a table or a tie that each kind of exit stands for. A continental exit stands for none: it writes no line. */
+export const ZONE_OF: Readonly<Record<ZoneExit, keyof Zones>> = {
   champion: 'champion', promotion: 'promotion', promotionPlayoff: 'promotionPlayoff', relegationPlayoff: 'relegationPlayoff', relegation: 'relegation',
 };
+
+/**
+ * What a continental exit asks of the competition it leads into: the fill row there that
+ * brings its clubs (Samer, 7 Dec 2026: "Exit adds the way in").
+ */
+export interface ContinentalWay {
+  exit: ExitBlock;
+  /** Places of a league table, or the winner of the final. */
+  of: 'table' | 'final';
+  /** The block the places are of. */
+  source: BlockId;
+  /** The places, from 1, in order. The winner of a final is place 1. */
+  places: number[];
+  /**
+   * The row. For places of a table: the league's next clubs that are not in, as many as there
+   * are places, with that number as the most clubs of its country (ENTRY.md §2.7, Samer's paper:
+   * "Egyptian Premier League: 2, cap 2"). For the winner of a final: the first place of this
+   * competition's final table, with a league to fall back on (ENTRY.md §2.5).
+   * Null while the board does not say enough: no league.
+   */
+  fill: FillSpec | null;
+}
+
+/**
+ * The ways into other competitions that a board's continental exits stand for, exit by exit in
+ * the order of the blocks. `self` is the path of the board's own competition, which a row that
+ * takes its winner reads. Never throws: an exit that is wired to something it cannot take gives no way.
+ */
+export function continentalWays(o: BlocksOptions, self: string): ContinentalWay[] {
+  const plan = planBoard(o);
+  const league = o.compType === 'LEAGUE' && isInt(o.leagueId) && o.leagueId > 0 ? o.leagueId : undefined;
+  const out: ContinentalWay[] = [];
+  for (const exit of o.blocks) {
+    if (exit.type !== 'exit' || exit.exit !== 'continental') continue;
+    const wired = [...plan.exits].flatMap(([source, list]) => list.filter((e) => e.exit.id === exit.id).map((e) => ({ source, ...e })));
+    for (const table of plan.stages) {
+      if (table.type !== 'table') continue;
+      const places = [...new Set(wired.filter((e) => e.source === table.id).flatMap((e) => Array.from({ length: e.count }, (_, i) => e.first + i)))].sort((a, b) => a - b);
+      if (places.length === 0) continue;
+      out.push({ exit, of: 'table', source: table.id, places, fill: league !== undefined ? { league, top: places.length, cap: places.length } : null });
+    }
+    for (const e of wired) {
+      const source = plan.stages[plan.stageOf.get(e.source)!]!;
+      if (!isWinnerOfFinal(source, plan.final, e)) continue;
+      const backup = exit.backupLeague ?? league;
+      out.push({ exit, of: 'final', source: source.id, places: [1], fill: backup !== undefined ? { comp: self, places: 1, backupLeague: backup } : null });
+    }
+  }
+  return out;
+}
 
 /**
  * The spelled-out competition a board of blocks stands for, with a calendar: every round
@@ -573,7 +682,7 @@ export const ZONE_OF: Readonly<Record<ExitKind, keyof Zones>> = {
  * when there are more rounds than Saturdays). Throws with the first thing that is wrong.
  */
 export function blocksFromOptions(o: BlocksOptions): CustomSpec {
-  const { report, stages, stageOf, incoming, exits, situations } = planBoard(o);
+  const { report, stages, stageOf, incoming, exits, situations, final } = planBoard(o);
   if (!report.ok) {
     const first = report.problems[0]
       ?? o.blocks.map((b, i) => (report.blocks[b.id]!.problems[0] ? `block ${i + 1} (${b.type}): ${report.blocks[b.id]!.problems[0]}` : undefined)).find((p) => p !== undefined)
@@ -598,9 +707,11 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
   const zonesOf = (b: StageBlock, group: number): Zones | undefined => {
     const zones: { -readonly [K in keyof Zones]: number[] } = {};
     for (const e of exits.get(b.id) ?? []) {
+      const kind = e.exit.exit;
+      if (kind === 'continental') continue;
       for (let k = e.first - 1; k < e.first - 1 + e.count; k++) {
         const source = sourceOf(b, 0, k);
-        if (source.group === group) (zones[ZONE_OF[e.exit.exit]] ??= []).push(source.position);
+        if (source.group === group) (zones[ZONE_OF[kind]] ??= []).push(source.position);
       }
     }
     return Object.keys(zones).length > 0 ? zones : undefined;
@@ -691,10 +802,9 @@ export function blocksFromOptions(o: BlocksOptions): CustomSpec {
   });
 
   // --- what is kept for next season ---
-  const finalBlock = stages.find((b) => situations.get(b.id) === 'FINAL');
   let record: CustomSpec['record'];
-  if (finalBlock) {
-    record = { stage: stageOf.get(finalBlock.id)!, group: 0, places: Math.min(2, Math.max(0, o.recordPlaces ?? (o.compType === 'CUP' ? 2 : 1))) };
+  if (final !== null) {
+    record = { stage: stageOf.get(final)!, group: 0, places: keptOfFinal(o) };
   } else if (firstTable !== -1) {
     const clubs = blockSlots(stages[firstTable]!);
     record = { stage: firstTable, group: 0, places: Math.min(clubs, Math.max(0, o.recordPlaces ?? Math.min(4, clubs))) };

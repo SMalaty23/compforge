@@ -8,11 +8,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addCompetition, addLeague, blockOutputs, blocksFromOptions, blockSlots, cloneModel, columnIndex, inspectBlocks, pairOf, prepareExport, renumber, resolvePath, SEASON, validate, WEEKDAY,
+  addCompetition, addLeague, blockOutputs, blocksFromOptions, blockSlots, cloneModel, columnIndex, continentalWays, inspectBlocks, nodePath, pairOf, prepareExport, renumber, resolveEntries,
+  resolvePath, SEASON, stockStart, validate, WEEKDAY,
   type Block, type BlocksOptions, type BlockWire, type CustomSpec, type Db, type KnockoutPairing, type Model,
 } from '../src/index.ts';
 import { euroBoard, ligaMxAperturaBoard, NEW_LEAGUE, randomCup, randomLeague, scottishCupBoard, threeGroupsBoard, wire } from './boards.ts';
-import { loadStockDb, pick, randInt, rng, stockModel } from './helpers.ts';
+import { loadEntryDb, loadStockDb, pick, randInt, rng, stockModel } from './helpers.ts';
 import { rebuildIn, signature } from './templates-helpers.ts';
 
 const stock = stockModel();
@@ -456,6 +457,170 @@ describe('a board of blocks', () => {
     expect(spec.stages[0]!.groups[0]!.zones).toEqual({ champion: [1], promotion: [1, 2], relegation: [11, 12] });
     expect(spec).toMatchObject({ promotesTo: 13, relegatesTo: 14 });
     expect(spec.stages[0]!.groups[0]!.objectives).toEqual([{ type: 'CHAMPION', position: 1 }, { type: 'PROMOTION', position: 2 }, { type: 'AVOID_RELEGATION', position: 10 }]);
+  });
+});
+
+describe('a continental exit: places that lead into another competition (Samer, 7 Dec 2026: "Exit adds the way in")', () => {
+  /** The league of twelve with its top two and the winner of its final leading into a cup that is somewhere else. */
+  const leading = (change: Parameters<typeof league>[0] = () => {}): BlocksOptions => league((o) => {
+    o.blocks.push({ id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310' });
+    o.wires.push({ id: 'w7', from: 'table', to: 'cont', first: 1, count: 2 }, { id: 'w8', from: 'final', to: 'cont', first: 1, count: 1 });
+    change(o);
+  });
+  /** A cup of eight clubs: a pot, quarter-finals, semi-finals and a final, with an exit on it. */
+  const cup = (exit: Partial<Extract<Block, { type: 'exit' }>>, from: BlockWire, more: Partial<BlocksOptions> = {}): BlocksOptions => ({
+    assetId: 9305, compType: 'CUP', season: SEASON.JUL, yearReal: 2026, ...more,
+    blocks: [
+      { id: 'e', type: 'entryLeague', league: 50, clubs: 12 }, { id: 'pot', type: 'pot', clubs: 12, drawn: false },
+      { id: 'r1', type: 'knockout', ties: 4, legs: 1, pairing: 'seeded' }, { id: 'qf', type: 'knockout', ties: 4, legs: 1, pairing: 'halves' },
+      { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'inOrder' }, { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' },
+      { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310', ...exit },
+    ],
+    wires: [
+      wire('e', 'pot'), wire('pot', 'r1', 5, 8), wire('pot', 'qf', 1, 4), wire('r1', 'qf', 1, 4), wire('qf', 'sf', 1, 4), wire('sf', 'f', 1, 2), from,
+    ],
+  });
+
+  it('writes nothing in its own competition: the board builds what it builds without it', () => {
+    const o = leading();
+    expect(inspectBlocks(o).ok).toBe(true);
+    expect(inspectBlocks(o).blocks.cont).toMatchObject({ stage: null, filled: 3, problems: [] });
+    expect(blocksFromOptions(o)).toEqual(blocksFromOptions(league()));
+    // The same in the files: every line of the competition is a line the board has without the exit.
+    const built = (options: BlocksOptions): object => {
+      const model = cloneModel(stock);
+      addCompetition(model, resolvePath(model, 'UEFA/SCOT')!, blocksFromOptions(options));
+      return signature(model, ['UEFA/SCOT/C9300']);
+    };
+    expect(built(o)).toEqual(built(league()));
+    // A cup, with the winner of its final: again nothing of its own.
+    const won = cup({ backupLeague: 50 }, wire('f', 'cont', 1, 1));
+    expect(inspectBlocks(won).ok).toBe(true);
+    expect(blocksFromOptions(won)).toEqual(blocksFromOptions({ ...won, blocks: won.blocks.filter((b) => b.id !== 'cont'), wires: won.wires.filter((w) => w.to !== 'cont') }));
+  });
+
+  it('names the row that brings its clubs into the other competition', () => {
+    // Places of the table: the league's next clubs, as many as there are places, and no more of its country (ENTRY.md §2.7: "2, cap 2").
+    // The winner of the final: the first place of this competition's table, and the league it is played in to fall back on.
+    expect(continentalWays(leading(), 'UEFA/SCOT/C9300').map(({ exit, ...way }) => ({ ...way, exit: exit.id }))).toEqual([
+      { exit: 'cont', of: 'table', source: 'table', places: [1, 2], fill: { league: 50, top: 2, cap: 2 } },
+      { exit: 'cont', of: 'final', source: 'final', places: [1], fill: { comp: 'UEFA/SCOT/C9300', places: 1, backupLeague: 50 } },
+    ]);
+    // Another league to fall back on, when the exit names one.
+    const other = leading((o) => { o.blocks[o.blocks.length - 1] = { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310', backupLeague: 14 }; });
+    expect(continentalWays(other, 'X/C1')[1]!.fill).toEqual({ comp: 'X/C1', places: 1, backupLeague: 14 });
+    // Places further down are a row of their own: it asks for as many clubs, and who comes is the other competition's business.
+    const third = leading((o) => { o.wires = o.wires.filter((w) => w.id !== 'w8').map((w) => (w.id === 'w7' ? { ...w, first: 3, count: 1 } : w)); });
+    expect(continentalWays(third, 'X/C1')).toMatchObject([{ of: 'table', places: [3], fill: { league: 50, top: 1, cap: 1 } }]);
+    // Two runs of one table into one exit are one row.
+    const apart = leading((o) => { o.wires = o.wires.filter((w) => w.id !== 'w8').map((w) => (w.id === 'w7' ? { ...w, count: 1 } : w)); o.wires.push({ id: 'w9', from: 'table', to: 'cont', first: 3, count: 1 }); });
+    expect(continentalWays(apart, 'X/C1')).toMatchObject([{ of: 'table', places: [1, 3], fill: { league: 50, top: 2, cap: 2 } }]);
+    // Two exits into two competitions: a way each, in the order of the blocks.
+    const two = leading((o) => {
+      o.wires = o.wires.filter((w) => w.id !== 'w8');
+      o.blocks.push({ id: 'lower', type: 'exit', exit: 'continental', into: 'UEFA/C9311' });
+      o.wires.push({ id: 'w9', from: 'table', to: 'lower', first: 3, count: 1 });
+    });
+    expect(inspectBlocks(two).ok).toBe(true);
+    expect(continentalWays(two, 'X/C1').map((way) => [way.exit.into, way.places, way.fill])).toEqual([
+      ['UEFA/C9310', [1, 2], { league: 50, top: 2, cap: 2 }], ['UEFA/C9311', [3], { league: 50, top: 1, cap: 1 }],
+    ]);
+    // A cup: the winner of its final, and the league the exit names. Without one the row cannot be said yet.
+    expect(continentalWays(cup({ backupLeague: 50 }, wire('f', 'cont', 1, 1)), 'UEFA/SCOT/C9305')).toMatchObject([
+      { of: 'final', source: 'f', places: [1], fill: { comp: 'UEFA/SCOT/C9305', places: 1, backupLeague: 50 } },
+    ]);
+    expect(continentalWays(cup({}, wire('f', 'cont', 1, 1)), 'UEFA/SCOT/C9305')).toMatchObject([{ of: 'final', fill: null }]);
+    // A board with no such exit, or one that is wired to nothing it can take, has no way.
+    expect(continentalWays(league(), 'X/C1')).toEqual([]);
+    expect(continentalWays(cup({ backupLeague: 50 }, wire('sf', 'cont', 1, 2)), 'X/C1')).toEqual([]);
+  });
+
+  it('says what is wrong with one', () => {
+    const says = (o: BlocksOptions, id = 'cont'): string[] => inspectBlocks(o).blocks[id]!.problems;
+    const wireSays = (o: BlocksOptions, id: string): string[] => inspectBlocks(o).wires[id]!.problems;
+    expect(says(leading((o) => { o.blocks[o.blocks.length - 1] = { id: 'cont', type: 'exit', exit: 'continental' }; }))).toEqual(['pick the competition its places lead into']);
+    expect(says(leading((o) => { o.wires = o.wires.filter((w) => w.to !== 'cont'); }))).toEqual(['nothing is wired into it yet']);
+    expect(says(leading((o) => { o.blocks[o.blocks.length - 1] = { id: 'cont', type: 'exit', exit: 'continental', into: 'UEFA/C9310', backupLeague: 0 }; })))
+      .toEqual(['the league to fall back on must be a league id']);
+    // Of a knockout round only the winner of the final: not the loser, not a semi-final.
+    const notTheWinner = 'of a knockout round, a continental place is the winner of the final';
+    expect(wireSays(leading((o) => { o.wires[o.wires.length - 1] = { id: 'w8', from: 'final', to: 'cont', first: 2, count: 1 }; }), 'w8')).toEqual([notTheWinner]);
+    expect(wireSays(leading((o) => { o.wires[o.wires.length - 1] = { id: 'w8', from: 'final', to: 'cont', first: 1, count: 2 }; }), 'w8')).toEqual([notTheWinner]);
+    expect(wireSays(leading((o) => { o.wires[o.wires.length - 1] = { id: 'w8', from: 'sf', to: 'cont', first: 1, count: 2 }; }), 'w8')).toEqual([notTheWinner]);
+    expect(wireSays(leading((o) => { o.wires[o.wires.length - 1] = { id: 'w8', from: 'third', to: 'cont', first: 1, count: 1 }; }), 'w8')).toEqual([notTheWinner]);
+    // A place leads into one continental competition, whatever else it means.
+    const twice = leading((o) => {
+      o.blocks.push({ id: 'again', type: 'exit', exit: 'continental', into: 'UEFA/C9311' });
+      o.wires.push({ id: 'w9', from: 'table', to: 'again', first: 2, count: 2 });
+    });
+    expect(says(twice, 'table')).toEqual(['number 2 of what it gives leads into two continental competitions']);
+    const andMore = leading((o) => {
+      o.blocks.push({ id: 'top', type: 'exit', exit: 'champion' }, { id: 'up', type: 'exit', exit: 'promotion', league: 13 });
+      o.wires.push({ id: 'w9', from: 'table', to: 'top', first: 1, count: 1 }, { id: 'w10', from: 'table', to: 'up', first: 1, count: 2 });
+    });
+    expect(inspectBlocks(andMore).ok).toBe(true);
+    expect(blocksFromOptions(andMore).stages[0]!.groups[0]!.zones).toEqual({ champion: [1], promotion: [1, 2], relegation: [11, 12] });
+    // The winner is read from the competition's own table next season, so it has to keep a place.
+    expect(says(leading((o) => { o.recordPlaces = 0; }))).toEqual([
+      'this competition keeps no place of its final for next season, so no other competition can read its winner: keep at least 1',
+    ]);
+    expect(says(cup({ backupLeague: 50 }, wire('f', 'cont', 1, 1), { recordPlaces: 0 }))).toEqual([
+      'this competition keeps no place of its final for next season, so no other competition can read its winner: keep at least 1',
+    ]);
+    // A cup is played in no league, so the league to fall back on has to be picked.
+    expect(says(cup({}, wire('f', 'cont', 1, 1)))).toEqual(['pick the league whose next club comes in when the winner is in that competition already']);
+    // Groups and pots give no continental place.
+    expect(wireSays(cup({ backupLeague: 50 }, { id: 'wx', from: 'pot', to: 'cont', first: 1, count: 2 }), 'wx')).toEqual(['an exit takes places of a league table or of a knockout round']);
+  });
+
+  it('the rows it names seat the top of the league and the winner of its final in the other competition', () => {
+    const db = loadEntryDb();
+    const table = stockStart(stock, db).leagues.get(50)!;
+    const outsider = stockStart(stock, db).leagues.get(13)![0]!;
+    /** The league with `winner` as last season's champion, and a cup under UEFA whose pot its two ways and one named club fill. */
+    const seated = (winner: number): { team: number; from: string }[][] => {
+      const model = cloneModel(stock);
+      const o = leading();
+      const home = addCompetition(model, resolvePath(model, 'UEFA/SCOT')!, { ...blocksFromOptions(o), lastSeason: [winner] });
+      const ways = continentalWays(o, nodePath(model, home.comp));
+      const taking: BlocksOptions = {
+        assetId: 9310, compType: 'CUP', season: SEASON.JUL, yearReal: 2026,
+        blocks: [
+          ...ways.map((way, i): Block => ({ id: `in${i}`, type: 'entryRule', fill: way.fill! })), { id: 'named', type: 'entryClubs', teams: [outsider] },
+          { id: 'pot', type: 'pot', clubs: 4, drawn: false }, { id: 'sf', type: 'knockout', ties: 2, legs: 1, pairing: 'seeded' },
+          { id: 'f', type: 'knockout', ties: 1, legs: 1, pairing: 'inOrder' },
+        ],
+        wires: [...ways.map((_, i) => wire(`in${i}`, 'pot')), wire('named', 'pot'), wire('pot', 'sf'), wire('sf', 'f', 1, 2)],
+      };
+      const made = addCompetition(model, resolvePath(model, 'UEFA')!, blocksFromOptions(taking));
+      // The cup is where the exit says its places lead.
+      expect(nodePath(model, made.comp)).toBe(ways[0]!.exit.into);
+      const seating = resolveEntries(model, db);
+      const rows = seating.rows.filter((row) => row.comp === made.comp);
+      expect(rows.map((row) => row.state)).toEqual(['applied', 'applied', 'applied']);
+      const pot = seating.groups.get(rows[0]!.group)!;
+      return rows.map((row) => row.seated.map((s) => {
+        const origin = pot.seats[s.place - 1]!.origin;
+        return { team: s.team, from: origin.kind === 'league' ? `league ${origin.league} place ${origin.place}` : origin.kind === 'instead' ? `in for ${origin.of}, league ${origin.league}` : origin.kind };
+      }));
+    };
+    // The league's first two as the season starts, and last season's winner of the final.
+    expect(seated(table[4]!)).toEqual([
+      [{ team: table[0], from: 'league 50 place 1' }, { team: table[1], from: 'league 50 place 2' }],
+      [{ team: table[4], from: 'table' }],
+      [{ team: outsider, from: 'team' }],
+    ]);
+    // A winner that is in already by its league place gives its place to the league's best-placed club that is not in
+    // (CONFIRMED, Samer, 5 Dec 2026): the next of last season's final table of the league's own competition, here the
+    // Scottish Premiership's, and after its kept places the league's table as the season starts.
+    const lastSeason = stockStart(stock, db).tables.get(resolvePath(stock, 'UEFA/SCOT/C50')!)!.filter((t): t is number => t !== null);
+    const next = [...lastSeason, ...table].find((t) => t !== table[0] && t !== table[1])!;
+    expect(table).toContain(next);
+    expect(seated(table[0]!)).toEqual([
+      [{ team: table[0], from: 'league 50 place 1' }, { team: table[1], from: 'league 50 place 2' }],
+      [{ team: next, from: `in for ${table[0]}, league 50` }],
+      [{ team: outsider, from: 'team' }],
+    ]);
   });
 });
 
