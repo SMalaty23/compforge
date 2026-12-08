@@ -6,8 +6,8 @@
  * guess of the screen's.
  */
 import {
-  continentalWays, renderText, resolvePath,
-  type BlockId, type BlocksOptions, type EntryOutcome, type ExitBlock, type FillSpec,
+  CONTINENTAL_LABEL_KEY, continentalWays, renderText, resolvePath,
+  type BlockId, type BlocksOptions, type ContinentalLabel, type ContinentalWay, type EntryOutcome, type ExitBlock, type FillSpec,
 } from '@compforge/engine';
 import { continentalTarget, continentalTargets, wayInState, type ContinentalTarget } from '../project/continental.ts';
 import { fillsOf, pathOf, wayInList, type Design, type ProjectState } from '../project/design.ts';
@@ -17,7 +17,7 @@ import type { Ctx } from './context.ts';
 import { entryKindInfo, fillKind, fillWords } from './entries.ts';
 import { ordinal, ordinalRanges } from './format.ts';
 import { compTable, startSeating } from './members.ts';
-import { teamName } from './names.ts';
+import { teamName, text } from './names.ts';
 import { simNames } from './simulate.ts';
 
 export interface ExitWayVM {
@@ -45,6 +45,8 @@ export interface ExitWayVM {
   brings: string | null;
   /** In amber: what to know before trusting it. */
   warn: string | null;
+  /** The label it writes next to these places in this competition, in a sentence (Samer, 8 Dec 2026: "Write the label"). */
+  labelWords: string;
 }
 
 export interface ContinentalExitVM {
@@ -55,9 +57,52 @@ export interface ContinentalExitVM {
   /** What the exit names, when no such competition is in the project. */
   gone: string | null;
   ways: ExitWayVM[];
+  /** The label next to its places: `''` while the exit names none and writes what stock writes for the same places. */
+  label: { value: ContinentalLabel | ''; choices: Choice[] };
 }
 
 const targetLabel = (t: ContinentalTarget): string => `${t.name !== '' ? t.name : 'No name yet'} · ${t.path}`;
+
+/**
+ * The game's own text for each label, from the language strings. That a label shows the string
+ * of its name (`info_label_slot_acl`, `CM_Standings_Label_ACL`) is read off the names: the
+ * game's strings have one for every label key stock writes, and no other file says it.
+ */
+const LABEL_STRING: Readonly<Record<'acl' | 'uel', string>> = { acl: 'CM_Standings_Label_ACL', uel: 'CM_Standings_Label_UEL' };
+
+/** `"Asia Continental Cup"`, or null when the language strings have no text for it. */
+function labelText(ctx: Ctx, label: 'acl' | 'uel'): string | null {
+  return text(ctx, LABEL_STRING[label]) ?? null;
+}
+
+/** The choices of the label, each with the game's text for it. */
+function labelChoices(ctx: Ctx): Choice[] {
+  const shown = (label: 'acl' | 'uel'): string => {
+    const words = labelText(ctx, label);
+    return words === null ? CONTINENTAL_LABEL_KEY[label] : `${words} · ${CONTINENTAL_LABEL_KEY[label]}`;
+  };
+  return [
+    { value: '', label: 'As stock writes it: acl next to places of a league table, uel next to the winner of a final' },
+    { value: 'acl', label: shown('acl') },
+    { value: 'uel', label: shown('uel') },
+    { value: 'none', label: 'No label' },
+  ];
+}
+
+/** The label of one run of places, in a sentence. */
+function labelWordsOf(ctx: Ctx, way: ContinentalWay): string {
+  const label = way.label === null ? null : (Object.keys(CONTINENTAL_LABEL_KEY) as ('acl' | 'uel')[]).find((l) => CONTINENTAL_LABEL_KEY[l] === way.label) ?? null;
+  if (label === null) return 'No label next to these places.';
+  const words = labelText(ctx, label);
+  const shows = words === null ? '' : `, which the game's strings have as "${words}"`;
+  const where = way.of === 'final' ? 'the winner of the final' : ordinalRanges(way.labelled);
+  const champion = way.places.filter((place) => !way.labelled.includes(place));
+  const keeps = champion.length === 0 ? ''
+    : ` ${ordinalRanges(champion)} ${champion.length === 1 ? 'keeps' : 'keep'} the champion's label alone, as the champion's place does on stock's three Asian tables.`;
+  return way.labelled.length === 0
+    ? `No label next to these places: ${ordinalRanges(champion)} ${champion.length === 1 ? 'keeps' : 'keep'} the champion's label alone, as the champion's place does on stock's three Asian tables.`
+    : `Next to ${where} it writes ${way.label}${shows}.${keeps}`;
+}
 
 /** "Al Ahly (1st) and Zamalek (2nd)". */
 function listed(parts: readonly string[]): string {
@@ -130,8 +175,9 @@ export function continentalExitView(ctx: Ctx, state: ProjectState, self: Design,
     targets: targets.map((t) => ({ value: t.path, label: targetLabel(t) })),
     target,
     gone: target === null && typeof block.into === 'string' && block.into !== '' ? block.into : null,
+    label: { value: block.label ?? '', choices: labelChoices(ctx) },
     ways: ways.map((way): ExitWayVM => {
-      const base = { of: way.of, source: way.source, places: way.places, fill: way.fill, has: null, rows: 0, brings: null, warn: null };
+      const base = { of: way.of, source: way.source, places: way.places, fill: way.fill, has: null, rows: 0, brings: null, warn: null, labelWords: labelWordsOf(ctx, way) };
       const kind = way.fill === null ? null : entryKindInfo(fillKind(way.fill));
       const row = way.fill === null || kind === null ? null : { words: fillWords(ctx, way.fill), action: kind.action, entry: kind.label };
       // A run of places that does not start at the top: a row cannot ask for the third club alone.

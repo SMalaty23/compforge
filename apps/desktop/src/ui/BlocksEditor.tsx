@@ -10,7 +10,7 @@
 import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   blockOutputs, DEFAULT_SORT, isEntryBlock, isStageBlock,
-  type Block, type BlocksOptions, type BlockWire, type CollectorKeep, type ExitBlock, type ExitKind, type FillSpec, type KnockoutPairing,
+  type Block, type BlocksOptions, type BlockWire, type CollectorKeep, type ContinentalLabel, type ExitBlock, type ExitKind, type FillSpec, type KnockoutPairing,
 } from '@compforge/engine';
 import { rowOrder, rowsOfBlock, type BlockRowsVM, type BoardRowsVM, type RowFileVM, type RowLineVM, type RowSourceVM } from '../model/block-rows.ts';
 import { EXIT_WORDS, ROUND_CHOICES, takeWords, type BlocksFlow, type FlowLink } from '../model/blocks-flow.ts';
@@ -329,6 +329,7 @@ function WayIn({ way, view, flow, onAdd }: { way: ExitWayVM; view: ContinentalEx
       {way.row && <p className="bnote">{way.row.words}. It is written there as {way.row.action}.</p>}
       {status}
       {way.warn !== null && <p className="entry-say is-open">{way.warn}</p>}
+      <p className="bnote">{way.labelWords}</p>
     </div>
   );
 }
@@ -373,6 +374,18 @@ function ContinentalForm({ vm, options, block, setOptions, continental }: EditPr
           }))}
         />
       )}
+      {view && (
+        <SelectField
+          label="Label next to these places" value={view.label.value} choices={view.label.choices}
+          hint={'The game shows it in the table. Stock has two such labels: acl on three league tables, uel on two cup finals. Their texts are the game\'s own '
+            + '(CM_Standings_Label_ACL, _UEL; that a label shows the string of its name is read off the names). The game has no text for an African cup, '
+            + 'and a text changed in FET changes on every table that has the label.'}
+          onChange={(label) => setOptions(setBlock(options, block.id, (b) => {
+            const { label: _old, ...rest } = b as ExitBlock;
+            return label === '' ? rest : { ...rest, label: label as ContinentalLabel };
+          }))}
+        />
+      )}
     </>
   );
 }
@@ -394,9 +407,8 @@ function ContinentalWays({ flow, block, continental }: EditProps & { block: Exit
         ))}
       </fieldset>
       <p className="bnote">
-        It writes nothing in this competition. What brings these clubs into the other one is a row of that competition, read when a season starts.
-        No label is written on the places either: stock has one on three league tables and two cup finals (info_label_slot_acl, info_label_slot_uel),
-        and what the game does with it is not known.
+        In this competition it writes the label next to its places and nothing else. What brings these clubs into the other one is a row of that
+        competition, read when a season starts. What the game does with the label besides showing it is not known.
       </p>
     </>
   );
@@ -637,7 +649,11 @@ function rowsUnlisted(rows: BoardRowsVM | undefined): string | null {
 /** What a block that writes no line of its own says instead. */
 function noRowsWords(block: Block): string {
   if (block.type === 'exit') {
-    if (block.exit === 'continental') return 'No line in this competition. Its row is a line of the competition these places lead into (above).';
+    if (block.exit === 'continental') {
+      return block.label === 'none'
+        ? 'No line in this competition. Its row is a line of the competition these places lead into (above).'
+        : 'No line of its own. The label next to its places is a line of the block they are places of (below), and its row is a line of the competition these places lead into (above).';
+    }
     return block.exit === 'champion'
       ? 'No line of its own. That these places are the champion is written on the block they are places of.'
       : 'No line of its own: it names no league, or another exit names the same one first. What its places mean is written on the block they are places of.';

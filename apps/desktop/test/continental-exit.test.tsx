@@ -5,7 +5,7 @@
  * it, the order the designs are built in, and the card on the league's own screen. What the
  * exit means in the files is in the engine's tests (templates-blocks.test.ts).
  */
-import { SEASON, type Block, type BlocksOptions, type BlockWire, type ExitBlock, type FillSpec } from '@compforge/engine';
+import { resolvePath, SEASON, type Block, type BlocksOptions, type BlockWire, type ContinentalLabel, type ExitBlock, type FillSpec } from '@compforge/engine';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { boardRowsView } from '../src/model/block-rows.ts';
@@ -320,11 +320,23 @@ describe('a continental exit in the Builder: the top of a league', () => {
     expect(view.targets).toEqual([{ value: 'UEFA/C9006', label: 'Big Cup · UEFA/C9006' }]);
     expect(view.target).toEqual({ design: 'd2', part: 0, path: 'UEFA/C9006', name: 'Big Cup', ways: 'list', label: 'Big Cup', href: '#/builder/d2' });
     expect(view.gone).toBeNull();
+    // The label next to its places (Samer, 8 Dec 2026: "Write the label"): place 1 is the champion's and keeps that label alone.
+    const labelled = 'Next to 2nd it writes info_label_slot_acl, which the game\'s strings have as "Asia Continental Cup". '
+      + '1st keeps the champion\'s label alone, as the champion\'s place does on stock\'s three Asian tables.';
     expect(view.ways).toEqual([{
       of: 'table', source: 'b2', places: [1, 2], fill: { league: 50, top: 2, cap: 2 },
       row: { words: 'The next 2 of Scottish Premiership, at most 2 of its country', action: 'FillFromLeagueMaxFromCountry', entry: 'Top N of league, cap per nation' },
-      state: 'missing', has: null, rows: 0, brings: null, warn: null,
+      state: 'missing', has: null, rows: 0, brings: null, warn: null, labelWords: labelled,
     }]);
+    expect(view.label).toEqual({
+      value: '',
+      choices: [
+        { value: '', label: 'As stock writes it: acl next to places of a league table, uel next to the winner of a final' },
+        { value: 'acl', label: 'Asia Continental Cup · info_label_slot_acl' },
+        { value: 'uel', label: 'UEFA Europa League · info_label_slot_uel' },
+        { value: 'none', label: 'No label' },
+      ],
+    });
     const page = form(p);
     for (const text of [
       'What happens to these clubs', 'Leads into', 'Big Cup · UEFA/C9006',
@@ -333,13 +345,42 @@ describe('a continental exit in the Builder: the top of a league', () => {
       'The next 2 of Scottish Premiership, at most 2 of its country. It is written there as FillFromLeagueMaxFromCountry.',
       'Add it to the ways into Big Cup',
       'Nothing is written into Big Cup until you press it. The row goes in front of the rows that bring a whole league, so it has a place.',
-      'It writes nothing in this competition.',
-      'No label is written on the places either: stock has one on three league tables and two cup finals (info_label_slot_acl, info_label_slot_uel), and what the game does with it is not known.',
-      'No line in this competition. Its row is a line of the competition these places lead into (above).',
+      labelled,
+      'Label next to these places',
+      'The game has no text for an African cup, and a text changed in FET changes on every table that has the label.',
+      'In this competition it writes the label next to its places and nothing else.',
+      'No line of its own. The label next to its places is a line of the block they are places of (below), and its row is a line of the competition these places lead into (above).',
+      // The label is a line of the table, which names the exit.
+      'Rows other blocks write about it: 1 line',
     ]) expect(page).toContain(text);
     // A league falls back on its own league: nothing to pick while no final is wired in.
     expect(page).not.toContain('When the winner is in already');
     expect(page).not.toMatch(/undefined|NaN|\[object/);
+  });
+
+  it('writes the label stock has for the same places, the one picked, or none (Samer, 8 Dec 2026: "Write the label")', () => {
+    const labelsOf = (p: Project, path: string): string[] => {
+      const id = String(resolvePath(p.ctx.model, path));
+      return p.ctx.model.rows.settings.filter((r) => r[0] === id && r[1]!.startsWith('info_label_slot')).map((r) => `${r[1]},${r[2]}`);
+    };
+    const labelled = (label: ContinentalLabel | undefined) => (o: BlocksOptions): BlocksOptions => ({
+      ...o, blocks: o.blocks.map((b) => (b.id === 'b4' && b.type === 'exit' ? (label === undefined ? b : { ...b, label }) : b)),
+    });
+    // The table of the league: the champion's place 1 keeps its own label alone, the 2nd gets acl.
+    expect(labelsOf(project(leading()), 'UEFA/SCOT/C9005/S1/G1')).toEqual(['info_label_slot_champ,1', 'info_label_slot_acl,2']);
+    expect(labelsOf(project(leading(labelled('uel'))), 'UEFA/SCOT/C9005/S1/G1')).toEqual(['info_label_slot_champ,1', 'info_label_slot_uel,2']);
+    const none = project(leading(labelled('none')));
+    expect(labelsOf(none, 'UEFA/SCOT/C9005/S1/G1')).toEqual(['info_label_slot_champ,1']);
+    expect(exitView(none).label.value).toBe('none');
+    expect(exitView(none).ways[0]!.labelWords).toBe('No label next to these places.');
+    expect(form(none)).toContain('No line in this competition. Its row is a line of the competition these places lead into (above).');
+    // The winner of a cup's final: uel, on the final's tie.
+    const cup = project(winning());
+    expect(errors(cup)).toEqual([]);
+    expect(labelsOf(cup, 'UEFA/SCOT/C9005/S5/G1')).toEqual(['info_label_slot_uel,1']);
+    const words = 'Next to the winner of the final it writes info_label_slot_uel, which the game\'s strings have as "UEFA Europa League".';
+    expect(exitView(cup, 'cont').ways[0]!.labelWords).toBe(words);
+    expect(form(cup, 'cont')).toContain(words);
   });
 
   it('once the row is there, says so and names the clubs it brings as the files stand', () => {
