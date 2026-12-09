@@ -1,6 +1,6 @@
 # Made players from FC 27's own players: a design
 
-Claude's design, 9 Dec 2026. Samer asked for it ("Yes, design it", after Claude checked his `preferredposition1` file in the chat), and answered its two questions the same day (§6): **Egypt stays at the Saudi Pro League's level, and a made player's abilities come from a real player of his position at his rating.** **Nothing of it is built.** Everything marked "Claude's" can be changed.
+Claude's design, 9 Dec 2026. Samer asked for it ("Yes, design it", after Claude checked his `preferredposition1` file in the chat), and answered its two questions the same day (§6): **Egypt stays at the Saudi Pro League's level, and a made player's abilities come from a real player of his position at his rating.** **Built on 9 Dec 2026: the last part, "As built", has what the files said when the weights were pinned, what was built and where the build goes beyond this design.** Everything marked "Claude's" can be changed.
 
 ## 1. In short
 
@@ -177,3 +177,100 @@ Taken without asking, and open to change: the squad shape of §4.1 (the game's u
 - The birthdate's day 0 (§3.3) is Claude's reading.
 - The exact weights of §3.1: they are fits, to be pinned in the build.
 - Only an import in FET and a look in the game can say that made players play as their ratings say.
+
+## As built (9 Dec 2026)
+
+Built the same day, in a session started from another one. Samer's are the two answers of §6; everything else below is Claude's, and every rule says so. Code: `packages/engine/src/ratings.ts`, `made-players.ts`, `validate-players.ts`, `club.ts` (`addClub`); `apps/desktop/src/project/clubs.ts`, `project/design.ts`, `project/working.ts`, `ui/MakeClubs.tsx`.
+
+### What the files say, pinned (CONFIRMED from data, 9 Dec 2026)
+
+**A player's overall is exact, not a fit.** §3.1's weights were least-squares fits, exact for 89 to 95%. Pinned, they are whole percent that add up to 100 for every position, rounded half up, plus a whole point or two for four kinds of position. That gives the overall of **20,341 of the 20,346 players of international reputation 1**:
+
+| formula | positions | weights (percent) | bonus |
+|---|---|---|---|
+| GK | 0 | gkdiving 21, gkhandling 21, gkpositioning 21, gkreflexes 21, reactions 11, gkkicking 5 | +1 |
+| full-back | 3, 7 | slidingtackle 14, interceptions 12, standingtackle 11, crossing 9, reactions 8, stamina 8, defensiveawareness 8, ballcontrol 7, sprintspeed 7, shortpassing 7, acceleration 5, headingaccuracy 4 | +2 |
+| CB | 5 (and 4, 6) | standingtackle 17, defensiveawareness 14, interceptions 13, strength 10, headingaccuracy 10, slidingtackle 10, aggression 7, shortpassing 5, reactions 5, ballcontrol 4, jumping 3, sprintspeed 2 | 0 |
+| CDM | 10 (and 9, 11) | shortpassing 14, interceptions 14, standingtackle 12, ballcontrol 10, longpassing 10, defensiveawareness 9, reactions 7, stamina 6, aggression 5, slidingtackle 5, strength 4, vision 4 | +1 |
+| wide midfielder | 12, 16 | dribbling 15, ballcontrol 13, shortpassing 11, crossing 10, positioning 8, reactions 7, acceleration 7, vision 7, sprintspeed 6, finishing 6, stamina 5, longpassing 5 | +1 |
+| CM | 14 (and 13, 15) | shortpassing 17, ballcontrol 14, vision 13, longpassing 13, reactions 8, dribbling 7, positioning 6, stamina 6, standingtackle 5, interceptions 5, longshots 4, finishing 2 | 0 |
+| CAM | 18 (and 17, 19) | shortpassing 16, ballcontrol 15, vision 14, dribbling 13, positioning 9, reactions 7, finishing 7, longshots 5, acceleration 4, longpassing 4, sprintspeed 3, agility 3 | 0 |
+| winger | 23, 27 | dribbling 16, ballcontrol 14, finishing 10, crossing 9, positioning 9, shortpassing 9, reactions 7, acceleration 7, sprintspeed 6, vision 6, longshots 4, agility 3 | 0 |
+| ST | 25 (and 24, 26) | finishing 18, positioning 13, headingaccuracy 10, shotpower 10, ballcontrol 10, reactions 8, dribbling 7, strength 5, sprintspeed 5, shortpassing 5, acceleration 4, longshots 3, volleys 2 | 0 |
+
+- The weights are the ones FIFA has used for years. The bonuses are new to Claude; the files show them (a linear fit with a free constant, made to miss as few players as it can, gives +1.01 for goalkeepers and +1.88 for full-backs; whole points give every player).
+- **The five players it does not give:** 27251, 27254, 27263 and 27264, placeholders of team 114019 ("FIFA Twist", not a club league), every attribute 1 (one of them 27) and rated 1 where the sums give 2 or 3; and 259480, an attacking midfielder rated 83 whose sum is 82 (rounded from 81.63).
+- **A higher reputation carries 0 to 4 points more,** which nothing in the files explains: reputation 2, 240 players +0 and one +1; reputation 3, 656 +0, 106 +1, 2 +2; reputation 4, 53 +0, 117 +1, 2 +2; reputation 5, 22 +0, 73 +1, 4 +2, one +4. A made player has reputation 1.
+- **The six card numbers are exact for every one of the 21,623 players** with §3.2's weights. A goalkeeper's fifth number (`defspe`, his speed; §3.2 had "not checked") is 40% sprint speed and 60% acceleration, rounded half up; an outfield player's pace is 55 and 45.
+- **Every attribute of stock is 1 to 97.**
+
+**Potential by age** is read off the 16,983 players of the 34 men's club leagues, where the model players come from, not all players as §3.3 has it: 16: +20, 17: +19, 18: +17, 19: +15, 20: +12, 21: +11, 22: +9, 23: +7, 24: +6, 25: +5, 26: +3, 27 to 32: +2, 33 and 34: +3, 35: +4, 36 and 37: +5, 38 and 39: +6, 40: +7 (the median, the lower middle one of an even number; a younger player counts as 16, an older one as 40). Against §3.3 it is one more at 18, 19 and 21, and +2 where §3.3 has +1 at 29 and 30. An age is counted in whole years on 1 July 2026 from the birthdate as days from 14 Oct 1582 (§3.3's reading). No player of stock has a potential below his overall.
+
+**The pool:** 16,983 players of 611 teams (§4.2 has 16,991 and 612; §3.5 has 611). A men's club league is one of leagues.txt that is not a women's or an international one, of a nation with a country code in nations.txt: the 34 of §3.5's table. At each end it has players of every position rated 47 to 49 and 87 to 90.
+
+**A team's ratings are not in the files** (§7 said so). What was found:
+- The matchday twin is the same as the plain rating in all 611 club teams.
+- **The overall is built from the three lines:** from the stored attack, midfield and defence, (defence × defenders + midfield × midfielders + attack × attackers + goalkeeper) / 11, with the formation's own `defenders`, `midfielders` and `attackers` (halves where a place is shared, as a holding midfielder is), rounded, gives the overall exactly for 418 teams and within 1 point for 604 (98.9%).
+- **What the lines are made of is what is not known.** The best of many readings tried (means of the overalls by line, weighted by kind of place, rounded either way; the best players of a line; least squares on attributes) is the plain one: a line's rating is the mean overall of its places, rounded down (the back is places 1 to 8, midfield 9 to 19, up front 20 to 27).
+
+So `teamRatings` reads them that way, and the overall from those lines. **How well it fits the 611 teams** (exactly, and within 1 point): overall 291 (47.6%) and 556 (91.0%); defence 365 (59.7%) and 576 (94.3%); midfield 295 (48.3%) and 553 (90.5%); **attack 324 (53.0%) and 471 (77.1%): within 1 point for fewer than 9 teams in 10, which §4.3 asked the build to say.** The doc's plain mean of the eleven, rounded, was within 1 for 84%. Nothing waits for it: a made club's overall comes out at its rating by construction (below), and the dry run reads only the overall.
+
+### What was built
+
+- **The engine** (`ratings.ts`): the formulas above as data, `overallOf`, `cardNumbersOf`, `POTENTIAL_GAP` and `potentialFor`, `ageOn`, `moveToRating` (§4.2: the attributes of 3 percent or more, all by the same number of points, as few as it takes; a point moves the sum by less than a point of rating, so a number of points always hits the target, unless the attributes run into 1 or 99, when the lighter ones move one at a time), `teamRatings`, and the short names of the position codes.
+- **The pick** (`made-players.ts`): `modelPool` (the players of the men's club leagues by position and by what their attributes give, without the clubs the project makes, which can play in a league that counts: Egypt's is written as one); `pickModel`; `leagueRatings` and `filledIn` (§4.1); `placeTarget`; `rateSquad`; `refreshModels`.
+- **`addClub`:** a player with a model (`ClubPlayerSpec.model` and `rating`) takes §4.2's cells from the model (`MODEL_CELLS`), has his attributes moved to his rating, and his overall, card numbers and potential worked out; his international reputation is 1. Everything else is the like-player's, as before. The club's eight ratings are worked out from its eleven. A squad without models is written as before, ratings and all.
+- **The validator** (`validate-players.ts`, §4.6): [E] `player.attribute`, [W] `player.overall`, [W] `player.card`. Each holds in stock. **The overall rule holds only when it is scoped:** to players of reputation 1 or 2 rated above 1. Otherwise stock has 11 warnings: the nine players of reputation 3 to 5 with 2 or 4 points more, and two of the placeholders.
+- **The project** (`project/clubs.ts`): a design that makes clubs has a level (`Design.level`); a made club has the rating its players are rated for (`MadeClub.rating`) and whether Samer typed it (`ratingTyped`).
+- **The Import screen** (`ui/MakeClubs.tsx`): "Ratings like" with the 34 leagues, the figures it gives the clubs, a rating to type over on every made club ("Rate it so", "Take it back"), and, when a club is opened, its players: number, name, position, place, rating, potential, age, and "plays like" a player of the game and his club, with the model's own rating where his abilities were moved. A project made before 9 Dec 2026 has a button that rates its clubs: "Rate the players of these 20 clubs like ROSHN Saudi League".
+
+### Claude's, beyond the design
+
+- **The level** is a league of the game; a design that has none picked is rated like the league its own row in leagues.txt is made like. That is the Saudi Pro League for Egypt, which is Samer's answer. The choices are the 34 men's club leagues but those the project writes, the weakest first.
+- **Filled in evenly** is in whole hundredths of a place, rounded half up. Egypt's 20 from the Saudi league's 18: 78, 76, 75, 75, 74, 71, 69, 68, 67, 67, 67, 66, 65, 64, 63, 63, 63, 63, 61, 60.
+- **A target** is the club's rating plus the place's median (+0.70, −3.50, −8.60) plus a change of −2.00 to +2.00 from a 32-bit mix of the player's id, rounded half up and kept between 40 and 92. A further copy of a like-player is a reserve, as §4.1 says.
+- **The club comes out at its rating:** after that, the eleven's targets are nudged a point at a time, the player furthest below his mark first (or above it), until the club's overall worked out from them is its rating. The attack, midfield and defence are whatever the eleven give.
+- **Every made player gets a model,** the like-club's players who stay under their own names (a club with no squad list, a place the list has nobody for) included, so that every player is at his target.
+- **The pick by id** is a score for every free candidate from the made player's id, the highest winning ("rendezvous" hashing). So a pick does not move when other made players take other candidates: rated again for the same rating, a club gets the very same players. The first build counted from the id modulo the number of free players; in a browser pane that gave a club whose rating was typed and taken back some other players, and it was changed.
+- **When the rating stays, the players stay:** rating a club again keeps a player's model while his target is the same and the model is still free.
+- **When ratings change:** when clubs are made (only the new ones), on the button, when the level changes (every club whose rating was not typed and that is rated already), and when a rating is typed or taken back. Nothing else changes a club's players. A club made later is rated by its place in the order the clubs were made in; the others keep theirs. So an update of the real world (SMART.md §3) still never changes a club's players.
+- **A title update:** a model that players.txt no longer has, or who plays another position than the like-player now, is replaced when the project is built, picked the same way at the same rating. The build says so per club (`BuiltClub.remodelled`), and the export writes the new pick. The project keeps naming the old one until its club is rated again.
+- **Not touched:** `growthprofile`, `personality` and `modifier` stay the like-player's, as §4.2 has it; so do birthdate, contract, wage, release clause, join date and looks.
+
+### Egypt, from a copy of Samer's newest export (9 Dec 2026)
+
+`exports/compforge-20261208-161229/project.json`, read and never written. Run with the app's own code on the worktree's reference data. Before anything was rated, the copy built his export's `players.txt`, `teams.txt` and `teamplayerlinks.txt` byte for byte. Then all 20 clubs were rated like the Saudi league:
+
+| club | rating | attack | midfield | defence | players | their ratings |
+|---|---|---|---|---|---|---|
+| Pyramids | 78 | 80 | 78 | 79 | 32 | 68–80 |
+| Al Ahly | 76 | 77 | 77 | 76 | 36 | 67–79 |
+| Zamalek | 75 | 74 | 75 | 76 | 35 | 65–78 |
+| Ceramica Cleopatra | 75 | 75 | 75 | 75 | 33 | 64–78 |
+| Al Ittihad | 74 | 73 | 75 | 73 | 28 | 65–76 |
+| Modern Sport | 71 | 71 | 72 | 71 | 32 | 61–74 |
+| Al Mokawloon Al Arab | 69 | 71 | 69 | 69 | 28 | 59–71 |
+| National Bank of Egypt | 68 | 67 | 68 | 69 | 29 | 58–71 |
+| Smouha | 67 | 68 | 67 | 67 | 32 | 56–68 |
+| ZED | 67 | 68 | 67 | 68 | 36 | 57–69 |
+| Montakhab El Suez Petrojet | 67 | 67 | 67 | 67 | 34 | 57–69 |
+| Al Masry | 66 | 68 | 66 | 66 | 32 | 57–69 |
+| El Qanah | 65 | 68 | 65 | 66 | 31 | 54–68 |
+| Tala'ea El Gaish | 64 | 65 | 63 | 65 | 30 | 54–66 |
+| Wadi Degla | 63 | 64 | 63 | 63 | 32 | 53–65 |
+| El Sharkia Enppi | 63 | 64 | 64 | 64 | 28 | 54–65 |
+| Ghazl El Mahalla | 63 | 63 | 63 | 64 | 32 | 53–65 |
+| Asyut Petroleum | 63 | 66 | 63 | 63 | 30 | 53–66 |
+| Abou Qir | 61 | 62 | 61 | 62 | 23 | 56–64 |
+| El Gouna | 60 | 61 | 60 | 60 | 30 | 50–62 |
+
+- Every club's overall in teams.txt is its rating. All 623 players are at their targets, each with a model player of his own (623 different ones).
+- Validator: no error, two warnings, the two his export has (the names of the league and of the cup are not in FET yet). `compforge validate --clubs` on the export: no error, no warning, stock's 7 notes, over 22,246 players.
+- Dry run of two seasons: nothing to fix.
+- The export (27 files) was rebuilt by `npm run compforge -- export <its project.json>`: the 26 files the command line writes, byte for byte.
+
+### Checked
+
+By tests (engine: `ratings.test.ts`, `made-players.test.ts`, `validate-players.test.ts`; app: `ratings.test.ts` and the Import screen's), by the run above, and in a browser pane on a dev server of Claude's own (port 1436) with a copy of the same project: the button rated the 20 clubs; Al Ahly typed 80 and taken back was the same club again, model players and all; Ligue 2 as the level rated 19 clubs again (the 20th's figure did not change); an opened club listed its squad. The port's storage was emptied afterwards; Samer's window and project were not touched.
+
+**Not tried:** the files in FET and the made players in the game. **Not done:** each player's exact position and birthdate from his own page ("Ages too", not built); work rates (no column has them).
