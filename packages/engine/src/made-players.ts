@@ -245,13 +245,14 @@ function shapeOf(db: Db, like: number): ClubShape {
     if (i < SHEET_ELEVEN) eleven.push(id);
     if (id >= 0 && !slot.has(id)) slot.set(id, i);
   }
-  const squad = new Set<number>();
-  for (const r of links.rows) if (toInt(r[columnIndex(links, 'teamid')]) === like) squad.add(toInt(r[columnIndex(links, 'playerid')]));
+  const positionOf = positionsOf(players);
   const position = new Map<number, number>();
-  const [idAt, posAt] = [columnIndex(players, 'playerid'), columnIndex(players, 'preferredposition1')];
-  for (const r of players.rows) {
-    const id = toInt(r[idAt]);
-    if (squad.has(id)) position.set(id, toInt(r[posAt]));
+  const [linkTeam, linkPlayer] = [columnIndex(links, 'teamid'), columnIndex(links, 'playerid')];
+  for (const r of links.rows) {
+    if (toInt(r[linkTeam]) !== like) continue;
+    const id = toInt(r[linkPlayer]);
+    const at = positionOf.get(id);
+    if (at !== undefined) position.set(id, at);
   }
   const codes = Array.from({ length: SHEET_ELEVEN }, (_, i) => toInt(formation[columnIndex(formations, `position${i}`)]));
   const count = (name: string): number => Number(formation[columnIndex(formations, name)] ?? 0) || 0;
