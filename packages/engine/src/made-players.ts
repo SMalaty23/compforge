@@ -128,14 +128,31 @@ export function modelPool(db: Db, without: ReadonlySet<number> = new Set()): Mod
  * The model player of a made player (PLAYERS.md §4.2): among the free players of the pool with
  * his position and his target rating, the one his id picks; where nobody free has that rating,
  * among those nearest to it (both sides at once). Null when the pool has nobody of the position.
+ *
+ * His id gives every candidate a score, and the highest wins ("rendezvous" hashing). So the
+ * pick does not depend on who else is free: a player keeps his model as long as that player is
+ * free, whatever other made players take, and a club rated again for the same rating gets the
+ * same players back.
  */
 export function pickModel(pool: ModelPool, position: number, target: number, seed: number, used: ReadonlySet<number>): PoolPlayer | null {
   const ratings = pool.byRating.get(position);
   if (!ratings || ratings.size === 0) return null;
-  const free = (rating: number): number[] => (ratings.get(rating) ?? []).filter((id) => !used.has(id));
+  const key = mix32((seed ^ PICK_SALT) >>> 0);
+  const score = (id: number): number => mix32((key ^ Math.imul(id, 0x9e3779b1)) >>> 0);
   for (let d = 0; d <= 99; d++) {
-    const ids = d === 0 ? free(target) : [...free(target - d), ...free(target + d)].sort((a, b) => a - b);
-    if (ids.length > 0) return pool.players.get(ids[mix32((seed ^ PICK_SALT) >>> 0) % ids.length]!)!;
+    let best: number | null = null;
+    let bestScore = -1;
+    for (const rating of d === 0 ? [target] : [target - d, target + d]) {
+      for (const id of ratings.get(rating) ?? []) {
+        if (used.has(id)) continue;
+        const s = score(id);
+        if (s > bestScore || (s === bestScore && id < best!)) {
+          best = id;
+          bestScore = s;
+        }
+      }
+    }
+    if (best !== null) return pool.players.get(best)!;
   }
   return null;
 }

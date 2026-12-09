@@ -692,6 +692,11 @@
   background: var(--panel-deep);
 }
 
+/* An open club shows its whole squad: the list grows with it instead of scrolling inside its box. */
+.mk-made:has(details[open]) {
+  max-height: none;
+}
+
 .mk-squad .mk-num {
   width: 34px;
   text-align: right;

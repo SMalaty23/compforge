@@ -73,6 +73,18 @@ describe('the model player', () => {
     }
   });
 
+  it('stays his while it is free, whoever else is taken', () => {
+    for (const position of MAIN_POSITIONS) {
+      for (const seed of [88151, 88200, 90000]) {
+        const first = pickModel(pool, position, 64, seed, new Set())!;
+        const others = (pool.byRating.get(position)!.get(64) ?? []).filter((id) => id !== first.playerId);
+        expect(pickModel(pool, position, 64, seed, new Set(others.slice(0, Math.ceil(others.length / 2))))).toEqual(first);
+        expect(pickModel(pool, position, 64, seed, new Set(others))).toEqual(first);
+        expect(pickModel(pool, position, 64, seed, new Set([first.playerId]))!.playerId).not.toBe(first.playerId);
+      }
+    }
+  });
+
   it('is never one another made player has, and is the nearest rating when nobody free has the target', () => {
     const at88 = pool.byRating.get(5)!.get(88)!;
     const used = new Set<number>(at88);

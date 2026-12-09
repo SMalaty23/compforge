@@ -163,6 +163,16 @@ describe('the level and a club\'s rating', () => {
     expect(setClubRating(ctx, state, working, LEAGUE, 'test:n3', 0)).toEqual({ ok: false, why: 'A rating is a whole number from 1 to 99.' });
   });
 
+  it('typed and taken back, a club has the same players again, model players and all', () => {
+    const up = setClubRating(ctx, state, working, LEAGUE, 'test:n1', 80);
+    expect(up.ok).toBe(true);
+    if (!up.ok) return;
+    const n1 = (s: ProjectState): MadeClub => clubsOf(s).find((c) => c.source === 'test:n1')!;
+    expect(n1(up.state).spec.squad.map((p) => p.model)).not.toEqual(n1(state).spec.squad.map((p) => p.model));
+    const back = setClubRating(at(up.state).ctx, up.state, at(up.state).working, LEAGUE, 'test:n1', null);
+    expect(back.ok && n1(back.state)).toEqual(n1(state));
+  });
+
   it('rates the clubs of a project made before 9 Dec 2026, and leaves them alone once they are rated', () => {
     const before = asBefore(state);
     const plan = planClubs(at(before).ctx, before, clubsWorld(), at(before).working, LEAGUE)!;
