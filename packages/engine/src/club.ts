@@ -48,6 +48,9 @@
 import { columnIndex, replaceTables, type Db, type Table } from './db.ts';
 import { paintedKitRows, type ClubKits } from './kits.ts';
 import type { Model } from './model.ts';
+import {
+  ageOn, ATTRIBUTES, attributesOf, cardNumbersOf, CARD_NUMBERS, moveToRating, overallOf, potentialFor, TEAM_RATING_COLUMNS, teamRatings, type ElevenPlace,
+} from './ratings.ts';
 import { SETTING_KINDS, TASK_COL, TASKS } from './schema.ts';
 import { toInt } from './util.ts';
 
@@ -185,7 +188,7 @@ export interface PlayerName {
 }
 
 export interface ClubPlayerSpec {
-  /** `playerid` of a player of the like-club: this player is a copy of him. */
+  /** `playerid` of a player of the like-club: this player is a copy of him, and takes his place on the team sheet. */
   like: number;
   /** The new player's own id. */
   playerId: number;
@@ -195,7 +198,25 @@ export interface ClubPlayerSpec {
   name?: PlayerName;
   /** `nationid` of his country. Left out, the like-player's. */
   nationality?: number;
+  /**
+   * `playerid` of his model player (PLAYERS.md §4.2): a player of the game of the like-player's
+   * main position, whose abilities he takes, moved to `rating`. Left out, he has the
+   * like-player's abilities, as every made player had until 9 Dec 2026.
+   */
+  model?: number;
+  /** His rating, 1 to 99: his attributes are moved so that his position's sum gives it. Given with `model`, and only with it. */
+  rating?: number;
 }
+
+/**
+ * The cells a made player takes from his model player (PLAYERS.md §4.2): how he plays. His
+ * attributes, skill moves, weak foot, foot, traits, roles, other positions, height and weight.
+ */
+export const MODEL_CELLS: readonly string[] = [
+  ...ATTRIBUTES, 'skillmoves', 'skillmoveslikelihood', 'weakfootabilitytypecode', 'preferredfoot', 'trait1', 'trait2', 'icontrait1', 'icontrait2',
+  'role1', 'role2', 'role3', 'role4', 'role5', 'role6', 'role7', 'role8', 'role9',
+  'preferredposition2', 'preferredposition3', 'preferredposition4', 'preferredposition5', 'preferredposition6', 'preferredposition7', 'height', 'weight',
+];
 
 export interface ClubSpec {
   /** The new club's id. New clubs are numbered from 20000 (CLAUDE.md §4B). */
@@ -378,6 +399,11 @@ function plan(db: Db, spec: ClubSpec): Table[] {
     const sameNumber = numbers.get(p.number);
     if (sameNumber !== undefined) fail(`${at}: number ${p.number} is already worn by player ${sameNumber} of the squad`);
     if (p.nationality !== undefined && (!isInt(p.nationality) || p.nationality < 0)) fail(`${at}: the country must be a nation id, got ${JSON.stringify(p.nationality)}`);
+    if ((p.model === undefined) !== (p.rating === undefined)) fail(`${at}: a model player and a rating go together; give both or neither`);
+    if (p.model !== undefined) {
+      if (!isInt(p.model) || !playerRows.has(p.model)) fail(`${at}: his model player ${JSON.stringify(p.model)} is not in players.txt`);
+      if (!isInt(p.rating) || p.rating < 1 || p.rating > 99) fail(`${at}: his rating must be 1 to 99, got ${JSON.stringify(p.rating)}`);
+    }
     let named: Required<PlayerName> | undefined;
     if (p.name !== undefined) {
       if (typeof p.name !== 'object' || p.name === null) fail(`${at}: "name" must be an object with a first and a last name`);
@@ -390,7 +416,7 @@ function plan(db: Db, spec: ClubSpec): Table[] {
     newIds.add(p.playerId);
     numbers.set(p.number, p.playerId);
     if (!copyOf.has(p.like)) copyOf.set(p.like, p.playerId);
-    return { like: p.like, playerId: p.playerId, number: p.number, nationality: p.nationality, name: named };
+    return { like: p.like, playerId: p.playerId, number: p.number, nationality: p.nationality, name: named, model: p.model, rating: p.rating };
   });
 
   // ---- the team sheet: who stands where ----
@@ -546,7 +572,7 @@ function plan(db: Db, spec: ClubSpec): Table[] {
     nationality: column(players, 'nationality'), headAsset: column(players, 'headassetid'),
   };
   const head = GENERIC_HEAD.map(([col, value]) => [column(players, col), value] as const);
-  const newPlayers = entries.map((p) => {
+  const newPlayers = entries.map((p, i) => {
     const row = [...playerRows.get(p.like)!];
     row[playerAt] = String(p.playerId);
     if (p.name !== undefined) {
@@ -559,8 +585,28 @@ function plan(db: Db, spec: ClubSpec): Table[] {
     if (p.nationality !== undefined) row[at.nationality] = String(p.nationality);
     row[at.headAsset] = String(p.playerId);
     for (const [col, value] of head) row[col] = value;
+    if (p.model !== undefined) fromModel(players, row, playerRows.get(p.model)!, p.rating!, `player ${i + 1} of the squad (${p.playerId})`);
     return row;
   });
+
+  // ---- the club's ratings, from its eleven, when its players are rated (PLAYERS.md §4.3) ----
+  if (entries.some((p) => p.model !== undefined)) {
+    const overallAt = column(players, 'overallrating');
+    const ratingOf = new Map(newPlayers.map((r) => [toInt(r[playerAt]), toInt(r[overallAt])]));
+    const eleven: ElevenPlace[] = [];
+    for (let i = 0; i < SHEET_ELEVEN; i++) {
+      const overall = ratingOf.get(toInt(sheet[sheetAt[i]!]));
+      const position = toInt(formation[columnIndex(formations, `position${i}`)]);
+      if (overall !== undefined && !Number.isNaN(position)) eleven.push({ position, overall });
+    }
+    if (eleven.length > 0) {
+      const line = (name: string): number => Number(formation[columnIndex(formations, name)] ?? 0) || 0;
+      const rated = teamRatings(eleven, { defenders: line('defenders'), midfielders: line('midfielders'), attackers: line('attackers') });
+      for (const [key, columns] of Object.entries(TEAM_RATING_COLUMNS) as [keyof typeof rated, readonly string[]][]) {
+        for (const name of columns) team[column(teams, name)] = String(rated[key]);
+      }
+    }
+  }
 
   // ---- teamplayerlinks: the squad in the order of the sheet ----
   const byId = new Map(entries.map((p) => [p.playerId, p]));
@@ -598,6 +644,33 @@ function plan(db: Db, spec: ClubSpec): Table[] {
   if (newPlayers.length > 0) out.push({ ...players, rows: insertByKey(players.rows, newPlayers, playerAt) });
   if (newNames.length > 0) out.push({ ...names, rows: [...names.rows, ...newNames] });
   return out;
+}
+
+/**
+ * A made player's row with his model player's abilities (PLAYERS.md §4.2), in place: the cells of
+ * `MODEL_CELLS` from the model's row, his attributes moved so that the like-player's main
+ * position rates him `rating`, and what the attributes give worked out from them: his overall,
+ * his six card numbers and his potential (his rating plus the usual for his age). Everything
+ * else stays the like-player's (names, number, country, face, birthdate, contract, looks), and
+ * his international reputation is 1.
+ */
+function fromModel(players: Table, row: string[], model: readonly string[], rating: number, who: string): void {
+  const positionAt = column(players, 'preferredposition1');
+  const position = toInt(row[positionAt]);
+  const modelPosition = toInt(model[positionAt]);
+  if (modelPosition !== position) fail(`${who}: his model player ${model[column(players, 'playerid')]} plays position ${modelPosition}, and the like-player he stands for plays ${position}`);
+  for (const name of MODEL_CELLS) {
+    const at = column(players, name);
+    row[at] = model[at] ?? '';
+  }
+  const moved = moveToRating(attributesOf(players, row), position, rating);
+  if (moved === null || overallOf(moved, position) !== rating) fail(`${who}: the abilities of his model player cannot be brought to a rating of ${rating}`);
+  for (const name of ATTRIBUTES) row[column(players, name)] = String(moved[name]);
+  row[column(players, 'overallrating')] = String(rating);
+  const cards = cardNumbersOf(moved, position);
+  for (const card of CARD_NUMBERS) row[column(players, card)] = String(cards[card]);
+  row[column(players, 'potential')] = String(potentialFor(rating, ageOn(toInt(row[column(players, 'birthdate')]))));
+  row[column(players, 'internationalrep')] = '1';
 }
 
 /** The four kinds of player a squad list knows. */
