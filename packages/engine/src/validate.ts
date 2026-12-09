@@ -22,6 +22,7 @@ import { fmt, plural, toInt } from './util.ts';
 import { validateDb, type DbLookup } from './validate-db.ts';
 import { validateEntry } from './validate-entry.ts';
 import { validateKnockout } from './validate-knockout.ts';
+import { validatePlayers } from './validate-players.ts';
 import { validateTables } from './validate-tables.ts';
 
 export type Severity = 'error' | 'warn' | 'info';
@@ -52,7 +53,9 @@ export type IssueCode =
   // database
   | 'name.missing' | 'league.missing' | 'league.empty' | 'league.clubs' | 'team.missing' | 'team.missing-special'
   // the tables of the database themselves
-  | 'db.duplicate-id' | 'db.row-missing' | 'db.ref-missing' | 'squad.outside' | 'squad.twice' | 'squad.two-clubs';
+  | 'db.duplicate-id' | 'db.row-missing' | 'db.ref-missing' | 'squad.outside' | 'squad.twice' | 'squad.two-clubs'
+  // the players themselves (validate-players.ts, PLAYERS.md)
+  | 'player.attribute' | 'player.overall' | 'player.card';
 
 export interface Issue {
   sev: Severity;
@@ -109,7 +112,10 @@ export function validate(model: Model, opts: ValidateOptions = {}): Issue[] {
   checkCatalog(model, add);
   if (opts.db) {
     validateDb(model, opts.db, opts.nameOverrides, add);
-    if (opts.db.tables) validateTables(model, opts.db.tables, add);
+    if (opts.db.tables) {
+      validateTables(model, opts.db.tables, add);
+      validatePlayers(opts.db.tables, add);
+    }
   }
   return issues;
 }
