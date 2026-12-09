@@ -309,6 +309,8 @@ describe('Import screen: making the clubs the game does not have', () => {
   })();
   const saudi = leagueName(ctx, 350);
   const likeOf = (state: ProjectState, source: string): string => teamName(ctx, state.designs[0]!.clubs!.find((c) => c.source === source)!.spec.like);
+  /** The rating a made club's players are rated for (PLAYERS.md §4.1). */
+  const ratedOf = (state: ProjectState, source: string): number => state.designs[0]!.clubs!.find((c) => c.source === source)!.rating!;
   /** The rival a made club has in teams.txt, by name: its own, or the like-club's when it has none. */
   const rivalOf = (state: ProjectState, source: string): string => {
     const clubs = state.designs[0]!.clubs!;
@@ -337,7 +339,8 @@ describe('Import screen: making the clubs the game does not have', () => {
     expect(html).toMatch(new RegExp(`aria-label="The club of the game Delta Stars is made like"><option value="${strongest.id}" selected="">[^<]+ · ${strongest.overall}</option>`));
     expect(html.match(/<select aria-label="The club of the game [^"]+ is made like">/g)).toHaveLength(4);
     expect(words).toContain(`The clubs are in the order of the table of 2026/27 after 3 games, laid over the clubs of ${saudi} from the strongest down (the number is the club's rating).`);
-    expect(words).toContain("A made club keeps the like-club's stadium, city, kits, crest, ratings and tactics; its players have the like-club's abilities and looks, with generic faces. "
+    expect(words).toContain(`A made club keeps the like-club's stadium, city, kits, crest and tactics. Its rating comes from ${saudi}, and each of its players plays like a real player of `
+      + "his position at his rating; their looks are the like-players', with generic faces. "
       + "Its place of last season is read from 2025/26; a club that is not in that table keeps the like-club's.");
     expect(html).toMatch(/<button type="button" class="imp-btn is-primary">Make these 4 clubs<\/button>/);
     // The squads are read: nothing to wait for.
@@ -377,8 +380,10 @@ describe('Import screen: making the clubs the game does not have', () => {
     const players = made.designs[0]!.clubs!.reduce((n, c) => n + c.spec.squad.length, 0);
     expect(words).toContain(`4 clubs made by CompForge : team ids 20000 to 20003, ${players} players. They are in its league , and an export writes them into the tables for FET.`);
     expect(html).toContain(`<a href="${builderHref('d1')}">its league</a>`);
-    expect(words).toContain(`Delta Stars DEL team 20000 · like ${likeOf(made, 'test:n2')} · rival ${rivalOf(made, 'test:n2')} (not picked) · 23 players: 16 of its list, 7 the like-club's`);
-    expect(words).toContain(`Canal Bank of Sinai CAN team 20003 · like ${likeOf(made, 'test:n3')} · rival ${rivalOf(made, 'test:n3')} (not picked) · 20 players, the like-club's`);
+    expect(words).toContain(`Delta Stars DEL rated ${ratedOf(made, 'test:n2')} · team 20000 · like ${likeOf(made, 'test:n2')} · rival ${rivalOf(made, 'test:n2')} (not picked) `
+      + "· 23 players: 16 of its list, 7 the like-club's");
+    expect(words).toContain(`Canal Bank of Sinai CAN rated ${ratedOf(made, 'test:n3')} · team 20003 · like ${likeOf(made, 'test:n3')} · rival ${rivalOf(made, 'test:n3')} (not picked) `
+      + "· 20 players, the like-club's names");
     // Where each finished last season, as the source has it.
     expect(words).toContain('Last season: 1st, the champions.');
     expect(words).toContain('Last season: 3rd.');
@@ -418,13 +423,42 @@ describe('Import screen: making the clubs the game does not have', () => {
     const picked = setRival(workingCtx(working), made, 'd1', 'test:n1', 20002);
     const html = page(address, picked, nile, squads);
     const words = visibleText(html);
-    expect(words).toContain(`Nile City NCY team 20001 · like ${likeOf(picked, 'test:n1')} · rival Delta Port · 26 players`);
-    expect(words).toContain(`Delta Port DET team 20002 · like ${likeOf(picked, 'test:n4')} · rival Nile City (not picked) · 23 players`);
+    expect(words).toContain(`Nile City NCY rated ${ratedOf(picked, 'test:n1')} · team 20001 · like ${likeOf(picked, 'test:n1')} · rival Delta Port · 26 players`);
+    expect(words).toContain(`Delta Port DET rated ${ratedOf(picked, 'test:n4')} · team 20002 · like ${likeOf(picked, 'test:n4')} · rival Nile City (not picked) · 23 players`);
     expect(list(html, 'Nile City').filter((o) => o.includes('*'))).toEqual(['20002* Delta Port']);
     expect(list(html, 'Delta Port')[0]).toBe('* Not picked: Nile City, which has it as its rival');
     // A club of the game that was picked from outside the league is on the list too.
     const outside = setRival(workingCtx(working), made, 'd1', 'test:n1', 605);
     expect(list(page(address, outside, nile, squads), 'Nile City').filter((o) => o.includes('*'))).toEqual([`605* ${teamName(ctx, 605)}`]);
+  });
+
+  it('says which league the made clubs are rated like, and the rating of each (PLAYERS.md)', () => {
+    const html = page(address, made, nile, squads);
+    const words = visibleText(html);
+    const figures = made.designs[0]!.clubs!.map((c) => c.rating);
+    expect(html).toMatch(new RegExp(`<select aria-label="The league of the game the made clubs are rated like">.*<option value="350" selected="">${saudi} · 60–78</option>`));
+    expect(words).toContain('Ratings like');
+    expect(words).toContain('the league its row is made like');
+    expect(words).toContain(`The made clubs take the team ratings of ${saudi}, strongest first, in the order they were made in (${figures.join(', ')}).`);
+    expect(words).toContain('A player plays like a real player of his position at his rating, and no two made players have the same one.');
+    // Each club has its rating to type over, with what it is.
+    const inputs = [...html.matchAll(/<input[^>]*aria-label="The rating of ([^"]+)"[^>]*>/g)];
+    expect(inputs.map((m) => m[1])).toEqual(['Delta Stars', 'Nile City', 'Delta Port', 'Canal Bank of Sinai']);
+    expect(inputs[0]![0]).toContain(`value="${figures[0]}"`);
+    expect(inputs[0]![0]).toContain('type="number"');
+    expect(words).toContain('Rate it so what the level gives its place');
+    // Nothing waits to be rated.
+    expect(words).not.toContain('still copies of the like-club');
+  });
+
+  it('offers to rate the players of clubs made before 9 Dec 2026, which are copies of the like-club\'s', () => {
+    const before = { ...made, designs: made.designs.map((d) => ({ ...d, clubs: d.clubs?.map(({ rating: _r, ratingTyped: _t, ...c }) => ({ ...c, spec: { ...c.spec, squad: c.spec.squad.map(({ model: _m, rating: _p, ...p }) => p) } })) })) } as ProjectState;
+    const html = page(address, before, nile, squads);
+    const words = visibleText(html);
+    expect(words).toContain(`The players of all 4 clubs are still copies of the like-club's players, each with one ${saudi} player's exact abilities.`);
+    expect(html).toContain(`<button type="button" class="imp-btn is-primary">Rate the players of these 4 clubs like ${saudi}</button>`);
+    expect(words).toContain(`Delta Stars DEL not rated · team 20000`);
+    expect(words).toContain('its players are not rated yet');
   });
 
   it('lets a club that was not in the league last season take the place of a club that has left it', () => {

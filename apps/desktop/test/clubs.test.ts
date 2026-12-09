@@ -572,7 +572,7 @@ describe('a made club that takes the place of a club that has left the league', 
     for (const id of ['n1', 'n2', 'n3']) expect(club(picked, id)).toBe(club(state, id));
     const { lastAs: _from, ...rest } = club(picked, 'n4');
     expect({ ...rest, spec: (({ lastPosition: _place, ...spec }) => spec)(rest.spec) }).toEqual(club(state, 'n4'));
-    expect(Object.keys(club(picked, 'n4'))).toEqual(['source', 'spec', 'lastAs', 'names', 'notes']);
+    expect(Object.keys(club(picked, 'n4'))).toEqual(['source', 'spec', 'lastAs', 'rating', 'names', 'notes']);
 
     const plan = rows(picked);
     expect(plan.made[2]).toMatchObject({ source: 'test:n4', lastPlace: 4, lastInFile: 4, lastOwn: false, lastFrom: OASIS });
@@ -667,7 +667,7 @@ describe('a made club that takes the place of a club that has left the league', 
     expect(lastSeason(less)).toEqual([20001, 20003, -1, 20002]);
     // A rival that is picked afterwards leaves it alone.
     expect(club(setRival(at(picked).ctx, picked, 'd1', 'test:n4', 20001), 'n4')).toMatchObject({ rival: 20001, lastAs: 'test:n5' });
-    expect(Object.keys(club(setRival(at(picked).ctx, picked, 'd1', 'test:n4', 20001), 'n4'))).toEqual(['source', 'spec', 'rival', 'lastAs', 'names', 'notes']);
+    expect(Object.keys(club(setRival(at(picked).ctx, picked, 'd1', 'test:n4', 20001), 'n4'))).toEqual(['source', 'spec', 'rival', 'lastAs', 'rating', 'names', 'notes']);
 
     const gone = unmakeClubs(at(picked).ctx, picked, 'd1', new Set(['test:n4']));
     expect(lastSeason(gone)).toEqual([20001, 20003, 20000, -1]);
@@ -730,7 +730,7 @@ describe('a project that makes clubs', () => {
   it('writes them into the tables, into the league of their design', () => {
     const { working } = at(state);
     expect(working.clubs).toEqual(clubsOf(state).map((c) => ({
-      design: 'd1', source: c.source, teamId: c.spec.teamId, name: c.names.full, like: c.spec.like, players: c.spec.squad.length, leagueId: 1336, error: null,
+      design: 'd1', source: c.source, teamId: c.spec.teamId, name: c.names.full, like: c.spec.like, players: c.spec.squad.length, leagueId: 1336, error: null, remodelled: [],
     })));
     expect(working.db.leagueSizes!.get(1336)).toBe(4);
     for (const id of [20000, 20001, 20002, 20003]) expect(working.db.teamIds!.has(id)).toBe(true);

@@ -8,10 +8,11 @@
  * export would write. The source model is never changed (CLAUDE.md section 0.2).
  */
 import {
-  addClub, addCompetition, addLeague, addNation, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, nodePath, prepareExport, replaceTables,
+  addClub, addCompetition, addLeague, addNation, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, modelPool, nodePath, prepareExport, refreshModels,
+  replaceTables,
   resolvePath, serialize, stringsToAdd, teamNameStrings, toInt, totalLinesChanged,
   type ClubSpec, type CompdataFiles, type Db, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation, type PoolClub,
-  type SimplifyEffect, type Table,
+  type ReplacedModel, type SimplifyEffect, type Table,
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { buildOrder, changesNothing, extraNamesOf, partsOf, specOf, type MadeClub, type ProjectState, type Simplification } from './design.ts';
@@ -62,6 +63,11 @@ export interface BuiltClub {
   leagueId: number | null;
   /** Why it is not written, in the engine's words. */
   error: string | null;
+  /**
+   * Its players whose model player the files no longer have (a title update took him out), each
+   * with the one picked in his place for this build (PLAYERS.md §4.4).
+   */
+  remodelled: ReplacedModel[];
 }
 
 /** The clubs one competition of a design adds to nations' pools (ENTRY.md §2.10): rows of teamnationlinks.txt under its own list. */
@@ -334,13 +340,17 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
   const clubs: BuiltClub[] = [];
   // A club that came up or went down between two leagues of the project finished last season in the other one (`MadeClub.lastIn`).
   const leagueOfDesign = new Map(state.designs.map((d) => [d.id, leagueIdOf(d)]));
-  const specs = toMake.flatMap((m) => {
+  const toWrite = toMake.flatMap((m) => {
     if (m.leagueId === null) return [];
     const { lastLeagueId: _was, ...spec } = m.club.spec;
     const last = m.club.lastIn === undefined ? null : leagueOfDesign.get(m.club.lastIn) ?? null;
     const written = last !== null && last !== m.leagueId && db.leagueIds?.has(last) !== false;
     return [{ ...spec, leagueId: m.leagueId, ...(written ? { lastLeagueId: last } : {}) }];
   });
+  // A model player the files no longer have is replaced for this build, the same way he was picked (PLAYERS.md §4.4).
+  const before = db;
+  const refreshed = refreshModels(before, toWrite, () => modelPool(before, new Set(toWrite.map((s) => s.teamId))));
+  const specs = refreshed.specs;
   const made = withClubs(base.db, db, specs, [...moved]);
   db = made.db;
   let at = 0;
@@ -350,6 +360,7 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     clubs.push({
       design, source: club.source, teamId: club.spec.teamId, name: club.names.full, like: club.spec.like,
       players: Array.isArray(club.spec.squad) ? club.spec.squad.length : 0, leagueId, error,
+      remodelled: refreshed.replaced.filter((r) => r.teamId === club.spec.teamId),
     });
     if (spec === null || error !== null) continue;
     operations.push({ op: 'addClub', spec });

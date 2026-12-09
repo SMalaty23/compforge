@@ -26,7 +26,9 @@
  * world database. Pure: the world arrives as data, the game is the context every screen reads.
  */
 import {
-  clubFromWorld, columnIndex, fcNations, FIRST_NEW_PLAYER_ID, FIRST_NEW_TEAM_ID, freeIds, latestSeason, mappedTeam, missingClubTables, toInt, usedPlayerIds, usedTeamIds,
+  ageOn, clubFromWorld, clubLeagueIds, columnIndex, fcNations, filledIn, FIRST_NEW_PLAYER_ID, FIRST_NEW_TEAM_ID, freeIds, latestSeason, leagueRatings, mappedTeam,
+  missingClubTables, modelPool, namesOfPlayers, POSITION_NAMES, rateSquad, squadPlaces, toInt, usedPlayerIds, usedTeamIds,
+  type ModelPool, type SquadPlace,
   type WorldClub, type WorldCompetition, type WorldData, type WorldSeason,
 } from '@compforge/engine';
 import { cached, type Ctx } from '../model/context.ts';
@@ -112,6 +114,14 @@ export interface MadeRow {
   notes: string[];
   /** Why it is not written into the tables, or null. */
   error: string | null;
+  /** The rating its players are rated for (PLAYERS.md §4.1); null while they are copies of the like-club's. */
+  rating: number | null;
+  /** True when Samer typed it. */
+  ratingTyped: boolean;
+  /** What the level gives it by its place in the order the clubs were made in; null without a level. */
+  levelRating: number | null;
+  /** Its overall in teams.txt as the project writes it: worked out from its eleven once its players are rated, else the like-club's. */
+  overall: number | null;
 }
 
 export interface ClubsPlan {
@@ -136,6 +146,12 @@ export interface ClubsPlan {
   toReview: number;
   /** The clubs of the like league, strongest first: what a club can be made like. */
   choices: LikeChoice[];
+  /** The league of the game the made clubs are rated like (PLAYERS.md §4.1), and whether it was picked or is the league the row is made like. */
+  level: (LevelChoice & { picked: boolean }) | null;
+  /** The leagues it can be rated like, the weakest first. */
+  levels: LevelChoice[];
+  /** Made clubs whose players are not rated yet: copies of the like-club's, as every made club's were until 9 Dec 2026. */
+  unrated: number;
 }
 
 const byStrength = (a: LikeChoice, b: LikeChoice): number => (b.overall ?? -1) - (a.overall ?? -1) || a.id - b.id;
@@ -233,7 +249,8 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
   const rule = rivalRule(ctx, mine);
   const likeRival = rivals(ctx);
   const lastOf = lastOfMade(ctx, world, comp, mine, { state, design: design.id });
-  const made: MadeRow[] = mine.map((club) => {
+  const figures = levelFigures(ctx, working, design);
+  const made: MadeRow[] = mine.map((club, at) => {
     const squad = Array.isArray(club.spec.squad) ? club.spec.squad : [];
     // The like-club's own rival: what teams.txt keeps when the club has none of its own.
     const kept = likeRival.get(club.spec.like);
@@ -252,6 +269,8 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
       rival: written === undefined ? null : { id: written, name: nameOf(written), picked: club.rival !== undefined && club.rival === club.spec.rival },
       unpicked: without ? { id: without.team, name: nameOf(without.team), by: without.by } : likes === undefined ? null : { id: likes, name: nameOf(likes), by: 'like-club' },
       notes: club.notes, error: built.get(club.source)?.error ?? null,
+      rating: club.rating ?? null, ratingTyped: club.ratingTyped === true, levelRating: figures[at] ?? null,
+      overall: ctx.teams.get(club.spec.teamId)?.overall ?? null,
     };
   });
 
@@ -261,6 +280,8 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
   const rivalChoices = [...inLeague].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'en') || a.id - b.id);
 
   const last = lastTable(comp);
+  const levels = levelChoices(ctx, working);
+  const levelNow = levelOf(ctx, working, design);
   return {
     design: design.id, leagueId,
     likeLeague: likeLeagueId === null ? null : { id: likeLeagueId, name: leagueName(ctx, likeLeagueId) },
@@ -270,6 +291,8 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
     lastSeason: last?.season.label ?? null,
     lastGroups: last ? groupsInWords(last.groups) : '',
     toMake, made, rivalChoices, lastFree: lastOf.free, toReview, choices,
+    level: levelNow === null ? null : { ...(levels.find((l) => l.id === levelNow) ?? { id: levelNow, name: leagueName(ctx, levelNow), ratings: [] }), picked: design.level === levelNow },
+    levels, unrated: mine.filter((c) => !isRated(c)).length,
   };
 }
 
@@ -468,10 +491,11 @@ export function lastOfMade(ctx: Ctx, world: WorldData, comp: WorldCompetition, c
 
 /** A made club with its keys in the order the project file has them. */
 export function inOrder(club: MadeClub): MadeClub {
-  const { source, spec, rival, lastAs, lastIn, kitMaker, sponsor, names, notes } = club;
+  const { source, spec, rival, lastAs, lastIn, kitMaker, sponsor, rating, ratingTyped, names, notes } = club;
   return {
     source, spec, ...(rival !== undefined ? { rival } : {}), ...(lastAs !== undefined ? { lastAs } : {}), ...(lastIn !== undefined ? { lastIn } : {}),
-    ...(kitMaker !== undefined ? { kitMaker } : {}), ...(sponsor !== undefined ? { sponsor } : {}), names, notes,
+    ...(kitMaker !== undefined ? { kitMaker } : {}), ...(sponsor !== undefined ? { sponsor } : {}),
+    ...(rating !== undefined ? { rating, ...(ratingTyped ? { ratingTyped } : {}) } : {}), names, notes,
   };
 }
 
@@ -551,7 +575,11 @@ function unseated(design: Design, teams: ReadonlySet<number>): Design {
 }
 
 export type MakeResult =
-  | { ok: true; state: ProjectState; made: number; failed: { name: string; why: string }[] }
+  | {
+    ok: true; state: ProjectState; made: number; failed: { name: string; why: string }[];
+    /** Why the clubs that were made are not rated (their players are then copies of the like-club's), when they are not. */
+    unrated?: string;
+  }
   | { ok: false; why: string };
 
 /**
@@ -640,7 +668,10 @@ export function makeClubs(
     // They are no longer left out, so the note of the import does not list them.
     ...(d.imported ? { imported: { ...d.imported, flagged: d.imported.flagged.filter((f) => !madeNow.has(f.id)) } } : {}),
   } as Design, made));
-  return { ok: true, state: next, made: made.length, failed };
+  // Their players are rated like the level at once (PLAYERS.md §4). The clubs made before keep theirs.
+  const rated = rateClubs(ctx, next, working, design.id, madeNow);
+  if (!rated.ok) return { ok: true, state: next, made: made.length, failed, unrated: rated.why };
+  return { ok: true, state: rated.state, made: made.length, failed };
 }
 
 /**
@@ -662,5 +693,215 @@ export function unmakeClubs(ctx: Ctx, state: ProjectState, designId: string, sou
       ...(kept.length > 0 ? { clubs: kept } : {}),
       ...(d.imported ? { imported: { ...d.imported, flagged } } : {}),
     } as Design, new Set(out.map((c) => c.spec.teamId)));
+  });
+}
+
+// ---- How good a made league, its clubs and their players are (PLAYERS.md §4) ----
+
+/** A league of the game a made league can be rated like, with its clubs' ratings, strongest first. */
+export interface LevelChoice {
+  id: number;
+  name: string;
+  ratings: number[];
+}
+
+/**
+ * The leagues of the game a made league can be rated like: the men's club leagues (PLAYERS.md
+ * §3.5), but for the leagues this project writes, by how strong their clubs are, the weakest first.
+ */
+export function levelChoices(ctx: Ctx, working: Pick<Working, 'leagues'>): LevelChoice[] {
+  return cached(ctx, 'clubs:levels', () => {
+    const written = new Set(working.leagues.map((l) => l.leagueId));
+    const mean = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
+    return clubLeagueIds(ctx.db)
+      .filter((id) => !written.has(id))
+      .map((id) => ({ id, name: leagueName(ctx, id), ratings: leagueRatings(ctx.db, id) }))
+      .filter((l) => l.ratings.length >= 2)
+      .sort((a, b) => mean(a.ratings) - mean(b.ratings) || a.id - b.id);
+  });
+}
+
+/**
+ * The league a design's made clubs are rated like: the one picked for it, else the league its
+ * own row is made like (Egypt: the Saudi Pro League, Samer, 9 Dec 2026). Null when neither is a
+ * league of the game with clubs.
+ */
+export function levelOf(ctx: Ctx, working: Pick<Working, 'leagues'>, design: Design): number | null {
+  const choices = new Set(levelChoices(ctx, working).map((l) => l.id));
+  if (design.level !== undefined && choices.has(design.level)) return design.level;
+  const like = working.leagues.find((l) => l.design === design.id)?.spec?.like;
+  return like !== undefined && choices.has(like) ? like : null;
+}
+
+/**
+ * What the level gives each made club of a design (PLAYERS.md §4.1): the level's team ratings,
+ * strongest first, in the order the clubs were made in, filled in evenly when the two leagues
+ * have another number of clubs. Empty when the design has no level.
+ */
+export function levelFigures(ctx: Ctx, working: Pick<Working, 'leagues'>, design: Design): number[] {
+  const level = levelOf(ctx, working, design);
+  return level === null ? [] : filledIn(leagueRatings(ctx.db, level), (design.clubs ?? []).length);
+}
+
+
+/** True when every player of a made club is rated, for the rating the club has. */
+export function isRated(club: MadeClub): boolean {
+  const squad = Array.isArray(club.spec.squad) ? club.spec.squad : [];
+  return club.rating !== undefined && squad.length > 0 && squad.every((p) => p.model !== undefined && p.rating !== undefined);
+}
+
+export type RateResult = { ok: true; state: ProjectState; rated: number } | { ok: false; why: string };
+
+/** The teams of the clubs a project makes: their players are no model players. */
+function madeTeams(state: ProjectState): Set<number> {
+  return new Set(madeClubsOf(state).map((c) => c.spec.teamId));
+}
+
+/**
+ * Rate made clubs of a design (PLAYERS.md §4): every club `only` names (all of them, left out)
+ * gets the rating it is to have, and its players targets and model players for it (`rateSquad`).
+ * That is the rating Samer typed for it, else what the level gives its place; `typed` types one
+ * (a number) or takes it back (null). A model player is never one another made player of the
+ * project has. A club that is rated for its rating already keeps its players as they are, model
+ * players and all. Needs the squads.
+ */
+export function rateClubs(
+  ctx: Ctx, state: ProjectState, working: Pick<Working, 'leagues'>, designId: string, only?: ReadonlySet<string>, typed: ReadonlyMap<string, number | null> = new Map(),
+): RateResult {
+  const design = state.designs.find((d) => d.id === designId);
+  const clubs = design?.clubs ?? [];
+  if (!design || clubs.length === 0) return { ok: false, why: 'This design makes no clubs.' };
+  const missing = missingClubTables(ctx.db);
+  if (missing.length > 0) {
+    return { ok: false, why: `Rating players reads the squad tables, and ${missing.map((m) => `${m}.txt`).join(', ')} ${missing.length === 1 ? 'is' : 'are'} not read yet.` };
+  }
+  const figures = levelFigures(ctx, working, design);
+  let pool: ModelPool | null = null;
+  // Who has which model player now, project-wide: a club's own are free for itself.
+  const owner = new Map<number, number>();
+  for (const club of madeClubsOf(state)) for (const p of Array.isArray(club.spec.squad) ? club.spec.squad : []) if (p.model !== undefined) owner.set(p.model, club.spec.teamId);
+  let rated = 0;
+  const failed: string[] = [];
+  let changed = false;
+  const next = clubs.map((club, i) => {
+    if (only !== undefined && !only.has(club.source)) return club;
+    const typedNow = typed.has(club.source) ? typed.get(club.source)! : club.ratingTyped && club.rating !== undefined ? club.rating : null;
+    const want = typedNow ?? figures[i] ?? null;
+    if (want === null) {
+      failed.push(`${club.names.full}: there is no league of the game to rate it like`);
+      return club;
+    }
+    const { rating: _rating, ratingTyped: _typed, ...rest } = club;
+    const flag = typedNow !== null ? { ratingTyped: true as const } : {};
+    if (club.rating === want && isRated(club)) {
+      if ((club.ratingTyped === true) === (typedNow !== null)) return club;
+      changed = true;
+      return inOrder({ ...rest, rating: want, ...flag });
+    }
+    try {
+      pool ??= modelPool(ctx.db, madeTeams(state));
+      const used = new Set([...owner].filter(([, team]) => team !== club.spec.teamId).map(([model]) => model));
+      const done = rateSquad(ctx.db, club.spec, want, { pool, used });
+      for (const [model, team] of [...owner]) if (team === club.spec.teamId) owner.delete(model);
+      for (const p of done.squad) if (p.model !== undefined) owner.set(p.model, club.spec.teamId);
+      rated++;
+      changed = true;
+      return inOrder({ ...rest, spec: { ...club.spec, squad: done.squad }, rating: want, ...flag });
+    } catch (e) {
+      failed.push(`${club.names.full}: ${e instanceof Error ? e.message.replace(/^rateSquad: /, '') : String(e)}`);
+      return club;
+    }
+  });
+  if (!changed && failed.length > 0) return { ok: false, why: failed.join(' ') };
+  return { ok: true, state: changed ? updateDesign(state, designId, (d) => ({ ...d, clubs: next }) as Design) : state, rated };
+}
+
+/**
+ * Rate a design's made clubs like another league of the game, or like the league its row is made
+ * like again (`null`). Clubs whose rating Samer typed keep it; clubs whose players were never
+ * rated stay as they are until they are rated (`rateClubs`).
+ */
+export function setLevel(ctx: Ctx, state: ProjectState, working: Pick<Working, 'leagues'>, designId: string, level: number | null): RateResult {
+  const picked = updateDesign(state, designId, (d) => {
+    const { level: _was, ...rest } = d;
+    return (level === null ? rest : { ...rest, level }) as Design;
+  });
+  const design = picked.designs.find((d) => d.id === designId);
+  const again = new Set((design?.clubs ?? []).filter((c) => c.rating !== undefined && !c.ratingTyped).map((c) => c.source));
+  if (again.size === 0) return { ok: true, state: picked, rated: 0 };
+  return rateClubs(ctx, picked, working, designId, again);
+}
+
+/**
+ * Type a made club's rating, or take it back (`null`): it then has what the level gives it again.
+ * Its players are rated for it at once.
+ */
+export function setClubRating(ctx: Ctx, state: ProjectState, working: Pick<Working, 'leagues'>, designId: string, source: string, rating: number | null): RateResult {
+  if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 99)) return { ok: false, why: 'A rating is a whole number from 1 to 99.' };
+  return rateClubs(ctx, state, working, designId, new Set([source]), new Map([[source, rating]]));
+}
+
+/** One player of a made club, as the Import screen lists him (PLAYERS.md §4.5). */
+export interface MadePlayer {
+  playerId: number;
+  name: string;
+  number: number;
+  /** His main position, by its short name. */
+  position: string;
+  place: SquadPlace;
+  /** As the tables have him once the club is written; null while it is not. */
+  rating: number | null;
+  potential: number | null;
+  age: number | null;
+  /** The player of the game he plays like: his name, his club and his own rating. Null for a copy of the like-player. */
+  model: { id: number; name: string; club: string; rating: number } | null;
+}
+
+/** The model-player pool of a project's working data: the men's club leagues without the clubs it makes. Kept with the context. */
+export function projectPool(ctx: Ctx, state: ProjectState): ModelPool {
+  return cached(ctx, 'clubs:pool', () => modelPool(ctx.db, madeTeams(state)));
+}
+
+/** The players of a made club as the tables have them. Empty while the squads are not read. */
+export function madePlayers(ctx: Ctx, state: ProjectState, club: MadeClub): MadePlayer[] {
+  const players = ctx.db.tables.get('players');
+  const squad = Array.isArray(club.spec.squad) ? club.spec.squad : [];
+  if (!players || missingClubTables(ctx.db).length > 0 || squad.length === 0) return [];
+  const rows = cached(ctx, 'clubs:player-rows', () => {
+    const at = columnIndex(players, 'playerid');
+    return new Map(players.rows.map((r) => [toInt(r[at]), r]));
+  });
+  const cell = (row: readonly string[] | undefined, name: string): number | null => {
+    if (!row) return null;
+    const n = toInt(row[columnIndex(players, name)]);
+    return Number.isNaN(n) ? null : n;
+  };
+  let places: ReturnType<typeof squadPlaces>;
+  try {
+    places = squadPlaces(ctx.db, club.spec);
+  } catch {
+    return [];
+  }
+  const models = squad.flatMap((p) => (p.model !== undefined ? [p.model] : []));
+  const names = namesOfPlayers(ctx.db, [...squad.map((p) => p.playerId), ...squad.map((p) => p.like), ...models]);
+  const of = projectPool(ctx, state);
+  return squad.map((p, i) => {
+    const row = rows.get(p.playerId);
+    const likeRow = rows.get(p.like);
+    const birth = cell(row ?? likeRow, 'birthdate');
+    const model = p.model === undefined ? null : of.players.get(p.model);
+    return {
+      playerId: p.playerId,
+      name: names.get(p.playerId) ?? (p.name ? (p.name.common || `${p.name.first} ${p.name.last}`) : names.get(p.like) ?? String(p.playerId)),
+      number: p.number,
+      position: POSITION_NAMES[places[i]!.position] ?? '?',
+      place: places[i]!.place,
+      rating: cell(row, 'overallrating'),
+      potential: cell(row, 'potential'),
+      age: birth === null ? null : ageOn(birth),
+      model: p.model === undefined ? null : {
+        id: p.model, name: names.get(p.model) ?? String(p.model), club: model ? teamName(ctx, model.teamId) : 'a club of the game', rating: model?.rating ?? p.rating!,
+      },
+    };
   });
 }

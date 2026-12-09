@@ -17,7 +17,11 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { missingClubTables, type WorldData } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { ordinal, plural } from '../model/format.ts';
-import { makeClubs, planClubs, setLastAs, setRival, unmakeClubs, type ClubsPlan, type ClubToMake, type LikeChoice, type MadeRow } from '../project/clubs.ts';
+import {
+  madePlayers, makeClubs, planClubs, rateClubs, setClubRating, setLastAs, setLevel, setRival, unmakeClubs, type ClubsPlan, type ClubToMake, type LevelChoice,
+  type LikeChoice, type MadePlayer, type MadeRow, type RateResult,
+} from '../project/clubs.ts';
+import type { MadeClub, ProjectState } from '../project/design.ts';
 import { builderHref } from '../router.ts';
 import type { ProjectHandle } from './NationBuild.tsx';
 
@@ -93,15 +97,147 @@ function lastLine(row: MadeRow): string {
   return `Last season: ${file}, ${mine}. The update list at the top of this screen settles it.`;
 }
 
-function Made({ rows, rivals, left, onRival, onLast, onRemove }: {
+/** "60–78", the range of a league's team ratings. */
+const range = (ratings: readonly number[]): string => (ratings.length === 0 ? 'no clubs' : `${Math.min(...ratings)}–${Math.max(...ratings)}`);
+const levelLabel = (l: LevelChoice): string => `${l.name} · ${range(l.ratings)}`;
+
+/** How strong the made league is: the league of the game it is rated like (PLAYERS.md §4.1), and the clubs whose players are not rated yet. */
+function Level({ plan, busy, onLevel, onRate }: { plan: ClubsPlan; busy: boolean; onLevel: (level: number) => void; onRate: () => void }): ReactNode {
+  const level = plan.level;
+  const figures = plan.made.map((row) => row.levelRating).filter((r): r is number => r !== null);
+  return (
+    <div className="mk-level">
+      <label className="mk-rival">
+        <span>Ratings like</span>
+        <select value={level?.id ?? ''} disabled={busy || plan.levels.length === 0} aria-label="The league of the game the made clubs are rated like" onChange={(e) => onLevel(Number(e.currentTarget.value))}>
+          {level === null && <option value="">no league picked</option>}
+          {plan.levels.map((l) => <option key={l.id} value={l.id}>{levelLabel(l)}</option>)}
+        </select>
+        {level !== null && !level.picked && <span className="muted">the league its row is made like</span>}
+      </label>
+      {level !== null && (
+        <p className="muted">
+          The made clubs take the team ratings of {level.name}, strongest first, in the order they were made in{figures.length > 0 ? ` (${figures.join(', ')})` : ''}.
+          {' '}Each club&apos;s players are rated around it, as the game&apos;s squads are: the eleven about 0.7 above, the bench 3.5 below, the reserves 8.6 below,
+          each moved by up to 2 points. A player plays like a real player of his position at his rating, and no two made players have the same one.
+        </p>
+      )}
+      {plan.unrated > 0 && (
+        <div className="imp-note is-warn">
+          <p>
+            {plan.unrated === plan.made.length ? (plan.unrated === 1 ? 'Its players are' : `The players of all ${plan.unrated} clubs are`) : `The players of ${plural(plan.unrated, 'club')} are`}
+            {' '}still copies of the like-club&apos;s players, each with one {level?.name ?? 'like-club'} player&apos;s exact abilities.
+          </p>
+          <button type="button" className="imp-btn is-primary" disabled={busy || level === null} onClick={onRate}>
+            {busy ? 'Rating the players...' : `Rate ${plan.unrated === 1 ? 'its players' : `the players of these ${plan.unrated} clubs`}${level === null ? '' : ` like ${level.name}`}`}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const PLACE_WORD: Readonly<Record<MadePlayer['place'], string>> = { eleven: 'eleven', bench: 'bench', reserve: 'reserve' };
+
+/** A made club's players (PLAYERS.md §4.5): position, rating, potential, age, and the player of the game each plays like. */
+function Squad({ players }: { players: readonly MadePlayer[] }): ReactNode {
+  if (players.length === 0) return <p className="muted">Its players are listed once the squads of the game are read.</p>;
+  return (
+    <table className="mk-table mk-squad">
+      <thead>
+        <tr>
+          <th scope="col" className="mk-place" title="Shirt number">#</th>
+          <th scope="col">Player</th>
+          <th scope="col" title="Main position">Pos</th>
+          <th scope="col" title="Eleven, bench or reserve, by the team sheet">Place</th>
+          <th scope="col" className="mk-num" title="Overall rating">Rat</th>
+          <th scope="col" className="mk-num" title="Potential">Pot</th>
+          <th scope="col" className="mk-num" title="Age on 1 July 2026">Age</th>
+          <th scope="col">Plays like</th>
+        </tr>
+      </thead>
+      <tbody>
+        {players.map((p) => (
+          <tr key={p.playerId}>
+            <td className="mk-place">{p.number}</td>
+            <th scope="row">{p.name}</th>
+            <td>{p.position}</td>
+            <td className="muted">{PLACE_WORD[p.place]}</td>
+            <td className="mk-num">{p.rating ?? '–'}</td>
+            <td className="mk-num">{p.potential ?? '–'}</td>
+            <td className="mk-num">{p.age ?? '–'}</td>
+            <td className="mk-about">
+              {p.model === null ? <span className="muted">his like-player, a copy</span> : (
+                <>
+                  {p.model.name}, {p.model.club}
+                  {p.model.rating !== p.rating && p.rating !== null && <span className="muted"> ({p.model.rating}, moved to {p.rating})</span>}
+                </>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** A made club's rating: what the level gives it, or one typed over it until it is taken back. */
+function RatingField({ row, busy, onRating }: { row: MadeRow; busy: boolean; onRating: (rating: number | null) => void }): ReactNode {
+  const shown = row.rating ?? row.levelRating;
+  const [draft, setDraft] = useState(shown === null ? '' : String(shown));
+  useEffect(() => setDraft(shown === null ? '' : String(shown)), [shown]);
+  const value = Number(draft);
+  const valid = draft.trim() !== '' && Number.isInteger(value) && value >= 1 && value <= 99;
+  return (
+    <form className="mk-rating" onSubmit={(e) => { e.preventDefault(); if (valid && value !== row.rating) onRating(value); }}>
+      <label className="mk-rival">
+        <span>Its rating</span>
+        <input type="number" min={1} max={99} step={1} value={draft} disabled={busy} aria-label={`The rating of ${row.name}`} onChange={(e) => setDraft(e.currentTarget.value)} />
+      </label>
+      <button type="submit" className="imp-btn is-quiet" disabled={busy || !valid || value === row.rating}>Rate it so</button>
+      {row.ratingTyped ? (
+        <>
+          <span className="muted">typed{row.levelRating !== null ? `; the level gives it ${row.levelRating}` : ''}</span>
+          <button type="button" className="more" disabled={busy} onClick={() => onRating(null)}>Take it back</button>
+        </>
+      ) : row.rating === null ? (
+        <span className="muted">its players are not rated yet</span>
+      ) : (
+        <span className="muted">what the level gives its place{row.overall !== null && row.overall !== row.rating ? `; its eleven work out to ${row.overall}` : ''}</span>
+      )}
+    </form>
+  );
+}
+
+/** A made club, folded or open; its squad is worked out only while it is open. */
+function MadeItem({ row, children, players }: { row: MadeRow; children: ReactNode; players: () => readonly MadePlayer[] }): ReactNode {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      {children}
+      {open && (
+        <div className="mk-made-squad">
+          <Squad players={players()} />
+        </div>
+      )}
+    </details>
+  );
+}
+
+function Made({ rows, rivals, left, busy, onRival, onLast, onRating, onRemove, playersOf }: {
   rows: readonly MadeRow[];
   /** The clubs a rival is picked from: the clubs of the league, by name. */
   rivals: readonly { id: number; name: string }[];
   /** The clubs that have left the league, whose place of last season a club can take. */
   left: ClubsPlan['lastFree'];
+  /** True while a rating waits for the squads to be read. */
+  busy: boolean;
   onRival: (source: string, rival: number | null) => void;
   onLast: (source: string, from: string | null) => void;
+  onRating: (source: string, rating: number | null) => void;
   onRemove: (source: string) => void;
+  /** A made club's players, as the tables have them. */
+  playersOf: (source: string) => readonly MadePlayer[];
 }): ReactNode {
   return (
     <ul className="mk-made">
@@ -113,17 +249,19 @@ function Made({ rows, rivals, left, onRival, onLast, onRemove }: {
         const places = row.lastOwn ? [] : left.filter((c) => c.takenBy === null || c.takenBy === row.source);
         return (
           <li key={row.source} className={row.error !== null ? 'is-broken' : undefined}>
-            <details>
+            <MadeItem row={row} players={() => playersOf(row.source)}>
               <summary>
                 <span className="mk-made-name"><b>{row.name}</b> <span className="mk-code">{row.abbr3}</span></span>
                 <span className="mk-made-about">
-                  team {row.teamId} · like {row.like.name} · {row.rival === null ? 'no rival' : `rival ${row.rival.name}${row.rival.picked ? '' : ' (not picked)'}`} · {row.listed === 0
-                    ? `${plural(row.players, 'player')}, the like-club's`
+                  {row.rating === null ? 'not rated' : `rated ${row.rating}${row.ratingTyped ? ' (typed)' : ''}`} · team {row.teamId} · like {row.like.name}
+                  {' '}· {row.rival === null ? 'no rival' : `rival ${row.rival.name}${row.rival.picked ? '' : ' (not picked)'}`} · {row.listed === 0
+                    ? `${plural(row.players, 'player')}, the like-club's names`
                     : `${plural(row.players, 'player')}: ${row.listed} of its list${row.players > row.listed ? `, ${row.players - row.listed} the like-club's` : ''}`}
                 </span>
               </summary>
               <div className="mk-made-more">
                 {row.error !== null && <p className="mk-error" role="alert">It is not written yet: {row.error}.</p>}
+                <RatingField row={row} busy={busy} onRating={(rating) => onRating(row.source, rating)} />
                 <label className="mk-rival">
                   <span>Its rival</span>
                   <select
@@ -150,7 +288,7 @@ function Made({ rows, rivals, left, onRival, onLast, onRemove }: {
                 {row.notes.length > 0 && <ul>{row.notes.map((note) => <li key={note}>{note}</li>)}</ul>}
                 <button type="button" className="imp-btn is-quiet" onClick={() => onRemove(row.source)}>Take it out</button>
               </div>
-            </details>
+            </MadeItem>
           </li>
         );
       })}
@@ -158,12 +296,16 @@ function Made({ rows, rivals, left, onRival, onLast, onRemove }: {
   );
 }
 
+/** Something that waits for the squad tables, done with what the render has once they are in. */
+type Pending = { kind: 'make' } | { kind: 'rate' } | { kind: 'level'; level: number } | { kind: 'rating'; source: string; rating: number | null };
+
 export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; world: WorldData; project: ProjectHandle; design: string }): ReactNode {
   const { state, working, squads } = project;
   const plan = useMemo(() => planClubs(ctx, state, world, working, design), [ctx, state, world, working, design]);
   const [likes, setLikes] = useState<ReadonlyMap<string, number>>(new Map());
-  /** A click on "Make" that waits for the squad tables. */
-  const [waiting, setWaiting] = useState(false);
+  /** A click that waits for the squad tables. */
+  const [pending, setPending] = useState<Pending | null>(null);
+  const waiting = pending !== null;
   const [said, setSaid] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
   const ready = missingClubTables(ctx.db).length === 0;
 
@@ -173,28 +315,50 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
       setSaid({ tone: 'warn', text: done.why });
       return;
     }
-    setSaid(done.failed.length === 0
-      ? { tone: 'ok', text: `Made ${plural(done.made, 'club')}.` }
-      : { tone: 'warn', text: `Made ${plural(done.made, 'club')}. Not made: ${done.failed.map((f) => `${f.name} (${f.why})`).join('; ')}.` });
+    const unrated = done.unrated === undefined ? '' : ` Their players are not rated yet: ${done.unrated}`;
+    setSaid(done.failed.length === 0 && unrated === ''
+      ? { tone: 'ok', text: `Made ${plural(done.made, 'club')}, their players rated like ${plan?.level?.name ?? 'the level'}.` }
+      : { tone: 'warn', text: `Made ${plural(done.made, 'club')}.${done.failed.length > 0 ? ` Not made: ${done.failed.map((f) => `${f.name} (${f.why})`).join('; ')}.` : ''}${unrated}` });
     project.onChange(done.state);
   };
-  // The squads arrive a moment after they are asked for: the clubs are made then.
+  /** What a rating did, said on the panel. */
+  const rated = (done: RateResult, what: string): void => {
+    if (!done.ok) {
+      setSaid({ tone: 'warn', text: done.why });
+      return;
+    }
+    setSaid({ tone: 'ok', text: done.rated === 0 ? `${what}: nothing to rate again.` : `${what}: the players of ${plural(done.rated, 'club')} rated.` });
+    project.onChange(done.state);
+  };
+  const run = (action: Pending): void => {
+    if (action.kind === 'make') make();
+    else if (action.kind === 'rate') rated(rateClubs(ctx, state, working, design), `Rated like ${plan?.level?.name ?? 'the level'}`);
+    else if (action.kind === 'level') rated(setLevel(ctx, state, working, design, action.level), 'The level changed');
+    else rated(setClubRating(ctx, state, working, design, action.source, action.rating), action.rating === null ? 'Back to what the level gives it' : `Rated ${action.rating}`);
+  };
+  // The squads arrive a moment after they are asked for: the click is done then.
   useEffect(() => {
-    if (!waiting || !ready) return;
-    setWaiting(false);
-    make();
-    // `make` reads what this render has; it runs once, when the tables are in.
-  }, [waiting, ready]);
+    if (pending === null || !ready) return;
+    setPending(null);
+    run(pending);
+    // `run` reads what this render has; it runs once, when the tables are in.
+  }, [pending, ready]);
 
   if (!plan || (plan.toMake.length === 0 && plan.made.length === 0 && plan.toReview === 0)) return null;
 
-  const onMake = (): void => {
+  const act = (action: Pending): void => {
     setSaid(null);
-    if (ready) make();
+    if (ready) run(action);
     else if (squads) {
-      setWaiting(true);
+      setPending(action);
       squads.onLoad();
     } else setSaid({ tone: 'warn', text: 'The squad tables are not read, and this window cannot read them.' });
+  };
+  const onMake = (): void => act({ kind: 'make' });
+  const byClub = new Map((state.designs.find((d) => d.id === design)?.clubs ?? []).map((c): [string, MadeClub] => [c.source, c]));
+  const playersOf = (source: string): readonly MadePlayer[] => {
+    const club = byClub.get(source);
+    return club ? madePlayers(ctx, state as ProjectState, club) : [];
   };
   const failedToRead = waiting && squads?.step === 'failed';
   const reading = waiting && !failedToRead;
@@ -213,7 +377,8 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
           <ToMake plan={plan} likes={likes} onLike={(club, like) => setLikes(new Map(likes).set(club, like))} />
           <p className="muted">
             The clubs are in the order of {plan.order}, laid over the clubs of {plan.likeLeague?.name ?? 'the league'} from the strongest down (the number is the club&apos;s rating).
-            A made club keeps the like-club&apos;s stadium, city, kits, crest, ratings and tactics; its players have the like-club&apos;s abilities and looks, with generic faces.
+            A made club keeps the like-club&apos;s stadium, city, kits, crest and tactics. Its rating comes from {plan.level?.name ?? 'the league it is rated like'}, and each
+            of its players plays like a real player of his position at his rating; their looks are the like-players&apos;, with generic faces.
             {' '}{plan.lastSeason === null
               ? "The source has no one final order of last season, so a made club's place of last season is the like-club's as well."
               : plan.lastGroups === ''
@@ -246,11 +411,14 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
             <b>{plural(plan.made.length, 'club')} made by CompForge</b>: team {plan.made.length === 1 ? 'id' : 'ids'} {span(plan.made.map((r) => r.teamId))}, {fmt(players)} players.
             {' '}They are in <a href={builderHref(plan.design)}>its league</a>, and an export writes them into the tables for FET.
           </p>
+          <Level plan={plan} busy={waiting} onLevel={(level) => act({ kind: 'level', level })} onRate={() => act({ kind: 'rate' })} />
           <Made
-            rows={plan.made} rivals={plan.rivalChoices} left={plan.lastFree}
+            rows={plan.made} rivals={plan.rivalChoices} left={plan.lastFree} busy={waiting}
             onRival={(source, rival) => project.onChange(setRival(ctx, state, plan.design, source, rival))}
             onLast={(source, from) => project.onChange(setLastAs(ctx, state, world, plan.design, source, from))}
+            onRating={(source, rating) => act({ kind: 'rating', source, rating })}
             onRemove={(source) => project.onChange(unmakeClubs(ctx, state, plan.design, new Set([source])))}
+            playersOf={playersOf}
           />
           <p className="muted">
             Open a club to pick its rival among the clubs of its league. The source names no rivals, so until one is picked a club has the club that picked it,

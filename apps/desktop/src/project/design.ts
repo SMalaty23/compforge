@@ -99,6 +99,14 @@ export interface MadeClub {
    */
   kitMaker?: string;
   sponsor?: string;
+  /**
+   * The rating its players were rated for (PLAYERS.md §4.1): each has a model player and a
+   * target from it (`spec.squad`). Left out, its players are copies of the like-club's, as every
+   * made club's were until 9 Dec 2026.
+   */
+  rating?: number;
+  /** True when Samer typed the rating: it stays when the level changes, until he takes it back. */
+  ratingTyped?: true;
   /** The four names the game shows for a team. They go into `strings_to_add.txt`. */
   names: ClubNames;
   /** What is not as the source has it: who kept a like-player's name, what stayed the like-club's. */
@@ -118,6 +126,11 @@ interface DesignBase {
   imported?: ImportedFrom;
   /** The clubs CompForge makes for its league, in the order they were made. */
   clubs?: MadeClub[];
+  /**
+   * The league of the game whose team ratings its made clubs take (PLAYERS.md §4.1; Samer, 9 Dec
+   * 2026: Egypt's is the Saudi Pro League). Left out, the league its own row is made like.
+   */
+  level?: number;
   /**
    * Last season's final places of each competition the design makes, champion first (initteams.txt;
    * ENTRY.md §5.4). It is what another competition reads when a season starts: a super cup takes the
@@ -847,6 +860,8 @@ function readMadeClubs(raw: unknown): MadeClub[] {
       ...(typeof club.lastIn === 'string' && /^d\d+$/.test(club.lastIn) ? { lastIn: club.lastIn } : {}),
       ...(typeof club.kitMaker === 'string' ? { kitMaker: club.kitMaker } : {}),
       ...(typeof club.sponsor === 'string' ? { sponsor: club.sponsor } : {}),
+      // A rating that is no rating is none: the players are then the like-club's copies, as the spec has them.
+      ...(isWhole(club.rating) && club.rating >= 1 && club.rating <= 99 ? { rating: club.rating, ...(club.ratingTyped === true ? { ratingTyped: true as const } : {}) } : {}),
       names: { full, abbr15, abbr10, abbr3 },
       notes: Array.isArray(club.notes) ? club.notes.filter((n): n is string => typeof n === 'string') : [],
     });
@@ -878,15 +893,16 @@ export function parseProjectState(json: unknown): ProjectState {
     if (raw.kind === 'groupsKnockout' && raw.options.fill !== undefined && !Array.isArray(raw.options.fill)) continue;
     if (raw.kind === 'cupPair' && (!Array.isArray(raw.options.upperFill) || !Array.isArray(raw.options.lowerFill))) continue;
     seen.add(raw.id);
-    const { league: _league, imported: _imported, clubs: _clubs, lastSeason: _last, pools: _pools, ...rest } = raw;
+    const { league: _league, imported: _imported, clubs: _clubs, level: _level, lastSeason: _last, pools: _pools, ...rest } = raw;
     const league = readLeagueChoices(raw.league);
     const imported = readImported(raw.imported);
     const clubs = readMadeClubs(raw.clubs);
+    const level = isWhole(raw.level) && raw.level >= 1 ? raw.level : undefined;
     const lastSeason = readLastSeason(raw.lastSeason);
     const pools = readPools(raw.pools);
     designs.push({
-      ...rest, ...(league ? { league } : {}), ...(imported ? { imported } : {}), ...(clubs.length > 0 ? { clubs } : {}), ...(lastSeason ? { lastSeason } : {}),
-      ...(pools ? { pools } : {}),
+      ...rest, ...(league ? { league } : {}), ...(imported ? { imported } : {}), ...(clubs.length > 0 ? { clubs } : {}), ...(level !== undefined ? { level } : {}),
+      ...(lastSeason ? { lastSeason } : {}), ...(pools ? { pools } : {}),
     } as unknown as Design);
   }
   const nations: NationDesign[] = [];
