@@ -126,6 +126,15 @@ export const POSITION_FORMULAS: readonly PositionFormula[] = [
 /** The main positions FC 27's players have (`preferredposition1`). */
 export const MAIN_POSITIONS: readonly number[] = [0, 3, 5, 7, 10, 12, 14, 16, 18, 23, 25, 27];
 
+/**
+ * Short names of the position codes, as FIFA has long named them. The twelve main positions are
+ * named in PLAYERS.md §3.1; the others are FIFA's names for the places of a formation.
+ */
+export const POSITION_NAMES: Readonly<Record<number, string>> = {
+  0: 'GK', 1: 'SW', 2: 'RWB', 3: 'RB', 4: 'RCB', 5: 'CB', 6: 'LCB', 7: 'LB', 8: 'LWB', 9: 'RDM', 10: 'CDM', 11: 'LDM', 12: 'RM', 13: 'RCM', 14: 'CM',
+  15: 'LCM', 16: 'LM', 17: 'RAM', 18: 'CAM', 19: 'LAM', 20: 'RF', 21: 'CF', 22: 'LF', 23: 'RW', 24: 'RS', 25: 'ST', 26: 'LS', 27: 'LW',
+};
+
 const FORMULA_OF = new Map<number, PositionFormula>(POSITION_FORMULAS.flatMap((f) => f.positions.map((p) => [p, f] as const)));
 
 /** The formula that rates a position code, or null for a code nothing rates (1, 2, 8, 20 to 22, or not a position). */

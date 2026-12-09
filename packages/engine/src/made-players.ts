@@ -346,28 +346,52 @@ export function rateSquad(db: Db, spec: Pick<ClubSpec, 'like' | 'squad'>, clubRa
   return { squad, ratings: rate(), nearest, notes };
 }
 
+const positions = new WeakMap<Table, Map<number, number>>();
+
+/** player id -> his main position (`preferredposition1`), per players table. Kept, so asking again costs nothing. */
+export function positionsOf(players: Table): ReadonlyMap<number, number> {
+  let out = positions.get(players);
+  if (out) return out;
+  out = new Map();
+  const [idAt, posAt] = [columnIndex(players, 'playerid'), columnIndex(players, 'preferredposition1')];
+  for (const row of players.rows) out.set(toInt(row[idAt]), toInt(row[posAt]));
+  positions.set(players, out);
+  return out;
+}
+
+export interface ReplacedModel {
+  teamId: number;
+  playerId: number;
+  /** The model player he had. */
+  was: number;
+  /** The one he has now; null when nobody of his position is in the pool, and he has the like-player's abilities. */
+  now: number | null;
+}
+
 /**
- * Made players whose model player is no longer what it was (PLAYERS.md §4.4: a title update took
- * him out of the files, or he plays another position now) with a new one, picked the same way.
- * Everything else is as it was, so a project that the files still fit is left alone.
+ * Made players whose model player the files no longer have (PLAYERS.md §4.4: a title update
+ * took him out of players.txt), or whose model plays another position than the like-player now,
+ * with a new one picked the same way, at the rating they had. `pool` is only asked for when one
+ * is needed. Everything else is as it was: a project that the files still fit comes back spec
+ * for spec.
  */
-export function refreshModels(db: Db, specs: readonly ClubSpec[], pool: ModelPool): { specs: ClubSpec[]; replaced: { teamId: number; playerId: number; was: number; now: number | null }[] } {
+export function refreshModels(db: Db, specs: readonly ClubSpec[], pool: ModelPool | (() => ModelPool)): { specs: ClubSpec[]; replaced: ReplacedModel[] } {
   const players = db.tables.get('players');
   if (!players) return { specs: [...specs], replaced: [] };
+  const positionOf = positionsOf(players);
+  let models: ModelPool | null = null;
+  const poolNow = (): ModelPool => (models ??= typeof pool === 'function' ? pool() : pool);
   const used = new Set<number>();
   for (const spec of specs) for (const p of spec.squad) if (p.model !== undefined) used.add(p.model);
-  const replaced: { teamId: number; playerId: number; was: number; now: number | null }[] = [];
+  const replaced: ReplacedModel[] = [];
   const out = specs.map((spec) => {
-    let shape: ReturnType<typeof squadPlaces> | null = null;
     let changed = false;
-    const squad = spec.squad.map((p, i) => {
+    const squad = spec.squad.map((p) => {
       if (p.model === undefined || p.rating === undefined) return p;
-      shape ??= squadPlaces(db, spec);
-      const position = shape[i]!.position;
-      const model = pool.players.get(p.model);
-      if (model && model.position === position) return p;
+      const position = positionOf.get(p.like);
+      if (position === undefined || positionOf.get(p.model) === position) return p;
       used.delete(p.model);
-      const next = pickModel(pool, position, p.rating, p.playerId, used);
+      const next = pickModel(poolNow(), position, p.rating, p.playerId, used);
       replaced.push({ teamId: spec.teamId, playerId: p.playerId, was: p.model, now: next?.playerId ?? null });
       changed = true;
       if (!next) {
@@ -380,4 +404,23 @@ export function refreshModels(db: Db, specs: readonly ClubSpec[], pool: ModelPoo
     return changed ? { ...spec, squad } : spec;
   });
   return { specs: out, replaced };
+}
+
+/** The names players go by (the one they are known by, else first and last name), from players.txt and playernames.txt. */
+export function namesOfPlayers(db: Db, ids: Iterable<number>): Map<number, string> {
+  const out = new Map<number, string>();
+  const players = db.tables.get('players');
+  const names = db.tables.get('playernames');
+  if (!players || !names) return out;
+  const wanted = new Set(ids);
+  const text = new Map<string, string>();
+  for (const r of names.rows) text.set(r[columnIndex(names, 'nameid')] ?? '', r[columnIndex(names, 'name')] ?? '');
+  const at = (name: string): number => columnIndex(players, name);
+  for (const r of players.rows) {
+    const id = toInt(r[at('playerid')]);
+    if (!wanted.has(id)) continue;
+    const common = text.get(r[at('commonnameid')] ?? '') ?? '';
+    out.set(id, common !== '' ? common : `${text.get(r[at('firstnameid')] ?? '') ?? ''} ${text.get(r[at('lastnameid')] ?? '') ?? ''}`.trim());
+  }
+  return out;
 }

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addClub, ageOn, ATTRIBUTES, attributesOf, cardNumbersOf, CARD_NUMBERS, clubSquad, columnIndex, filledIn, layOverSquad, leagueRatings, MAIN_POSITIONS,
-  MODEL_CELLS, modelPool, overallOf, pickModel, PLACE_OFFSET, placeTarget, potentialFor, rateSquad, refreshModels, serializeTable, spreadOf, squadPlaces,
+  MODEL_CELLS, modelPool, namesOfPlayers, overallOf, pickModel, PLACE_OFFSET, placeTarget, potentialFor, rateSquad, refreshModels, replaceTables, serializeTable, spreadOf, squadPlaces,
   TARGET_MAX, TARGET_MIN, TEAM_RATING_COLUMNS, toInt, type ClubPlayerSpec, type ClubSpec, type Db, type Table,
 } from '../src/index.ts';
 import { loadClubDb } from './helpers.ts';
@@ -224,18 +224,35 @@ describe('a model player the files no longer have', () => {
   it('is replaced by one picked the same way, and nothing else changes', () => {
     const spec = madeLike(AL_HILAL);
     const rated = { ...spec, squad: rateSquad(db, spec, 70, { pool, used: new Set() }).squad };
-    const same = refreshModels(db, [rated], pool);
+    let asked = 0;
+    const same = refreshModels(db, [rated], () => {
+      asked++;
+      return pool;
+    });
     expect(same.replaced).toEqual([]);
     expect(same.specs[0]).toBe(rated);
-    // The pool without the club of the first player's model: as if a title update took him out.
+    expect(asked).toBe(0);
+    // players.txt without the first player's model: as if a title update took him out.
     const gone = rated.squad[0]!.model!;
-    const smaller = modelPool(db, new Set([pool.players.get(gone)!.teamId]));
-    const fresh = refreshModels(db, [rated], smaller);
-    expect(fresh.replaced.map((r) => r.playerId)).toContain(rated.squad[0]!.playerId);
+    const id = columnIndex(players, 'playerid');
+    const after = replaceTables(db, [{ ...players, rows: players.rows.filter((r) => r[id] !== String(gone)) }]);
+    const fresh = refreshModels(after, [rated], () => modelPool(after));
+    expect(fresh.replaced).toEqual([{ teamId: 20000, playerId: rated.squad[0]!.playerId, was: gone, now: fresh.specs[0]!.squad[0]!.model }]);
     const now = fresh.specs[0]!.squad[0]!;
     expect(now.model).not.toBe(gone);
-    expect(smaller.players.get(now.model!)!.position).toBe(pool.players.get(gone)!.position);
+    expect(pool.players.get(now.model!)!.position).toBe(pool.players.get(gone)!.position);
     expect(now.rating).toBe(rated.squad[0]!.rating);
-    expect(refreshModels(db, [rated], smaller)).toEqual(fresh);
+    expect(fresh.specs[0]!.squad.slice(1)).toEqual(rated.squad.slice(1));
+    expect(refreshModels(after, [rated], () => modelPool(after))).toEqual(fresh);
+    expect(addClub(after, fresh.specs[0]!).tables.get('players')!.rows.length).toBe(players.rows.length - 1 + rated.squad.length);
+  });
+});
+
+describe('a player\'s name', () => {
+  it('is the one he is known by, else first and last name, as a club\'s squad has it', () => {
+    const squad = clubSquad(db, AL_HILAL);
+    const names = namesOfPlayers(db, squad.map((m) => m.playerId));
+    for (const m of squad) expect(names.get(m.playerId)).toBe(m.name);
+    expect(namesOfPlayers(db, [1]).size).toBe(0);
   });
 });
