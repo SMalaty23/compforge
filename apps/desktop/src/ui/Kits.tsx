@@ -40,10 +40,11 @@ import {
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import {
-  clearAllKits, clearKits, clubFolder, crestOf, kitRow, movedPicture, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, slotPicture, startKit,
+  clearAllKits, clearKits, clubFolder, crestOf, kitRow, movedPicture, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, slotPicture, sourceColors, startKit,
   withColor, withPattern, withPiece, withSponsors, type KitClub, type KitRow, type KitsPlan,
 } from '../project/kits.ts';
 import type { ProjectState } from '../project/design.ts';
+import { generateAll, generateClub, generatedClubs, ownColors, seeded, type OwnColorsFrom } from '../project/generate.ts';
 import { importHref, kitsHref } from '../router.ts';
 import type { WorldClubCrest } from '@compforge/engine';
 import { KIT_PICTURE_NAMES, type CrestPicture, type KitLibrary, type KitPicture, type LibraryAdd, type LibraryAdded, type PictureColor, type PreviewKitDesign } from '../workspace/kits.ts';
@@ -323,9 +324,10 @@ function LogoAdd({ kind, ui, taken, onAdded }: { kind: 'maker' | 'sponsor'; ui: 
 /** A club's kits in a word or two, for the list. */
 function clubTag(club: KitClub): string {
   if (club.kits.length === 0) return 'no kits yet';
-  const real = club.kits.filter((k) => k.real).length;
-  const drafts = club.kits.length - real;
-  return [real > 0 && `${real} real`, drafts > 0 && plural(drafts, 'draft')].filter(Boolean).join(' · ');
+  const real = club.kits.filter((k) => k.real && !k.generated).length;
+  const generated = club.kits.filter((k) => k.real && k.generated).length;
+  const drafts = club.kits.filter((k) => !k.real).length;
+  return [real > 0 && `${real} real`, generated > 0 && `${generated} generated`, drafts > 0 && plural(drafts, 'draft')].filter(Boolean).join(' · ');
 }
 
 function Sidebar({ plan, selected }: { plan: KitsPlan; selected: number | null }): ReactNode {
@@ -580,12 +582,21 @@ function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, on
       <header className="kitcard-head">
         <h3>{title}</h3>
         {row.real
-          ? <span className="kit-status is-real">Real: written on export</span>
+          ? row.generated
+            ? <span className="kit-status is-generated">Generated: written on export</span>
+            : <span className="kit-status is-real">Real: written on export</span>
           : <span className="kit-status is-draft">Draft: not written</span>}
         {onRemove && (
           <TwoClicks label="Take it out" again="Click again: this kit is lost" careful={kit.pieces !== undefined} title={`Its slot has ${club.like.name}'s kit again`} onDo={onRemove} />
         )}
       </header>
+      {row.generated && (
+        <p className="kit-generated">
+          Made by the generator{row.slot === 0 ? " in the club's own colours" : ', in colours unlike the home kit'}, with a pattern picked at random.
+          It is written on export as it is: {kit.pieces?.crest !== undefined ? "with the club's crest" : "with no crest (the club's folder had no crest.png)"}, a blank maker&apos;s logo and no sponsor.
+          A picture of the real kit can take its place.
+        </p>
+      )}
       {!row.real && (
         <p className="kit-needs">
           It still needs {needsWords(row)}. Until it has {row.needs.length + row.missing.length === 1 ? 'it' : 'them'}, the club wears {club.like.name}&apos;s {row.name} kit in the game.
@@ -1019,6 +1030,16 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
     if (references.length > 0) onWantColors(references);
   }, [colorsKey, onWantColors]);
 
+  // What the generator takes for the club's own colours: the world database's, else the ones read from its crest.
+  const crestRead = crest === undefined || club.colors.length > 0 ? undefined : ui.colors.get(crest);
+  const own = ownColors(club.colors, isColors(crestRead) ? crestRead : undefined);
+  const ownReady = club.colors.length > 0 || crest === undefined || crestRead !== undefined;
+  const crestWanted = club.colors.length === 0 && crest !== undefined ? crest : '';
+  useEffect(() => {
+    if (crestWanted !== '') onWantColors([crestWanted]);
+  }, [crestWanted, onWantColors]);
+  const hasGenerated = rows.some((row) => row.generated);
+
   const can = project !== undefined;
   const madeByHand = rows.some((row) => row.kit.pieces !== undefined);
   /** A change to a kit as it is when the change is made, what is waiting to be written included. */
@@ -1075,6 +1096,12 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
               </button>
             );
           })}
+          <TwoClicks
+            label={`${hasGenerated ? 'Generate its kits again' : 'Generate its kits'}${ownReady ? '' : " (reading its crest's colours...)"}`}
+            again="Click again: its generated kits are made anew" careful={hasGenerated}
+            title="Home, away and goalkeeper, each with a pattern picked at random; a kit started from a picture of the real kit stays"
+            onDo={() => ownReady && write((state) => generateClub(state, club.design, club.source, { colors: own.colors, ...(crest !== undefined ? { crest } : {}) }, seeded(Date.now() >>> 0)))}
+          />
           {rows.length > 0 && (
             <TwoClicks
               label="Take its kits off" again="Click again: its kits are lost" careful={madeByHand}
@@ -1084,6 +1111,7 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
           )}
         </div>
       )}
+      {can && <p className="hint">{generatorWords(own.from, own.colors)}</p>}
       {starters.length === 0 && club.free.length > 0 && (
         <p className="hint">
           To start {rows.length === 0 ? 'a kit' : 'another kit'}, put a picture of the real kit on its tile above ({club.free.map(kitSlotName).join(', ')}): choose one, drop one or paste one.
@@ -1101,6 +1129,14 @@ function ClubPage({ club, project, ui }: { club: KitClub; project: ProjectHandle
 // the screen
 // ---------------------------------------------------------------------------
 
+/** Where the generator takes a club's colours from, in words. */
+function generatorWords(from: OwnColorsFrom, colors: readonly string[]): string {
+  const said = colors.join(', ');
+  if (from === 'source') return `Generated kits take the club's own colours from the world database (${said}): the home kit in them, the away and goalkeeper kits in colours unlike it.`;
+  if (from === 'crest') return `The world database has no colours for this club, so generated kits take the colours read from its crest (${said}).`;
+  return 'Neither the world database nor a crest gives this club colours, so a generated home kit has colours picked at random; the away and goalkeeper kits are unlike it.';
+}
+
 function About(): ReactNode {
   return (
     <details className="kits-about">
@@ -1113,6 +1149,7 @@ function About(): ReactNode {
         <li>Where a sponsor sits on the back and on a sleeve, and which way round, is read off the texture and not yet seen in the game.</li>
         <li>Shorts and socks are not painted yet: each needs a sample set of its own. The colour of the shorts is written into the kit&apos;s row.</li>
         <li>A kit&apos;s row in teamkits.txt is the sample kit&apos;s row with its own colours and the club&apos;s league on the right sleeve; chest number and captain&apos;s armband are as the club it is made like has them.</li>
+        <li>Kits can also be generated, for every club at once or one club at a time (Samer, 9 Dec 2026): the home kit in the club&apos;s own colours (the world database&apos;s, or read from its crest), the away and goalkeeper kits in colours unlike it, each kit with a pattern picked at random. A generated kit is written on export as it is, in its own slot, with the club&apos;s crest when its folder has one, a blank maker&apos;s logo and no sponsor. A kit started from a picture of the real kit is never replaced by one.</li>
       </ul>
     </details>
   );
@@ -1122,10 +1159,18 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
   const state = project?.state;
   const working = project?.working;
   const plan = useMemo<KitsPlan>(
-    () => (state ? planKits(ctx, state, working, kits.library) : { clubs: [], real: 0, drafts: 0, dressed: 0 }),
+    () => (state ? planKits(ctx, state, working, kits.library) : { clubs: [], real: 0, generated: 0, drafts: 0, dressed: 0 }),
     [ctx, state, working, kits.library],
   );
   const open = team === null ? plan.clubs[0] : plan.clubs.find((c) => c.teamId === team);
+  // The crests whose colours a batch needs: those of the clubs the world database has no colours for.
+  const crestsToRead = plan.clubs.filter((c) => c.colors.length === 0).flatMap((c) => crestOf(clubFolder(kits.library, c.teamId)) ?? []);
+  const crestsKey = crestsToRead.join('\n');
+  const { onWantColors } = kits;
+  useEffect(() => {
+    if (crestsToRead.length > 0) onWantColors(crestsToRead);
+  }, [crestsKey, onWantColors]);
+  const crestsLeft = crestsToRead.filter((place) => kits.colors.get(place) === undefined).length;
   useEffect(() => {
     // A picture dropped beside a tile would have the browser open it in place of the app. A tile that takes it says so first.
     const beside = (e: DragEvent): void => {
@@ -1165,8 +1210,24 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
         <div className="kits-bar">
           <span>
             <b>Kits</b>{' '}
-            <Dotted parts={[plural(plan.clubs.length, 'club'), `${plan.real} real ${plan.real === 1 ? 'kit' : 'kits'}`, plan.drafts > 0 && plural(plan.drafts, 'draft')]} />
+            <Dotted parts={[plural(plan.clubs.length, 'club'), `${plan.real} real ${plan.real === 1 ? 'kit' : 'kits'}`, plan.generated > 0 && `${plan.generated} generated`, plan.drafts > 0 && plural(plan.drafts, 'draft')]} />
           </span>
+          {project && (
+            <TwoClicks
+              label={`${generatedClubs(project.state) > 0 ? 'Generate the kits again' : 'Generate kits'} for ${plan.clubs.length === 1 ? 'the club' : `all ${plan.clubs.length} clubs`}${crestsLeft > 0 ? ` (reading the colours of ${plural(crestsLeft, 'crest')}...)` : ''}`}
+              again="Click again: every generated kit is made anew" careful={generatedClubs(project.state) > 0}
+              title="Each club's home, away and goalkeeper kits, each with a pattern picked at random; kits started from a picture of the real kit stay"
+              onDo={() => {
+                if (crestsLeft > 0) return;
+                project.onChange(generateAll(project.state, (club) => {
+                  const crest = crestOf(clubFolder(kits.library, club.spec.teamId));
+                  const read = crest === undefined ? undefined : kits.colors.get(crest);
+                  const own = ownColors(sourceColors(club.spec), isColors(read) ? read : undefined);
+                  return { colors: own.colors, ...(crest !== undefined ? { crest } : {}) };
+                }, Date.now() >>> 0));
+              }}
+            />
+          )}
           <button type="button" className="imp-btn" onClick={kits.onLibrary}>Look in the library again</button>
           {project && withKits > 0 && (
             <TwoClicks

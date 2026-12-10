@@ -83,6 +83,8 @@ export interface ExportUi {
    */
   kits?: number;
   kitClubs?: number;
+  /** How many of those kits the generator made (Samer, 9 Dec 2026). */
+  kitsGenerated?: number;
   /** Made clubs the export lists in crests.json: the kit maker writes the crest.png of each that the kit library has as crests/l<team id>.png. */
   crestClubs?: number;
   /** The made clubs' kits the export does not write: clubs with no real kit, and drafts with what each still needs (KITS.md). */
@@ -381,7 +383,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           )}
           {kits > 0 && (
             <p className="muted">
-              {plural(kits, 'real kit')} of {plural(ui.kitClubs ?? 0, 'club')} {kits === 1 ? 'is' : 'are'} listed in kits.json. When the files are written, the kit maker
+              {(ui.kitsGenerated ?? 0) === 0 ? plural(kits, 'real kit') : (ui.kitsGenerated ?? 0) === kits ? plural(kits, 'generated kit') : `${plural(kits, 'kit')} (${ui.kitsGenerated} of them generated)`} of {plural(ui.kitClubs ?? 0, 'club')} {kits === 1 ? 'is' : 'are'} listed in kits.json. When the files are written, the kit maker
               paints {kits === 1 ? 'its' : 'their'} textures into the export&apos;s <code>{KITS_DIR}</code> folder, a folder for each team.
             </p>
           )}

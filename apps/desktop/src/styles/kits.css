@@ -296,6 +296,16 @@
   color: var(--pitch-soft);
 }
 
+.kit-status.is-generated {
+  color: #9fc5ff;
+}
+
+.kit-generated {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #b9d3ff;
+}
+
 .kit-status.is-draft {
   color: #ffb347;
 }
