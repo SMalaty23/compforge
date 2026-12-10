@@ -215,6 +215,10 @@ CREATE TABLE IF NOT EXISTS national_teams (
   -- a file made before them gets them added at the end of the table (db.py).
   fifa_rank     INTEGER,
   captain       TEXT,
+  -- Up to three colours of its first kit as the article draws it, the shirt first ('#rrggbb'), as a club's.
+  color1        TEXT,
+  color2        TEXT,
+  color3        TEXT,
   UNIQUE (source, source_id)
 ) WITHOUT ROWID;
 

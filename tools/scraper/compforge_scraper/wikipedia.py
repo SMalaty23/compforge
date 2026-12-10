@@ -345,20 +345,30 @@ def _hex(value: str) -> str:
     return "#" + "".join(ch * 2 for ch in value[1:]) if len(value) == 4 else value
 
 
-def kit_colours(box: Infobox) -> list[str]:
+_HOME_KIT = ("home colours", "home colors", "first colours", "first colors")
+
+
+def kit_colours(box: Infobox, *, any_table: bool = False) -> list[str]:
     """Up to three colours of the home kit as the infobox draws it: the shirt first, then what differs.
 
     The drawing is a left sleeve, a shirt, a right sleeve, shorts and socks, each a block of one
     colour with a pattern laid over it. Only the blocks' colours are read, so a striped shirt gives
     the colour under its stripes. A colour that is not written as #rrggbb is passed over.
+
+    A club's infobox draws its kits in a table of the role "presentation". A national team's draws
+    them in a table with no role, each kit in a cell with its name under it ("First colours"):
+    `any_table` takes the first table that has such a cell.
     """
     if box.table is None:
         return []
-    kits = next((t for t in box.table.find_all("table") if t.attrs.get("role") == "presentation"), None)
+    tables = list(box.table.find_all("table"))
+    kits = next((t for t in tables if t.attrs.get("role") == "presentation"), None)
+    if kits is None and any_table:
+        kits = next((t for t in tables if any(c.line().lower().startswith(_HOME_KIT) for c in t.find_all("td"))), None)
     if kits is None:
         return []
     cells = list(kits.find_all("td"))
-    home = next((c for c in cells if c.line().lower().startswith(("home colours", "home colors", "first colours", "first colors"))), None)
+    home = next((c for c in cells if c.line().lower().startswith(_HOME_KIT)), None)
     home = home or (cells[0] if cells else None)
     if home is None:
         return []
@@ -1005,6 +1015,8 @@ class NationalPage:
     #: Its place in FIFA's ranking as the infobox gives it now ("Current" under "FIFA ranking"), and its captain.
     fifa_rank: int | None = None
     captain: str | None = None
+    #: Up to three colours of its first kit as the infobox draws it, the shirt first (`kit_colours`).
+    colors: tuple[str, ...] = ()
     #: The players called up last, in the page's order. Empty when the page has no such list.
     squad: tuple[NationalPlayer, ...] = ()
     #: The others called up in the last twelve months ("Recent call-ups"), in the page's order.
@@ -1124,6 +1136,7 @@ def read_national(text: str) -> NationalPage | None:
         recent=read_national_squad(part, "recent call-ups"),
         fifa_rank=_fifa_rank(box),
         captain=captain if captain is not None and 0 < len(captain) <= 80 else None,
+        colors=tuple(kit_colours(box, any_table=True)) if box is not None else (),
     )
 
 

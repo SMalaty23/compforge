@@ -191,12 +191,14 @@ function readNational(db: DatabaseSync): WorldNationalTeam[] {
     });
     squads.set(String(r.team_id), list);
   }
-  // The rank and the captain came a little after the table itself: a file without them says nothing about either.
+  // The rank, the captain and the colours came a little after the table itself: a file without them says nothing about them.
   const columns = new Set(all(db, 'PRAGMA table_info(national_teams)').map((r) => String(r.name)));
-  const more = columns.has('fifa_rank') && columns.has('captain') ? 'fifa_rank, captain' : 'NULL AS fifa_rank, NULL AS captain';
-  return all(db, `SELECT team_id, country_id, name, fifa_code, confederation, zone, source_url, ${more} FROM national_teams ORDER BY name, team_id`).map((r) => ({
+  const later = ['fifa_rank', 'captain', 'color1', 'color2', 'color3'].map((c) => (columns.has(c) ? c : `NULL AS ${c}`)).join(', ');
+  return all(db, `SELECT team_id, country_id, name, fifa_code, confederation, zone, source_url, ${later} FROM national_teams ORDER BY name, team_id`).map((r) => ({
     id: String(r.team_id), countryId: String(r.country_id), name: String(r.name), fifaCode: text(r.fifa_code), confederation: text(r.confederation),
-    zone: text(r.zone), url: text(r.source_url), fifaRank: num(r.fifa_rank), captain: text(r.captain), squad: squads.get(String(r.team_id)) ?? [],
+    zone: text(r.zone), url: text(r.source_url), fifaRank: num(r.fifa_rank), captain: text(r.captain),
+    colors: [r.color1, r.color2, r.color3].map(text).filter((c): c is string => c !== null),
+    squad: squads.get(String(r.team_id)) ?? [],
   }));
 }
 

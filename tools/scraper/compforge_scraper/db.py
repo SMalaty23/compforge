@@ -46,6 +46,9 @@ ADDED_COLUMNS = (
     ("clubs", "sponsor", "TEXT"),
     ("national_teams", "fifa_rank", "INTEGER"),
     ("national_teams", "captain", "TEXT"),
+    ("national_teams", "color1", "TEXT"),
+    ("national_teams", "color2", "TEXT"),
+    ("national_teams", "color3", "TEXT"),
 )
 
 

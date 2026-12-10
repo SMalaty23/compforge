@@ -211,9 +211,12 @@ export function planNationalTeam(ctx: Ctx, state: ProjectState, world: WorldData
 
   const { names, inStrings } = nationalTeamNames(ctx.db, teamId, name, fifa);
   const captain = team?.captain ? members.find((m) => fold(m.name) === fold(team.captain!))?.playerId : undefined;
+  // Its colours are its first kit's as its article draws it, as a made club's are; without them the like-team's stay.
+  const colors = (team?.colors ?? []).filter((c) => /^#[0-9a-f]{6}$/i.test(c));
   const spec: NationalTeamSpec = {
     teamId, like, nation, name: names.full, squad: rated,
     ...(captain !== undefined ? { captain } : {}), ...(team?.fifaRank ? { fifaRank: team.fifaRank } : {}),
+    ...(colors.length > 0 ? { colors } : {}),
   };
   let error: string | null = null;
   try {

@@ -76,3 +76,14 @@
   flex-direction: column;
   gap: 4px;
 }
+
+/* A colour of a national team's first kit, as its article draws it. */
+.nat-swatch {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin: 0 0.15em;
+  vertical-align: -0.1em;
+  border: 1px solid rgba(232, 239, 233, 0.45);
+  border-radius: 2px;
+}

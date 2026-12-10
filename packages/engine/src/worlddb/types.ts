@@ -199,6 +199,8 @@ export interface WorldNationalTeam {
   fifaRank: number | null;
   /** The captain the infobox names. */
   captain: string | null;
+  /** Up to three colours of its first kit as the article draws it, the shirt first (`#rrggbb`), as a club's. Empty when the drawing gives none. */
+  colors: string[];
   /** The players called up last, then the others called up in the last twelve months, in the article's order. Empty when it lists none. */
   squad: WorldNationalPlayer[];
 }

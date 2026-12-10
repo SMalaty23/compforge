@@ -7,7 +7,7 @@
  */
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { builtInGroups, nationPlayers, resolvePath, teamsOfGroup, type WorldData, type WorldNationalPlayer, type WorldNationalTeam } from '@compforge/engine';
+import { builtInGroups, columnIndex, nationPlayers, resolvePath, teamsOfGroup, type WorldData, type WorldNationalPlayer, type WorldNationalTeam } from '@compforge/engine';
 import { Screens } from '../src/App.tsx';
 import { createCtx, type Ctx } from '../src/model/context.ts';
 import { exportDryRun } from '../src/model/simulate.ts';
@@ -51,13 +51,13 @@ function madeUp(count: number, from = 1, called: 'current' | 'recent' = 'current
 }
 
 function team(countryId: string, name: string, squad: WorldNationalPlayer[], more: Partial<WorldNationalTeam> = {}): WorldNationalTeam {
-  return { id: `test:${countryId}`, countryId, name, fifaCode: null, confederation: 'CAF', zone: null, url: null, fifaRank: null, captain: null, squad, ...more };
+  return { id: `test:${countryId}`, countryId, name, fifaCode: null, confederation: 'CAF', zone: null, url: null, fifaRank: null, captain: null, colors: [], squad, ...more };
 }
 
 const world: WorldData = {
   countries: [], competitions: [], clubs: [],
   nationalTeams: [
-    team('SN', 'Senegal', [...fromGame(SENEGAL, 20), ...madeUp(3, 30)], { fifaCode: 'SEN', fifaRank: 18 }),
+    team('SN', 'Senegal', [...fromGame(SENEGAL, 20), ...madeUp(3, 30)], { fifaCode: 'SEN', fifaRank: 18, colors: ['#ffffff', '#00924f'] }),
     team('NG', 'Nigeria', madeUp(5, 40), { fifaCode: 'NGA' }),
     team('KW', 'Kuwait', madeUp(23, 60), { fifaCode: 'KUW', confederation: 'AFC' }),
     team('SD', 'Sudan', madeUp(23, 90), { fifaCode: 'SDN' }),
@@ -88,6 +88,9 @@ describe('national teams: one made from the world database', () => {
     // Made players are rated like real players, around the middle of its players of the game.
     expect(plan.members.filter((m) => !m.existing).every((m) => m.overall !== null)).toBe(true);
     expect(plan.spec?.fifaRank).toBe(18);
+    // Its colours are its first kit's as its article draws it, as a made club's are.
+    expect(plan.spec?.colors).toEqual(['#ffffff', '#00924f']);
+    expect(planNationalTeam(ctx, EMPTY_PROJECT, world, NIGERIA).spec?.colors).toBeUndefined();
   });
 
   it('asks for an id where the strings name none, and takes the one picked', () => {
@@ -130,6 +133,11 @@ describe('national teams: one made from the world database', () => {
     expect(dressedTeams(state).map((t) => [t.design, t.teamId, t.league])).toEqual([[NATIONAL_DESIGN, 1667, 'National teams']]);
     const { working, ctx } = at(state);
     expect(planKits(ctx, state, working).clubs.map((c) => [c.name, c.kits.length, c.error])).toEqual([['Senegal', 0, null]]);
+    // Its kits are generated in its own colours, white and green, as a made club's are in the source's.
+    expect(dressedTeams(state)[0]!.colors).toEqual(['#ffffff', '#00924f']);
+    const teams = working.db!.tables.get('teams')!;
+    const row = teams.rows.find((r) => r[columnIndex(teams, 'teamid')] === '1667')!;
+    expect(['teamcolor1r', 'teamcolor1g', 'teamcolor1b', 'teamcolor2r', 'teamcolor2g', 'teamcolor2b'].map((c) => row[columnIndex(teams, c)])).toEqual(['255', '255', '255', '0', '146', '79']);
   });
 });
 

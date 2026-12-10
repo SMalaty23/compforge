@@ -425,8 +425,8 @@ describe('world.db: national teams', () => {
     const file = newFile();
     writeWorld(file, testland());
     const db = new DatabaseSync(file);
-    db.prepare(`INSERT INTO national_teams (team_id, country_id, name, fifa_code, confederation, zone, source, source_id, source_url, fifa_rank, captain)
-      VALUES ('wikipedia:Q9100001', 'ZZ', 'Testland', 'TLD', 'CAF', 'WAFU', 'wikipedia', 'Q9100001', 'https://en.wikipedia.org/wiki/Testland_national_football_team', 18, 'Adam Keeper')`).run();
+    db.prepare(`INSERT INTO national_teams (team_id, country_id, name, fifa_code, confederation, zone, source, source_id, source_url, fifa_rank, captain, color1, color2)
+      VALUES ('wikipedia:Q9100001', 'ZZ', 'Testland', 'TLD', 'CAF', 'WAFU', 'wikipedia', 'Q9100001', 'https://en.wikipedia.org/wiki/Testland_national_football_team', 18, 'Adam Keeper', '#ffffff', '#008000')`).run();
     const add = db.prepare(`INSERT INTO national_squads (team_id, listed, called, name, number, position, born, caps, goals, club, club_article, source_id)
       VALUES ('wikipedia:Q9100001', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     add.run(2, 'current', 'Ben Stopper', 4, 'DF', '1991-06-20', 108, 2, 'Northgate', 'Northgate United', 'title:Ben Stopper');
@@ -442,13 +442,21 @@ describe('world.db: national teams', () => {
     const world = readWorld(withNationalTeam());
     expect(world.nationalTeams).toEqual([{
       id: 'wikipedia:Q9100001', countryId: 'ZZ', name: 'Testland', fifaCode: 'TLD', confederation: 'CAF', zone: 'WAFU',
-      url: 'https://en.wikipedia.org/wiki/Testland_national_football_team', fifaRank: 18, captain: 'Adam Keeper',
+      url: 'https://en.wikipedia.org/wiki/Testland_national_football_team', fifaRank: 18, captain: 'Adam Keeper', colors: ['#ffffff', '#008000'],
       squad: [
         { called: 'current', name: 'Adam Keeper', number: 1, position: 'GK', born: '1999-11-16', caps: 6, goals: 0, club: 'Harbour City', clubArticle: 'Harbour City F.C.', sourceId: 'title:Adam Keeper' },
         { called: 'current', name: 'Ben Stopper', number: 4, position: 'DF', born: '1991-06-20', caps: 108, goals: 2, club: 'Northgate', clubArticle: 'Northgate United', sourceId: 'title:Ben Stopper' },
         { called: 'recent', name: 'Eli Spare', number: null, position: 'GK', born: '1998-03-09', caps: 0, goals: 0, club: null, clubArticle: null, sourceId: null },
       ],
     }]);
+  });
+
+  it('reads a table of national teams without colours as one that says nothing about them', () => {
+    const file = withNationalTeam();
+    const raw = new DatabaseSync(file);
+    raw.exec('ALTER TABLE national_teams DROP COLUMN color3; ALTER TABLE national_teams DROP COLUMN color2; ALTER TABLE national_teams DROP COLUMN color1');
+    raw.close();
+    expect(readWorld(file).nationalTeams?.map((t) => [t.name, t.fifaRank, t.colors])).toEqual([['Testland', 18, []]]);
   });
 
   it('reads a file older than version 5 as one that says nothing about national teams', () => {

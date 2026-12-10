@@ -324,7 +324,15 @@ function PlanPanel({ ctx, row, data, project }: { ctx: Ctx; row: NationRow; data
       <h3 className="budget-title">{row.name}: make its national team</h3>
       {row.world === null
         ? <p className="imp-note is-warn">The world database has no article of {row.name}&apos;s national team: the nation&apos;s best players of the game stand in, when it has enough.</p>
-        : <p>From <a href={row.world.url ?? '#'} target="_blank" rel="noreferrer">its Wikipedia article</a>: {plural(row.world.squad.filter((p) => p.called === 'current').length, 'player')} called up last{row.world.fifaRank ? `, FIFA ranking ${row.world.fifaRank}` : ''}{row.world.captain ? `, captain ${row.world.captain}` : ''}.</p>}
+        : (
+          <p>
+            From <a href={row.world.url ?? '#'} target="_blank" rel="noreferrer">its Wikipedia article</a>: {plural(row.world.squad.filter((p) => p.called === 'current').length, 'player')} called up
+            last{row.world.fifaRank ? `, FIFA ranking ${row.world.fifaRank}` : ''}{row.world.captain ? `, captain ${row.world.captain}` : ''}
+            {(row.world.colors ?? []).length > 0
+              ? <>, and its first kit in {(row.world.colors ?? []).map((c) => <span key={c} className="nat-swatch" style={{ background: c }} title={c} aria-label={c} />)}, which its rows in teams.txt and its generated kits take.</>
+              : <>. Its article draws no kit, so teams.txt keeps the colours of the team it is made like.</>}
+          </p>
+        )}
       {!squadsReady && project?.squads && <SquadsNote squads={project.squads} />}
       <div className="nat-choices">
         <div className="nat-field">

@@ -95,8 +95,30 @@ def _ranked(box: str) -> str:
     return box.replace("</tbody></table>", rows + "</tbody></table>", 1)
 
 
+def _kit(colours: tuple[str, str, str, str, str], name: str) -> str:
+    """One kit as a national team's infobox draws it: left sleeve, shirt, right sleeve, shorts and socks, each a block of
+    one colour with a picture over it, and its name under it."""
+    blocks = "".join(
+        f'<div style="position: absolute; width: 31px; height: 59px; background-color: {colour};color:inherit;"><img src="//upload.wikimedia.org/k.png"/></div>'
+        f'<div style="position: absolute; width: 31px; height: 59px;"><img src="//upload.wikimedia.org/k.png"/></div>'
+        for colour in colours
+    )
+    return f'<td style="padding: 0"><div><div style="position: relative;">{blocks}</div><div><b>{name} <a href="./Kit_(association_football)">colours</a></b></div></div></td>'
+
+
+def _kits(box: str) -> str:
+    """An infobox with its kits drawn in a table of their own, which has no role: a national team's, not a club's."""
+    table = (
+        '<tr><td colspan="2"><table style="width:100%; text-align:center;"><tbody><tr>'
+        + _kit(("#008000", "#FFFFFF", "#008000", "#008000", "#FFFFFF"), "First")
+        + _kit(("#C00000", "#C00000", "#C00000", "#C00000", "#C00000"), "Second")
+        + "</tr></tbody></table></td></tr>"
+    )
+    return box.replace("</tbody></table>", table + "</tbody></table>", 1)
+
+
 def testland_page(with_list: bool = True) -> str:
-    box = _ranked(pages.infobox(
+    box = _kits(_ranked(pages.infobox(
         "Testland",
         [
             ("Nickname(s)", "<i>The Gulls</i>"),
@@ -107,7 +129,7 @@ def testland_page(with_list: bool = True) -> str:
             ("Captain", pages.link("Adam Keeper")),
             ("FIFA code", "TLD"),
         ],
-    ))
+    )))
     players: list[Player] = [
         ("1", "GK", pages.link("Adam Keeper") + " (captain)", "16 November 1999", "1999-11-16", 27, "6", "0", _club("Testland", "Harbour City F.C.", "Harbour City")),
         ("4", "DF", pages.link("Ben Stopper (footballer)", "Ben Stopper"), "20 June 1991", "1991-06-20", 35, "108", "2", _club("Northland", "Northgate United", "Northgate")),
@@ -157,6 +179,12 @@ class ReadNationalTest(unittest.TestCase):
         self.assertEqual((page.facts.item, page.name, page.fifa_code, page.confederation, page.zone), ("Q9100001", "Testland", "TLD", "CAF", "WAFU"))
         # FIFA's place, not the Elo ranking's "Current" below it.
         self.assertEqual((page.fifa_rank, page.captain), (18, "Adam Keeper"))
+        # The first kit's colours, the shirt first, from the drawing a national team's infobox has in a table with no role.
+        self.assertEqual(page.colors, ("#ffffff", "#008000"))
+        # A club's page is read as before: only a table of the role "presentation" is its kits.
+        box = wiki.infobox(wiki.parse_html(wiki._infobox_part(testland_page())))
+        assert box is not None
+        self.assertEqual(wiki.kit_colours(box), [])
         self.assertEqual(
             [(p.name, p.article, p.number, p.position, p.born, p.caps, p.goals, p.club, p.club_article) for p in page.squad],
             [
@@ -245,6 +273,10 @@ class NationalCommandTest(unittest.TestCase):
             [(TESTLAND, "TL", "Testland", "TLD", "CAF", "WAFU", "Q9100001", 18, "Adam Keeper"), (NORTHLAND, "NO", "Northland", "NLD", "UEFA", None, "Q9100002", None, None)],
         )
         self.assertEqual(
+            self.query("SELECT team_id, color1, color2, color3 FROM national_teams ORDER BY team_id"),
+            [(TESTLAND, "#ffffff", "#008000", None), (NORTHLAND, None, None, None)],
+        )
+        self.assertEqual(
             self.query("SELECT listed, called, name, number, position, born, caps, goals, club, club_article, source_id FROM national_squads ORDER BY listed"),
             [
                 (1, "current", "Adam Keeper", 1, "GK", "1999-11-16", 6, 0, "Harbour City", "Harbour City F.C.", "title:Adam Keeper"),
@@ -317,7 +349,7 @@ class SchemaTest(unittest.TestCase):
             finally:
                 conn.close()
 
-    def test_a_national_teams_table_without_rank_and_captain_gets_them(self) -> None:
+    def test_a_national_teams_table_without_rank_captain_and_colours_gets_them(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "world.db"
             conn = db.connect(path)
@@ -332,7 +364,7 @@ class SchemaTest(unittest.TestCase):
             conn = db.connect(path)
             try:
                 columns = [row[1] for row in conn.execute("PRAGMA table_info(national_teams)")]
-                self.assertEqual(columns[-2:], ["fifa_rank", "captain"])
+                self.assertEqual(columns[-5:], ["fifa_rank", "captain", "color1", "color2", "color3"])
             finally:
                 conn.close()
 
