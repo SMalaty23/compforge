@@ -9,6 +9,7 @@
 import { applySimplify } from './analyze/simplify.ts';
 import { addClub, type ClubSpec } from './club.ts';
 import type { Db } from './db.ts';
+import { replaceCompetition, type PathRow } from './delete.ts';
 import { removeNode } from './edit.ts';
 import { crestManifest, kitManifest, kitsReport, type ClubKitsReport, type CrestManifest, type KitManifest } from './kits.ts';
 import { addLeague, type LeagueRowSpec } from './league.ts';
@@ -16,7 +17,7 @@ import { addNation, type NationSpec } from './nation.ts';
 import { addPool, type PoolSpec } from './pool.ts';
 import { addCompetition, type CompetitionSpec } from './templates/index.ts';
 import { nodePath, resolvePath, type Model, type Row } from './model.ts';
-import type { DataFile } from './schema.ts';
+import { DATA_FILES, type DataFile } from './schema.ts';
 import { plural } from './util.ts';
 import type { DbLookup } from './validate-db.ts';
 
@@ -48,6 +49,15 @@ export type Operation =
   /** Remove an object and its whole branch. `node` is a path such as "UEFA/ENGL/C202". */
   | { op: 'removeNode'; node: string }
   /**
+   * Take the competition at `node` out and build one from a template in its place: under the same
+   * parent, at the same place among its children (Samer, 9 Dec 2026: a stock competition can be
+   * rebuilt with something else). `point` are rows of other competitions that named the old one and
+   * are to name the new one, with their ids written as paths (`pathRow`); every other row that named
+   * it goes, as with `removeNode`. A row of `point` that is not in the files, or that the new one has
+   * nothing for at its address, makes the operation fail.
+   */
+  | { op: 'replaceCompetition'; node: string; spec: CompetitionSpec; point?: PathRow[] }
+  /**
    * Take out of a competition what the simplifier offers (SMART.md §2): pots that only copy
    * their clubs 1:1 into another group, and a setup stage they leave empty. `removes` is what
    * went when the simplification was made, as paths in tree order. Nothing is taken on trust:
@@ -77,6 +87,18 @@ export interface Project {
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Rows written as `PathRow`s, or null when something in the list is not one. */
+export function readPathRows(raw: unknown): PathRow[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: PathRow[] = [];
+  for (const item of raw as unknown[]) {
+    if (!isRecord(item) || typeof item.file !== 'string' || !(DATA_FILES as readonly string[]).includes(item.file)) return null;
+    if (!Array.isArray(item.cells) || item.cells.length === 0 || !item.cells.every((cell: unknown) => typeof cell === 'string')) return null;
+    out.push({ file: item.file as DataFile, cells: [...(item.cells as string[])] });
+  }
+  return out;
+}
 
 /** Check the shape of a parsed project file. Throws with a message that says what to fix. */
 export function parseProject(json: unknown): Project {
@@ -124,6 +146,12 @@ export function parseProject(json: unknown): Project {
       } else if (raw.op === 'removeNode') {
         if (typeof raw.node !== 'string' || raw.node === '') fail(`${at}: "node" must be a path such as "UEFA/ENGL/C202"`);
         operations.push({ op: 'removeNode', node: raw.node as string });
+      } else if (raw.op === 'replaceCompetition') {
+        if (typeof raw.node !== 'string' || raw.node === '') fail(`${at}: "node" must be the path of the competition it replaces, such as "UEFA/ENGL/C201"`);
+        if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
+        const point = raw.point === undefined ? [] : readPathRows(raw.point);
+        if (point === null) fail(`${at}: "point" must be a list of rows of other competitions, each { "file": "tasks", "cells": [...] } with its ids written as paths`);
+        operations.push({ op: 'replaceCompetition', node: raw.node as string, spec: raw.spec as CompetitionSpec, ...(point!.length > 0 ? { point: point! } : {}) });
       } else if (raw.op === 'simplify') {
         if (typeof raw.competition !== 'string' || raw.competition === '') fail(`${at}: "competition" must be a path such as "C1991" or "UEFA/ENGL/C202"`);
         if (!Array.isArray(raw.removes) || raw.removes.length === 0 || raw.removes.some((item: unknown) => typeof item !== 'string' || item === '')) {
@@ -131,7 +159,7 @@ export function parseProject(json: unknown): Project {
         }
         operations.push({ op: 'simplify', competition: raw.competition as string, removes: [...(raw.removes as string[])] });
       } else {
-        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addClub, addPool, addCompetition, removeNode, simplify)`);
+        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addClub, addPool, addCompetition, removeNode, simplify, replaceCompetition)`);
       }
       return undefined;
     });
@@ -198,6 +226,18 @@ export function applyOperations(model: Model, operations: readonly Operation[], 
         if (parent === undefined) throw new Error(`there is no object at "${op.parent}"`);
         const nation = addNation(model, parent, op.spec);
         log.push({ op, objects: 1, collateral: [], text: `added nation ${nodePath(model, nation)}, made like ${op.spec.like}` });
+      } else if (op.op === 'replaceCompetition') {
+        const id = resolvePath(model, op.node);
+        if (id === undefined) throw new Error(`there is no competition at "${op.node}"`);
+        const result = replaceCompetition(model, id, op.spec, { point: op.point ?? [] });
+        const pointed = result.pointed.length > 0 ? `, and pointed ${plural(result.pointed.length, 'row')} of other competitions at it` : '';
+        const also = result.dropped.length > 0 ? `; also removed ${plural(result.dropped.length, 'row')} of other competitions that named the old one` : '';
+        log.push({
+          op,
+          objects: result.removed,
+          collateral: result.dropped,
+          text: `replaced ${op.node} (${plural(result.removed, 'object')}) with a ${op.spec.kind} built in its place${pointed}${also}`,
+        });
       } else {
         const id = resolvePath(model, op.node);
         if (id === undefined) throw new Error(`there is no object at "${op.node}"`);
@@ -211,7 +251,7 @@ export function applyOperations(model: Model, operations: readonly Operation[], 
         });
       }
     } catch (e) {
-      throw new Error(`operation ${i + 1} (${op.op}): ${e instanceof Error ? e.message.replace(/^(addCompetition|addNation|removeNode|simplify): /, '') : String(e)}`);
+      throw new Error(`operation ${i + 1} (${op.op}): ${e instanceof Error ? e.message.replace(/^(addCompetition|addNation|removeNode|simplify|replaceCompetition): /, '') : String(e)}`);
     }
   });
   return log;
