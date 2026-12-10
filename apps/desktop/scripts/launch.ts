@@ -19,7 +19,7 @@
  *   CompForge.cmd --browser     use a tab of the default browser
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -116,6 +116,64 @@ export function setupNotes(repo: string): string[] {
   return notes;
 }
 
+/**
+ * Where Vite keeps the locks of this app's commands: `lock/` in its cache folder, which vite.config.ts leaves where it
+ * is (`node_modules/.vite` of the app). A dev server writes one while it runs, with its process and its address.
+ */
+export const LOCK_DIR = path.join(APP_DIR, 'node_modules', '.vite', 'lock');
+
+/** A lock as Vite writes it, as far as it is read here. */
+export interface LockRecord {
+  command?: unknown;
+  pid?: unknown;
+  urls?: { local?: unknown; network?: unknown } | null;
+}
+
+/** True when a lock is of a dev server on this port. */
+export function devLockOn(record: LockRecord, port: number): boolean {
+  if (record.command !== 'dev') return false;
+  const urls = [record.urls?.local, record.urls?.network].flatMap((list) => (Array.isArray(list) ? list : []));
+  return urls.some((url) => {
+    try {
+      return typeof url === 'string' && new URL(url).port === String(port);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Take away the locks `stale` picks, and say which files went. A file that is no lock is left alone.
+ *
+ * Why the launcher does it: Vite takes its lock away when its dev server stops by itself, and the launcher stops the
+ * server by ending its process, so the lock stays. Vite then clears a lock whose process has ended when it next
+ * starts, but Windows hands the number to other programs, and when Vite cannot read that program's start time it
+ * takes it for the old server and refuses to start ("Found another Vite dev process for this project"). Seen on
+ * 10 Dec 2026, with a Razer service holding the old server's number.
+ */
+export function clearLocks(stale: (record: LockRecord) => boolean, dir: string = LOCK_DIR): string[] {
+  let files: string[];
+  try {
+    files = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const cleared: string[] = [];
+  for (const file of files) {
+    if (!file.endsWith('.json')) continue;
+    const place = path.join(dir, file);
+    try {
+      const record = JSON.parse(readFileSync(place, 'utf8')) as unknown;
+      if (typeof record !== 'object' || record === null || !stale(record as LockRecord)) continue;
+      rmSync(place, { force: true });
+      cleared.push(file);
+    } catch {
+      // Not a lock Vite would read either.
+    }
+  }
+  return cleared;
+}
+
 /** Ask `ready` again and again until it says yes, the time is up, or `gaveUp` says there is no point. */
 export async function waitFor(ready: () => Promise<boolean>, timeoutMs: number, gaveUp: () => boolean = () => false, everyMs = 250): Promise<boolean> {
   const until = Date.now() + timeoutMs;
@@ -142,7 +200,12 @@ async function main(argv: readonly string[]): Promise<number> {
 
   let server: ChildProcess | null = null;
   const stop = (): void => {
-    if (server && server.exitCode === null) server.kill();
+    if (server && server.exitCode === null) {
+      const pid = server.pid;
+      server.kill();
+      // Ended this way, the server cannot take its lock away itself (see clearLocks).
+      if (pid !== undefined) clearLocks((record) => record.pid === pid);
+    }
   };
   process.on('exit', stop);
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => process.exit(0));
@@ -160,6 +223,8 @@ async function main(argv: readonly string[]): Promise<number> {
       say('CompForge is not set up in this folder yet. Open a terminal here, run "npm ci" once, and start it again.');
       return 1;
     }
+    // Nothing answers on the port, so a lock of a dev server on it is one that ended without taking it away.
+    if (clearLocks((record) => devLockOn(record, PORT)).length > 0) say('An earlier CompForge server had left its lock behind: it is cleared.');
     say('Starting...');
     let output = '';
     server = spawn(process.execPath, [vite], { cwd: APP_DIR, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { browserCandidates, ORIGIN, PORT, profileDir, setupNotes, startUrl, waitFor, whoAnswers, windowArgs } from '../scripts/launch.ts';
+import { browserCandidates, clearLocks, devLockOn, LOCK_DIR, ORIGIN, PORT, profileDir, setupNotes, startUrl, waitFor, whoAnswers, windowArgs } from '../scripts/launch.ts';
 import { APP_DIR, REPO } from './helpers.ts';
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), 'compforge-launch-'));
@@ -129,6 +129,46 @@ describe('CompForge.cmd', () => {
 
   it('keeps the window open on a failure, so the reason can be read', () => {
     expect(text.trimEnd().endsWith('if errorlevel 1 pause')).toBe(true);
+  });
+});
+
+describe('a lock a stopped server left behind', () => {
+  // As Vite 8 writes a dev server's lock, with the number the old server had.
+  const lock = (command: string, pid: number, port: number): string => JSON.stringify({
+    command, root: 'C:/compforge/apps/desktop', configFile: 'C:/compforge/apps/desktop/vite.config.ts', mode: 'development', pid,
+    startTime: 'win32:639325184581054068', urls: { local: [`http://localhost:${port}/`], network: [] },
+  }, null, 2);
+
+  it('is looked for where Vite keeps the locks of this app', () => {
+    expect(LOCK_DIR).toBe(path.join(APP_DIR, 'node_modules', '.vite', 'lock'));
+    // Vite's lock folder is "lock" in its cache folder, which the app's config leaves where it is.
+    expect(readFileSync(path.join(APP_DIR, 'vite.config.ts'), 'utf8')).not.toContain('cacheDir');
+  });
+
+  it('is a lock of a dev server on the port', () => {
+    expect(devLockOn(JSON.parse(lock('dev', 6336, PORT)), PORT)).toBe(true);
+    expect(devLockOn(JSON.parse(lock('dev', 6336, 1441)), PORT)).toBe(false);
+    expect(devLockOn(JSON.parse(lock('build', 6336, PORT)), PORT)).toBe(false);
+    expect(devLockOn({ command: 'dev', pid: 1 }, PORT)).toBe(false);
+    expect(devLockOn({ command: 'dev', urls: { local: ['not an address'], network: null } }, PORT)).toBe(false);
+  });
+
+  it('is taken away, and nothing else of the folder', () => {
+    const dir = path.join(scratch, 'lock');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'a1.json'), lock('dev', 6336, PORT));
+    writeFileSync(path.join(dir, 'b2.json'), lock('dev', 7000, 1441));
+    writeFileSync(path.join(dir, 'c3.json'), lock('build', 7100, PORT));
+    writeFileSync(path.join(dir, 'd4.json'), 'not json');
+    writeFileSync(path.join(dir, 'e5.txt'), lock('dev', 6336, PORT));
+    expect(clearLocks((record) => devLockOn(record, PORT), dir)).toEqual(['a1.json']);
+    expect(existsSync(path.join(dir, 'a1.json'))).toBe(false);
+    for (const left of ['b2.json', 'c3.json', 'd4.json', 'e5.txt']) expect(existsSync(path.join(dir, left)), left).toBe(true);
+    // The server the launcher ends takes its own lock with it, found by its number.
+    expect(clearLocks((record) => record.pid === 7000, dir)).toEqual(['b2.json']);
+    expect(existsSync(path.join(dir, 'c3.json'))).toBe(true);
+    // No folder yet: nothing to take away.
+    expect(clearLocks(() => true, path.join(scratch, 'no such folder'))).toEqual([]);
   });
 });
 
