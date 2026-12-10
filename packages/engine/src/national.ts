@@ -20,8 +20,9 @@
  * teamnationlinks.txt naming its nation, a row in every table a club has one in, kits 0 to 2, and 26
  * players: 11 in the eleven, 12 on the bench (`position` 28), 3 in reserve (29). Every one of those
  * 1,326 players is in another team as well (a club, the free agents of league 382, or a "Classic"
- * team), and every one has the nation's `nationality`. League 78's `currenttableposition` is the
- * team's place in FIFA's ranking and its `points` its ranking points.
+ * team), and every one has the nation's `nationality`. League 78's `currenttableposition` runs from 1
+ * to 118 with ties and reads like the team's place in FIFA's ranking, and its `points` like its ranking
+ * points (Claude's reading: no file says so).
  *
  * Everything else here is Claude's and said where it is decided: how a listed player is matched,
  * the order players are laid over the like-team's places in, how a squad that is short is topped up,
@@ -520,12 +521,39 @@ export function nationalLevel(db: Db, like: number, squad: readonly ClubPlayerSp
 }
 
 /**
+ * The rating a men's national team of FIFA's ranking `rank` has in the game, by the game's own teams
+ * (Claude's reading, 9 Dec 2026): league 78's `currenttableposition` of a national team reads like its
+ * place in FIFA's ranking (it runs from 1, Argentina and Brazil, to 118, Indonesia), and a straight line through
+ * the 51 teams' ratings against the logarithm of that place gives 87 for the first, 77 for the 20th, 71
+ * for the 100th and 69 for the 150th. The game's lowest place is 118, so below it the line is drawn on
+ * past the teams it was made from. Null when the tables have too few teams to draw it. `without` are teams the line is
+ * not drawn through: the national teams a project makes, whose ratings come from this line.
+ */
+export function rankLevel(db: Db, rank: number, without: ReadonlySet<number> = new Set()): number | null {
+  const links = db.tables.get('leagueteamlinks');
+  if (!links || !Number.isFinite(rank) || rank < 1) return null;
+  const place = new Map<number, number>();
+  for (const row of links.rows) place.set(toInt(row[at(links, 'teamid')]), toInt(row[at(links, 'currenttableposition')]));
+  const points = menNationalTeams(db).filter((t) => !without.has(t.teamId)).flatMap((t) => {
+    const p = place.get(t.teamId);
+    return p !== undefined && p >= 1 && !Number.isNaN(t.overall) ? [[Math.log(p), t.overall] as const] : [];
+  });
+  if (points.length < 5) return null;
+  const mx = points.reduce((s, [x]) => s + x, 0) / points.length;
+  const my = points.reduce((s, [, y]) => s + y, 0) / points.length;
+  const sxx = points.reduce((s, [x]) => s + (x - mx) ** 2, 0);
+  if (sxx === 0) return null;
+  const slope = points.reduce((s, [x, y]) => s + (x - mx) * (y - my), 0) / sxx;
+  return Math.round(my + slope * (Math.log(rank) - mx));
+}
+
+/**
  * The men's national team of the game a new one is made like when nobody picked one (Claude's): of
  * its confederation's (else any), the one rated nearest to `level`, and of two the lower id. With no
  * level, the lowest rated of its confederation.
  */
-export function defaultLikeTeam(db: Db, nation: number, level: number | null): number | null {
-  const all = menNationalTeams(db).filter((t) => !Number.isNaN(t.overall));
+export function defaultLikeTeam(db: Db, nation: number, level: number | null, without: ReadonlySet<number> = new Set()): number | null {
+  const all = menNationalTeams(db).filter((t) => !Number.isNaN(t.overall) && !without.has(t.teamId));
   const nations = db.tables.get('nations');
   const confed = nations ? toInt(nations.rows.find((r) => toInt(r[at(nations, 'nationid')]) === nation)?.[at(nations, 'confederation')]) : NaN;
   const own = all.filter((t) => t.confederation === confed);

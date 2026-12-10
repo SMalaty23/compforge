@@ -13,7 +13,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   addNationalTeam, applyDbOperations, ARAB_LEAGUE, birthDay, isDbOperation, parseProject, projectCrests, builtInGroups, checkNationalTeam, CLUB_TABLES, columnIndex, defaultLikeTeam, fifaCodeOf, freeAgentsTeam, isClubTable, matchListed,
-  menNationalLeague, menNationalTeams, modelPool, nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationPlayers, rateSquad, serializeTable, teamIdsInStrings,
+  menNationalLeague, menNationalTeams, modelPool, nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationPlayers, rankLevel, rateSquad, serializeTable, teamIdsInStrings,
   teamsOfGroup, toInt, usedTeamIds, validate, type ClubPlayerSpec, type Db, type NationalListed, type Table,
 } from '../src/index.ts';
 import { isValidatorTable, loadDbDir } from '../src/node.ts';
@@ -266,6 +266,19 @@ describe('national teams: written into the tables', () => {
     // CAF's lowest rated without a level (Cameroon 71); the nearest with one (Egypt 74 for 74).
     expect(defaultLikeTeam(db, SENEGAL, null)).toBe(CAMEROON_TEAM);
     expect(defaultLikeTeam(db, SENEGAL, 74)).toBe(111130);
+    // Never a team that is left out (a project's own): the next nearest.
+    expect(defaultLikeTeam(db, SENEGAL, 74, new Set([111130]))).not.toBe(111130);
+  });
+
+  it('reads a level off FIFA\'s ranking by the game\'s own national teams', () => {
+    // League 78's table places read like FIFA's ranking: the line through the 51 teams' ratings against them.
+    const top = rankLevel(db, 1)!;
+    const twentieth = rankLevel(db, 20)!;
+    const hundredth = rankLevel(db, 100)!;
+    // Stock's line: 87 for the first, 77 for the 20th, 71 for the 100th. The game has no team below the 118th, so a weaker
+    // team's level is the line drawn on (69 for the 150th): a reading, to be typed over where it is too strong.
+    expect([top, twentieth, hundredth, rankLevel(db, 150)]).toEqual([87, 77, 71, 69]);
+    expect(rankLevel(db, 0)).toBeNull();
   });
 });
 

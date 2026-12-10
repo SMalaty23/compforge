@@ -14,7 +14,7 @@
  */
 import {
   addNationalTeam, builtInGroups, checkNationalTeam, defaultLikeTeam, FIRST_NEW_PLAYER_ID, fcNations, fifaCodeOf, fold, matchListed, menNationalTeams, missingClubTables, modelPool,
-  nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationFor, nationPlayers, rateSquad, replaceTables, teamIdsInStrings, usedPlayerIds, usedTeamIds,
+  nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationFor, nationPlayers, rankLevel, rateSquad, replaceTables, teamIdsInStrings, usedPlayerIds, usedTeamIds,
   type Db,
   type ClubNames, type ClubPlayerSpec, type NationalListed, type NationalMember, type NationalTeamSpec, type NationGroup, type StringTeamId, type WorldData,
   type WorldNationalTeam,
@@ -163,14 +163,17 @@ export function planNationalTeam(ctx: Ctx, state: ProjectState, world: WorldData
     idFrom = 'strings';
   }
 
-  // Its players of the game, to see how strong it is before it has a like-team.
+  // How strong it is, before it has a like-team: what its place in FIFA's ranking gives in the game's own national teams,
+  // else the middle rating of its players of the game. The teams the project makes are neither the line nor a like-team.
+  const own = new Set((state.nationalTeams ?? []).map((t) => t.spec.teamId));
   const made = madePlayerIds(state);
   const pool = nationPlayers(ctx.db, nation, made, nationalPlayerIds(ctx.db));
   const found = matchListed(list, pool).filter((id): id is number => id !== null);
   const overall = new Map(pool.map((p) => [p.playerId, p.overall]));
   const ratings = (found.length > 0 ? found.map((id) => overall.get(id)!) : pool.map((p) => p.overall).sort((a, b) => b - a).slice(0, 23)).sort((a, b) => a - b);
-  const middle = ratings.length === 0 ? null : ratings[Math.floor(ratings.length / 2)]!;
-  const like = choices.like ?? defaultLikeTeam(ctx.db, nation, middle);
+  const byRank = team?.fifaRank ? rankLevel(ctx.db, team.fifaRank, own) : null;
+  const middle = byRank ?? (ratings.length === 0 ? null : ratings[Math.floor(ratings.length / 2)]!);
+  const like = choices.like ?? defaultLikeTeam(ctx.db, nation, middle, own);
   if (like === null) return base({ teamId, idFrom, error: 'The game has no men\'s national team to make it like.' });
 
   const usedPlayers = usedPlayerIds(ctx.db);
@@ -186,7 +189,7 @@ export function planNationalTeam(ctx: Ctx, state: ProjectState, world: WorldData
   } catch (e) {
     return base({ teamId, idFrom, like, error: (e instanceof Error ? e.message : String(e)).replace(/^addNationalTeam: /, '') });
   }
-  const level = choices.level ?? nationalLevel(ctx.db, like, squad.squad);
+  const level = choices.level ?? byRank ?? nationalLevel(ctx.db, like, squad.squad);
   let rated: ClubPlayerSpec[] = squad.squad;
   const notes = [...squad.notes];
   if (squad.squad.some((p) => !p.existing)) {

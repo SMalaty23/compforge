@@ -120,7 +120,7 @@ export function NationPool({ ctx, comp, nation, pool, leagues }: { ctx: Ctx; com
 }
 
 /** The settings of one way in. */
-export function FillForm({ ctx, fill, leagues, self, pool, onChange }: {
+export function FillForm({ ctx, fill, leagues, self, pool, places, onChange }: {
   ctx: Ctx;
   fill: FillSpec;
   leagues: Leagues;
@@ -128,15 +128,18 @@ export function FillForm({ ctx, fill, leagues, self, pool, onChange }: {
   self: string | null;
   /** The clubs the competition adds to nations' pools, where the form can change them. */
   pool?: PoolEdit | undefined;
+  /** Places of the pot the row fills: named teams take no more than the places from theirs on. Left out: no limit. */
+  places?: number | undefined;
   onChange: (fill: FillSpec) => void;
 }): ReactNode {
   // A coefficient row comes with a copy of a stock competition and is left as it is, unless asked.
   const [unlocked, setUnlocked] = useState(false);
   const count = (n: number): number => Math.max(1, n);
   if ('teams' in fill) {
+    const room = places === undefined ? undefined : Math.max(fill.teams.length, places - (fill.firstSlot ?? 1) + 1);
     return (
       <>
-        <TeamPicker ctx={ctx} teams={fill.teams} leagues={leagues} onChange={(teams) => onChange({ ...fill, teams })} />
+        <TeamPicker ctx={ctx} teams={fill.teams} leagues={leagues} {...(room !== undefined ? { max: room } : {})} onChange={(teams) => onChange({ ...fill, teams })} />
         <NumberField
           label="Into the places from" value={fill.firstSlot ?? 1} min={1}
           hint="Named teams take the places you give them (FillWithTeam names the place). Every other row fills the places that are left, in order."
@@ -298,7 +301,7 @@ export function EntryList({ ctx, legend, pot, places, fills, leagues, own, pool,
           <EntryOutcomeView row={row} />
           {open === i && (
             <div className="entry-form">
-              <FillForm ctx={ctx} fill={fills[i]!} leagues={leagues} self={self} pool={pool} onChange={(fill) => onChange(fills.map((f, k) => (k === i ? fill : f)))} />
+              <FillForm ctx={ctx} fill={fills[i]!} leagues={leagues} self={self} pool={pool} places={places} onChange={(fill) => onChange(fills.map((f, k) => (k === i ? fill : f)))} />
             </div>
           )}
         </div>

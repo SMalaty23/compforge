@@ -62,8 +62,10 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
     onChange(next);
   };
   const { found, more } = searchTeams(ctx, query, filter);
-  // A group of nations adds its men's national teams in one go (Samer, 9 Dec 2026: named teams, "sort them").
-  const groups = allGroups(ctx).map((g) => ({ id: g.id, name: g.name, teams: teamsOfGroup(ctx.db, g) }));
+  // A group of nations adds its men's national teams in one go (Samer, 9 Dec 2026: named teams, "sort them"), the strongest
+  // first: when the list has fewer places left than the group has teams, the best of them go in (Claude's).
+  const rating = (id: number): number => ctx.teams.get(id)?.overall ?? 0;
+  const groups = allGroups(ctx).map((g) => ({ id: g.id, name: g.name, teams: [...teamsOfGroup(ctx.db, g)].sort((a, b) => rating(b) - rating(a) || a - b) }));
   const shown = found.filter((team) => !teams.includes(team.id));
   const tickedShown = ticked.filter((id) => !teams.includes(id));
   const settled = review?.filter((line) => line.team !== null || line.pick !== null) ?? [];
@@ -204,7 +206,7 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
           </label>
           {groups.length > 0 && (
             <label className="tpick-seed tpick-group">
-              <span className="bfield-label">Add a group&apos;s national teams: the men&apos;s national teams of its nations, the game&apos;s and the ones made here</span>
+              <span className="bfield-label">Add a group&apos;s national teams: the men&apos;s national teams of its nations, the game&apos;s and the ones made here, the strongest first</span>
               <select
                 value="" aria-label="Add a group's national teams"
                 onChange={(e) => {

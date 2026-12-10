@@ -297,8 +297,11 @@ function NationPanel({ ctx, row, data, project, group }: { ctx: Ctx; row: Nation
   return <PlanPanel ctx={ctx} row={row} data={data} project={project} />;
 }
 
-function likeChoices(ctx: Ctx): { value: number; label: string }[] {
+function likeChoices(ctx: Ctx, state?: ProjectState): { value: number; label: string }[] {
+  // Only the game's own national teams: one the project makes could be taken out, and the team made like it with it.
+  const own = new Set((state?.nationalTeams ?? []).map((t) => t.spec.teamId));
   return menNationalTeams(ctx.db)
+    .filter((t) => !own.has(t.teamId))
     .map((t) => ({ value: t.teamId, label: `${ctx.teams.get(t.teamId)?.name ?? t.name} · ${Number.isNaN(t.overall) ? '–' : t.overall}` }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -344,14 +347,17 @@ function PlanPanel({ ctx, row, data, project }: { ctx: Ctx; row: NationRow; data
         <label className="nat-field">
           <span>Made like</span>
           <select value={like ?? plan.like} onChange={(e) => setLike(Number(e.currentTarget.value))}>
-            {likeChoices(ctx).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+            {likeChoices(ctx, state).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
           <small className="muted">Its stadium, tactics and kits until it has kits of its own come from this national team.</small>
         </label>
         <label className="nat-field">
           <span>Level of its made players</span>
           <input type="text" inputMode="numeric" value={level} placeholder={String(plan.level)} onChange={(e) => setLevel(e.currentTarget.value)} />
-          <small className="muted">The players the game does not have are rated around {plan.level}, like real players of their position (PLAYERS.md). Left empty: the middle rating of its players of the game.</small>
+          <small className="muted">
+            The players the game does not have are rated around {plan.level}, like real players of their position (PLAYERS.md). Left empty: what its place in FIFA&apos;s ranking gives
+            by the game&apos;s own national teams (league 78 keeps that place), else the middle rating of its players of the game.
+          </small>
         </label>
       </div>
       {plan.members.length > 0 && <SquadTable members={plan.members} />}
@@ -407,7 +413,7 @@ function MadePanel({ ctx, row, data, project, group }: { ctx: Ctx; row: NationRo
         <label className="nat-field">
           <span>Made like</span>
           <select value={team.spec.like} onChange={(e) => remake({ like: Number(e.currentTarget.value) })}>
-            {likeChoices(ctx).filter((c) => c.value !== team.spec.teamId).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+            {likeChoices(ctx, project.state).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
           </select>
         </label>
         <div className="nat-field">
@@ -417,7 +423,7 @@ function MadePanel({ ctx, row, data, project, group }: { ctx: Ctx; row: NationRo
             <button type="button" className="imp-btn" disabled={!/^\d{1,2}$/.test(level.trim())} onClick={() => remake({ level: Number(level.trim()) })}>Rate them so</button>
             {team.levelTyped && <button type="button" className="imp-btn is-quiet" onClick={() => remake({ level: null })}>Take it back</button>}
           </span>
-          <small className="muted">{team.levelTyped ? 'Typed.' : 'The middle rating of its players of the game.'}</small>
+          <small className="muted">{team.levelTyped ? 'Typed.' : 'Worked out: from its place in FIFA\'s ranking, else the middle rating of its players of the game.'}</small>
         </div>
       </div>
       {said !== null && <p className="imp-note is-warn">{said}</p>}
