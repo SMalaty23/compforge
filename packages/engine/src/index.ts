@@ -20,6 +20,7 @@ export * from './club.ts';
 export * from './national.ts';
 export * from './ratings.ts';
 export * from './made-players.ts';
+export * from './fillers.ts';
 export * from './kits.ts';
 export * from './squad.ts';
 export * from './fifa.ts';
