@@ -16,7 +16,7 @@
 import { clubSquad, type ClubSpec } from '../club.ts';
 import type { Db } from '../db.ts';
 import { nationOfFifaCode } from '../fifa.ts';
-import { layOverSquad } from '../squad.ts';
+import { layOverSquad, type SquadFillers } from '../squad.ts';
 import { plural } from '../util.ts';
 import { fcNations, type FcNation } from './fc.ts';
 import type { WorldClub } from './types.ts';
@@ -124,6 +124,12 @@ export interface MakeClubOptions {
   takenAbbr3?: { has(abbr3: string): boolean };
   /** The nations of the game, when the caller has them already (`fcNations`). */
   nations?: readonly FcNation[];
+  /**
+   * Fillers (Samer, 10 Dec 2026): made-up players of the club's country where its list has nobody,
+   * and its squad filled up to their size (27). Left out, the like-club's players stay there under
+   * their own names, as before.
+   */
+  fillers?: SquadFillers;
 }
 
 /** A club of the world database, ready to be made. */
@@ -135,6 +141,8 @@ export interface ClubDraft {
   listed: number;
   /** Players of the like-club that stay under their own names, because the list has nobody for their place. */
   kept: number;
+  /** Fillers: made-up players where the list has nobody, and up to the squad's size. */
+  fillers: number;
   /** What is not as the source has it, as sentences for a screen or a log. */
   notes: string[];
 }
@@ -151,6 +159,7 @@ export function clubFromWorld(db: Db, club: WorldClub, options: MakeClubOptions)
   const laid = layOverSquad(likeSquad, club.squad, {
     nextPlayerId: options.nextPlayerId,
     ...(nations.length > 0 ? { nationOf: (code: string) => nationOfFifaCode(code, nations) } : {}),
+    ...(options.fillers ? { fillers: options.fillers } : {}),
   });
 
   const colors = club.colors.filter((c) => /^#[0-9a-fA-F]{6}$/.test(c)).slice(0, 3);
@@ -176,5 +185,6 @@ export function clubFromWorld(db: Db, club: WorldClub, options: MakeClubOptions)
   if (club.squad.length > 0 && nations.length === 0) notes.push(`nations.txt is not loaded, so all ${plural(laid.players.length, 'player')} have the like-players' countries.`);
 
   const listed = laid.players.filter((p) => p.listed).length;
-  return { spec, names: clubNames(club.name, club.shortName, options.takenAbbr3), listed, kept: laid.players.length - listed, notes };
+  const fillers = laid.players.filter((p) => p.filler).length;
+  return { spec, names: clubNames(club.name, club.shortName, options.takenAbbr3), listed, kept: laid.players.length - listed - fillers, fillers, notes };
 }

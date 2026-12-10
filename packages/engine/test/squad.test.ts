@@ -6,8 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addClub, clubSquad, columnIndex, fcIndex, fifaCountry, layOverSquad, listedName, nationOfFifaCode, splitName, toInt,
-  type ListedPlayer, type SquadGroup, type SquadMember,
+  addClub, clubSquad, columnIndex, fcIndex, fifaCountry, fillSquad, layOverSquad, listedName, nationOfFifaCode, splitName, toInt,
+  type ListedPlayer, type PlayerName, type SquadGroup, type SquadMember,
 } from '../src/index.ts';
 import { loadClubDb } from './helpers.ts';
 
@@ -167,6 +167,105 @@ describe('layOverSquad', () => {
     const laid = lay(many('GK', 2), []);
     expect(laid.players).toEqual([]);
     expect(laid.leftOut.length).toBe(2);
+  });
+});
+
+describe('layOverSquad with fillers (Samer, 10 Dec 2026)', () => {
+  /** A filler's name: made from his id here, so a test can tell who is who. */
+  const name = (id: number): PlayerName => ({ first: 'Made', last: `Up${id}` });
+  function filled(list: readonly ListedPlayer[], size: number, like: readonly SquadMember[] = LIKE) {
+    let next = 88151;
+    return layOverSquad(like, list, { nextPlayerId: () => next++, nationOf: (code) => (code === 'TLD' ? 5 : null), fillers: { size, name, nationality: 5 } });
+  }
+
+  it('puts a filler in every place of the sheet the list has nobody for, then fills the squad up to its size', () => {
+    const laid = filled([...many('GK', 1), ...many('DF', 3), ...many('MF', 3), ...many('FW', 1)], 22);
+    expect(laid.players.length).toBe(22);
+    expect(laid.players.filter((p) => p.listed).length).toBe(8);
+    const fillers = laid.players.filter((p) => p.filler);
+    expect(fillers.length).toBe(14);
+    // Nobody stays under the like-club's name: the ten places of the sheet are fillers, then four reserves in the order of its sheet.
+    expect(laid.players.filter((p) => !p.listed && !p.filler)).toEqual([]);
+    expect(fillers.filter((p) => p.like.needed).length).toBe(10);
+    expect(fillers.filter((p) => !p.like.needed).map((p) => p.like.name)).toEqual(['Like GK19', 'Like DF20', 'Like DF21', 'Like MF22']);
+    expect(fillers.every((p) => p.first && p.source === null && p.group === p.like.group)).toBe(true);
+    // A filler has a made-up name and the team's country, and is marked.
+    const first = fillers[0]!;
+    expect(first.spec).toEqual({ like: first.like.playerId, playerId: first.spec.playerId, number: first.like.number, name: { first: 'Made', last: `Up${first.spec.playerId}` }, nationality: 5, filler: true });
+    expect(first.name).toBe(`Made Up${first.spec.playerId}`);
+    expect(laid.notes).toEqual(['14 fillers, made-up players, stand where the list has nobody: 10 for places the team sheet needs, 4 to fill the squad up to 22.']);
+  });
+
+  it('makes a club with no list all fillers, as many as its size, and further copies from its last player past its like-club', () => {
+    const few = filled([], 20);
+    expect(few.players.length).toBe(20);
+    expect(few.players.every((p) => p.filler && p.first)).toBe(true);
+    // Its eleven and bench, then the like-club's first two reserves.
+    expect(few.players.map((p) => p.like.playerId)).toEqual(LIKE.slice(0, 20).map((m) => m.playerId));
+    expect(few.notes).toEqual(['No squad list: all 20 players are fillers, made-up players.']);
+    const many27 = filled([], 27);
+    expect(many27.players.length).toBe(27);
+    expect(many27.players.slice(24).map((p) => [p.like.name, p.first])).toEqual([['Like FW24', false], ['Like MF23', false], ['Like MF22', false]]);
+    const numbers = many27.players.map((p) => p.spec.number);
+    expect(new Set(numbers).size).toBe(27);
+    // A further copy wears the lowest free number: the like-club's 1 to 24 are taken.
+    expect(numbers.slice(24)).toEqual([25, 26, 27]);
+  });
+
+  it('leaves a list that is as long as the squad as it is, and fills a shorter one up', () => {
+    const list = [...many('GK', 3), ...many('DF', 8), ...many('MF', 8), ...many('FW', 5)];
+    expect(filled(list, 24).players.filter((p) => p.filler)).toEqual([]);
+    expect(filled(list, 20).players.length).toBe(24);
+    const up = filled(list, 27);
+    expect(up.players.length).toBe(27);
+    expect(up.players.filter((p) => p.filler).map((p) => [p.like.name, p.first])).toEqual([['Like FW24', false], ['Like MF23', false], ['Like MF22', false]]);
+    expect(up.notes).toEqual(['3 fillers, made-up players, stand where the list has nobody: 3 to fill the squad up to 27.']);
+  });
+
+  it('is as before without fillers', () => {
+    const list = [...many('GK', 1), ...many('DF', 3), ...many('MF', 3), ...many('FW', 1)];
+    expect(lay(list).players.every((p) => !p.filler)).toBe(true);
+    expect(lay([]).players.length).toBe(24);
+  });
+});
+
+describe('fillSquad (a club made before fillers)', () => {
+  const name = (id: number): PlayerName => ({ first: 'Made', last: `Up${id}` });
+
+  it('makes the like-club\'s players under their own names fillers: their ids, numbers, places and models stay', () => {
+    const before = lay([...many('GK', 1), ...many('DF', 3), ...many('MF', 3), ...many('FW', 1)]).players.map((p) => p.spec);
+    // Rated before, as a made club since 9 Dec 2026 is: every player has a model.
+    const rated = before.map((p, i) => ({ ...p, model: 500 + i, rating: 60 }));
+    let next = 90000;
+    const done = fillSquad(LIKE, rated, { size: 18, name, nationality: 5, nextPlayerId: () => next++ });
+    expect(done.renamed).toBe(10);
+    expect(done.added).toBe(0);
+    expect(done.squad.length).toBe(18);
+    done.squad.forEach((p, i) => {
+      const was = rated[i]!;
+      expect([p.like, p.playerId, p.number, p.model, p.rating]).toEqual([was.like, was.playerId, was.number, was.model, was.rating]);
+      if (was.name !== undefined) expect(p).toBe(was);
+      else expect(p).toMatchObject({ name: { first: 'Made', last: `Up${was.playerId}` }, nationality: 5, filler: true });
+    });
+  });
+
+  it('fills a short squad up to its size with new players, and takes nobody out of a long one', () => {
+    const before = lay([...many('GK', 1), ...many('DF', 3), ...many('MF', 3), ...many('FW', 1)]).players.map((p) => p.spec);
+    let next = 90000;
+    const done = fillSquad(LIKE, before, { size: 27, name, nationality: 5, nextPlayerId: () => next++ });
+    expect(done.added).toBe(9);
+    expect(done.squad.length).toBe(27);
+    const added = done.squad.slice(18);
+    expect(added.map((p) => p.playerId)).toEqual(Array.from({ length: 9 }, (_, i) => 90000 + i));
+    // The like-club's six reserves first, then further copies from its last player.
+    expect(added.map((p) => p.like)).toEqual([1019, 1020, 1021, 1022, 1023, 1024, 1024, 1023, 1022]);
+    expect(added.every((p) => p.filler === true && p.nationality === 5 && p.model === undefined)).toBe(true);
+    const numbers = done.squad.map((p) => p.number);
+    expect(new Set(numbers).size).toBe(27);
+    // A squad already as long as its size gets nobody, and loses nobody.
+    const whole = lay([]).players.map((p) => p.spec);
+    const same = fillSquad(LIKE, whole, { size: 20, name, nextPlayerId: () => next++ });
+    expect([same.squad.length, same.renamed, same.added]).toEqual([24, 24, 0]);
   });
 });
 

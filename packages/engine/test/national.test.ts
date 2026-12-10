@@ -13,7 +13,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   addNationalTeam, applyDbOperations, applyOperations, ARAB_LEAGUE, birthDay, friendlyPlaces, isDbOperation, madeTeamsWords, nationalTeamCount, nationalTeamsMade, nodePath, parseProject,
-  prepareExport, projectCrests, resolvePath, slotCount, builtInGroups, checkNationalTeam, CLUB_TABLES, columnIndex, defaultLikeTeam, fifaCodeOf, freeAgentsTeam, isClubTable, matchListed,
+  prepareExport, projectCrests, resolvePath, slotCount, builtInGroups, checkNationalTeam, CLUB_TABLES, clubSquad, columnIndex, defaultLikeTeam, fifaCodeOf, freeAgentsTeam, isClubTable, matchListed,
   menNationalLeague, menNationalTeams, modelPool, nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationPlayers, nextFreeTeamId, rankLevel, rateSquad, serializeTable, teamIdsInStrings,
   teamsOfGroup, toInt, usedTeamIds, validate, type ClubPlayerSpec, type Db, type NationalListed, type Table,
 } from '../src/index.ts';
@@ -173,6 +173,59 @@ describe('national teams: the squad', () => {
   it('refuses a nation that has too few players for an eleven and a bench', () => {
     // Sudan: no player of the game, and a list of three.
     expect(() => nationalSquad(db, { like: CAMEROON_TEAM, nation: 141, list: MADE_UP, nextPlayerId })).toThrow('short');
+  });
+
+  /** A filler's name, made from his id, so a test can tell who is who. */
+  const fillers = { name: (id: number) => ({ first: 'Made', last: `Up${id}` }) };
+
+  it('makes that nation with fillers: its eleven and bench, then up to 26 (Samer, 10 Dec 2026)', () => {
+    next = 88151;
+    const squad = nationalSquad(db, { like: CAMEROON_TEAM, nation: 141, list: MADE_UP, nextPlayerId, fillers });
+    expect(squad.members).toHaveLength(26);
+    // The three of its list are in; the 23 others are fillers.
+    expect(squad.members.filter((m) => m.from !== 'filler').map((m) => m.name).sort()).toEqual(['Adam Keeper', 'Ben Stopper', 'Carl Middle']);
+    const filled = squad.members.filter((m) => m.from === 'filler');
+    expect(filled).toHaveLength(23);
+    // Every place of the like-team's eleven and bench has a player, its goalkeepers' places goalkeepers.
+    const like = clubSquad(db, CAMEROON_TEAM);
+    const sheet = like.filter((m) => m.slot >= 0 && m.slot < 23);
+    expect(squad.members.filter((m) => m.plays)).toHaveLength(23);
+    expect(squad.members.filter((m) => m.plays && m.group === 'GK')).toHaveLength(sheet.filter((m) => m.group === 'GK').length);
+    // The three past the eleven and bench are of the positions of the like-team's three reserves.
+    expect(squad.members.filter((m) => !m.plays).map((m) => m.group).sort()).toEqual(like.filter((m) => m.slot >= 23).map((m) => m.group).sort());
+    // A filler is a made player of the nation, with his like-player's date of birth, and is marked.
+    for (const p of squad.squad.filter((s) => s.filler)) {
+      expect(p).toMatchObject({ nationality: 141, filler: true, name: { first: 'Made', last: `Up${p.playerId}` } });
+      expect(p.existing).toBeUndefined();
+      expect(p.born).toBeUndefined();
+    }
+    // Fillers come after the players of the list: the list's goalkeeper takes the first goalkeeper's place.
+    const keeper = squad.squad.find((p) => p.name?.last === 'Keeper')!;
+    expect(sheet.find((m) => m.playerId === keeper.like)!.slot).toBe(0);
+    expect(squad.notes.at(-1)).toBe('23 fillers, made-up players of the nation, stand where the list has nobody: 20 for places of its eleven and bench, 3 to fill the squad up to 26.');
+
+    // Written: the fillers are kept in the free agents too, as its other made players are (Samer: "National teams' fillers").
+    const teamId = nextFreeTeamId(db, usedTeamIds(db));
+    const made = addNationalTeam(db, { teamId, like: CAMEROON_TEAM, nation: 141, name: 'Sudan', squad: squad.squad });
+    const free = new Set(rowsOf(made, 'teamplayerlinks', 'teamid', 111592).map((r) => toInt(cell(table('teamplayerlinks'), r, 'playerid'))));
+    expect(squad.squad.every((p) => free.has(p.playerId))).toBe(true);
+    expect(validate(stockModel(), { db: made }).filter((i) => i.sev !== 'info')).toEqual([]);
+  });
+
+  it('fills a list of 23 up to 26 with fillers, after the recent call-ups and before nobody else', () => {
+    next = 88151;
+    const without = nationalSquad(db, { like: CAMEROON_TEAM, nation: SENEGAL, list: listOf(SENEGAL, 20, MADE_UP), nextPlayerId });
+    next = 88151;
+    const squad = nationalSquad(db, { like: CAMEROON_TEAM, nation: SENEGAL, list: listOf(SENEGAL, 20, MADE_UP), nextPlayerId, fillers });
+    expect(without.members).toHaveLength(23);
+    expect(squad.members).toHaveLength(26);
+    // The 23 are the same players in the same places; the three fillers are reserves.
+    expect(squad.members.filter((m) => m.from !== 'filler').map((m) => [m.name, m.number, m.plays])).toEqual(without.members.map((m) => [m.name, m.number, m.plays]));
+    expect(squad.members.filter((m) => m.from === 'filler').every((m) => !m.plays)).toBe(true);
+    // A list as long as the squad gets none.
+    next = 88151;
+    const full = nationalSquad(db, { like: CAMEROON_TEAM, nation: SENEGAL, list: listOf(SENEGAL, 26), nextPlayerId, fillers });
+    expect(full.members.filter((m) => m.from === 'filler')).toEqual([]);
   });
 });
 

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addClub, clubFromWorld, clubNames, columnIndex, fcIndex, fcNations, teamNameStrings, toInt, validate,
+  addClub, clubFromWorld, clubNames, columnIndex, fcIndex, fcNations, FILLER_CLUB_SIZE, fillerKey, fillerName, fillerNames, teamNameStrings, toInt, validate,
   type WorldClub, type WorldPlayer, type WorldPosition,
 } from '../src/index.ts';
 import { loadClubDb, loadStockDb, stockModel } from './helpers.ts';
@@ -157,6 +157,41 @@ describe('clubFromWorld', () => {
     expect(bare.names.abbr3).toBe('NIL');
     expect(clubFromWorld(db, worldClub({ founded: null }), options).notes.at(-1)).toBe("The source gives no founding year for it: it is the like-club's.");
     expect(clubFromWorld(db, worldClub({ colors: ['red'] }), options).notes.at(-1)).toBe("The source gives no colours for it: they are the like-club's.");
+  });
+
+  it('makes fillers of the club\'s country where its list has nobody, up to 27 players (Samer, 10 Dec 2026)', () => {
+    nextPlayer = 88151;
+    const egypt = fillerNames(db, 111);
+    const used = new Set<string>();
+    const fillers = {
+      size: FILLER_CLUB_SIZE, nationality: 111,
+      name: (id: number) => {
+        const name = fillerName(egypt, id, used);
+        used.add(fillerKey(name));
+        return name;
+      },
+    };
+    // A list of 14, as Abou Qir's: the places the sheet needs and the squad up to 27 are fillers.
+    const short = clubFromWorld(db, worldClub({ squad: squadList().slice(0, 14) }), { ...options, fillers });
+    expect([short.listed, short.kept, short.fillers, short.spec.squad.length]).toEqual([14, 0, 13, 27]);
+    expect(short.notes[0]).toMatch(/^13 fillers, made-up players, stand where the list has nobody: \d+ for places the team sheet needs, \d+ to fill the squad up to 27\.$/);
+    // No list at all: 27 fillers, not Al Hilal's 32 under their own names.
+    const none = clubFromWorld(db, worldClub({ squad: [] }), { ...options, teamId: 20001, fillers });
+    expect([none.listed, none.kept, none.fillers]).toEqual([0, 0, 27]);
+
+    // Written, a filler is an Egyptian with a name mixed from two real players', and the validator has nothing to say.
+    const made = addClub(addClub(db, short.spec), none.spec);
+    expect(validate(stockModel(), { db: made }).filter((i) => /^(db|squad|player)\./.test(i.code))).toEqual([]);
+    const players = made.tables.get('players')!;
+    const names = new Map(made.tables.get('playernames')!.rows.map((r) => [r[0], r[2]]));
+    for (const p of [...short.spec.squad, ...none.spec.squad].filter((s) => s.filler)) {
+      const row = players.rows.find((r) => toInt(r[columnIndex(players, 'playerid')]) === p.playerId)!;
+      expect(row[columnIndex(players, 'nationality')]).toBe('111');
+      const written = { first: names.get(row[columnIndex(players, 'firstnameid')]!)!, last: names.get(row[columnIndex(players, 'lastnameid')]!)! };
+      expect(written).toEqual(p.name);
+      expect(egypt.taken.has(fillerKey(written))).toBe(false);
+    }
+    expect(used.size).toBe(13 + 27);
   });
 
   it('keeps the letters of the other clubs of the league free', () => {

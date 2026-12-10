@@ -28,7 +28,7 @@
  * the order players are laid over the like-team's places in, how a squad that is short is topped up,
  * the default like-team and level. Pure: the tables arrive as data.
  */
-import { addClub, clubSquad, FIRST_NEW_TEAM_ID, missingClubTables, type ClubPlayerSpec, type ClubSpec, type SquadGroup, positionGroup } from './club.ts';
+import { addClub, clubSquad, FIRST_NEW_TEAM_ID, missingClubTables, type ClubPlayerSpec, type ClubSpec, type PlayerName, type SquadGroup, positionGroup } from './club.ts';
 import { columnIndex, replaceTables, stringText, type Db, type Table } from './db.ts';
 import { addRows } from './edit.ts';
 import { FIFA_TO_ISO } from './fifa.ts';
@@ -37,7 +37,7 @@ import { addPool } from './pool.ts';
 import { setting, slotCount, type Model } from './model.ts';
 import { BIRTHDATE_DAY_ZERO } from './ratings.ts';
 import { LEVEL } from './schema.ts';
-import { layOverSquad, splitName, type ListedPlayer } from './squad.ts';
+import { fillerPlaces, layOverSquad, listedName, splitName, type ListedPlayer } from './squad.ts';
 import { plural, toInt } from './util.ts';
 import { clubNames, type ClubNames } from './worlddb/make.ts';
 import { fold } from './worlddb/names.ts';
@@ -344,8 +344,8 @@ export function matchListed(list: readonly NationalListed[], players: readonly N
 
 // -- the squad --------------------------------------------------------------------------------------
 
-/** Where a player of a national team comes from. */
-export type NationalFrom = 'current' | 'recent' | 'game';
+/** Where a player of a national team comes from. `filler`: a made-up player of the nation (Samer, 10 Dec 2026; fillers.ts). */
+export type NationalFrom = 'current' | 'recent' | 'game' | 'filler';
 
 /** A player of a national team, as the screens show him. */
 export interface NationalMember {
@@ -355,7 +355,7 @@ export interface NationalMember {
   /** The name he goes by. */
   name: string;
   group: SquadGroup | null;
-  /** The list he is on (`current` or `recent`), or `game`: a player of the nation the list does not name, who stands in. */
+  /** The list he is on (`current` or `recent`); `game`: a player of the nation the list does not name, who stands in; `filler`: a made-up player of the nation. */
   from: NationalFrom;
   /** His club as the list writes it; null for one who stands in. */
   club: string | null;
@@ -378,6 +378,13 @@ export interface NationalSquadOptions {
   nextPlayerId: () => number;
   /** How many players it has at least, when the list and the recent call-ups have them (stock: 26). */
   size?: number;
+  /**
+   * Fillers (Samer, 10 Dec 2026: "26 a national team"): the places of its eleven and bench that the
+   * list, the recent call-ups and the nation's players of the game leave, and the squad up to `size`,
+   * are made-up players of the nation, each with the name this gives his id (`fillerName`). Left out,
+   * a squad short of its eleven and bench is refused, and nothing tops it up past the recent call-ups.
+   */
+  fillers?: { name: (playerId: number) => PlayerName };
 }
 
 export interface NationalSquad {
@@ -409,7 +416,12 @@ export function nationalPlayerIds(db: Db): Set<number> {
  *  4. position by position, the players of the game, best rated first, then the made players, most
  *     capped first, are laid over the like-team's sheet (`layOverSquad`): the first goalkeeper takes the
  *     like-team's first goalkeeper's place, and so on.
- * Throws when even the game has too few players of the nation for its eleven and bench.
+ * With `fillers` (Samer, 10 Dec 2026), what is still short after rule 2 is fillers: a goalkeeper's place
+ * a goalkeeper, an outfield place of the position the sheet has most places left of; they come last in
+ * rule 4, so they take the last places of their position. Then the squad is filled up to `size` (26) with
+ * fillers in reserve, laid over the like-team's reserves and then over further copies (`fillerPlaces`), so
+ * that none takes a place of the sheet a player of the list has. (How each is placed is Claude's.)
+ * Without fillers it throws when even the game has too few players of the nation for its eleven and bench.
  */
 export function nationalSquad(db: Db, options: NationalSquadOptions): NationalSquad {
   const missing = missingClubTables(db);
@@ -417,7 +429,8 @@ export function nationalSquad(db: Db, options: NationalSquadOptions): NationalSq
   const size = options.size ?? NATIONAL_SQUAD_SIZE;
   // Only the like-team's eleven and bench are laid over: a player more than those places is a reserve of
   // his position. (Laid over its reserves too, a list short of defenders could leave a bench place of its own.)
-  const like = clubSquad(db, options.like).filter((m) => m.slot >= 0 && m.slot < 23);
+  const whole = clubSquad(db, options.like);
+  const like = whole.filter((m) => m.slot >= 0 && m.slot < 23);
   if (like.length === 0) fail(`team ${options.like} has no eleven and bench to lay the players over`);
   const needed = like;
   const neededGk = needed.filter((m) => m.group === 'GK').length;
@@ -425,7 +438,8 @@ export function nationalSquad(db: Db, options: NationalSquadOptions): NationalSq
   const pool = nationPlayers(db, options.nation, options.made, nationalPlayerIds(db));
   const matched = matchListed(options.list, pool);
   const byId = new Map(pool.map((p) => [p.playerId, p]));
-  type Pick = { listed: NationalListed | null; player: NationPlayer | null; from: NationalFrom };
+  /** A player of the squad: of the list, of the game, or a filler (neither, with the position he is made for). */
+  type Pick = { listed: NationalListed | null; player: NationPlayer | null; from: NationalFrom; group?: SquadGroup };
   const chosen: Pick[] = [];
   const used = new Set<number>();
   const take = (i: number): void => {
@@ -438,7 +452,7 @@ export function nationalSquad(db: Db, options: NationalSquadOptions): NationalSq
     .sort((a, b) => (b.l.caps ?? 0) - (a.l.caps ?? 0) || a.i - b.i);
   for (const x of current) take(x.i);
   const left = [...recent];
-  const group = (p: Pick): SquadGroup | null => p.player?.group ?? p.listed?.position ?? null;
+  const group = (p: Pick): SquadGroup | null => p.player?.group ?? p.listed?.position ?? p.group ?? null;
   const gks = (): number => chosen.filter((p) => group(p) === 'GK').length;
   // A goalkeeper only ever stands in a goalkeeper's place: the outfield places are counted on their own.
   const outfield = (): number => chosen.filter((p) => group(p) !== 'GK').length;
@@ -460,27 +474,39 @@ export function nationalSquad(db: Db, options: NationalSquadOptions): NationalSq
     used.add(p.playerId);
     return true;
   };
+  // A filler for an outfield place: of the position the like-team's eleven and bench have most places left of.
+  const fill = options.fillers;
+  const openest = (): SquadGroup => {
+    const open = (g: SquadGroup): number => needed.filter((m) => m.group === g).length - chosen.filter((p) => group(p) === g).length;
+    return (['DF', 'MF', 'FW'] as const).reduce((best, g) => (open(g) > open(best) ? g : best), 'DF' as SquadGroup);
+  };
+  const nextFiller = (want: Want): boolean => {
+    if (!fill) return false;
+    chosen.push({ listed: null, player: null, from: 'filler', group: want === 'gk' ? 'GK' : openest() });
+    return true;
+  };
   while (chosen.length < size && nextRecent('any'));
-  while (gks() < neededGk && (nextRecent('gk') || nextGame('gk')));
-  while (outfield() < neededOut && (nextRecent('out') || nextGame('out')));
+  while (gks() < neededGk && (nextRecent('gk') || nextGame('gk') || nextFiller('gk')));
+  while (outfield() < neededOut && (nextRecent('out') || nextGame('out') || nextFiller('out')));
   const short: string[] = [];
   if (gks() < neededGk) short.push(plural(neededGk - gks(), 'goalkeeper'));
   if (outfield() < neededOut) short.push(plural(neededOut - outfield(), 'outfield player'));
   if (short.length > 0) {
     fail(`its list, the recent call-ups and the game's players of the nation leave its eleven and bench ${short.join(' and ')} short: the team it is made like has ${needed.length} there, ${neededGk} of them goalkeepers`);
   }
-
-  // Position by position: the game's players best rated first, then the made ones most capped first.
+  // Position by position: the game's players best rated first, then the made ones most capped first, then the fillers.
+  const rank = (p: Pick): number => (p.player !== null ? 0 : p.listed !== null ? 1 : 2);
   const order = chosen.map((p, i) => ({ p, i })).sort((a, b) => {
-    const ea = a.p.player !== null ? 0 : 1;
-    const eb = b.p.player !== null ? 0 : 1;
+    const ea = rank(a.p);
+    const eb = rank(b.p);
     if (ea !== eb) return ea - eb;
     if (ea === 0) return b.p.player!.overall - a.p.player!.overall || a.i - b.i;
-    return (b.p.listed?.caps ?? 0) - (a.p.listed?.caps ?? 0) || a.i - b.i;
+    if (ea === 1) return (b.p.listed?.caps ?? 0) - (a.p.listed?.caps ?? 0) || a.i - b.i;
+    return a.i - b.i;
   });
   const listedOf = new Map<ListedPlayer, Pick>();
   const list: ListedPlayer[] = order.map(({ p }) => {
-    const entry: ListedPlayer = { name: p.listed?.name ?? p.player!.shown, number: p.listed?.number ?? null, position: group(p), nation: null };
+    const entry: ListedPlayer = { name: p.listed?.name ?? p.player?.shown ?? 'Filler', number: p.listed?.number ?? null, position: group(p), nation: null };
     listedOf.set(entry, p);
     return entry;
   });
@@ -500,24 +526,58 @@ export function nationalSquad(db: Db, options: NationalSquadOptions): NationalSq
         playerId: pick.player.playerId, existing: true, name: pick.player.shown, group: pick.player.group, from: pick.from, club: pick.listed?.club ?? null,
         overall: pick.player.overall, number: x.spec.number, plays,
       });
-    } else {
-      const listed = pick.listed!;
+    } else if (pick.listed !== null) {
+      const listed = pick.listed;
       const playerId = options.nextPlayerId();
       const born = birthDay(listed.born);
       squad.push({
         like: x.spec.like, playerId, number: x.spec.number, name: splitName(listed.name), nationality: options.nation, ...(Number.isNaN(born) ? {} : { born }),
       });
       members.push({ playerId, existing: false, name: listed.name, group: listed.position, from: pick.from, club: listed.club, overall: null, number: x.spec.number, plays });
+    } else {
+      // A filler: a made-up player of the nation, with his like-player's date of birth.
+      const playerId = options.nextPlayerId();
+      const name = fill!.name(playerId);
+      squad.push({ like: x.spec.like, playerId, number: x.spec.number, name, nationality: options.nation, filler: true });
+      members.push({ playerId, existing: false, name: listedName(name), group: x.like.group, from: 'filler', club: null, overall: null, number: x.spec.number, plays });
+    }
+  }
+  // Up to its size: fillers in reserve, laid over the like-team's reserves (then further copies), so no player of its list loses his place
+  // on the sheet to one. Each wears his like-player's number when it is free, else the lowest free one.
+  if (fill && squad.length < size) {
+    const numbers = new Set(squad.map((p) => p.number));
+    let lowest = 1;
+    for (const x of fillerPlaces(whole, new Set(squad.map((p) => p.like)), size - squad.length)) {
+      let number = x.like.number;
+      if (!x.first || numbers.has(number) || number < 1 || number > 99) {
+        while (numbers.has(lowest)) lowest++;
+        if (lowest > 99) break;
+        number = lowest;
+      }
+      numbers.add(number);
+      const playerId = options.nextPlayerId();
+      const name = fill.name(playerId);
+      squad.push({ like: x.like.playerId, playerId, number, name, nationality: options.nation, filler: true });
+      members.push({ playerId, existing: false, name: listedName(name), group: x.like.group, from: 'filler', club: null, overall: null, number, plays: false });
     }
   }
   const notes = [...laid.notes.filter((n) => !/stay under|no squad list/i.test(n))];
   const standIns = members.filter((m) => m.from === 'game').length;
   const fromRecent = members.filter((m) => m.from === 'recent').length;
-  const madeCount = members.filter((m) => !m.existing).length;
-  if (options.list.length === 0) notes.unshift(`No list of its players has been read: the nation's best ${plural(standIns, 'player')} of the game stand in.`);
-  else if (standIns > 0) notes.push(`${plural(standIns, 'player')} of the nation that the list does not name ${standIns === 1 ? 'stands' : 'stand'} in, to fill its eleven and bench.`);
+  const fillers = members.filter((m) => m.from === 'filler');
+  const madeCount = members.filter((m) => !m.existing && m.from !== 'filler').length;
+  if (options.list.length === 0) {
+    notes.unshift(`No list of its players has been read${standIns > 0 ? `: the nation's best ${plural(standIns, 'player')} of the game stand in` : ''}.`);
+  } else if (standIns > 0) {
+    notes.push(`${plural(standIns, 'player')} of the nation that the list does not name ${standIns === 1 ? 'stands' : 'stand'} in, to fill its eleven and bench.`);
+  }
   if (fromRecent > 0) notes.push(`${plural(fromRecent, 'recent call-up')} ${fromRecent === 1 ? 'tops' : 'top'} the squad up.`);
   if (madeCount > 0) notes.push(`${plural(madeCount, 'player')} of the list ${madeCount === 1 ? 'is' : 'are'} not in the game and ${madeCount === 1 ? 'is' : 'are'} made with ${madeCount === 1 ? 'his' : 'their'} real name and date of birth.`);
+  if (fillers.length > 0) {
+    const sheet = fillers.filter((m) => m.plays).length;
+    const why = [sheet > 0 ? `${sheet} for places of its eleven and bench` : '', fillers.length > sheet ? `${fillers.length - sheet} to fill the squad up to ${size}` : ''].filter((s) => s !== '');
+    notes.push(`${plural(fillers.length, 'filler')}, made-up ${fillers.length === 1 ? 'player' : 'players'} of the nation, ${fillers.length === 1 ? 'stands' : 'stand'} where the list has nobody: ${why.join(', ')}.`);
+  }
   return { squad, members, notes };
 }
 

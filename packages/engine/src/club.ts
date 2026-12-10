@@ -218,6 +218,12 @@ export interface ClubPlayerSpec {
   model?: number;
   /** His rating, 1 to 99: his attributes are moved so that his position's sum gives it. Given with `model`, and only with it. */
   rating?: number;
+  /**
+   * True for a filler (Samer, 10 Dec 2026; fillers.ts): a made-up player where the real list has
+   * nobody, with a name mixed from real players of the team's country. He is written like every made
+   * player; the mark is for the screens. Not given with `existing`.
+   */
+  filler?: true;
 }
 
 /**
@@ -419,6 +425,8 @@ function plan(db: Db, spec: ClubSpec): Table[] {
     if (!isInt(p.playerId) || p.playerId < 1) fail(`${at}: the player id must be a whole number from 1, got ${JSON.stringify(p.playerId)}`);
     if (newIds.has(p.playerId)) fail(`${at}: player id ${p.playerId} is in the squad twice`);
     if (p.existing !== undefined && p.existing !== true) fail(`${at}: "existing" is true or left out`);
+    if (p.filler !== undefined && p.filler !== true) fail(`${at}: "filler" is true or left out`);
+    if (p.filler && p.existing) fail(`${at}: a filler is a made-up player, so he is not a player of the tables`);
     if (p.existing) {
       // A player the tables have: he stands in the like-player's place and everything else is his.
       if (!playerRows.has(p.playerId)) fail(`${at}: player ${p.playerId} is not in players.txt`);

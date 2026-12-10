@@ -37,6 +37,7 @@ export interface NationalProject {
 const POSITION_WORDS: Readonly<Record<string, string>> = { GK: 'Goalkeeper', DF: 'Defender', MF: 'Midfielder', FW: 'Forward' };
 const FROM_WORDS: Readonly<Record<NationalMember['from'], string>> = {
   current: 'called up last', recent: 'a recent call-up', game: 'stands in: the game has him, the list does not',
+  filler: 'a filler: made up where the list has nobody',
 };
 
 /** The world database's data, when it is read. */
