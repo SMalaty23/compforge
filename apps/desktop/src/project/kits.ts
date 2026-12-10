@@ -27,7 +27,7 @@
  */
 import {
   describeKitNeed, isLibraryPath, KIT_SLOTS, kitNeeds, kitRowColors, kitSlotName, paintedKit, SAMPLE_KIT,
-  type ClubKit, type ClubSpec, type KitColors, type KitNeed, type KitPieces, type KitRowColors, type KitSponsor, type PaintedKit,
+  type ClubKit, type ClubKits, type ClubSpec, type KitColors, type KitNeed, type KitPieces, type KitRowColors, type KitSponsor, type PaintedKit,
 } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { teamName } from '../model/names.ts';
@@ -84,25 +84,52 @@ export function pictureNameOf(slot: number): KitPictureName | null {
 export function movedPicture(state: ProjectState, from: string, to: string): ProjectState {
   if (from === to) return state;
   let next = state;
-  for (const design of state.designs) {
-    for (const club of design.clubs ?? []) {
-      for (const kit of club.spec.kits?.kits ?? []) {
-        const pieces = kit.pieces;
-        if (pieces === undefined) continue;
-        const named = [pieces.reference, pieces.crest, pieces.maker, ...(pieces.sponsors ?? []).map((s) => s.logo)];
-        if (!named.includes(from)) continue;
-        const moved: KitPieces = {
-          ...pieces,
-          ...(pieces.reference === from ? { reference: to } : {}),
-          ...(pieces.crest === from ? { crest: to } : {}),
-          ...(pieces.maker === from ? { maker: to } : {}),
-          ...(pieces.sponsors !== undefined ? { sponsors: pieces.sponsors.map((s) => (s.logo === from ? { ...s, logo: to } : s)) } : {}),
-        };
-        next = setKit(next, design.id, club.source, { ...kit, pieces: moved });
-      }
+  for (const team of dressedTeams(state)) {
+    for (const kit of team.kits?.kits ?? []) {
+      const pieces = kit.pieces;
+      if (pieces === undefined) continue;
+      const named = [pieces.reference, pieces.crest, pieces.maker, ...(pieces.sponsors ?? []).map((s) => s.logo)];
+      if (!named.includes(from)) continue;
+      const moved: KitPieces = {
+        ...pieces,
+        ...(pieces.reference === from ? { reference: to } : {}),
+        ...(pieces.crest === from ? { crest: to } : {}),
+        ...(pieces.maker === from ? { maker: to } : {}),
+        ...(pieces.sponsors !== undefined ? { sponsors: pieces.sponsors.map((s) => (s.logo === from ? { ...s, logo: to } : s)) } : {}),
+      };
+      next = setKit(next, team.design, team.source, { ...kit, pieces: moved });
     }
   }
   return next;
+}
+
+/** The pseudo design under which the Kits screen keeps the national teams the project makes: they belong to no design. */
+export const NATIONAL_DESIGN = 'national';
+
+/** A team the project makes that wears kits of its own: a made club of a design, or a national team (`NATIONAL_DESIGN`). */
+export interface DressedTeam {
+  design: string;
+  source: string;
+  teamId: number;
+  like: number;
+  name: string;
+  /** What it was made for: its competition's name, or "National teams". */
+  league: string;
+  kits?: ClubKits;
+  colors: string[];
+}
+
+/** Every team the project makes that wears kits: the made clubs, design by design, then the national teams. */
+export function dressedTeams(state: ProjectState): DressedTeam[] {
+  const clubs = state.designs.flatMap((design) => (design.clubs ?? []).map((club): DressedTeam => ({
+    design: design.id, source: club.source, teamId: club.spec.teamId, like: club.spec.like, name: club.names.full, league: design.name,
+    ...(club.spec.kits !== undefined ? { kits: club.spec.kits } : {}), colors: sourceColors(club.spec),
+  })));
+  const national = (state.nationalTeams ?? []).map((team): DressedTeam => ({
+    design: NATIONAL_DESIGN, source: team.source, teamId: team.spec.teamId, like: team.spec.like, name: team.names.full, league: 'National teams',
+    ...(team.spec.kits !== undefined ? { kits: team.spec.kits } : {}), colors: sourceColors(team.spec),
+  }));
+  return [...clubs, ...national];
 }
 
 /** A club's folder of the library, by its team id: the first whose name starts with it. */
@@ -236,34 +263,33 @@ export function needsWords(row: Pick<KitRow, 'needs' | 'missing'>): string {
   return words.length <= 1 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
 
-/** Every club the project makes with its kits, design by design in the order the clubs were made. */
-export function planKits(ctx: Ctx, state: ProjectState, working?: Pick<Working, 'clubs'>, library: KitLibrary | null = null): KitsPlan {
+/** Every club the project makes with its kits, design by design in the order the clubs were made, then its national teams. */
+export function planKits(ctx: Ctx, state: ProjectState, working?: Partial<Pick<Working, 'clubs' | 'nationalTeams'>>, library: KitLibrary | null = null): KitsPlan {
   const clubs: KitClub[] = [];
-  for (const design of state.designs) {
-    for (const club of design.clubs ?? []) {
-      const { spec } = club;
-      let kits: KitRow[] = [];
-      // What the engine said when it wrote the club: a club whose kits cannot be written is not written at all.
-      let error = working?.clubs.find((c) => c.design === design.id && c.source === club.source)?.error ?? null;
-      if (spec.kits !== undefined) {
-        try {
-          if (!Array.isArray(spec.kits.kits)) throw new Error('its kits are not a list');
-          kits = spec.kits.kits.map((kit) => kitRow(kit, library)).sort((a, b) => a.slot - b.slot);
-        } catch (e) {
-          kits = [];
-          error = clean(e);
-        }
+  for (const team of dressedTeams(state)) {
+    let kits: KitRow[] = [];
+    // What the engine said when it wrote the team: a team whose kits cannot be written is not written at all.
+    let error = (team.design === NATIONAL_DESIGN
+      ? working?.nationalTeams?.find((t) => t.source === team.source)?.error
+      : working?.clubs?.find((c) => c.design === team.design && c.source === team.source)?.error) ?? null;
+    if (team.kits !== undefined) {
+      try {
+        if (!Array.isArray(team.kits.kits)) throw new Error('its kits are not a list');
+        kits = team.kits.kits.map((kit) => kitRow(kit, library)).sort((a, b) => a.slot - b.slot);
+      } catch (e) {
+        kits = [];
+        error = clean(e);
       }
-      const taken = new Set(kits.map((k) => k.slot));
-      clubs.push({
-        design: design.id, source: club.source, teamId: spec.teamId, name: club.names.full, league: design.name,
-        like: { id: spec.like, name: teamName(ctx, spec.like) },
-        colors: sourceColors(spec),
-        kits,
-        free: Object.values(KIT_SLOTS).filter((slot) => !taken.has(slot)),
-        error,
-      });
     }
+    const taken = new Set(kits.map((k) => k.slot));
+    clubs.push({
+      design: team.design, source: team.source, teamId: team.teamId, name: team.name, league: team.league,
+      like: { id: team.like, name: teamName(ctx, team.like) },
+      colors: team.colors,
+      kits,
+      free: Object.values(KIT_SLOTS).filter((slot) => !taken.has(slot)),
+      error,
+    });
   }
   const all = clubs.flatMap((c) => c.kits);
   return {
@@ -292,15 +318,28 @@ export function startKit(slot: number, reference: string, colors: readonly Pictu
   return { slot, pattern: 'plain', colors: { body, ...others }, pieces: { reference, ...(crest !== undefined ? { crest } : {}) } };
 }
 
-/** A made club with these kits, or with none (`null` or an empty list): it then has the like-club's kit rows again. */
-function withKits(club: MadeClub, kits: readonly ClubKit[] | null): MadeClub {
+/** What wears kits of its own: a made club, or a national team the project makes. Its kits are in its spec. */
+type Dressable = { spec: { kits?: ClubKits } };
+
+/** A made club (or a national team) with these kits, or with none (`null` or an empty list): it then has the like-team's kit rows again. */
+function withKits<T extends Dressable>(club: T, kits: readonly ClubKit[] | null): T {
   const { kits: was, ...spec } = club.spec;
   if (kits === null || kits.length === 0) return was === undefined ? club : { ...club, spec };
   return { ...club, spec: { ...spec, kits: { like: was?.like ?? SAMPLE_KIT, kits: [...kits].sort((a, b) => a.slot - b.slot) } } };
 }
 
-/** One made club changed. A change that changes nothing gives the project back as it is, the very same one. */
-function changeClub(state: ProjectState, designId: string, source: string, change: (club: MadeClub) => MadeClub): ProjectState {
+/**
+ * One made club, or one national team the project makes (`NATIONAL_DESIGN`; Samer, 9 Dec 2026: its kits
+ * are "Like made clubs"), changed. A change that changes nothing gives the project back as it is, the very same one.
+ */
+function changeClub(state: ProjectState, designId: string, source: string, change: <T extends Dressable>(club: T) => T): ProjectState {
+  if (designId === NATIONAL_DESIGN) {
+    const team = (state.nationalTeams ?? []).find((t) => t.source === source);
+    if (team === undefined) return state;
+    const next = change(team);
+    if (next === team) return state;
+    return { ...state, nationalTeams: (state.nationalTeams ?? []).map((t) => (t === team ? next : t)) };
+  }
   const club = state.designs.find((d) => d.id === designId)?.clubs?.find((c) => c.source === source);
   if (club === undefined) return state;
   const next = change(club);
@@ -321,7 +360,7 @@ export function withSourceColors(club: MadeClub, colors: readonly string[]): Mad
 
 /** Put one kit of a club in place of the kit it has for that slot, or add it when it has none. */
 export function setKit(state: ProjectState, designId: string, source: string, kit: ClubKit): ProjectState {
-  return changeClub(state, designId, source, (club) => {
+  return changeClub(state, designId, source, <T extends Dressable>(club: T): T => {
     const kits = club.spec.kits?.kits;
     const others = Array.isArray(kits) ? kits.filter((k) => k.slot !== kit.slot) : [];
     return withKits(club, [...others, kit]);
@@ -330,7 +369,7 @@ export function setKit(state: ProjectState, designId: string, source: string, ki
 
 /** Take one kit of a club out. Its slot has the like-club's kit again. */
 export function removeKit(state: ProjectState, designId: string, source: string, slot: number): ProjectState {
-  return changeClub(state, designId, source, (club) => {
+  return changeClub(state, designId, source, <T extends Dressable>(club: T): T => {
     const kits = club.spec.kits?.kits;
     if (!Array.isArray(kits) || !kits.some((k) => k.slot === slot)) return club;
     return withKits(club, kits.filter((k) => k.slot !== slot));
@@ -339,17 +378,13 @@ export function removeKit(state: ProjectState, designId: string, source: string,
 
 /** Take all of a club's kits off: it has the kit rows of the club it is made like again. */
 export function clearKits(state: ProjectState, designId: string, source: string): ProjectState {
-  return changeClub(state, designId, source, (club) => withKits(club, null));
+  return changeClub(state, designId, source, <T extends Dressable>(club: T): T => withKits(club, null));
 }
 
-/** Take the kits off every made club. */
+/** Take the kits off every made club and every national team the project makes. */
 export function clearAllKits(state: ProjectState): ProjectState {
   let next = state;
-  for (const design of state.designs) {
-    for (const club of design.clubs ?? []) {
-      if (club.spec.kits !== undefined) next = clearKits(next, design.id, club.source);
-    }
-  }
+  for (const team of dressedTeams(state)) if (team.kits !== undefined) next = clearKits(next, team.design, team.source);
   return next;
 }
 

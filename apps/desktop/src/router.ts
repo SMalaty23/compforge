@@ -18,12 +18,14 @@
  *                                and one of that country's competitions (by its id there)
  *   #/kits/20001                 the painted kits of the clubs CompForge makes, with one club
  *                                open (by its team id)
+ *   #/national/conf:CAF/136      the men's national teams: a group of nations (`conf:CAF`, `arab`,
+ *                                or the project's own `g1`) and one of its nations (by its nation id)
  *
  * Paths, not ids: ids change whenever the tree is renumbered (CLAUDE.md section 4.1).
  */
 export { INTERNATIONAL } from './model/world.ts';
 
-export type Screen = 'world' | 'competition' | 'bracket' | 'simulate' | 'builder' | 'import' | 'kits';
+export type Screen = 'world' | 'competition' | 'bracket' | 'simulate' | 'builder' | 'import' | 'kits' | 'national';
 
 export type CompetitionViewName = 'fan' | 'structure' | 'data';
 
@@ -42,6 +44,8 @@ export type Route =
   | { screen: 'import'; country: string | null; competition: string | null }
   /** `team` is the team id of the made club whose kits are open. */
   | { screen: 'kits'; team: number | null }
+  /** `group` is a group of nations (`conf:CAF`, `arab`, `g1`), `nation` a nation id of nations.txt. */
+  | { screen: 'national'; group: string | null; nation: number | null }
   | SimulateRoute;
 
 /** A dry run shown on the Bracket screen, by its seed. */
@@ -96,6 +100,12 @@ export function parseHash(hash: string): Route {
       return { screen, country: rest[0] ?? null, competition: rest[0] !== undefined && rest[1] !== undefined ? rest[1] : null };
     case 'kits':
       return { screen, team: rest[0] !== undefined && /^\d{1,9}$/.test(rest[0]) ? Number(rest[0]) : null };
+    case 'national':
+      return {
+        screen,
+        group: rest[0] !== undefined && /^(conf:[A-Z]{2,8}|arab|g\d{1,6})$/.test(rest[0]) ? rest[0] : null,
+        nation: rest[1] !== undefined && /^\d{1,6}$/.test(rest[1]) ? Number(rest[1]) : null,
+      };
     case 'simulate': {
       const week = wholeNumber(params.get('week'), 1, 0);
       const scope = params.get('scope');
@@ -150,6 +160,12 @@ export function importHref(country: string | null = null, competition: string | 
 /** The Kits screen, with the kits of one made club open (by its team id). */
 export function kitsHref(team: number | null = null): string {
   return team === null ? '#/kits' : `#/kits/${team}`;
+}
+
+/** The National teams screen: a group of nations, and one of its nations. */
+export function nationalHref(group: string | null = null, nation: number | null = null): string {
+  if (group === null || group === '') return '#/national';
+  return `#/national/${encodeURIComponent(group)}${nation === null ? '' : `/${nation}`}`;
 }
 
 /** The address of a dry run. Only what differs from the defaults is written, always in the same order. */

@@ -209,6 +209,8 @@ export function withMatches(world: WorldData, run: MatchRun): WorldData {
       const r = resultOf.get(c.id);
       return r ? { ...c, match: r.match, candidates: r.candidates } : c;
     }),
+    // The national teams are not looked up here: a national team is matched to the game when it is made (national.ts).
+    ...(world.nationalTeams !== undefined ? { nationalTeams: world.nationalTeams } : {}),
   };
 }
 

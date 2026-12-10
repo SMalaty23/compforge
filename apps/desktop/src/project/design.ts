@@ -10,7 +10,8 @@ import {
   blocksFromOptions, cupFromOptions, cupPairFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, leaguePhaseFromOptions,
   OWN_TABLE, playoffFromOptions, preseasonFromOptions, readPathRows, relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
   type BlocksOptions, type ClubNames, type ClubSpec, type CompetitionSpec, type CupOptions, type FillSpec, type GroupsKnockoutOptions, type Half,
-  type HalfSeasonFinals, type LeagueOptions, type LeaguePhaseOptions, type Model, type NationSpec, type PathRow, type PlayoffOptions, type PoolClub, type PreseasonOptions,
+  type HalfSeasonFinals, type LeagueOptions, type LeaguePhaseOptions, type Model, type NationalMember, type NationalTeamSpec, type NationSpec, type PathRow,
+  type PlayoffOptions, type PoolClub, type PreseasonOptions,
   type RelegationPlayoffOptions, type SeasonWindow, type SplitLeagueOptions, type SuperCupOptions,
 } from '@compforge/engine';
 
@@ -297,11 +298,48 @@ export type LogEntry = SimplifyLogEntry | UpdateLogEntry | DeleteLogEntry;
 /** How many lines the log keeps: the newest. */
 export const LOG_KEPT = 200;
 
+/**
+ * A men's national team the project makes (Samer, 9 Dec 2026: "lets make it so we can [add] more
+ * national teams to the game"). It is kept whole, as a made club is, so the project builds the
+ * same without the world database; its ids never change once made.
+ */
+export interface MadeNationalTeam {
+  /** Its id in the world database (`wikipedia:Q207441`); `team:<id>` for one made without a list. */
+  source: string;
+  /** What the engine's `addNationalTeam` is given. */
+  spec: NationalTeamSpec;
+  /** Its four names. */
+  names: ClubNames;
+  /** True when the game's language strings have its names already (its id came from there): nothing is added in FET. */
+  inStrings: boolean;
+  /** The rating its made players are rated around (PLAYERS.md §4.1). */
+  level: number;
+  /** True when Samer typed the level: it stays when its squad is made again. */
+  levelTyped?: true;
+  /** Its players as the screens list them. */
+  members: NationalMember[];
+  /** What is not as the list has it. */
+  notes: string[];
+}
+
+/** A group of nations the project makes (Samer: "sort them"). The confederations and "Arab" are every project's (`builtInGroups`). */
+export interface GroupDesign {
+  /** `g1`, `g2`... */
+  id: string;
+  name: string;
+  /** `nationid`s of nations.txt, in the group's order. */
+  nations: number[];
+}
+
 export interface ProjectState {
   version: 1;
   designs: Design[];
   /** Nations added to the tree. They are built first, so competitions can go under them. */
   nations?: NationDesign[];
+  /** The men's national teams the project makes, in the order they were made. Built after the clubs, whose players they can take. */
+  nationalTeams?: MadeNationalTeam[];
+  /** The groups of nations the project makes. */
+  groups?: GroupDesign[];
   /** The competitions that are simplified, in the order they were. */
   simplified?: Simplification[];
   /** The stock competitions the project deletes, in the order they were deleted. */
@@ -376,9 +414,10 @@ export const UPDATES_KEPT = 20;
 
 export const EMPTY_PROJECT: ProjectState = { version: 1, designs: [] };
 
-/** True when the project changes nothing: no competition, no country, no simplification, no deletion. A log alone changes nothing. */
+/** True when the project changes nothing: no competition, no country, no national team, no simplification, no deletion. A log or a group alone changes nothing. */
 export function changesNothing(state: ProjectState): boolean {
-  return state.designs.length === 0 && (state.nations ?? []).length === 0 && (state.simplified ?? []).length === 0 && (state.deleted ?? []).length === 0;
+  return state.designs.length === 0 && (state.nations ?? []).length === 0 && (state.simplified ?? []).length === 0 && (state.deleted ?? []).length === 0
+    && (state.nationalTeams ?? []).length === 0;
 }
 
 /** The deletion of the stock competition at `path`, when the project has one. */
@@ -1026,11 +1065,48 @@ export function parseProjectState(json: unknown): ProjectState {
   const log = readLog(json.log);
   const world = isRecord(json.world) && isText(json.world.snapshot) ? { snapshot: json.world.snapshot } : null;
   const updates = readUpdates(json.updates);
+  const nationalTeams = readNationalTeams(json.nationalTeams);
+  const groups = readGroups(json.groups);
   return {
-    version: 1, designs, ...(nations.length > 0 ? { nations } : {}), ...(simplified.length > 0 ? { simplified } : {}),
-    ...(deleted.length > 0 ? { deleted } : {}), ...(log.length > 0 ? { log } : {}),
+    version: 1, designs, ...(nations.length > 0 ? { nations } : {}), ...(nationalTeams.length > 0 ? { nationalTeams } : {}), ...(groups.length > 0 ? { groups } : {}),
+    ...(simplified.length > 0 ? { simplified } : {}), ...(deleted.length > 0 ? { deleted } : {}), ...(log.length > 0 ? { log } : {}),
     ...(world ? { world } : {}), ...(updates.length > 0 ? { updates } : {}),
   };
+}
+
+/**
+ * The national teams of a saved project, keeping only what has the shape of one: a team once by its
+ * id and by its nation. What is inside its spec is checked by the engine when it is written: a spec
+ * that does not work shows its error on the National teams screen.
+ */
+function readNationalTeams(raw: unknown): MadeNationalTeam[] {
+  const out: MadeNationalTeam[] = [];
+  for (const team of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(team) || !isText(team.source) || !isRecord(team.spec) || !isRecord(team.names)) continue;
+    const { teamId, like, nation, name, squad } = team.spec;
+    if (!isWhole(teamId) || !isWhole(like) || !isWhole(nation) || typeof name !== 'string' || !Array.isArray(squad)) continue;
+    const { full, abbr15, abbr10, abbr3 } = team.names;
+    if (typeof full !== 'string' || typeof abbr15 !== 'string' || typeof abbr10 !== 'string' || typeof abbr3 !== 'string') continue;
+    if (out.some((t) => t.source === team.source || t.spec.teamId === teamId || t.spec.nation === nation)) continue;
+    out.push({
+      source: team.source, spec: team.spec as unknown as NationalTeamSpec, names: { full, abbr15, abbr10, abbr3 }, inStrings: team.inStrings === true,
+      level: isWhole(team.level) && team.level >= 1 && team.level <= 99 ? team.level : 65, ...(team.levelTyped === true ? { levelTyped: true as const } : {}),
+      members: Array.isArray(team.members) ? (team.members as unknown[]).filter(isRecord) as unknown as NationalMember[] : [],
+      notes: Array.isArray(team.notes) ? team.notes.filter((n): n is string => typeof n === 'string') : [],
+    });
+  }
+  return out;
+}
+
+/** The groups of a saved project: an id once, a name, and nations each once. */
+function readGroups(raw: unknown): GroupDesign[] {
+  const out: GroupDesign[] = [];
+  for (const group of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(group) || !isText(group.id) || !/^g\d+$/.test(group.id) || typeof group.name !== 'string' || out.some((g) => g.id === group.id)) continue;
+    const nations = Array.isArray(group.nations) ? [...new Set(group.nations.filter((n): n is number => isWhole(n) && n >= 0))] : [];
+    out.push({ id: group.id, name: group.name, nations });
+  }
+  return out;
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';

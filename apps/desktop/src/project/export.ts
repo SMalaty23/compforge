@@ -151,6 +151,10 @@ export function exportBlocker(working: Working): string | null {
   if (unwritten > 0) return `${unwritten === 1 ? 'One new league' : `${unwritten} new leagues`} cannot be written into the database yet. Open ${unwritten === 1 ? 'its competition' : 'their competitions'} in the Builder to see why.`;
   const unmade = working.clubs.filter((c) => c.error !== null).length;
   if (unmade > 0) return `${unmade === 1 ? 'One club' : `${unmade} clubs`} cannot be written into the database yet. Open ${unmade === 1 ? 'its' : 'their'} league on the Import screen to see why.`;
+  const lostTeams = working.nationalTeams.filter((t) => t.error !== null).length;
+  if (lostTeams > 0) {
+    return `${lostTeams === 1 ? 'One national team' : `${lostTeams} national teams`} cannot be written into the database yet. Open ${lostTeams === 1 ? 'it' : 'them'} on the National teams screen to see why.`;
+  }
   const unlisted = working.pools.filter((p) => p.error !== null).length;
   if (unlisted > 0) return `The clubs ${unlisted === 1 ? 'one competition adds' : `${unlisted} competitions add`} to a nation's pool cannot be written into the database yet. Open ${unlisted === 1 ? 'it' : 'them'} in the Builder to see why.`;
   const kits = kitsToPaint(working);

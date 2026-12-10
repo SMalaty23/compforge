@@ -15,7 +15,7 @@ import type { KitsWaiting } from '../project/export.ts';
 import type { SimplifyOverview } from '../model/simplify.ts';
 import type { ExportDryRun } from '../model/simulate.ts';
 import type { FileName } from '@compforge/engine';
-import { bracketHref, builderHref, competitionHref, importHref, kitsHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
+import { bracketHref, builderHref, competitionHref, importHref, kitsHref, nationalHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
 import { DeletedList, type DeletionsUi } from './Delete.tsx';
 import { SimplifierList } from './Simplify.tsx';
 
@@ -27,6 +27,8 @@ export interface NavTargets {
   builder: string | null;
   /** The made club whose kits are open on the Kits screen, by its team id. Left out: none. */
   kits?: number | null;
+  /** The group and nation open on the National teams screen. Left out: none. */
+  national?: { group: string | null; nation: number | null };
 }
 
 export type ExportPhase =
@@ -476,6 +478,7 @@ const NAV: readonly { screen: Screen; label: string }[] = [
   { screen: 'simulate', label: 'Simulate season' },
   { screen: 'builder', label: 'Builder' },
   { screen: 'import', label: 'Import' },
+  { screen: 'national', label: 'National teams' },
   { screen: 'kits', label: 'Kits' },
 ];
 
@@ -489,6 +492,7 @@ export function Shell({ ws, screen, nav, exportUi, simplifier, deletions, childr
     if (s === 'builder') return builderHref(nav.builder);
     if (s === 'import') return importHref();
     if (s === 'kits') return kitsHref(nav.kits ?? null);
+    if (s === 'national') return nationalHref(nav.national?.group ?? null, nav.national?.nation ?? null);
     return screenHref(s);
   };
   return (

@@ -422,27 +422,32 @@ export function nationalSquad(db: Db, options: NationalSquadOptions): NationalSq
   const left = [...recent];
   const group = (p: Pick): SquadGroup | null => p.player?.group ?? p.listed?.position ?? null;
   const gks = (): number => chosen.filter((p) => group(p) === 'GK').length;
-  const nextRecent = (onlyGk: boolean): boolean => {
-    const at_ = left.findIndex((x) => (!onlyGk || x.l.position === 'GK') && (matched[x.i] === null || !used.has(matched[x.i]!)));
+  // A goalkeeper only ever stands in a goalkeeper's place: the outfield places are counted on their own.
+  const outfield = (): number => chosen.filter((p) => group(p) !== 'GK').length;
+  const neededOut = needed.length - neededGk;
+  type Want = 'any' | 'gk' | 'out';
+  const fits = (position: SquadGroup | null, want: Want): boolean => want === 'any' || (want === 'gk' ? position === 'GK' : position !== 'GK' && position !== null);
+  const nextRecent = (want: Want): boolean => {
+    const at_ = left.findIndex((x) => fits(x.l.position, want) && (matched[x.i] === null || !used.has(matched[x.i]!)));
     if (at_ === -1) return false;
     take(left.splice(at_, 1)[0]!.i);
     return true;
   };
   // The nation's players of the game and of the clubs the project makes, best rated first.
   const best = [...pool].sort((a, b) => b.overall - a.overall || a.playerId - b.playerId);
-  const nextGame = (onlyGk: boolean): boolean => {
-    const p = best.find((x) => !used.has(x.playerId) && (!onlyGk || x.group === 'GK') && x.group !== null);
+  const nextGame = (want: Want): boolean => {
+    const p = best.find((x) => !used.has(x.playerId) && x.group !== null && fits(x.group, want));
     if (!p) return false;
     chosen.push({ listed: null, player: p, from: 'game' });
     used.add(p.playerId);
     return true;
   };
-  while (chosen.length < size && nextRecent(false));
-  while (gks() < neededGk && (nextRecent(true) || nextGame(true)));
-  while (chosen.length < needed.length && (nextRecent(false) || nextGame(false)));
+  while (chosen.length < size && nextRecent('any'));
+  while (gks() < neededGk && (nextRecent('gk') || nextGame('gk')));
+  while (outfield() < neededOut && (nextRecent('out') || nextGame('out')));
   const short: string[] = [];
   if (gks() < neededGk) short.push(plural(neededGk - gks(), 'goalkeeper'));
-  if (chosen.length < needed.length) short.push(plural(needed.length - chosen.length, 'player'));
+  if (outfield() < neededOut) short.push(plural(neededOut - outfield(), 'outfield player'));
   if (short.length > 0) {
     fail(`its list, the recent call-ups and the game's players of the nation leave its eleven and bench ${short.join(' and ')} short: the team it is made like has ${needed.length} there, ${neededGk} of them goalkeepers`);
   }

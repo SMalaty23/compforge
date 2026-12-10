@@ -7,7 +7,9 @@
  * matched by likeness alone: a pasted name that is not exactly a team's is asked about.
  */
 import { useState, type ReactNode } from 'react';
+import { teamsOfGroup } from '@compforge/engine';
 import type { Choice } from '../model/builder.ts';
+import { allGroups } from '../project/national.ts';
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import { club } from '../model/members.ts';
@@ -60,6 +62,8 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
     onChange(next);
   };
   const { found, more } = searchTeams(ctx, query, filter);
+  // A group of nations adds its men's national teams in one go (Samer, 9 Dec 2026: named teams, "sort them").
+  const groups = allGroups(ctx).map((g) => ({ id: g.id, name: g.name, teams: teamsOfGroup(ctx.db, g) }));
   const shown = found.filter((team) => !teams.includes(team.id));
   const tickedShown = ticked.filter((id) => !teams.includes(id));
   const settled = review?.filter((line) => line.team !== null || line.pick !== null) ?? [];
@@ -198,6 +202,21 @@ export function TeamPicker({ ctx, teams, onChange, leagues, label = 'Teams, in t
               {leagues.map((league) => <option key={league.value} value={league.value}>{league.label}</option>)}
             </select>
           </label>
+          {groups.length > 0 && (
+            <label className="tpick-seed tpick-group">
+              <span className="bfield-label">Add a group&apos;s national teams: the men&apos;s national teams of its nations, the game&apos;s and the ones made here</span>
+              <select
+                value="" aria-label="Add a group's national teams"
+                onChange={(e) => {
+                  const group = groups.find((g) => g.id === e.currentTarget.value);
+                  if (group) add(group.teams);
+                }}
+              >
+                <option value="">Pick a group</option>
+                {groups.map((g) => <option key={g.id} value={g.id} disabled={g.teams.length === 0}>{g.name} · {plural(g.teams.length, 'national team')}</option>)}
+              </select>
+            </label>
+          )}
         </>
       )}
     </div>

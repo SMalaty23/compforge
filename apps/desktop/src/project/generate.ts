@@ -20,7 +20,7 @@
 import { KIT_PATTERNS, KIT_SLOTS, paintedKit, type ClubKit, type KitPattern } from '@compforge/engine';
 import type { PictureColor } from '../workspace/kits.ts';
 import type { MadeClub, ProjectState } from './design.ts';
-import { setKit, sourceColors } from './kits.ts';
+import { dressedTeams, NATIONAL_DESIGN, setKit, sourceColors } from './kits.ts';
 
 /** A small seeded random number generator (mulberry32): numbers from 0 up to 1, the same for the same seed. */
 export function seeded(seed: number): () => number {
@@ -172,9 +172,10 @@ export interface ClubToGenerate {
  * no kit, or a kit the generator may replace (`replaceable`). Kits that stay are left as they are.
  */
 export function generateClub(state: ProjectState, designId: string, source: string, club: ClubToGenerate, random: () => number): ProjectState {
-  const made = state.designs.find((d) => d.id === designId)?.clubs?.find((c) => c.source === source);
+  // A made club, or a national team the project makes: its kits are made like a club's (Samer, 9 Dec 2026).
+  const made = dressedTeams(state).find((t) => t.design === designId && t.source === source);
   if (made === undefined) return state;
-  const kits = made.spec.kits?.kits ?? [];
+  const kits = made.kits?.kits ?? [];
   const keep = kits.filter((k) => !replaceable(k));
   const slots = [KIT_SLOTS.home, KIT_SLOTS.away, KIT_SLOTS.goalkeeper].filter((slot) => !keep.some((k) => k.slot === slot));
   if (slots.length === 0) return state;
@@ -185,19 +186,22 @@ export function generateClub(state: ProjectState, designId: string, source: stri
   return next;
 }
 
-/** Every made club's kits generated, one club after another from one seed (`generateClub`). */
-export function generateAll(state: ProjectState, clubOf: (club: MadeClub) => ClubToGenerate, seed: number): ProjectState {
+/** Every made club's kits generated, one club after another from one seed (`generateClub`), then every national team's. */
+export function generateAll(state: ProjectState, clubOf: (club: Pick<MadeClub, 'spec'>) => ClubToGenerate, seed: number): ProjectState {
   const random = seeded(seed);
   let next = state;
   for (const design of state.designs) {
     for (const club of design.clubs ?? []) next = generateClub(next, design.id, club.source, clubOf(club), random);
   }
+  for (const team of state.nationalTeams ?? []) {
+    next = generateClub(next, NATIONAL_DESIGN, team.source, clubOf({ spec: { ...team.spec, leagueId: 0, tablePosition: 1 } }), random);
+  }
   return next;
 }
 
-/** How many of a project's made clubs have kits the generator made, and so would get other ones if it ran again. */
+/** How many of a project's made clubs and national teams have kits the generator made, and so would get other ones if it ran again. */
 export function generatedClubs(state: ProjectState): number {
-  return state.designs.flatMap((d) => d.clubs ?? []).filter((c) => (c.spec.kits?.kits ?? []).some((k) => k.generated === true)).length;
+  return dressedTeams(state).filter((t) => (t.kits?.kits ?? []).some((k) => k.generated === true)).length;
 }
 
 /** The colours the world database has for a club, as the generator takes them. */

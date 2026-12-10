@@ -1,0 +1,78 @@
+/* The National teams screen: groups of nations, their national teams, and making one. */
+
+.nat-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.nat-list {
+  max-width: 760px;
+}
+
+.nat-list tr.is-open th,
+.nat-list tr.is-open td {
+  background: var(--pitch-deep);
+}
+
+.nat-list a {
+  color: var(--ink);
+}
+
+.nat-list a:hover {
+  color: var(--pitch-soft);
+}
+
+.nat-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 18px;
+  margin: 6px 0 4px;
+}
+
+.nat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nat-field > span:first-child {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.nat-field input,
+.nat-field select {
+  max-width: 260px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--ground);
+  color: var(--ink);
+  font: inherit;
+}
+
+.nat-field small {
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.nat-group .bfound {
+  margin: 2px 0;
+}
+
+.nat-squad tr.is-reserve th,
+.nat-squad tr.is-reserve td {
+  opacity: 0.7;
+}
+
+.nat-plan .mk-table {
+  margin-top: 6px;
+}
+
+/* The team picker's group of national teams. */
+.tpick-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

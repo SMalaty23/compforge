@@ -26,6 +26,7 @@ import { CompetitionScreen } from './ui/Competition.tsx';
 import { deletedItems, type DeletionsUi } from './ui/Delete.tsx';
 import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Import.tsx';
 import { KitsScreen, NO_KIT_PICTURES, type KitsUi } from './ui/Kits.tsx';
+import { NationalTeamsScreen } from './ui/NationalTeams.tsx';
 import { Shell, type ExportPhase, type ExportUi, type KitsOutcome, type SimplifierUi } from './ui/Shell.tsx';
 import { SimulateScreen } from './ui/Simulate.tsx';
 import type { UpdatesUi, UpdateTools } from './ui/Updates.tsx';
@@ -178,10 +179,21 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     case 'kits':
       page = <KitsScreen ctx={ctx} team={route.team} kits={kits ?? NO_KIT_PICTURES} {...(project ? { project: { state, working, onChange: project.onChange } } : {})} />;
       break;
+    case 'national':
+      page = (
+        <NationalTeamsScreen
+          ctx={ctx} world={worldDb ?? NO_WORLD} group={route.group} nation={route.nation}
+          {...(project ? { project: { state, working, onChange: project.onChange, ...(project.squads ? { squads: project.squads } : {}) } } : {})}
+        />
+      );
+      break;
     default:
       page = <SimulateScreen ctx={ctx} route={route} world={world} />;
   }
-  const nav = { world, competition, bracket, builder, kits: route.screen === 'kits' ? route.team : null };
+  const nav = {
+    world, competition, bracket, builder, kits: route.screen === 'kits' ? route.team : null,
+    ...(route.screen === 'national' ? { national: { group: route.group, nation: route.nation } } : {}),
+  };
   // The simplifier's list in the validator's panel: made when the panel is opened, and a simplification can be taken off from it.
   const simplifier: SimplifierUi = {
     overview: () => simplifyOverview(ctx, working.simplified),
@@ -218,8 +230,9 @@ export function App(): ReactNode {
         let ws = await loadWorkspace(source, (step) => {
           if (!cancelled) setLoad({ state: 'loading', step });
         });
-        // A project that makes clubs needs the squad tables before it can be built at all (CLAUDE.md section 4B).
-        if (!cancelled && madeClubsOf(readProject()).length > 0) {
+        // A project that makes clubs or national teams needs the squad tables before it can be built at all (CLAUDE.md section 4B).
+        const saved = readProject();
+        if (!cancelled && (madeClubsOf(saved).length > 0 || (saved.nationalTeams ?? []).length > 0)) {
           setLoad({ state: 'loading', step: 'Reading the squads' });
           squadsAsked.current = true;
           ws = await loadClubTables(source, ws);
@@ -325,10 +338,10 @@ export function App(): ReactNode {
   const [refresh, setRefresh] = useState<RefreshState>(NO_REFRESH);
   const [refreshError, setRefreshError] = useState<string | null>(null);
 
-  // The world database is read when the Import screen is first opened, not when the app starts.
+  // The world database is read when the Import or the National teams screen is first opened, not when the app starts.
   const worldAsked = useRef(false);
   useEffect(() => {
-    if (route.screen !== 'import' || worldAsked.current) return;
+    if ((route.screen !== 'import' && route.screen !== 'national') || worldAsked.current) return;
     worldAsked.current = true;
     readWorld();
     // A reading that was started before the page was opened again is followed from where it is.
@@ -374,7 +387,11 @@ export function App(): ReactNode {
   // made in it for every made club that has none, so that Samer knows where its pictures go.
   const [kitLibrary, setKitLibrary] = useState<KitLibrary | null>(null);
   const [kitLibraryError, setKitLibraryError] = useState<string | null>(null);
-  const madeForLibrary = useMemo(() => madeClubsOf(project).map((c) => ({ team: c.spec.teamId, name: c.names.full })), [project]);
+  // The national teams the project makes have folders of their own too: their kits are made like a club's (Samer, 9 Dec 2026).
+  const madeForLibrary = useMemo(
+    () => [...madeClubsOf(project).map((c) => ({ team: c.spec.teamId, name: c.names.full })), ...(project.nationalTeams ?? []).map((t) => ({ team: t.spec.teamId, name: t.names.full }))],
+    [project],
+  );
   const madeKey = madeForLibrary.map((c) => c.team).join(',');
   const libraryClubs = useRef(madeForLibrary);
   libraryClubs.current = madeForLibrary;
@@ -581,7 +598,7 @@ export function App(): ReactNode {
     [base, working],
   );
   // The screens read the database with the project's leagues written in, as an export would hand it to FET.
-  const ctx = useMemo(() => (base && working ? createCtx(working.model, working.db, working.nameOverrides) : null), [base, working]);
+  const ctx = useMemo(() => (base && working ? createCtx(working.model, working.db, working.nameOverrides, working.groups) : null), [base, working]);
 
   // The earlier readings the project on screen needs are asked for one by one, each once.
   const snapshots = worldDb.step === 'done' && worldDb.load.state === 'ready' ? worldDb.load.snapshots ?? null : null;
@@ -613,7 +630,7 @@ export function App(): ReactNode {
   );
 
   // A project that came to make clubs some other way (a project file that was opened) reads the squads too.
-  const makesClubs = useMemo(() => madeClubsOf(project).length > 0, [project]);
+  const makesClubs = useMemo(() => madeClubsOf(project).length > 0 || (project.nationalTeams ?? []).length > 0, [project]);
   useEffect(() => {
     if (base && makesClubs && !hasClubTables(base)) loadSquads();
   }, [base, makesClubs, loadSquads]);

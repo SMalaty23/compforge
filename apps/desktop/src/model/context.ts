@@ -6,7 +6,7 @@
  * Column names are the FET export's own (CLAUDE.md section 4B). A table or a column that
  * is not there simply leaves its lookup empty: the screens then show ids instead of names.
  */
-import { columnIndex, toInt, type Db, type Model, type Table } from '@compforge/engine';
+import { columnIndex, toInt, type Db, type Model, type NationGroup, type Table } from '@compforge/engine';
 
 /** One row of leagues.txt. `id` is the league id that tasks and the pyramid settings use. */
 export interface League {
@@ -74,6 +74,8 @@ export interface Ctx {
    * They fix what CompForge shows, not what the game shows. Empty in M1.
    */
   nameOverrides: ReadonlyMap<string, string>;
+  /** The groups of nations the project makes (Samer, 9 Dec 2026: "sort them"). The confederations and "Arab" are every project's (`builtInGroups`). */
+  groups: readonly NationGroup[];
   /** Scratch space for derived values. Dropped with the context, so it never outlives its data. */
   cache: Map<string, unknown>;
 }
@@ -193,7 +195,7 @@ function readNations(db: Db): Map<number, Nation> {
   return out;
 }
 
-export function createCtx(model: Model, db: Db, nameOverrides: ReadonlyMap<string, string> = new Map()): Ctx {
+export function createCtx(model: Model, db: Db, nameOverrides: ReadonlyMap<string, string> = new Map(), groups: readonly NationGroup[] = []): Ctx {
   return {
     model,
     db,
@@ -202,6 +204,7 @@ export function createCtx(model: Model, db: Db, nameOverrides: ReadonlyMap<strin
     links: readLinks(db),
     nations: readNations(db),
     nameOverrides,
+    groups,
     cache: new Map(),
   };
 }

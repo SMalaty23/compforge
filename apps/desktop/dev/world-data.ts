@@ -48,7 +48,8 @@ import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { fcIndex, matchWorld, withMatches, type Db, type FcIndex, type WorldData } from '@compforge/engine';
 import {
-  approveCrest, decideClub, isSnapshotId, isWorldTable, loadDbDir, matchWorldFile, readCrest, readCrestPicture, readCrests, readSnapshot, readWorld, WorldDbError, worldSnapshots,
+  approveCrest, approveNationalCrest, decideClub, isSnapshotId, isWorldTable, loadDbDir, matchWorldFile, readCrest, readCrestPicture, readCrests, readNationalCrest, readNationalCrests,
+  readSnapshot, readWorld, WorldDbError, worldSnapshots,
 } from '@compforge/engine/node';
 import type { CrestInLibrary, CrestPictureAnswer, CrestsLoad, CrestUse } from '../src/workspace/kits.ts';
 import { NO_REFRESH, type Decision, type RefreshState, type WorldLoad } from '../src/workspace/world.ts';
@@ -115,6 +116,7 @@ export function snapshotAnswer(file: string, game: Game, id: string): { world: W
           const same = clubNow.get(c.id);
           return same ? { ...c, match: same.match, candidates: same.candidates } : c;
         }),
+        ...(looked.nationalTeams !== undefined ? { nationalTeams: looked.nationalTeams } : {}),
       },
     };
   } catch (e) {
@@ -154,7 +156,8 @@ export function decide(file: string, game: Game, club: string, decision: Decisio
 /** Every club of the world database with its crest, for the Kits screen. Nothing is written. */
 export function crestsAnswer(file: string): CrestsLoad {
   try {
-    return { state: 'ready', file, clubs: readCrests(file) };
+    // A national team's badge is offered as a club's crest is (Samer, 9 Dec 2026: its kits and crest are "Like made clubs").
+    return { state: 'ready', file, clubs: [...readCrests(file), ...readNationalCrests(file)] };
   } catch (e) {
     if (e instanceof WorldDbError) return { state: 'none', file, message: e.message };
     throw e;
@@ -194,7 +197,7 @@ function compared(file: string, bytes: Buffer): CrestInLibrary {
 /** A crest's picture for the screen, and how the club's crest.png stands against it. Nothing is written. */
 export function crestPictureAnswer(file: string, root: string, club: string, team: number): CrestPictureAnswer | { error: string; status: number } {
   try {
-    const crest = readCrest(file, club);
+    const crest = readCrest(file, club) ?? readNationalCrest(file, club);
     if (crest === null || crest.file === null) return { error: `The world database has no crest picture of ${club}`, status: 404 };
     const bytes = readCrestPicture(file, crest);
     const there = libraryCrest(root, team);
@@ -214,7 +217,9 @@ export function crestPictureAnswer(file: string, root: string, club: string, tea
  */
 export function useCrest(file: string, root: string, ask: CrestAsk): CrestUse | { error: string; status: number } {
   try {
-    const crest = readCrest(file, ask.club);
+    const club = readCrest(file, ask.club);
+    const national = club === null ? readNationalCrest(file, ask.club) : null;
+    const crest = club ?? national;
     if (crest === null || crest.file === null || crest.sha256 === null) return { error: `The world database has no crest picture of ${ask.club}`, status: 404 };
     if (crest.note !== null || crest.seeThrough !== true) return { error: crest.note ?? 'The kit maker would refuse this crest: it has no see-through background.', status: 409 };
     const bytes = readCrestPicture(file, crest);
@@ -235,7 +240,8 @@ export function useCrest(file: string, root: string, ask: CrestAsk): CrestUse | 
         rmSync(part, { force: true });
       }
     }
-    return { place, replaced: before === 'other', crest: approveCrest(file, ask.club, crest.sha256) };
+    const approved = national !== null ? approveNationalCrest(file, ask.club, crest.sha256) : approveCrest(file, ask.club, crest.sha256);
+    return { place, replaced: before === 'other', crest: approved };
   } catch (e) {
     if (e instanceof WorldDbError) return { error: e.message, status: 409 };
     throw e;

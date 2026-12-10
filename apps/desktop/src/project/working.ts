@@ -8,7 +8,8 @@
  * export would write. The source model is never changed (CLAUDE.md section 0.2).
  */
 import {
-  addClub, addCompetition, addLeague, addNation, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, deletionEffect, indexes, LEVEL, modelPool, nodePath, setting,
+  addClub, addCompetition, addLeague, addNation, addNationalTeam, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, deletionEffect, indexes, LEVEL, modelPool,
+  nodePath, setting,
   prepareExport, refreshModels, removeNode, replaceCompetition, replaceTables,
   resolvePath, serialize, stringsToAdd, teamNameStrings, toInt, totalLinesChanged,
   type ClubSpec, type CompdataFiles, type Db, type DeletionEffect, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation,
@@ -16,7 +17,8 @@ import {
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import {
-  buildOrder, changesNothing, extraNamesOf, partsOf, pathsOf, replacementOf, specOf, type Deletion, type MadeClub, type ProjectState, type Simplification,
+  buildOrder, changesNothing, extraNamesOf, partsOf, pathsOf, replacementOf, specOf, type Deletion, type GroupDesign, type MadeClub, type MadeNationalTeam, type ProjectState,
+  type Simplification,
 } from './design.ts';
 import { leagueIdOf, leagueRowOf } from './league.ts';
 import { poolPlanOf } from './pool.ts';
@@ -70,6 +72,18 @@ export interface BuiltClub {
    * with the one picked in his place for this build (PLAYERS.md §4.4).
    */
   remodelled: ReplacedModel[];
+}
+
+/** A men's national team the project makes (Samer, 9 Dec 2026). */
+export interface BuiltNationalTeam {
+  /** Its id in the world database, as the project keeps it. */
+  source: string;
+  teamId: number;
+  nation: number;
+  name: string;
+  players: number;
+  /** Why it is not written, in the engine's words. */
+  error: string | null;
 }
 
 /** The clubs one competition of a design adds to nations' pools (ENTRY.md §2.10): rows of teamnationlinks.txt under its own list. */
@@ -137,6 +151,10 @@ export interface Working {
   leagues: BuiltLeague[];
   /** The clubs the project makes, design by design. */
   clubs: BuiltClub[];
+  /** The men's national teams the project makes, in its order. */
+  nationalTeams: BuiltNationalTeam[];
+  /** The groups of nations the project makes (the confederations and "Arab" are every project's). */
+  groups: readonly GroupDesign[];
   /** The clubs the project adds to nations' pools, one entry for each competition that adds any. */
   pools: BuiltPool[];
   /** The project's simplifications, in its own order. */
@@ -159,7 +177,7 @@ export interface Working {
   strings: [stringId: string, text: string][];
 }
 
-const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^(addCompetition|addNation|addLeague|addClub|addPool|simplify): /, '');
+const clean = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^(addCompetition|addNation|addLeague|addClub|addPool|addNationalTeam|simplify): /, '');
 
 /**
  * One simplification made in a model, in place. The simplifier looks again and makes its check
@@ -283,6 +301,32 @@ function withClubs(loaded: Db, db: Db, specs: readonly ClubSpec[], moves: unknow
   return { db: next, errors };
 }
 
+/** The national teams of a project written into a database, done again only when they or what is under them changed. */
+const nationalSteps = new WeakMap<Db, ClubsStep>();
+
+/**
+ * `db` with the project's national teams written in, in order. Their rows depend on the loaded tables
+ * and on the clubs written before them (their players can be players of made clubs), so a step done for
+ * the same teams on the same tables is put on top of `db` as it is.
+ */
+function withNationalTeams(loaded: Db, db: Db, teams: readonly MadeNationalTeam[]): { db: Db; errors: (string | null)[] } {
+  if (teams.length === 0) return { db, errors: [] };
+  const key = JSON.stringify([teams.map((t) => t.spec), [...db.tables.values()].map((t) => t.rows.length)]);
+  const done = nationalSteps.get(loaded);
+  if (done?.key === key) return { db: replaceTables(db, done.tables), errors: done.errors };
+  let next = db;
+  const errors = teams.map((team) => {
+    try {
+      next = addNationalTeam(next, team.spec);
+      return null;
+    } catch (e) {
+      return clean(e);
+    }
+  });
+  nationalSteps.set(loaded, { key, tables: changedTables(db, next), errors });
+  return { db: next, errors };
+}
+
 /** team id -> the league it is in, in a database's leagueteamlinks. */
 function leagueOfTeam(db: Db): Map<number, number> {
   const out = new Map<number, number>();
@@ -304,14 +348,16 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     // The database of a workspace is another one once the squad tables are read (workspace/load.ts).
     if (!same || same.db !== base.db) {
       same = {
-        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], clubs: [], pools: [], simplified: [], deleted: [],
+        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], clubs: [], nationalTeams: [], groups: [],
+        pools: [], simplified: [], deleted: [],
         nameOverrides: new Map(),
         files: base.counts.errors === 0 ? serialize(base.model) : null,
         added: [], renumbered: { objects: 0, lines: 0 }, operations: [], strings: [],
       };
       untouched.set(base.model, same);
     }
-    return same;
+    // A group alone changes nothing in the files, and the screens still read it.
+    return (state.groups ?? []).length > 0 ? { ...same, groups: state.groups! } : same;
   }
 
   // The stock competitions the project deletes (Samer, 9 Dec 2026). One that a design takes the place of is taken out when that
@@ -479,6 +525,19 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     for (const [key, text] of teamNameStrings(spec.teamId, club.names)) names.set(key, text);
   }
 
+  // The national teams (Samer, 9 Dec 2026): after the clubs, whose players they can take, each with its row in list 78.
+  const made2 = withNationalTeams(base.db, db, state.nationalTeams ?? []);
+  db = made2.db;
+  const nationalTeams: BuiltNationalTeam[] = (state.nationalTeams ?? []).map((team, i) => {
+    const error = made2.errors[i] ?? null;
+    if (error === null) {
+      operations.push({ op: 'addNationalTeam', spec: team.spec });
+      // Names the game's strings do not have go to strings_to_add.txt; the others are the game's own.
+      if (!team.inStrings) for (const [key, text] of teamNameStrings(team.spec.teamId, team.names)) names.set(key, text);
+    }
+    return { source: team.source, teamId: team.spec.teamId, nation: team.spec.nation, name: team.names.full, players: Array.isArray(team.spec.squad) ? team.spec.squad.length : 0, error };
+  });
+
   // The pools: the clubs a competition adds for the nations its rows name (ENTRY.md §2.10). They come last, because
   // a pool can name a club the project makes. A list that is not a league of the database yet gets its row first.
   const pools: BuiltPool[] = [];
@@ -538,6 +597,8 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     nations,
     leagues,
     clubs,
+    nationalTeams,
+    groups: state.groups ?? [],
     pools,
     simplified,
     deleted,

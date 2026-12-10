@@ -19,7 +19,7 @@ describe('shell', () => {
   it('has every screen in the top nav and marks the current one', () => {
     const page = html('#/world/UEFA/ENGL');
     const tabs = page.match(/<nav[^>]*>.*?<\/nav>/s)?.[0] ?? '';
-    expect([...tabs.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => m[1])).toEqual(['World', 'Competition', 'Bracket', 'Simulate season', 'Builder', 'Import', 'Kits']);
+    expect([...tabs.matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => m[1])).toEqual(['World', 'Competition', 'Bracket', 'Simulate season', 'Builder', 'Import', 'National teams', 'Kits']);
     expect(html('#/world/UEFA/ENGL')).toMatch(/<a href="#\/world\/UEFA\/ENGL" class="is-on" aria-current="page">World<\/a>/);
     expect(html('#/competition/UEFA/ENGL/C13')).toMatch(/class="is-on" aria-current="page">Competition<\/a>/);
   });
