@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addCompetition, cloneModel, cupDays, cupFromOptions, diff, drawCupRounds, fixtureSpan, groupsKnockoutFromOptions, leagueCalendar,
-  keptPlaces, leagueDays, leagueFromOptions, leagueObjectives, leagueRounds, LEVEL, nodePath, NO_ZONES, onOrAfter, onOrBefore, parse,
+  keptPlaces, leagueDays, limitUses, leagueFromOptions, leagueObjectives, leagueRounds, LEVEL, nodePath, NO_ZONES, onOrAfter, onOrBefore, parse,
   playoffFromOptions, planDrawCup, preseasonFromOptions, prepareExport, relegationPlayoffFromOptions, removeNode, renumber, resolvePath,
   SEASON, serialize, slotCount, splitLeagueFromOptions, superCupFromOptions, tablePlaces, validate, WEEKDAY, zonesFromCounts,
   type CompetitionSpec, type CupEntry, type Model,
@@ -198,7 +198,10 @@ describe('one of every template, built from options', () => {
     const result = prepareExport(m, { db: loadStockDb(), nameOverrides: names });
     expect(result.issues.filter((i) => i.sev === 'error')).toEqual([]);
     const warnings = result.issues.filter((i) => i.sev === 'warn');
-    expect(warnings.map((w) => w.code)).toEqual(Array.from({ length: 10 }, () => 'name.missing'));
+    // One of every template on top of stock passes FC 27's 6,000 table places. That is a warning and never an
+    // error (Samer, 9 Dec 2026): the export raises the limit in LIVE_EDITOR_LIMITS.json, for Live Editor.
+    expect(warnings.map((w) => w.code)).toEqual(['limit.game', ...Array.from({ length: 10 }, () => 'name.missing')]);
+    expect(warnings[0]!.msg).toMatch(/^standings\.txt has [\d,]+ rows; FC 27 holds 6,000 \(MAX_FCEDATA_STANDINGS\)\. An export raises it to /);
     expect(result.ok).toBe(true);
     expect(isCanonical(result.model)).toBe(true);
     expect(unresolved(result.model)).toEqual([]);
@@ -207,8 +210,8 @@ describe('one of every template, built from options', () => {
     expect(serialize(reparsed)).toEqual(result.files);
   });
 
-  it('without the database there is nothing to report at all', () => {
-    expect(beyondStock(prepareExport(m).issues)).toEqual([]);
+  it('without the database there is nothing to report at all but the table places FC 27 holds', () => {
+    expect(beyondStock(prepareExport(m).issues).map((i) => i.code)).toEqual(['limit.game']);
   });
 
   it('touches nothing but what it adds, and the two stock leagues a play-off hangs off', () => {
@@ -328,14 +331,18 @@ describe('random competitions from options always export cleanly', () => {
       }
 
       const result = prepareExport(m);
-      expect(beyondStock(result.issues)).toEqual([]);
+      // A few big competitions on top of stock can pass FC 27's 6,000 table places: a warning, never an error (Samer,
+      // 9 Dec 2026), and only for a limit that is passed.
+      const passed = limitUses(result.model).filter((u) => u.over && u.info.reading === 'wiki');
+      expect(result.issues.filter((i) => i.code === 'limit.game')).toHaveLength(passed.length);
+      expect(beyondStock(result.issues).filter((i) => i.code !== 'limit.game')).toEqual([]);
       expect(result.ok).toBe(true);
       expect(isCanonical(result.model)).toBe(true);
       expect(unresolved(result.model)).toEqual([]);
 
       // reading the export back gives the same thing, already canonical and clean
       const reparsed = parse(result.files!);
-      expect(beyondStock(validate(reparsed))).toEqual([]);
+      expect(beyondStock(validate(reparsed)).filter((i) => i.code !== 'limit.game')).toEqual([]);
       expect(renumber(reparsed).changed).toBe(false);
       expect(serialize(reparsed)).toEqual(result.files);
 

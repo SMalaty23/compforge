@@ -18,11 +18,15 @@
  * export's `kits` folder. The rows of those kits are in teamkits.txt, which is among the
  * tables. A kit that still needs a piece is not written, and the Export panel says so.
  *
+ * A project that passes one of FC 27's compdata limits writes LIVE_EDITOR_LIMITS.json next to
+ * its compdata files, which raises the limit when the game is started with Live Editor (Samer,
+ * 9 Dec 2026: such a project is never held; the engine's limits.ts has the numbers).
+ *
  * This file only decides what goes out. Writing is the data source's job.
  */
 import {
-  CRESTS_FILE, describeKitsWaiting, exportCompdataFile, exportTableFile, FILES, formatCrestManifest, formatKitManifest, formatStringsToAdd, KITS_FILE, PROJECT_VERSION, projectCrests,
-  projectKits, projectKitsReport,
+  CRESTS_FILE, describeKitsWaiting, EXPORT_LIVE_EDITOR_LIMITS, exportCompdataFile, exportTableFile, FILES, formatCrestManifest, formatKitManifest, formatLiveEditorLimits,
+  formatStringsToAdd, KITS_FILE, PROJECT_VERSION, projectCrests, projectKits, projectKitsReport,
   serializeTable, type KitManifest, type Project,
 } from '@compforge/engine';
 import type { KitLibrary } from '../workspace/kits.ts';
@@ -197,7 +201,7 @@ export function exportDirOf(written: string, name: string): string {
  * the list of kits to paint when there are any, and the project. The textures of the kits are the kit maker's files and are not counted.
  */
 export function exportFileCount(working: Working): number {
-  return FILES.filter((f) => working.files?.[f] !== undefined).length + working.tables.length + (working.strings.length > 0 ? 1 : 0)
+  return FILES.filter((f) => working.files?.[f] !== undefined).length + (working.liveEditor !== null ? 1 : 0) + working.tables.length + (working.strings.length > 0 ? 1 : 0)
     + (kitsToPaint(working).manifest !== null ? 1 : 0) + (projectCrests(working.operations) !== null ? 1 : 0) + 1;
 }
 
@@ -210,6 +214,8 @@ export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEnc
     const text = working.files[f];
     if (text !== undefined) files.push({ name: exportCompdataFile(f), bytes: encodeText(text, base.encodings[f] ?? 'utf8') });
   }
+  // FC 27's limits the project passes, raised for Live Editor, which reads the file from where the compdata files go in FET.
+  if (working.liveEditor !== null) files.push({ name: EXPORT_LIVE_EDITOR_LIMITS, bytes: encodeText(formatLiveEditorLimits(working.liveEditor), 'utf8') });
   // The tables the project wrote rows into, whole and in FET's own form: every row it did not touch is as FET exported it.
   for (const table of working.tables) {
     files.push({ name: exportTableFile(table.name), bytes: encodeText(serializeTable(table), base.dbEncodings?.[table.name.toLowerCase()] ?? 'utf8') });

@@ -9,10 +9,11 @@
  */
 import {
   addClub, addCompetition, addLeague, addNation, addNationalTeam, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, deletionEffect, indexes, LEVEL, modelPool,
-  nodePath, setting,
+  limitUses, nodePath, raisedLimits, setting,
   prepareExport, refreshModels, removeNode, replaceCompetition, replaceTables,
   resolvePath, serialize, stringsToAdd, teamNameStrings, toInt, totalLinesChanged,
-  type ClubSpec, type CompdataFiles, type Db, type DeletionEffect, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation,
+  type ClubSpec, type CompdataFiles, type Db, type DeletionEffect, type FileName, type GameLimit, type Issue, type IssueCounts, type LeagueRowSpec, type LimitUse,
+  type Model, type Operation,
   type PathRow, type PoolClub, type ReplacedModel, type SimplifyEffect, type Table,
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
@@ -170,6 +171,14 @@ export interface Working {
    * Lines that only change because ids move are counted in `renumbered`.
    */
   added: { file: FileName; lines: number }[];
+  /** FC 27's compdata limits against what an export would write (the engine's `limitUses`), and against the loaded files. */
+  limits: LimitUse[];
+  stockLimits: LimitUse[];
+  /**
+   * The LIVE_EDITOR_LIMITS.json an export writes into its compdata folder, or null when the project passes none of
+   * FC 27's limits (Samer, 9 Dec 2026: a passed limit is raised for Live Editor, never held).
+   */
+  liveEditor: Record<GameLimit, number> | null;
   renumbered: { objects: number; lines: number };
   /** The project as engine operations, for the project file. */
   operations: Operation[];
@@ -353,6 +362,10 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
         nameOverrides: new Map(),
         files: base.counts.errors === 0 ? serialize(base.model) : null,
         added: [], renumbered: { objects: 0, lines: 0 }, operations: [], strings: [],
+        ...(() => {
+          const uses = limitUses(base.model);
+          return { limits: uses, stockLimits: uses, liveEditor: raisedLimits(uses) };
+        })(),
       };
       untouched.set(base.model, same);
     }
@@ -587,6 +600,7 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     const lines = result.model.rows[file].length - base.model.rows[file].length;
     if (lines !== 0) added.push({ file, lines });
   }
+  const limits = limitUses(result.model);
   return {
     model: result.model,
     db,
@@ -605,6 +619,10 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     nameOverrides: names,
     files: result.files,
     added,
+    limits,
+    stockLimits: limitUses(base.model),
+    // Written only with the files: while the validator has an error nothing is exported anyway.
+    liveEditor: result.files === null ? null : raisedLimits(limits),
     renumbered: { objects: result.renumber.nodesRenumbered, lines: totalLinesChanged(result.renumber) },
     operations,
     strings: stringsToAdd(db, overrides),

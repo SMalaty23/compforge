@@ -12,11 +12,13 @@ import { compOf, CRESTS_DIR, EXPORT_DIRS, KITS_DIR, LEVEL, madeTeamsWords, nodeP
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
 import type { KitsWaiting } from '../project/export.ts';
+import type { LimitMeter } from '../model/limits.ts';
 import type { SimplifyOverview } from '../model/simplify.ts';
 import type { ExportDryRun } from '../model/simulate.ts';
 import type { FileName } from '@compforge/engine';
 import { bracketHref, builderHref, competitionHref, importHref, kitsHref, nationalHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
 import { DeletedList, type DeletionsUi } from './Delete.tsx';
+import { ExportLimits } from './Limits.tsx';
 import { SimplifierList } from './Simplify.tsx';
 
 export interface NavTargets {
@@ -98,6 +100,10 @@ export interface ExportUi {
   crestClubs?: number;
   /** The made clubs' kits the export does not write: clubs with no real kit, and drafts with what each still needs (KITS.md). */
   kitsWaiting?: KitsWaiting;
+  /** FC 27's compdata limits against what the export writes (the engine's limits.ts). */
+  limits?: LimitMeter[];
+  /** The export writes LIVE_EDITOR_LIMITS.json, because the project passes one of FC 27's limits (Samer, 9 Dec 2026). */
+  liveEditor?: boolean;
   /**
    * Play the dry run of what would be written and say what it found. It is only called when
    * the panel is opened: two seasons take a moment. Without it the panel shows no dry run.
@@ -388,6 +394,12 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
             {ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (FET gives each its hash), then `}
             {ui.strings > 0 ? 'import' : 'Import'} the compdata files from its <code>{EXPORT_DIRS.compdata}</code> folder. project.json in it is this project: the command line can build the same files again from it.
           </p>
+          {ui.liveEditor && (
+            <p className="export-warn">
+              Its <code>{EXPORT_DIRS.compdata}</code> folder also has LIVE_EDITOR_LIMITS.json, which raises the limits of FC 27 this project passes.
+              Import it in FET with the compdata files, and start the game with Live Editor.
+            </p>
+          )}
           {(ui.tables ?? []).length > 0 && (
             <p className="muted">
               Its <code>{EXPORT_DIRS.tables}</code> folder has the {ui.tables!.length === 1 ? 'database table' : `${ui.tables!.length} database tables`} with {tablesHold(ui)}{' '}
@@ -407,6 +419,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
             {yours(ui) === null ? 'Nothing was added, so the compdata comes out exactly as it went in.' : `It holds the stock data and your ${yours(ui)}.`}
           </p>
           {ui.added.length > 0 && <p className="export-added">{ui.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}</p>}
+          <ExportLimits meters={ui.limits ?? []} writes={ui.liveEditor ?? false} />
           {ui.strings > 0 && <p className="muted">{plural(ui.strings, 'name')} to add in FET {ui.strings === 1 ? 'goes' : 'go'} into strings_to_add.txt.</p>}
           {(ui.tables ?? []).length > 0 && (
             <p className="muted">

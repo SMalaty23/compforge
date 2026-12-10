@@ -174,17 +174,26 @@ describe('Import: the game budget', () => {
     expect(unknown.open?.budget.league).toBe(null);
   });
 
-  it('counts what the game holds, and says where no limit is known', () => {
-    const competitions = [...ctx.model.nodes.values()].filter((n) => n.level === LEVEL.COMP || n.level === LEVEL.SPECIAL).length;
+  it('counts what the database holds, and says where no limit is known', () => {
     expect(open.budget.counters).toEqual([
       { key: 'leagues', label: 'Leagues in the database', stock: ctx.leagues.size, yours: 0, limit: null },
       { key: 'teams', label: 'Teams in the database', stock: ctx.teams.size, yours: 0, limit: null },
-      { key: 'competitions', label: 'Competitions', stock: competitions, yours: 0, limit: null },
-      { key: 'objects', label: 'Objects in compobj', stock: ctx.model.nodes.size, yours: 0, limit: null },
     ]);
     // A limit that limits.json learns shows as soon as it is there.
-    const known = budgetOf(ctx, open.competition, NOTHING_ADDED, { ...DEFAULT_LIMITS, maxLeagues: 80, maxCompobjRows: 4000 });
-    expect(known.counters.map((c) => c.limit)).toEqual([80, null, null, 4000]);
+    const known = budgetOf(ctx, open.competition, NOTHING_ADDED, { ...DEFAULT_LIMITS, maxLeagues: 80 });
+    expect(known.counters.map((c) => c.limit)).toEqual([80, null]);
+  });
+
+  it("sets the compdata against FC 27's 16 limits: four of stock's are close, three not counted", () => {
+    const competitions = [...ctx.model.nodes.values()].filter((n) => n.level === LEVEL.COMP || n.level === LEVEL.SPECIAL).length;
+    const byLimit = Object.fromEntries(open.budget.limits.map((m) => [m.limit, m]));
+    expect(open.budget.limits).toHaveLength(16);
+    expect(byLimit['COMPOBJECTS']).toMatchObject({ key: 'MAX_FCEDATA_COMPOBJECTS', count: ctx.model.nodes.size, own: 2500, yours: 0, state: 'room', reading: 'wiki' });
+    expect(byLimit['STAGEADVANCE']).toMatchObject({ count: competitions, own: 115, state: 'close', reading: 'reading' });
+    expect(byLimit['STANDINGS']).toMatchObject({ count: 5693, own: 6000, state: 'close' });
+    expect(byLimit['ACTIVETEAMS']).toMatchObject({ count: 64, own: 64, state: 'untouched' });
+    expect(open.budget.limits.filter((m) => m.state === 'close').map((m) => m.limit)).toEqual(['COMPAVGS', 'STAGEADVANCE', 'STANDINGS', 'OBJECTIVES']);
+    expect(open.budget.limits.filter((m) => m.state === 'uncounted').map((m) => m.limit)).toEqual(['FIXTURES', 'STATISTICS', 'DEEPSIM']);
   });
 
   it('keeps what the project added apart from what the game came with', () => {
@@ -195,15 +204,21 @@ describe('Import: the game budget', () => {
     ]);
     const adds = projectAdds(project.working);
     expect(adds.leagues).toBe(1);
-    expect(adds.competitions).toBe(2);
-    expect(adds.objects).toBe(project.working.model.nodes.size - ctx.model.nodes.size);
-    expect(adds.objects).toBeGreaterThan(5);
+    expect(adds.limits.COMPAVGS).toBe(2);
+    expect(adds.limits.COMPOBJECTS).toBe(project.working.model.nodes.size - ctx.model.nodes.size);
+    expect(adds.limits.COMPOBJECTS).toBeGreaterThan(5);
     const budget = importView(project.ctx, world, 'AA', null, adds).page!.open!.budget;
     const stock = importView(ctx, world, 'AA', null).page!.open!.budget;
     // The game's own share is the same with and without the project.
     expect(budget.counters.map((c) => c.stock)).toEqual(stock.counters.map((c) => c.stock));
-    expect(budget.counters.map((c) => c.yours)).toEqual([1, 0, 2, adds.objects]);
-    expect(projectAdds({ leagues: [], designs: [], added: [], clubs: [] })).toEqual(NOTHING_ADDED);
+    expect(budget.counters.map((c) => c.yours)).toEqual([1, 0]);
+    for (const meter of budget.limits) {
+      const before = stock.limits.find((m) => m.limit === meter.limit)!;
+      expect((meter.count ?? 0) - meter.yours, meter.limit).toBe(before.count ?? 0);
+    }
+    expect(budget.limits.find((m) => m.limit === 'COMPAVGS')).toMatchObject({ count: 106, yours: 2 });
+    // A project that adds nothing adds nothing to any limit either.
+    expect(projectAdds({ leagues: [], clubs: [], limits: project.working.stockLimits, stockLimits: project.working.stockLimits })).toEqual(NOTHING_ADDED);
   });
 });
 

@@ -8,6 +8,7 @@ import { NO_REFRESH, type Decision, type RefreshState } from './workspace/world.
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
+import { limitsAdded, meterOf } from './model/limits.ts';
 import { simplifyOverview } from './model/simplify.ts';
 import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
@@ -145,6 +146,9 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     kitsGenerated: painted.manifest?.kits.filter((k) => k.generated === true).length ?? 0,
     crestClubs: projectCrests(working.operations)?.clubs.length ?? 0,
     kitsWaiting: waiting,
+    // FC 27's compdata limits against what the export writes, and whether it raises any for Live Editor (Samer, 9 Dec 2026).
+    limits: ((added) => working.limits.map((use) => meterOf(use, added[use.limit] ?? 0)))(limitsAdded(working.limits, working.stockLimits)),
+    liveEditor: working.liveEditor !== null,
     // The dry run of what would be written: the same run the Simulate season screen opens on.
     dryRun: () => exportDryRun(ctx),
     phase: project?.phase ?? NOT_EXPORTING,

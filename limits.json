@@ -1,11 +1,28 @@
 {
-  "_note": "Hard limits for FC 27 modding. null = unknown. When testing discovers a limit, fill it in, add the source, and tell Samer.",
+  "_note": "Hard limits for FC 27 modding. null = unknown. When testing discovers a limit, fill it in, add the source, and tell Samer. packages/engine/src/limits.ts must say the same (a test checks it).",
   "maxTeamsPerLeague": { "value": 64, "source": "activeteams.txt rows 0..63, confirmed by Samer" },
-  "maxCompobjRows": { "value": null, "source": null },
-  "maxCompetitions": { "value": null, "source": null },
-  "maxLeagues": { "value": null, "source": null },
-  "maxTeams": { "value": null, "source": null },
+  "game": {
+    "_note": "FC 27's compdata limits, by Live Editor's names. Source: Live Editor's template LIVE_EDITOR_LIMITS.json for FC 27 and its wiki page 'Compdata Limits' ('Default Limits for FC 27 v1.0.0'); Samer gave CompForge that very file on 9 Dec 2026. 'wiki': the wiki names the file the limit counts. 'reading': CompForge's own reading, shown and never held (Samer, 9 Dec 2026). 'unknown': not counted. Live Editor raises a limit at launch when LIVE_EDITOR_LIMITS.json sits with the compdata; the game alone keeps these numbers. A project over one is never held: its export raises it in a LIVE_EDITOR_LIMITS.json of its own and warns that the game needs Live Editor (Samer, 9 Dec 2026).",
+    "MAX_FCEDATA_ACTIVETEAMS": { "value": 64, "counts": "rows of activeteams.txt", "how": "wiki" },
+    "MAX_FCEDATA_ADVANCEMENT": { "value": 4500, "counts": "rows of advancement.txt", "how": "wiki" },
+    "MAX_FCEDATA_COMPAVGS": { "value": 115, "counts": "rows of compids.txt (competitions and pre-season tournaments)", "how": "wiki" },
+    "MAX_FCEDATA_COMPOBJECTS": { "value": 2500, "counts": "rows of compobj.txt", "how": "wiki" },
+    "MAX_FCEDATA_COMPTEAMS": { "value": 500, "counts": "rows of initteams.txt", "how": "wiki" },
+    "MAX_FCEDATA_FIXTURES": { "value": 6300, "counts": "not known (FC 26: 5000)", "how": "unknown" },
+    "MAX_FCEDATA_SCHEDULING": { "value": 8500, "counts": "rows of schedule.txt", "how": "wiki" },
+    "MAX_FCEDATA_SCRIPTFUNCS": { "value": 1020, "counts": "rows of tasks.txt", "how": "wiki" },
+    "MAX_FCEDATA_SETTINGS": { "value": 5500, "counts": "rows of settings.txt", "how": "wiki" },
+    "MAX_FCEDATA_STAGEADVANCE": { "value": 115, "counts": "competitions (level 3 and 6 objects): CompForge's reading", "how": "reading" },
+    "MAX_FCEDATA_STANDINGS": { "value": 6000, "counts": "rows of standings.txt", "how": "wiki" },
+    "MAX_FCEDATA_STATISTICS": { "value": 28000, "counts": "not known (FC 26: 24000)", "how": "unknown" },
+    "MAX_FCEDATA_WEATHER": { "value": 420, "counts": "rows of weather.txt", "how": "wiki" },
+    "MAX_FCEDATA_OBJECTIVES": { "value": 670, "counts": "rows of objectives.txt", "how": "wiki" },
+    "MAX_FCEDATA_STADIUM": { "value": 100, "counts": "match_stadium rows of settings.txt: CompForge's reading", "how": "reading" },
+    "MAX_FCEDATA_DEEPSIM": { "value": 50, "counts": "not known", "how": "unknown" }
+  },
   "maxStagesPerCompetition": { "value": null, "source": null },
   "maxGroupsPerStage": { "value": null, "source": null },
+  "maxLeagues": { "value": null, "source": null },
+  "maxTeams": { "value": null, "source": null },
   "languageStringsRowsPerFile": { "value": 65536, "source": "LanguageStrings1.txt is exactly 65,536 lines (FET export split)" }
 }

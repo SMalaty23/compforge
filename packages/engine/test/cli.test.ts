@@ -515,6 +515,68 @@ describe('compforge export', () => {
   });
 });
 
+describe("FC 27's limits on the command line", () => {
+  /** A limits.json in which FC 27 holds 5,000 table places in place of 6,000, so stock passes one limit. */
+  const lowStandings = (): string => {
+    const file = path.join(scratch, `limits-${++counter}.json`);
+    writeFileSync(file, JSON.stringify({ game: { MAX_FCEDATA_STANDINGS: { value: 5000 } } }));
+    return file;
+  };
+  const stockCopy = (): string => writeCompdata(Object.fromEntries(FILES.map((f) => [f, readFileSync(path.join(STOCK_DIR, `${f}.txt`), 'utf8')])));
+
+  it('validate says where stock stands against them', () => {
+    const r = run('validate', 'reference/stock');
+    expect(r.out).toContain("FC 27's limits (Live Editor's names, FC 27's own numbers):");
+    expect(r.out).toContain('    less than a tenth left: compids.txt 104 of 115, competitions 104 of 115');
+    expect(r.out).toContain('    not counted, because nobody knows what they count: MAX_FCEDATA_FIXTURES, MAX_FCEDATA_STATISTICS, MAX_FCEDATA_DEEPSIM');
+    const json = JSON.parse(run('validate', 'reference/stock', '--json').out) as { limits: { key: string; count: number | null; limit: number }[]; liveEditorLimits: unknown };
+    expect(json.limits.find((l) => l.key === 'MAX_FCEDATA_STANDINGS')).toMatchObject({ count: 5693, limit: 6000, over: false, close: true });
+    expect(json.liveEditorLimits).toBeNull();
+  });
+
+  it('validate reads a LIVE_EDITOR_LIMITS.json in the folder as the numbers Live Editor gives the game', () => {
+    const dir = stockCopy();
+    writeFileSync(path.join(dir, 'LIVE_EDITOR_LIMITS.json'), JSON.stringify({ MAX_FCEDATA_STANDINGS: 5000 }));
+    const r = run('validate', dir);
+    expect(r.code).toBe(EXIT.ERRORS);
+    expect(r.out).toContain('LIVE_EDITOR_LIMITS.json: 1 limit, read as the numbers Live Editor gives the game');
+    expect(r.out).toContain("ERROR  [standings]    standings.txt has 5,693 rows; LIVE_EDITOR_LIMITS.json raises MAX_FCEDATA_STANDINGS to 5,000 only, below FC 27's own 6,000");
+    writeFileSync(path.join(dir, 'LIVE_EDITOR_LIMITS.json'), '{ not json');
+    expect(run('validate', dir).err).toContain('LIVE_EDITOR_LIMITS.json cannot be read');
+  });
+
+  it('export holds a project over a limit for its warning, then raises the limit in compdata/LIVE_EDITOR_LIMITS.json', () => {
+    const limits = lowStandings();
+    const held = run('export', 'reference/stock', freshDir(), '--limits', limits);
+    expect(held.code).toBe(EXIT.WARNINGS_HELD);
+    expect(held.out).toContain('WARN   [standings]    standings.txt has 5,693 rows; FC 27 holds 5,000 (MAX_FCEDATA_STANDINGS). An export raises it to 5,700 in LIVE_EDITOR_LIMITS.json, so the game needs Live Editor');
+    expect(held.out).toContain('    standings.txt 5,693 of 5,000: an export raises MAX_FCEDATA_STANDINGS to 5,700 in LIVE_EDITOR_LIMITS.json, and the game needs Live Editor');
+
+    const out = freshDir();
+    const r = run('export', 'reference/stock', out, '--limits', limits, '--accept-warnings');
+    expect(r.code).toBe(EXIT.OK);
+    expect(r.out).toContain("Wrote 12 files");
+    expect(r.out).toContain("LIVE_EDITOR_LIMITS.json in compdata, which raises 1 of FC 27's limits for Live Editor");
+    expect(readdirSync(compdataOf(out)).sort()).toEqual(['LIVE_EDITOR_LIMITS.json', ...COMPDATA_NAMES].sort());
+    const written = JSON.parse(readFileSync(path.join(compdataOf(out), 'LIVE_EDITOR_LIMITS.json'), 'utf8')) as Record<string, number>;
+    expect(written).toMatchObject({ MAX_FCEDATA_STANDINGS: 5700, MAX_FCEDATA_COMPAVGS: 115, MAX_FCEDATA_FIXTURES: 6300 });
+    expect(Object.keys(written)).toHaveLength(16);
+    // The file is read back as it was meant: the folder validates with the raise, as a warning that the game needs Live Editor.
+    const again = run('validate', compdataOf(out), '--limits', limits);
+    expect(again.code).toBe(EXIT.OK);
+    expect(again.out).toContain('LIVE_EDITOR_LIMITS.json raises it to 5,700, so the game needs Live Editor');
+    // A second export into the same folder sees the file there.
+    expect(run('export', 'reference/stock', out, '--limits', limits, '--accept-warnings').out).toContain('compdata/LIVE_EDITOR_LIMITS.json');
+  });
+
+  it("export writes no LIVE_EDITOR_LIMITS.json while the project is within FC 27's own numbers", () => {
+    const out = freshDir();
+    const r = run('export', 'reference/stock', out, '--json');
+    expect(JSON.parse(r.out)).toMatchObject({ liveEditorLimits: null });
+    expect(readdirSync(compdataOf(out))).not.toContain('LIVE_EDITOR_LIMITS.json');
+  });
+});
+
 describe('the compforge command itself', () => {
   it('runs from the command line through bin/compforge.mjs', () => {
     const bin = path.join(REPO, 'packages', 'engine', 'bin', 'compforge.mjs');

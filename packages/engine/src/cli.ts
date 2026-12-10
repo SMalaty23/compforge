@@ -14,11 +14,11 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFil
 import path from 'node:path';
 import {
   changedTables, checkFormat, countIssues, countMatches, CREST_EDGE, crestFileName, CRESTS_DIR, CRESTS_FILE, dbNames, DEFAULT_LIMITS, describeFormatCheck, describeKitsWaiting,
-  diffFiles, EQUIVALENCE_LABEL, EXPORT_DIRS, exportCompdataFile, exportTableFile, formatCrestManifest,
-  fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, isClubTable, KITS_DIR, KITS_FILE, LEVEL,
-  nodePath, parse, parseLimits, plainNames, plural, prepareExport,
+  diffFiles, EQUIVALENCE_LABEL, EXPORT_DIRS, EXPORT_LIVE_EDITOR_LIMITS, exportCompdataFile, exportTableFile, formatCrestManifest,
+  fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, formatLiveEditorLimits, isClubTable, KITS_DIR, KITS_FILE, LEVEL,
+  limitLines, limitUses, LIVE_EDITOR_LIMITS_FILE, nodePath, parse, parseLimits, parseLiveEditorLimits, plainNames, plural, prepareExport, raisedLimits,
   renderText, resolvePath, setting, SIMPLIFY_REPLAYS, SIMPLIFY_RULE_LABEL, simplifyPlan,
-  simulate, totalLinesChanged, validate, type ClubKitsReport, type CrestManifest, type Db, type FcIndex, type Issue, type KitManifest, type Limits, type Model, type Severity, type SimFinding,
+  simulate, totalLinesChanged, validate, type ClubKitsReport, type CrestManifest, type Db, type FcIndex, type GameLimit, type Issue, type KitManifest, type Limits, type LimitUse, type Model, type Severity, type SimFinding,
   type SimSeason, type SimplifyPlan, type WorldClub, type WorldData,
 } from './index.ts';
 import {
@@ -51,7 +51,9 @@ Usage
   compforge simplify <project> [<competition>] [options]
   compforge world show | match | decide <club> <team-id|none|auto> [options]
 
-  validate   Check a folder with the 11 compdata files against every rule.
+  validate   Check a folder with the 11 compdata files against every rule, and say
+             where it stands against FC 27's limits. A ${LIVE_EDITOR_LIMITS_FILE} in the
+             folder is read as the limits Live Editor gives the game.
   export     Load a project, apply its changes to a copy, renumber, validate, dry-run
              it, and write the result to <out-dir>: the compdata files into its
              "${EXPORT_DIRS.compdata}" folder, the database tables the project changed into its
@@ -61,6 +63,8 @@ Usage
              into the export's "${KITS_DIR}" folder. When the project makes clubs,
              ${CRESTS_FILE} lists them, and the same command writes the crest.png of each
              in the kit library into the export's "${CRESTS_DIR}" folder as l<team id>.png.
+             When the project passes one of FC 27's limits, ${LIVE_EDITOR_LIMITS_FILE} in
+             its "${EXPORT_DIRS.compdata}" folder raises it: the game then needs Live Editor.
              <project> is a project .json file, or just a compdata folder.
   simulate   Dry-run whole seasons of what an export would write: every competition
              played, clubs moved up and down, and a list of what that caught.
@@ -86,7 +90,8 @@ Options
   --clubs             validate: also read the tables a club has rows in (squads,
                       players, kits, tactics) and check them. export and simulate
                       read them by themselves when the project makes clubs.
-  --limits <file>     Hard limits. Default: limits.json in the current folder, else built in.
+  --limits <file>     Hard limits, FC 27's own. Default: limits.json in the current folder,
+                      else built in.
   --all               Show every issue (default: the first 15 of each kind).
   --json              Print the result as JSON.
   --accept-warnings   export: write even though there are warnings, or the dry run
@@ -208,6 +213,32 @@ function chooseLimits(args: Args, io: CliIo): { limits: Limits; note?: string } 
   return { limits: parseLimits(json), note: show(io, file) };
 }
 
+/**
+ * A LIVE_EDITOR_LIMITS.json that sits with the compdata files, read as the limits Live Editor
+ * gives the game (limits.ts). None in the folder: nothing is raised.
+ */
+function readRaised(dir: string, io: CliIo): { raised?: Partial<Record<GameLimit, number>>; note?: string } {
+  const entry = readdirSync(dir).find((f) => f.toLowerCase() === LIVE_EDITOR_LIMITS_FILE.toLowerCase());
+  if (entry === undefined) return {};
+  const file = path.join(dir, entry);
+  try {
+    const raised = parseLiveEditorLimits(JSON.parse(readFileSync(file, 'utf8')));
+    return { raised, note: `${show(io, file)}: ${plural(Object.keys(raised).length, 'limit')}, read as the numbers Live Editor gives the game` };
+  } catch (e) {
+    throw new UsageError(`${show(io, file)} cannot be read: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** Where a model stands against FC 27's limits, for the text output. */
+function printLimits(io: CliIo, uses: readonly LimitUse[], raised?: Partial<Record<GameLimit, number>>): void {
+  io.out("  FC 27's limits (Live Editor's names, FC 27's own numbers):");
+  for (const line of limitLines(uses, raised)) io.out(`    ${line}`);
+}
+
+/** Where a model stands against FC 27's limits, for the JSON output. */
+const limitsJson = (uses: readonly LimitUse[]): { key: string; count: number | null; limit: number | null; over: boolean; close: boolean; reading: string }[] =>
+  uses.map((u) => ({ key: u.key, count: u.count, limit: u.own, over: u.over, close: u.close, reading: u.info.reading }));
+
 function describeModel(model: Model): string {
   const files = FILES.filter((f) => !model.meta[f].missing).length;
   let comps = 0;
@@ -248,16 +279,20 @@ function cmdValidate(args: Args, io: CliIo): number {
   const model = parse(loadCompdataDir(dir).files);
   const dbChoice = chooseDb(args, dir, undefined, io, args.flags.has('--clubs'));
   const { limits, note: limitsNote } = chooseLimits(args, io);
-  const issues = validate(model, { db: dbChoice.db, limits });
+  const { raised, note: raisedNote } = readRaised(dir, io);
+  const issues = validate(model, { db: dbChoice.db, limits, ...(raised ? { raised } : {}) });
   const counts = countIssues(issues);
+  const uses = limitUses(model, limits);
 
   if (args.flags.has('--json')) {
-    io.out(JSON.stringify({ command: 'validate', compdata: dir, db: dbChoice.dir ?? null, ...counts, issues }, null, 2));
+    io.out(JSON.stringify({ command: 'validate', compdata: dir, db: dbChoice.dir ?? null, ...counts, issues, limits: limitsJson(uses), liveEditorLimits: raised ?? null }, null, 2));
   } else {
     io.out(`CompForge validate: ${show(io, dir)}`);
     io.out(`  ${describeModel(model)}`);
     io.out(`  Database: ${dbChoice.note}`);
     if (limitsNote !== undefined) io.out(`  Limits: ${limitsNote}`);
+    if (raisedNote !== undefined) io.out(`  Live Editor: ${raisedNote}`);
+    printLimits(io, uses, raised);
     io.out('');
     io.out(`  ${summaryLine(issues)}`);
     if (issues.length > 0) io.out('');
@@ -342,6 +377,9 @@ function cmdExport(args: Args, io: CliIo): number {
   const tableFiles = tables.map((t) => `${t.name}.txt`);
 
   const result = prepareExport(model, { db, limits, nameOverrides: project.nameOverrides });
+  // FC 27's limits (Samer, 9 Dec 2026): one the project passes is raised in a LIVE_EDITOR_LIMITS.json of the export's own.
+  const uses = limitUses(result.model, limits);
+  const liveEditor = result.ok ? raisedLimits(uses) : null;
   // The dry run of what would be written (CLAUDE.md §0.4). It needs the database: who is in
   // which league is not in compdata. Samer: what it finds is shown and asked about, like a
   // warning. It does not refuse an export, because the simulator is approximate.
@@ -356,8 +394,10 @@ function cmdExport(args: Args, io: CliIo): number {
   let exit: number = EXIT.OK;
   let outcome: string;
   let written: string[] = [];
-  const existing = [...FILES.map(exportCompdataFile), ...tables.map((t) => exportTableFile(t.name)), STRINGS_TO_ADD, ...(kits === null ? [] : [KITS_FILE]), ...(crests === null ? [] : [CRESTS_FILE])]
-    .filter((name) => existsSync(path.join(outDir, name)));
+  const existing = [
+    ...FILES.map(exportCompdataFile), ...(liveEditor === null ? [] : [EXPORT_LIVE_EDITOR_LIMITS]), ...tables.map((t) => exportTableFile(t.name)), STRINGS_TO_ADD,
+    ...(kits === null ? [] : [KITS_FILE]), ...(crests === null ? [] : [CRESTS_FILE]),
+  ].filter((name) => existsSync(path.join(outDir, name)));
 
   if (!result.ok || result.files === null) {
     exit = EXIT.ERRORS;
@@ -375,6 +415,12 @@ function cmdExport(args: Args, io: CliIo): number {
   } else {
     written = writeCompdataDir(compdataOut, result.files, loaded.encodings);
     const sorted = [`${plural(written.length, 'compdata file')} in ${EXPORT_DIRS.compdata}`];
+    if (liveEditor !== null) {
+      const target = path.join(outDir, EXPORT_LIVE_EDITOR_LIMITS);
+      writeFileSync(target, encodeText(formatLiveEditorLimits(liveEditor), 'utf8'));
+      written.push(target);
+      sorted.push(`${LIVE_EDITOR_LIMITS_FILE} in ${EXPORT_DIRS.compdata}, which raises ${plural(uses.filter((u) => u.over).length, "of FC 27's limits", "of FC 27's limits")} for Live Editor`);
+    }
     // No table changed, no folder for tables.
     if (tables.length > 0) {
       written.push(...writeTablesDir(tablesOut, tables, dbChoice.encodings));
@@ -413,6 +459,7 @@ function cmdExport(args: Args, io: CliIo): number {
       kitsToPaint: kits === null ? 0 : kits.kits.length,
       crestsOf: crests === null ? 0 : crests.clubs.length,
       kitsNotWritten: kitsWaiting.map((club) => ({ team: club.team, name: club.name, kits: club.waiting })),
+      limits: limitsJson(uses), liveEditorLimits: liveEditor,
       written, outcome, exit,
     }, null, 2));
     return exit;
@@ -434,6 +481,7 @@ function cmdExport(args: Args, io: CliIo): number {
       ? '  Result: byte-for-byte the same lines as the source'
       : `  Result: +${fmt(linesAdded)} / -${fmt(linesRemoved)} lines against the source, in ${changedFiles.join(', ')}`);
   }
+  printLimits(io, uses);
   io.out('');
   io.out(`  ${summaryLine(result.issues)}`);
   if (result.issues.length > 0) io.out('');

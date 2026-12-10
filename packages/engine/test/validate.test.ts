@@ -259,9 +259,9 @@ describe('validate: limits', () => {
   });
 
   it('uses the limits it is given, and ignores limits that are not known yet', () => {
-    const limits = { ...DEFAULT_LIMITS, maxTeamsPerLeague: 3, maxCompobjRows: 7, maxStagesPerCompetition: 0, maxGroupsPerStage: 0 };
-    expect(codes(check(() => {}, { limits })).sort()).toEqual(['limit.compobj-rows', 'limit.groups', 'limit.league-size', 'limit.stages']);
-    expect(check(() => {}, { limits: { ...DEFAULT_LIMITS, maxTeamsPerLeague: null } })).toEqual([]);
+    const limits = { ...DEFAULT_LIMITS, maxTeamsPerLeague: 3, game: { ...DEFAULT_LIMITS.game, COMPOBJECTS: 7 }, maxStagesPerCompetition: 0, maxGroupsPerStage: 0 };
+    expect(codes(check(() => {}, { limits })).sort()).toEqual(['limit.game', 'limit.groups', 'limit.league-size', 'limit.stages']);
+    expect(check(() => {}, { limits: { ...DEFAULT_LIMITS, maxTeamsPerLeague: null, game: { ...DEFAULT_LIMITS.game, COMPOBJECTS: null } } })).toEqual([]);
   });
 
   it('[E] an asset id used by two competitions', () => {
@@ -280,6 +280,7 @@ describe('validate: limits', () => {
     expect(Object.keys(json).filter((k) => !k.startsWith('_')).sort()).toEqual(Object.keys(DEFAULT_LIMITS).sort());
     expect(DEFAULT_LIMITS.maxTeamsPerLeague).toBe(64);
     expect(() => parseLimits({ maxTeams: { value: 'lots' } })).toThrow(/must be a number or null/);
+    expect(() => parseLimits({ game: { MAX_FCEDATA_STANDINGS: { value: 'lots' } } })).toThrow(/"MAX_FCEDATA_STANDINGS" must be a number or null/);
   });
 });
 

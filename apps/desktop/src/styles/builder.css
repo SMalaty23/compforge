@@ -1523,3 +1523,17 @@
 .bway .blink {
   text-decoration: underline;
 }
+
+/* A competition of national teams the career's picker would not list (model/picker.ts). */
+.picker-note {
+  max-width: 880px;
+  font-size: 13px;
+  color: var(--muted);
+  border-left: 3px solid var(--line);
+  padding: 4px 0 4px 10px;
+}
+
+.picker-note b {
+  color: var(--ink-soft);
+  font-weight: 600;
+}

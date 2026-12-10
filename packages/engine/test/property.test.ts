@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  addPrototypeCompetition, cloneModel, compOf, diff, LEVEL, nodePath, parse, prepareExport, removeNode, renumber, resolvePath, serialize,
+  addPrototypeCompetition, cloneModel, compOf, diff, LEVEL, limitUses, nodePath, parse, prepareExport, removeNode, renumber, resolvePath, serialize,
   validate, type PrototypeSpec, type Model,
 } from '../src/index.ts';
 import { beyondStock, isCanonical, pick, randInt, rng, stockFiles, stockModel, unresolved } from './helpers.ts';
@@ -71,14 +71,18 @@ describe('random edits always export cleanly', () => {
       }
 
       const result = prepareExport(m);
-      expect(beyondStock(result.issues)).toEqual([]);
+      // Stock has 307 table places left under FC 27's own 6,000, so a few big competitions can pass it. That is a
+      // warning and never an error (Samer, 9 Dec 2026): the export raises the limit in LIVE_EDITOR_LIMITS.json.
+      const passed = limitUses(result.model).filter((u) => u.over && u.info.reading === 'wiki');
+      expect(result.issues.filter((i) => i.code === 'limit.game')).toHaveLength(passed.length);
+      expect(beyondStock(result.issues).filter((i) => i.code !== 'limit.game')).toEqual([]);
       expect(result.ok).toBe(true);
       expect(isCanonical(result.model)).toBe(true);
       expect(unresolved(result.model)).toEqual([]);
 
       // reading the export back gives the same thing, already canonical and clean
       const reparsed = parse(result.files!);
-      expect(beyondStock(validate(reparsed))).toEqual([]);
+      expect(beyondStock(validate(reparsed)).filter((i) => i.code !== 'limit.game')).toEqual([]);
       expect(renumber(reparsed).changed).toBe(false);
       expect(serialize(reparsed)).toEqual(result.files);
 

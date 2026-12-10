@@ -2,6 +2,7 @@
  * The export gate (CLAUDE.md §0.4, §7): every export is renumbered and validated
  * first, and nothing is written while errors exist.
  */
+import { LIVE_EDITOR_LIMITS_FILE } from './limits.ts';
 import { cloneModel, nodeLabel, serialize, type CompdataFiles, type Model } from './model.ts';
 import { renumber, type RenumberResult } from './renumber.ts';
 import type { FileName } from './schema.ts';
@@ -29,6 +30,13 @@ export function exportCompdataFile(file: FileName): string {
 export function exportTableFile(table: string): string {
   return `${EXPORT_DIRS.tables}/${table}.txt`;
 }
+
+/**
+ * The place in an export of the LIVE_EDITOR_LIMITS.json that raises FC 27's limits a project
+ * passes (Samer, 9 Dec 2026): next to the compdata files, because Live Editor reads it from
+ * FET's legacy compdata folder, where those files go (its wiki, "Compdata Limits").
+ */
+export const EXPORT_LIVE_EDITOR_LIMITS = `${EXPORT_DIRS.compdata}/${LIVE_EDITOR_LIMITS_FILE}`;
 
 export interface ExportResult extends IssueCounts {
   /** True when there are no errors. Warnings do not block, but the caller should ask before writing. */

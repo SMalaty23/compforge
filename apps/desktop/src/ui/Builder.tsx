@@ -21,6 +21,7 @@ import { boardEntries, nationChoices, tableChoices, type BoardEntries } from '..
 import type { FlowBlock } from '../model/flow.ts';
 import { formatCheckView, type FormatCheckVM } from '../model/format-check.ts';
 import { plural } from '../model/format.ts';
+import { pickerNote } from '../model/picker.ts';
 import { addBlock, connect, makeBlock, moveBlock, removeBlock, removeWire, type PaletteKind } from '../project/blocks.ts';
 import { addWayIn, continentalTargets } from '../project/continental.ts';
 import { newDesign } from '../project/defaults.ts';
@@ -35,6 +36,7 @@ import { EntryList, type PoolEdit } from './EntryList.tsx';
 import { FlowBoard, type Picked } from './FlowBoard.tsx';
 import { ImportedNote } from './ImportedNote.tsx';
 import { LeagueRowForm } from './LeagueRow.tsx';
+import { PickerNoteLine } from './PickerNote.tsx';
 import { Simplifier } from './Simplify.tsx';
 import { TeamPicker } from './TeamPicker.tsx';
 
@@ -879,6 +881,11 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
             {open.flow && open.parts.map((part) => (
               <Simplifier key={part.path} ctx={ctx} path={part.path} label={part.label} project={{ state, working, onChange }} />
             ))}
+            {/* A competition of national teams the career's picker would not list (the archive "international menus"; Samer: "Note it, build nothing"). */}
+            {open.flow && open.parts.map((part) => {
+              const note = pickerNote(ctx, part.path);
+              return note === null ? null : <PickerNoteLine key={`picker:${part.path}`} note={note} label={open.parts.length > 1 ? part.label : null} />;
+            })}
             {open.issues.length > 0 && (
               <ul className="bissues" aria-label="What the validator says about this competition">
                 {open.issues.map((issue, i) => (
