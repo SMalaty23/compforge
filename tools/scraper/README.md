@@ -174,7 +174,8 @@ the picture host's robots.txt and terms allow it.
   `picture.py` reads PNG and JPEG with the standard library and applies the kit maker's own refusals (every pixel
   solid, nothing visible, under 64 pixels).
 - **`approved`** is written by the app, never by the scraper: Samer's click on "Use it as its crest" on the Kits
-  screen copies the crest into the kit library as `crest.png` and marks it. A new picture of a crest starts at 0.
+  screen (or "Use every crest from Wikipedia", for every team at once) copies the crest into the kit library as
+  `crest.png` and marks it. A new picture of a crest starts at 0.
 - A run reads every country it is given before it writes anything into the database. A refusal stops it, and
   nothing is written; the pictures read until then are in the cache, so the next run goes on from there.
 - Code: `compforge_scraper/crests.py`.

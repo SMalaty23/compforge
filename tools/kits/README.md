@@ -224,7 +224,8 @@ writes the `crest.png` of each club's folder of the kit library into `crests/` i
 Many national teams' badges on Wikipedia are a PNG on a solid white ground, or a JPEG photo, and a crest
 needs a see-through background. Samer, 9 Dec 2026: "Clear the background". `clear <picture> <out.png>`
 (`clear.py`) makes the white around a badge see-through and writes it as a PNG, which the Kits screen
-puts into the club's folder as its `crest.png` on his click.
+puts into the club's folder as its `crest.png` on his click (or with every team's, "Use every crest from
+Wikipedia", where a badge the kit maker warns about waits for a second word).
 
 - Only a white ground (each of its red, green and blue at least 224) on 97% or more of the picture's edge
   is cleared. A colour is the badge's own: Switzerland's red shield fills its picture, and clearing the
