@@ -2,12 +2,13 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import { missingClubTables, nationalTeamsMade, projectCrests, type WorldClubCrest, type WorldData } from '@compforge/engine';
 import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, readingBlocker, startRoute } from './workspace/source.ts';
-import type { CrestPicture, KitLibrary, KitPicture, LibraryAdd, LibraryAdded, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
+import type { CrestPicture, CrestPut, KitLibrary, KitPicture, LibraryAdd, LibraryAdded, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
 import { libraryPicture } from './workspace/pictures.ts';
 import { NO_OFFER, NO_READING, type Decision, type ReadingAsk, type ReadingOffer, type ReadingState } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
+import { crestTeams, startBatch, withAnswer, type CrestBatch, type CrestRun } from './model/crest-run.ts';
 import { limitsAdded, meterOf } from './model/limits.ts';
 import { simplifyOverview } from './model/simplify.ts';
 import { exportDryRun } from './model/simulate.ts';
@@ -17,7 +18,7 @@ import { restoreDeleted } from './project/delete.ts';
 import { EMPTY_PROJECT, madeClubsOf, parseProjectState, withoutSimplified, type ProjectState } from './project/design.ts';
 import { exportBlocker, exportDirOf, exportFileCount, kitFilesBlocker, kitsToPaint, kitsWaiting, planExport, projectFile, tableFile } from './project/export.ts';
 import { copyFolder, holdsOf, readProjectFile, type CopyReason } from './project/file.ts';
-import { previewKey } from './project/kits.ts';
+import { crestOnKits, dressedTeams, NATIONAL_DESIGN, previewKey } from './project/kits.ts';
 import { readingsWanted } from './project/update.ts';
 import { buildWorking, type Working } from './project/working.ts';
 import { builderHref, parseHash, type Route } from './router.ts';
@@ -234,6 +235,17 @@ export function App(): ReactNode {
   const [squads, setSquads] = useState<{ step: SquadsUi['step']; message: string | null }>({ step: 'idle', message: null });
   /** The squad tables are read once: true from the moment they are asked for. */
   const squadsAsked = useRef(false);
+
+  const onChange = useCallback((next: ProjectState, open?: string | null, address?: string): void => {
+    setProject(next);
+    store(PROJECT_KEY, next);
+    setPhase(NOT_EXPORTING);
+    if (address !== undefined) window.location.hash = address;
+    else if (open !== undefined) window.location.hash = builderHref(open);
+  }, []);
+  /** The project as it is now, for work that ends a while after it was started (the crests of every team). */
+  const projectNow = useRef(project);
+  projectNow.current = project;
 
   useEffect(() => {
     let cancelled = false;
@@ -478,6 +490,60 @@ export function App(): ReactNode {
     readCrests();
   }, [readLibrary, readCrests]);
 
+  // Every team's crest from Wikipedia in one go (Samer, 10 Dec 2026: "a button that uses every team['s] crest.png
+  // available ... instead of me having to click"): his click on "Use it as its crest", team after team. Then the
+  // library and the crests are read again, and every kit that names no crest takes its team's crest.png ("Yes, those
+  // kits too"). It goes on when the Kits screen is left; one runs at a time.
+  const [crestRun, setCrestRun] = useState<CrestRun | null>(null);
+  const crestRunNow = useRef<CrestRun | null>(null);
+  crestRunNow.current = crestRun;
+  const crestRunning = useRef(false);
+  const runCrests = useCallback((batch: CrestBatch): void => {
+    if (crestRunning.current || crests === null) return;
+    crestRunning.current = true;
+    const teams = crestTeams(dressedTeams(projectNow.current), crests, (team) => team.design === NATIONAL_DESIGN);
+    let run = startBatch(crestRunNow.current, batch, teams, new Date());
+    setCrestRun(run);
+    void (async () => {
+      const source = currentSource();
+      try {
+        for (const team of run.teams.filter((t) => t.outcome === 'waiting')) {
+          run = { ...run, current: team.name };
+          setCrestRun(run);
+          let put: CrestPut | { failed: string };
+          try {
+            put = await source.putCrest(team.source, team.teamId, team.name, team.allow);
+          } catch (e) {
+            put = { failed: e instanceof Error ? e.message : String(e) };
+          }
+          run = withAnswer(run, team.teamId, put);
+          setCrestRun(run);
+        }
+        let kits: CrestRun['kits'] = null;
+        let error: string | null = null;
+        try {
+          const library = await source.kitLibrary(libraryClubs.current);
+          setKitLibrary(library);
+          setKitLibraryError(null);
+          const pass = crestOnKits(projectNow.current, library);
+          if (pass.state !== projectNow.current) onChange(pass.state);
+          kits = { kits: pass.kits, teams: pass.teams };
+        } catch (e) {
+          error = `The kit library could not be read again, so no kit was given its crest: ${e instanceof Error ? e.message : String(e)}`;
+        }
+        // What is marked as his, and how each folder stands against its crest, has changed.
+        readCrests();
+        run = { ...run, step: 'done', current: null, kits, error, ended: new Date().toISOString() };
+        setCrestRun(run);
+      } finally {
+        crestRunning.current = false;
+      }
+    })();
+  }, [crests, onChange, readCrests]);
+  const crestRunAway = useCallback((): void => {
+    if (!crestRunning.current) setCrestRun(null);
+  }, []);
+
   // While a reading runs it is asked how far it is. When it ends, what it read is in the world database: every screen
   // that has read the file reads it again (the earlier readings with it), and so does the Kits screen its crests.
   useEffect(() => {
@@ -626,7 +692,11 @@ export function App(): ReactNode {
     files: libraryFiles, onWantFiles: wantFiles,
     colors: pictureColors, onWantColors: wantColors,
     crests, crestsError, crestPictures, onWantCrest: wantCrest, onUseCrest: putCrest, onAddPicture: addPicture, scraper: scraperUi,
-  }), [kitPictures, kitError, wantKits, kitLibrary, kitLibraryError, lookAgain, libraryFiles, wantFiles, pictureColors, wantColors, crests, crestsError, crestPictures, wantCrest, putCrest, addPicture, scraperUi]);
+    crestRun, onRunCrests: runCrests, onCrestRunAway: crestRunAway,
+  }), [
+    kitPictures, kitError, wantKits, kitLibrary, kitLibraryError, lookAgain, libraryFiles, wantFiles, pictureColors, wantColors, crests, crestsError, crestPictures, wantCrest, putCrest,
+    addPicture, scraperUi, crestRun, runCrests, crestRunAway,
+  ]);
 
   // A new place starts at the top. Picking a round, an object on the board or a league of a country is not a new place.
   const place = route.screen === 'world' ? `world:${route.key}`
@@ -679,14 +749,6 @@ export function App(): ReactNode {
   useEffect(() => {
     if (base && makesClubs && !hasClubTables(base)) loadSquads();
   }, [base, makesClubs, loadSquads]);
-
-  const onChange = useCallback((next: ProjectState, open?: string | null, address?: string): void => {
-    setProject(next);
-    store(PROJECT_KEY, next);
-    setPhase(NOT_EXPORTING);
-    if (address !== undefined) window.location.hash = address;
-    else if (open !== undefined) window.location.hash = builderHref(open);
-  }, []);
 
   const onExport = useCallback((): void => {
     if (!base || !working) return;

@@ -18,7 +18,9 @@
  * the world database ("Read the crests of Egypt's clubs", a button of this screen since 9 Dec
  * 2026), and the club's folder shows it with "Use it as its crest", which copies it into the
  * folder as crest.png. Nothing is put there without that click, and a crest.png of another
- * picture is replaced only on a second one.
+ * picture is replaced only on a second one. "Use every crest from Wikipedia" on the bar does that
+ * click for every team in one go (Samer, 10 Dec 2026), and says what it passed over and why: a
+ * crest.png of another picture and a badge to look at each wait for a button of their own.
  *
  * Pictures go into the library from the screen too (Samer, 8 Dec 2026: "make it easier to put the
  * kits in the library, like a button"). The club's folder has a tile for its crest and for each of
@@ -39,6 +41,7 @@ import {
   type ClubKit, type KitColors, type KitPartColor, type KitPattern, type KitSponsor, type KitSponsorPlace,
 } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
+import { byWhy, crestGroups, crestsToPut, crestTeams, type CrestBatch, type CrestOutcome, type CrestRun, type CrestRunTeam } from '../model/crest-run.ts';
 import { plural } from '../model/format.ts';
 import {
   clearAllKits, clearKits, clubFolder, crestOf, kitRow, movedPicture, NATIONAL_DESIGN, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, slotPicture, sourceColors, startKit,
@@ -54,6 +57,7 @@ import { PAGES_A_CREST, PAGES_A_NATIONAL_TEAM, pagesWords } from '../workspace/w
 import { Dotted } from './bits.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
 import { ReadButton, type ScraperUi } from './Reading.tsx';
+import { whenText } from './Simplify.tsx';
 
 /** What the screen gets from the kit maker and the kit library, and what it can ask for. */
 export interface KitsUi {
@@ -92,6 +96,12 @@ export interface KitsUi {
   onAddPicture: (add: LibraryAdd, file: Blob, replace: string | null) => Promise<LibraryAdded>;
   /** The scraper, on buttons: a country's crests, a national team's badge. Left out: nothing can be read from here. */
   scraper?: ScraperUi;
+  /** The button that puts every team's crest from Wikipedia in (Samer, 10 Dec 2026): how its last run went, or null. */
+  crestRun: CrestRun | null;
+  /** Run it: every team, the teams whose folder has another crest.png ("Replace these"), the crests to look at ("Put these in too"). Null: it cannot run here. */
+  onRunCrests: ((batch: CrestBatch) => void) | null;
+  /** Put its summary away. */
+  onCrestRunAway: () => void;
 }
 
 /** A screen with no kit maker and no library behind it. */
@@ -104,6 +114,7 @@ export const NO_KIT_PICTURES: KitsUi = {
   onAddPicture: async () => {
     throw new Error('There is no kit library behind this screen.');
   },
+  crestRun: null, onRunCrests: null, onCrestRunAway: () => {},
 };
 
 /** How long a change waits before it is written into the project. */
@@ -808,6 +819,8 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
   const library = picture === undefined || 'error' in picture ? undefined : picture.library;
   const name = crest.page !== null ? fileOfPage(crest.page) : 'its crest';
   const language = wikiLanguage(crest.page);
+  // While the button for every team runs, it is the one that puts crests in.
+  const batch = ui.crestRun?.step === 'running';
   return (
     <div className="kits-wikicrest" aria-label="Its crest from Wikipedia">
       <figure className="kit-thumb">
@@ -835,14 +848,14 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
         {usable && library === 'same' && <p className="kit-status is-real">This is its crest.png</p>}
         {usable && project && library === 'none' && (
           <p>
-            <button type="button" className="imp-btn is-primary" disabled={busy} onClick={() => use(false)}>{busy ? 'Putting it into the folder...' : 'Use it as its crest'}</button>{' '}
+            <button type="button" className="imp-btn is-primary" disabled={busy || batch} onClick={() => use(false)}>{busy ? 'Putting it into the folder...' : 'Use it as its crest'}</button>{' '}
             <span className="bfield-hint">{cleared ? 'It goes into the folder as crest.png, with its white cleared.' : 'It is copied into the folder as crest.png.'}</span>
           </p>
         )}
         {usable && project && library === 'other' && (
           <p>
-            {busy
-              ? <button type="button" className="imp-btn" disabled>Putting it into the folder...</button>
+            {busy || batch
+              ? <button type="button" className="imp-btn" disabled>{busy ? 'Putting it into the folder...' : 'Use it in place of crest.png'}</button>
               : <TwoClicks label="Use it in place of crest.png" again="Click again: crest.png is replaced" careful title="The crest.png in the folder is another picture" onDo={() => use(true)} />}{' '}
             <span className="bfield-hint">The folder has a crest.png already, and it is another picture.</span>
           </p>
@@ -1201,6 +1214,191 @@ function About(): ReactNode {
   );
 }
 
+// ---------------------------------------------------------------------------
+// every team's crest from Wikipedia
+// ---------------------------------------------------------------------------
+
+/** How many names of a group are shown before "and N more". */
+const NAMES_SHOWN = 12;
+
+/** The teams of a group by name, each a link to its page; the first few, and the rest on a click. */
+function TeamNames({ teams }: { teams: readonly CrestRunTeam[] }): ReactNode {
+  const [all, setAll] = useState(false);
+  const shown = all ? teams : teams.slice(0, NAMES_SHOWN);
+  const more = teams.length - shown.length;
+  return (
+    <span className="kits-crestrun-names">
+      {shown.map((t, i) => <span key={t.teamId}>{i > 0 && ', '}<a href={kitsHref(t.teamId)}>{t.name}</a></span>)}
+      {more > 0 && <> <button type="button" className="more" onClick={() => setAll(true)}>and {more} more</button></>}
+    </span>
+  );
+}
+
+/** The teams of a group that were passed over, a line for each reason: the teams, then why. */
+function WhyList({ teams }: { teams: readonly CrestRunTeam[] }): ReactNode {
+  return (
+    <ul className="kits-crestrun-why">
+      {byWhy(teams).map(({ why, teams: same }) => <li key={why}><TeamNames teams={same} />{why !== '' && <>: {why}</>}</li>)}
+    </ul>
+  );
+}
+
+/** What each batch does, while it runs. */
+const BATCH_WORDS: Readonly<Record<CrestBatch, string>> = {
+  all: 'Putting in the crests from Wikipedia',
+  replace: 'Putting the crests from Wikipedia in place of the other crest.png',
+  look: 'Putting in the crests you looked at',
+};
+
+/** The heading of each group of the summary. */
+const GROUP_WORDS: Readonly<Record<Exclude<CrestOutcome, 'waiting'>, string>> = {
+  in: 'In as crest.png',
+  look: 'To look at',
+  other: 'Another crest.png in their folder',
+  failed: 'Failed',
+  refused: 'The kit maker would refuse them',
+  unread: 'No crest read from Wikipedia yet',
+  none: 'No crest on Wikipedia',
+  unknown: 'Not tied to the world database',
+  same: 'Already their crest.png',
+};
+
+/** The scraper's buttons for the teams whose crest nobody has read yet: the clubs of their countries, and the national teams' articles. */
+function ReadUnread({ teams, ui }: { teams: readonly CrestRunTeam[]; ui: KitsUi }): ReactNode {
+  const { scraper } = ui;
+  if (scraper === undefined) return null;
+  const countries = [...new Set(teams.filter((t) => !t.national && t.country !== null).map((t) => t.country!))];
+  const nations = [...new Set(teams.filter((t) => t.national && t.country !== null).map((t) => t.country!))];
+  const nameOf = (code: string): string => scraper.offer.countries.find((c) => c.id === code)?.name ?? code;
+  const clubs = [...(ui.crests?.values() ?? [])].filter((c) => c.country !== null && countries.includes(c.country)).length;
+  const names = countries.map(nameOf);
+  return (
+    <>
+      {countries.length > 0 && (
+        <ReadButton
+          scraper={scraper} ask={{ kind: 'crests', countries, again: false }}
+          label={names.length === 1 ? `Read the crests of ${names[0]}'s clubs` : `Read the crests of the clubs of ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`}
+          cost={`From Wikipedia: the crest at the top of each club's page, ${plural(Math.max(1, clubs), 'club')}: ${pagesWords(Math.max(1, clubs) * PAGES_A_CREST)}.`}
+        />
+      )}
+      {nations.length > 0 && (
+        <ReadButton
+          scraper={scraper} ask={{ kind: 'national', countries: nations, again: false }}
+          label={nations.length === 1 ? `Read the badge of ${teams.find((t) => t.national)!.name}` : `Read the badges of these ${nations.length} national teams`}
+          cost={`From Wikipedia: each team's article and the badge at its top: ${pagesWords(nations.length * PAGES_A_NATIONAL_TEAM)}.`}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * How the button that puts every team's crest from Wikipedia in went (Samer, 10 Dec 2026): while it runs, how far it is;
+ * then what went in, what the kits took up, and every team it passed over with why. A crest.png of another picture is
+ * replaced, and a badge to look at is put in, only with a button of their own and a second click ("One more button",
+ * "Show them, one button"). The words are Claude's.
+ */
+function CrestRunPanel({ run, ui, word }: { run: CrestRun; ui: KitsUi; word: string }): ReactNode {
+  if (run.step === 'running') {
+    const share = run.asked === 0 ? 1 : Math.min(1, run.answered / run.asked);
+    return (
+      <section className="kits-crestrun" role="status" aria-label="Crests from Wikipedia">
+        <div className="read-row">
+          <span className="read-bar" role="progressbar" aria-valuemin={0} aria-valuemax={run.asked} aria-valuenow={run.answered} aria-label={`${run.answered} of ${run.asked}`}>
+            <span style={{ width: `${(share * 100).toFixed(1)}%` }} />
+          </span>
+          <span>{BATCH_WORDS[run.batch]}: {run.answered} of {run.asked}{run.current !== null ? ` · ${run.current}` : ''}</span>
+        </div>
+        <span className="muted">You can leave this screen: it goes on. Then the kits that name no crest take their {word}&apos;s crest.png.</span>
+      </section>
+    );
+  }
+  const groups = crestGroups(run);
+  const went = groups.find((g) => g.outcome === 'in')?.teams ?? [];
+  const cleared = went.filter((t) => t.cleared === true).length;
+  const replaced = went.filter((t) => t.replaced === true).length;
+  const runBatch = ui.onRunCrests;
+  // What the kits took up, said after what went in.
+  const kitsLine = run.kits === null ? null : (
+    <p>
+      {run.kits.kits === 0
+        ? `No kit was changed: every kit of a ${word} with a crest.png names a crest already.`
+        : `Kits: ${plural(run.kits.kits, 'kit')} of ${plural(run.kits.teams, word)} named no crest and ${run.kits.kits === 1 ? 'names its' : 'name their'} ${word}'s crest.png now.`}
+    </p>
+  );
+  return (
+    <section className="kits-crestrun is-done" aria-label="Crests from Wikipedia">
+      <header className="kits-crestrun-head">
+        <b>Crests from Wikipedia</b>
+        <span className="muted">{run.ended !== null ? whenText(run.ended) : ''}</span>
+        <button type="button" className="more" aria-label="Put it away" onClick={ui.onCrestRunAway}>×</button>
+      </header>
+      {run.error !== null && <p className="imp-note is-warn" role="alert">{run.error}</p>}
+      {went.length === 0 && <p>No crest went in this time.</p>}
+      {went.length === 0 && kitsLine}
+      {groups.map(({ outcome, teams }) => (
+        <div key={outcome} className={`kits-crestrun-group is-${outcome}`}>
+          <p>
+            <b>{GROUP_WORDS[outcome]}</b> · {plural(teams.length, word)}
+            {outcome === 'in' && (cleared > 0 || replaced > 0) && ` (${[
+              cleared > 0 && `${cleared} with ${cleared === 1 ? 'its' : 'their'} white cleared`, replaced > 0 && `${replaced} in place of another crest.png`,
+            ].filter(Boolean).join(', ')})`}
+            {(outcome === 'in' || outcome === 'other' || outcome === 'unread' || outcome === 'same') && <>: <TeamNames teams={teams} /></>}
+            {outcome === 'look' && (teams.length === 1
+              ? ': the kit maker cleared the white around it, and says some white inside it went see-through too. This is what would go in:'
+              : ': the kit maker cleared the white around them, and says some white inside them went see-through too. This is what would go in:')}
+          </p>
+          {(outcome === 'failed' || outcome === 'refused' || outcome === 'none' || outcome === 'unknown') && <WhyList teams={teams} />}
+          {outcome === 'look' && (
+            <>
+              <div className="kits-thumbs">
+                {teams.map((t) => (
+                  <figure key={t.teamId} className="kit-thumb" title={(t.warnings ?? []).join(' ')}>
+                    {t.picture !== undefined ? <img src={t.picture} alt={`${t.name}: its crest with its white cleared`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
+                    <figcaption><a href={kitsHref(t.teamId)}>{t.name}</a></figcaption>
+                  </figure>
+                ))}
+              </div>
+              <details className="kits-crestrun-fold">
+                <summary>What the kit maker says</summary>
+                <ul className="kits-crestrun-why">{teams.map((t) => <li key={t.teamId}><b>{t.name}</b>: {(t.warnings ?? []).join(' ')}</li>)}</ul>
+              </details>
+            </>
+          )}
+          {outcome === 'look' && runBatch !== null && (
+            <p>
+              <TwoClicks
+                label={teams.length === 1 ? 'Put it in too' : `Put these ${teams.length} in too`} again={teams.length === 1 ? 'Click again: it goes in' : `Click again: these ${teams.length} go in`} careful
+                title="As shown here: with the white around them cleared, and the white inside that went with it" onDo={() => runBatch('look')}
+              />{' '}
+              <span className="bfield-hint">Or open a {word} and put its crest in there, or drop a crest.png of your own on its tile.</span>
+            </p>
+          )}
+          {outcome === 'other' && runBatch !== null && (
+            <p>
+              <TwoClicks
+                label={`Replace ${teams.length === 1 ? 'this crest.png' : `these ${teams.length} crest.png`}`} again={teams.length === 1 ? 'Click again: crest.png is replaced' : `Click again: ${teams.length} crest.png are replaced`} careful
+                title="The crest from Wikipedia goes in place of each" onDo={() => runBatch('replace')}
+              />{' '}
+              <span className="bfield-hint">
+                {teams.length === 1 ? 'Its crest.png stays as it is until then; the crest from Wikipedia goes in its place.' : 'Their crest.png stays as it is until then; the crest from Wikipedia goes in place of each.'}
+                {` Open a ${word} to compare the two first.`}
+              </span>
+            </p>
+          )}
+          {outcome === 'unread' && (
+            <>
+              <ReadUnread teams={teams} ui={ui} />
+              <p className="hint">Once they are read, press &quot;Use every crest from Wikipedia&quot; again.</p>
+            </>
+          )}
+          {outcome === 'in' && kitsLine}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: number | null; project?: ProjectHandle; kits: KitsUi }): ReactNode {
   const state = project?.state;
   const working = project?.working;
@@ -1217,6 +1415,10 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
     if (crestsToRead.length > 0) onWantColors(crestsToRead);
   }, [crestsKey, onWantColors]);
   const crestsLeft = crestsToRead.filter((place) => kits.colors.get(place) === undefined).length;
+  // The teams the button for every crest from Wikipedia would put one in for: a picture is read, and the folder has no crest.png.
+  const fromWikipedia = useMemo(() => (kits.crests === null ? null : crestTeams(plan.clubs, kits.crests, (t) => t.design === NATIONAL_DESIGN)), [plan.clubs, kits.crests]);
+  const toPut = fromWikipedia === null ? 0 : crestsToPut(fromWikipedia, (id) => crestOf(clubFolder(kits.library, id)) !== undefined, kits.crestRun);
+  const crestsRunning = kits.crestRun?.step === 'running';
   useEffect(() => {
     // A picture dropped beside a tile would have the browser open it in place of the app. A tile that takes it says so first.
     const beside = (e: DragEvent): void => {
@@ -1260,6 +1462,17 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
             <b>Kits</b>{' '}
             <Dotted parts={[plural(plan.clubs.length, word), `${plan.real} real ${plan.real === 1 ? 'kit' : 'kits'}`, plan.generated > 0 && `${plan.generated} generated`, plan.drafts > 0 && plural(plan.drafts, 'draft')]} />
           </span>
+          {project && kits.onRunCrests !== null && (
+            <button
+              type="button" className="imp-btn" disabled={crestsRunning || kits.crests === null}
+              title={kits.crests === null
+                ? kits.crestsError ?? 'The crests read from Wikipedia are being read'
+                : `The crest each ${word}'s Wikipedia page has goes into its folder as crest.png, its white cleared where it sits on white; then every kit that names no crest takes its ${word}'s crest.png. A crest.png of another picture, and a badge to look at, wait for a button of their own.`}
+              onClick={() => kits.onRunCrests?.('all')}
+            >
+              {crestsRunning ? 'Putting the crests in...' : `Use every crest from Wikipedia${toPut > 0 ? ` (${toPut} to put in)` : ''}`}
+            </button>
+          )}
           {project && (
             <TwoClicks
               label={`${generatedClubs(project.state) > 0 ? 'Generate the kits again' : 'Generate kits'} for ${plan.clubs.length === 1 ? `the ${word}` : `all ${plan.clubs.length} ${word}s`}${crestsLeft > 0 ? ` (reading the colours of ${plural(crestsLeft, 'crest')}...)` : ''}`}
@@ -1286,6 +1499,7 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
             />
           )}
         </div>
+        {kits.crestRun !== null && <CrestRunPanel run={kits.crestRun} ui={kits} word={word} />}
         <About />
         {open ? (
           <ClubPage key={`${open.design}:${open.source}`} club={open} project={project} ui={kits} />

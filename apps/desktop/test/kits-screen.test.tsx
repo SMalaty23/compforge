@@ -6,7 +6,8 @@
  */
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { KIT_NUMBER_LIGHT, type ClubKit, type WorldCrest } from '@compforge/engine';
+import { KIT_NUMBER_LIGHT, type ClubKit, type WorldClubCrest, type WorldCrest } from '@compforge/engine';
+import type { CrestRun, CrestRunTeam } from '../src/model/crest-run.ts';
 import { Screens, type ProjectProps } from '../src/App.tsx';
 import { teamName } from '../src/model/names.ts';
 import type { ProjectState } from '../src/project/design.ts';
@@ -298,5 +299,90 @@ describe('Kits screen, generated kits (Samer, 9 Dec 2026)', () => {
     expect(kitsWaiting(working).bare).toBe(0);
     const paint = kitsToPaint(working);
     expect(paint.manifest!.kits.filter((k) => k.generated === true)).toHaveLength(12);
+  });
+});
+
+describe('Kits screen, every crest from Wikipedia in one go (Samer, 10 Dec 2026)', () => {
+  const source = (team: number): string => clubOf(state, team).source;
+  const [PORT, CANAL] = [20002, 20003];
+  const seen: WorldCrest = {
+    file: 'crests/test_x-0123456789ab.png', source: null, page: null, width: 250, height: 250, seeThrough: true, sha256: 'ab'.repeat(32), fetched: '2026-12-08T10:00:00Z', note: null, approved: false,
+  };
+  const none: WorldCrest = { ...seen, file: null, width: null, height: null, seeThrough: null, sha256: null, note: 'its Wikipedia page has no picture at the top of its infobox' };
+  const crests = new Map<string, WorldClubCrest>(([[STARS, seen], [NILE, seen], [PORT, null], [CANAL, none]] as const).map(([team, crest]) => [source(team), { club: source(team), name: String(team), country: 'EG', crest }]));
+  const RUNS: Partial<KitsUi> = { ...LIB, crests, onRunCrests: () => {} };
+  const team = (teamId: number, name: string, more: Partial<CrestRunTeam>): CrestRunTeam => ({
+    design: LEAGUE, source: more.source ?? source(teamId), teamId, name, outcome: 'in', why: null, country: 'EG', national: false, allow: { replace: false, look: false }, ...more,
+  });
+  const run = (more: Partial<CrestRun>): CrestRun => ({
+    step: 'done', batch: 'all', asked: 3, answered: 3, current: null, teams: [], kits: null, error: null, started: '2026-12-10T09:00:00Z', ended: '2026-12-10T09:01:00Z', ...more,
+  });
+
+  it('has one button for every team, which says how many crests it would put in', () => {
+    // Delta Stars has a crest read and no crest.png; Nile City's folder has one already.
+    expect(page('#/kits', state, RUNS)).toContain('>Use every crest from Wikipedia (1 to put in)</button>');
+    const fewer = page('#/kits', state, { ...RUNS, crests: new Map([...crests].filter(([club]) => club !== source(STARS))) });
+    expect(fewer).toContain('>Use every crest from Wikipedia</button>');
+    // While the crests are read it waits, and where nothing can run it is not there.
+    expect(page('#/kits', state, { ...RUNS, crests: null })).toContain('<button type="button" class="imp-btn" disabled="" title="The crests read from Wikipedia are being read">Use every crest from Wikipedia</button>');
+    expect(page('#/kits', state, LIB)).not.toContain('Use every crest');
+  });
+
+  it('shows how far it is while it runs, and the click on one club waits for it', () => {
+    const running = run({ step: 'running', asked: 3, answered: 1, current: 'Nile City', ended: null });
+    const html = page(kitsHref(NILE), state, { ...RUNS, crestRun: running, crestPictures: new Map([[source(NILE), { address: 'data:image/png;base64,Q1JFU1Q=', library: 'other' }]]) });
+    const text = visibleText(html);
+    expect(text).toContain('Putting in the crests from Wikipedia: 1 of 3 · Nile City');
+    expect(html).toContain('role="progressbar" aria-valuemin="0" aria-valuemax="3" aria-valuenow="1"');
+    expect(html).toMatch(/<button type="button" class="imp-btn" disabled="" title="[^"]+">Putting the crests in\.\.\.<\/button>/);
+    expect(html).toContain('<button type="button" class="imp-btn" disabled="">Use it in place of crest.png</button>');
+    expect(text).toContain('You can leave this screen: it goes on.');
+  });
+
+  it('says what went in, what the kits took up, and every club it passed over with why', () => {
+    const done = run({
+      kits: { kits: 3, teams: 2 },
+      teams: [
+        team(STARS, 'Delta Stars', { outcome: 'in', cleared: true }),
+        team(NILE, 'Nile City', { outcome: 'look', warnings: ['The crest: some white inside it went see-through too, about 13% of the picture in one patch.'], picture: 'data:image/png;base64,Q0xFQVJFRA==' }),
+        team(PORT, 'Delta Port', { outcome: 'other', why: 'clubs/20002 Delta Port/crest.png is another picture' }),
+        team(CANAL, 'Canal Bank of Sinai', { outcome: 'unread', why: 'no crest has been read for it from Wikipedia yet' }),
+        team(20004, 'Harbour Town', { source: 'test:harbour', outcome: 'refused', why: 'its edge is not one plain colour' }),
+      ],
+    });
+    const scraper = { ...NO_SCRAPER, onStart: () => {}, offer: { ...NO_OFFER, countries: [{ id: 'EG', name: 'Egypt', confederation: 'CAF', seed: 'tools' as const, leagues: [] }] } };
+    const html = page('#/kits', state, { ...RUNS, crestRun: done, scraper });
+    const text = visibleText(html);
+    expect(text).toContain('Crests from Wikipedia');
+    expect(text).toContain("Kits: 3 kits of 2 clubs named no crest and name their club's crest.png now.");
+    expect(text).toContain('In as crest.png · 1 club (1 with its white cleared): Delta Stars');
+    expect(text).toContain('To look at · 1 club: the kit maker cleared the white around it, and says some white inside it went see-through too. This is what would go in:');
+    expect(html).toContain('<img src="data:image/png;base64,Q0xFQVJFRA==" alt="Nile City: its crest with its white cleared"/>');
+    expect(html).toContain('>Put it in too</button>');
+    expect(text).toContain('Another crest.png in their folder · 1 club: Delta Port');
+    expect(html).toContain('>Replace this crest.png</button>');
+    expect(text).toContain('Its crest.png stays as it is until then; the crest from Wikipedia goes in its place.');
+    expect(text).toContain('The kit maker would refuse them · 1 club Harbour Town : its edge is not one plain colour');
+    expect(text).toContain('No crest read from Wikipedia yet · 1 club: Canal Bank of Sinai');
+    expect(html).toContain('>Read the crests of Egypt&#x27;s clubs</button>');
+    expect(text).toContain('Once they are read, press "Use every crest from Wikipedia" again.');
+    // Each club links to its page, and the summary can be put away.
+    expect(html).toContain(`<a href="${kitsHref(PORT)}">Delta Port</a>`);
+    expect(html).toContain('aria-label="Put it away"');
+    // The groups that wait for Samer come right after what went in.
+    expect(text.indexOf('To look at')).toBeLessThan(text.indexOf('Another crest.png'));
+    expect(text.indexOf('Another crest.png')).toBeLessThan(text.indexOf('No crest read'));
+  });
+
+  it('says so when nothing went in, when no kit needed its crest, and what failed', () => {
+    const text = words('#/kits', state, { ...RUNS, crestRun: run({ kits: { kits: 0, teams: 0 }, teams: [team(NILE, 'Nile City', { outcome: 'same' })] }) });
+    expect(text).toContain('No crest went in this time.');
+    expect(text).toContain('No kit was changed: every kit of a club with a crest.png names a crest already.');
+    expect(text).toContain('Already their crest.png · 1 club: Nile City');
+    const failed = words('#/kits', state, {
+      ...RUNS, crestRun: run({ error: 'The kit library could not be read again, so no kit was given its crest: dev server: 500', teams: [team(NILE, 'Nile City', { outcome: 'failed', why: 'dev server: 500' })] }),
+    });
+    expect(failed).toContain('The kit library could not be read again, so no kit was given its crest: dev server: 500');
+    expect(failed).toContain('Failed · 1 club Nile City : dev server: 500');
   });
 });

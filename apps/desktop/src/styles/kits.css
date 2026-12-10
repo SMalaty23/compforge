@@ -29,6 +29,81 @@
   margin-right: 8px;
 }
 
+/* Every team's crest from Wikipedia in one go: how far it is, then what came of each team. */
+.kits-crestrun {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--pitch);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.kits-crestrun p {
+  margin: 0;
+  max-width: 110ch;
+  line-height: 1.45;
+}
+
+.kits-crestrun a {
+  color: var(--pitch-soft);
+}
+
+.kits-crestrun-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.kits-crestrun-head b {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0.3px;
+  color: var(--ink);
+}
+
+.kits-crestrun-head .more {
+  margin-left: auto;
+}
+
+.kits-crestrun-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.kits-crestrun-group > p > b {
+  color: var(--ink);
+}
+
+.kits-crestrun-group.is-look > p > b,
+.kits-crestrun-group.is-other > p > b,
+.kits-crestrun-group.is-failed > p > b {
+  color: var(--amber);
+}
+
+.kits-crestrun-why {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.45;
+}
+
+.kits-crestrun-fold summary {
+  cursor: pointer;
+  color: var(--pitch-soft);
+  font-size: 13px;
+}
+
 .kits-about {
   max-width: 96ch;
   font-size: 14px;
