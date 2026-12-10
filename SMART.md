@@ -392,7 +392,7 @@ The paper's refresh is "promote 3 clubs, rename 1, add 1 new club, change one sp
 | New season final tables | automatic, as in the paper | The places an imported league keeps (initteams), and where the clubs CompForge makes finished last season. |
 | Cup winners / continental winners | | Not read: the scraper reads leagues only, and no cup is in the world database. |
 | Kit / sponsor / kit-maker change | queue, as in the paper | Other colours go to `teams`, and no kit changes: since KITS.md a kit is made from the picture of the real kit, not from the club's colours (until 8 Dec 2026 the kits the rule had painted were painted by it again). Kit maker and sponsor are read and noted with the club. |
-| Crest changed | | Not compared: crests are read on their own since 8 Dec 2026 (`npm run scraper -- crests`, CLAUDE.md §9), and two readings are not compared for them yet. |
+| Crest changed | | Not compared: crests are read on their own since 8 Dec 2026 ("Read the crests" on the Kits and Import screens since 9 Dec 2026; `npm run scraper -- crests`, CLAUDE.md §9), and two readings are not compared for them yet. |
 | National-team entrants | | Not read (CLAUDE.md §12 item 40). |
 | Club removed / dissolved | needs Samer, as in the paper | A club CompForge makes is taken out of the project whole. A club of the game goes out of the league and is where FET has it again. |
 

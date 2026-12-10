@@ -11,7 +11,7 @@ country of the same confederation asks the site for nothing more. Then the top l
 name, its level and its number of clubs, and the league it names under "Relegation to", which is offered as
 the league below it, and so on down to MAX_TIERS. Every page comes through the fetcher, by its rules.
 
-What is Claude's (9 Dec 2026), read off the six lists of that day: the names a list heads a country with
+What is Claude's (10 Dec 2026), read off the six lists of that day: the names a list heads a country with
 where they are not the seed's (ALIASES), that a women's league is not offered (CompForge imports men's
 leagues), and that a league whose article does not say its level is given the level the lists and the
 "Relegation to" lines give it. Nothing here decides anything: it is offered, and Samer confirms or types.
@@ -34,7 +34,7 @@ CONFEDERATIONS = ("AFC", "CAF", "CONCACAF", "CONMEBOL", "OFC", "UEFA")
 #: How many levels of a pyramid are offered: the top league, and the leagues below it one by one.
 MAX_TIERS = 3
 
-#: The names a list heads a country with where they are not the seed's (read off the six lists, 9 Dec 2026).
+#: The names a list heads a country with where they are not the seed's (read off the six lists, 10 Dec 2026).
 ALIASES: dict[str, tuple[str, ...]] = {
     "Brunei": ("Brunei Darussalam",),
     "Cape Verde": ("Cabo Verde",),
