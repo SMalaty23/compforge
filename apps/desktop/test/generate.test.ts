@@ -115,10 +115,17 @@ describe('a club generated in the project', () => {
     expect(generateClub(state, LEAGUE, 'test:nobody', { colors: [] }, seeded(1))).toBe(state);
   });
 
-  it('replaces a kit it made and a kit that names no piece, and no other', () => {
+  it('replaces a kit it made and a kit that names no piece but its crest.png, and no other', () => {
     expect(replaceable({ slot: 0, pattern: 'plain', colors: { body: '#cc0000' } })).toBe(true);
+    expect(replaceable({ slot: 0, pattern: 'plain', colors: { body: '#cc0000' }, pieces: {} })).toBe(true);
     expect(replaceable({ slot: 0, pattern: 'plain', colors: { body: '#cc0000' }, generated: true, pieces: { crest: 'clubs/x/crest.png' } })).toBe(true);
-    expect(replaceable({ slot: 0, pattern: 'plain', colors: { body: '#cc0000' }, pieces: { crest: 'clubs/x/crest.png' } })).toBe(false);
+    // The button for every crest from Wikipedia gives a kit that names no crest its team's crest.png (Samer, 10 Dec 2026):
+    // a kit the rule of 6 Dec 2026 painted stays one the generator may replace.
+    expect(replaceable({ slot: 0, pattern: 'plain', colors: { body: '#cc0000' }, pieces: { crest: 'clubs/x/crest.png' } })).toBe(true);
+    expect(replaceable({ slot: 0, pattern: 'plain', colors: { body: '#cc0000' }, pieces: { crest: 'clubs/x/Crest.PNG' } })).toBe(true);
+    // A crest of another name was picked by hand, and anything else is somebody's work.
+    expect(replaceable({ slot: 0, pattern: 'plain', colors: { body: '#cc0000' }, pieces: { crest: 'clubs/x/old-crest.png' } })).toBe(false);
+    expect(replaceable({ slot: 0, pattern: 'plain', colors: { body: '#cc0000' }, pieces: { crest: 'clubs/x/crest.png', maker: 'makers/Puma.png' } })).toBe(false);
     expect(replaceable(real())).toBe(false);
   });
 });

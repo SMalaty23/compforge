@@ -156,9 +156,15 @@ export function generateKits(own: readonly string[], random: () => number, optio
   return [...made.values()];
 }
 
-/** A kit the generator may replace: one it made, or one that names no piece at all (a kit the rule of 6 Dec 2026 painted). A kit started from a picture of the real kit stays. */
+/**
+ * A kit the generator may replace: one it made, or one that names no piece but its team's crest.png (a kit the rule of
+ * 6 Dec 2026 painted, which the button that puts every team's crest in may have given its crest.png since: Samer, 10 Dec
+ * 2026, "Yes, those kits too"). A kit started from a picture of the real kit stays, and so does one that names a crest
+ * of another name, which was picked by hand.
+ */
 export function replaceable(kit: ClubKit): boolean {
-  return kit.generated === true || kit.pieces === undefined || Object.keys(kit.pieces).length === 0;
+  if (kit.generated === true) return true;
+  return Object.entries(kit.pieces ?? {}).every(([key, value]) => value === undefined || (key === 'crest' && typeof value === 'string' && /(^|\/)crest\.png$/i.test(value)));
 }
 
 /** What the generator knows of a club: its own colours, and the crest of its folder in the kit library. */

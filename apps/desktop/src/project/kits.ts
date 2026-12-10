@@ -388,6 +388,30 @@ export function clearAllKits(state: ProjectState): ProjectState {
   return next;
 }
 
+/**
+ * Every kit that names no crest, of every team whose folder in the kit library has a crest.png, made to name that
+ * crest.png (Samer, 10 Dec 2026: "Yes, those kits too"). A kit made before its team had a crest.png does not take it up
+ * by itself: a generated kit names its crest when it is generated, a kit started from a picture when it is started. A
+ * kit that names a crest already is left alone, whatever it names. A project with no such kit is given back as it is,
+ * the very same one, with the count of the kits and teams that changed.
+ */
+export function crestOnKits(state: ProjectState, library: KitLibrary | null): { state: ProjectState; kits: number; teams: number } {
+  let next = state;
+  let kits = 0;
+  let teams = 0;
+  for (const team of dressedTeams(state)) {
+    const crest = crestOf(clubFolder(library, team.teamId));
+    const list = team.kits?.kits;
+    if (crest === undefined || !isLibraryPath(crest, 'crest') || !Array.isArray(list)) continue;
+    const bare = list.filter((kit) => kit.pieces?.crest === undefined);
+    if (bare.length === 0) continue;
+    for (const kit of bare) next = setKit(next, team.design, team.source, withPiece(kit, 'crest', crest));
+    kits += bare.length;
+    teams += 1;
+  }
+  return { state: next, kits, teams };
+}
+
 /** One colour of a kit changed, or left to the shirt's colour or the rule again (`null`; the shirt's own colour cannot be left out). */
 export function withColor(kit: ClubKit, part: keyof KitColors, color: string | null): ClubKit {
   const { [part]: _was, ...rest } = kit.colors;
