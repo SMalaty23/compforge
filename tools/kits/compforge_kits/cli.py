@@ -36,7 +36,7 @@ from PIL import Image
 
 from .badge import Badge, badge_check, blank_badge, game_crest, make_badge
 from .check import LEGEND, render_check
-from .clear import clear_background
+from .clear import clear_background, inside_warning
 from .colors import COUNT, main_colors
 from .design import Rgb, design_from_json, format_color, parse_color
 from .kitset import kit_folder, write_kit
@@ -391,8 +391,9 @@ def _clear(picture: Path, out: Path) -> int:
     (Samer, 9 Dec 2026), and checked as a crest of the kit library is. Written whole or not at all."""
     what = "The crest"
     cleared = clear_background(open_picture(picture, what), what)
-    # What the kit maker would refuse in it now, it refuses, and what looks wrong in it is said.
-    warning = badge_check(cleared.image, what)
+    # What the kit maker would refuse in it now, it refuses, and what looks wrong in it is said: white inside it that went
+    # too, and a rim.
+    warnings = [w for w in (inside_warning(cleared, what), badge_check(cleared.image, what)) if w]
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(out.name + ".part")
     try:
@@ -401,7 +402,7 @@ def _clear(picture: Path, out: Path) -> int:
     finally:
         part.unlink(missing_ok=True)
     color = "#" + "".join(f"{c:02x}" for c in cleared.color)
-    print(json.dumps({"color": color, "share": round(cleared.share, 4), "width": cleared.image.size[0], "height": cleared.image.size[1], "warnings": [warning] if warning else []}))
+    print(json.dumps({"color": color, "share": round(cleared.share, 4), "width": cleared.image.size[0], "height": cleared.image.size[1], "warnings": warnings}))
     return 0
 
 

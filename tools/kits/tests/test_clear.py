@@ -15,7 +15,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from compforge_kits.badge import badge_check
-from compforge_kits.clear import BACKGROUND_NEAR, PLAIN_EDGE, clear_background, has_see_through
+from compforge_kits.clear import BACKGROUND_NEAR, INSIDE_PATCH, PLAIN_EDGE, clear_background, has_see_through, inside_warning
 from compforge_kits.cli import main
 from compforge_kits.sample import KitError
 
@@ -92,6 +92,25 @@ class ClearTest(unittest.TestCase):
         with self.assertRaises(KitError) as said:
             clear_background(Image.new("RGB", (100, 100), WHITE), "The crest")
         self.assertIn("nothing would be left of it", str(said.exception))
+
+    def test_white_inside_a_badge_that_a_gap_lets_the_clearing_into_is_said(self) -> None:
+        # A thick red ring with a narrow gap: the white inside it is joined to the white around it, so it goes too (Macau's ball).
+        size = 200
+        big = Image.new("RGB", (size * 4, size * 4), WHITE)
+        draw = ImageDraw.Draw(big)
+        draw.ellipse((size * 0.6, size * 0.6, size * 3.4, size * 3.4), outline=RED, width=size // 5)
+        draw.rectangle((size * 2 - 4, size * 0.5, size * 2 + 4, size * 1.5), fill=WHITE)
+        leaky = clear_background(big.resize((size, size), Image.Resampling.LANCZOS), "The crest")
+        self.assertEqual(leaky.image.getpixel((100, 100))[3], 0)
+        self.assertGreater(leaky.inside, INSIDE_PATCH)
+        warning = inside_warning(leaky, "The crest")
+        assert warning is not None
+        self.assertIn("The crest: some white inside it went see-through too", warning)
+        self.assertIn("a gap in its outline joins it to the white around it", warning)
+        # A white the badge encloses whole stays, and nothing is said.
+        closed = clear_background(badge_on(WHITE), "The crest")
+        self.assertLess(closed.inside, INSIDE_PATCH)
+        self.assertIsNone(inside_warning(closed, "The crest"))
 
     def test_a_large_picture_is_brought_down_first(self) -> None:
         cleared = clear_background(badge_on(WHITE, 1500), "The crest")

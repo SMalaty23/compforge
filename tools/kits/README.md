@@ -233,8 +233,12 @@ puts into the club's folder as its `crest.png` on his click.
   stays. The two pixels next to the badge are unblended from the white, so no light rim is left.
 - The result is checked as any crest is (`badge_check`): too small or nothing left is refused, a rim is
   said. A picture longer than 1024 pixels is brought down to that first.
-- Of the 44 solid national badges read on 9 Dec 2026, 21 are cleared; 22 have no plain edge and 1 is
-  Switzerland's.
+- White inside a badge that a gap in its outline joins to the white around it goes too. When the background
+  reaches a patch of 3% of the picture or more only through gaps narrower than 5 pixels, the kit maker says
+  so ("some white inside it went see-through too"), and the Kits screen shows it before the click. Of the
+  national badges it says so of Macau's (its ball's white panels, 13%) and Mauritius's (4%).
+- Of the 74 national badges on a solid ground read on 9 Dec 2026 (44 PNGs and 30 JPEGs), 38 are cleared
+  (21 and 17); the 36 others have no plain white edge, or are Switzerland's flag.
 
 ## Pictures for the app
 
