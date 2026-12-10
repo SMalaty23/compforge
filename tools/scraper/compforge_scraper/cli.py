@@ -330,8 +330,9 @@ def _crawl(args: argparse.Namespace, path: Path, network: dict[str, Any], tell: 
 def _crests(args: argparse.Namespace, path: Path, network: dict[str, Any], tell: _Tell) -> int:
     """The crests of the clubs of each country, from their Wikipedia pages. Nothing is written into the
     database unless every country could be read to the end; the pictures read are kept either way."""
+    # Started from CompForge's screens, what to do is said as what to press there, not as a command (Samer, 9 Dec 2026).
     if not path.exists():
-        print(f"{path} is not there yet. Read a country first: world.py crawl EG", file=sys.stderr)
+        print(f"{path} is not there yet. Read a country first: " + ('"Read a country" on the Import screen.' if tell.on else "world.py crawl EG"), file=sys.stderr)
         return 1
     try:
         conn = db.connect(path)
@@ -342,7 +343,8 @@ def _crests(args: argparse.Namespace, path: Path, network: dict[str, Any], tell:
         codes = list(dict.fromkeys(code.upper() for code in args.countries))
         for code in codes:
             if not crest_reader.clubs_of(conn, code):
-                print(f"Nothing was read. The database has no club of {code} in a season: read the country first (world.py crawl {code}).", file=sys.stderr)
+                first = '"Read a country" on the Import screen' if tell.on else f"world.py crawl {code}"
+                print(f"Nothing was read. The database has no club of {code} in a season: read the country first ({first}).", file=sys.stderr)
                 return 2
         cache = args.cache if args.cache is not None else path.parent / "cache"
         reports: list[crest_reader.Report] = []

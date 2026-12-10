@@ -89,8 +89,9 @@ name ("Korea Republic" for South Korea) the names are in `find.ALIASES`; a women
 
 **`--app`** (before the command) adds lines a program reads, for CompForge's screens: `@progress <done> <total> <what>`
 for every article a crawl reads (total 0: how many there are is not known while it reads), every club whose crest was
-looked for and every national team read; and, for `find`, `@found <json>` with what it found. Everything else is said
-as without it.
+looked for and every national team read; and, for `find`, `@found <json>` with what it found. A message that would
+name a command to run says what to press on CompForge's screens instead ("Read a country" on the Import screen).
+Everything else is said as without it.
 
 From each league's page the crawl goes to the season that is on, to the one before it when the current one is not
 over, and to the page of every club those seasons name. It asks for nothing else. For Egypt's top league that is 30

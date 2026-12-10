@@ -244,6 +244,18 @@ class AppTest(unittest.TestCase):
             self.assertIn(words, err)
         self.assertEqual(self.world.asked, [])
 
+    def test_for_the_app_what_to_do_is_what_to_press_not_a_command(self) -> None:
+        code, _out, err = self.run_cli("--app", "crests", "ZZ")
+        self.assertEqual(code, 1)
+        self.assertIn('is not there yet. Read a country first: "Read a country" on the Import screen.', err)
+        self.assertNotIn("world.py", err)
+        # On the command line the command is said, as before.
+        self.assertIn("Read a country first: world.py crawl EG", self.run_cli("crests", "ZZ")[2])
+        self.assertEqual(self.run_cli("crawl", "ZZ", "--league", pages.LEAGUE, "--name", "Testland")[0], 0)
+        code, _out, err = self.run_cli("--app", "crests", "QQ")
+        self.assertEqual(code, 2)
+        self.assertIn('read the country first ("Read a country" on the Import screen).', err)
+
     def test_for_the_app_a_crawl_says_every_article_it_has_read(self) -> None:
         code, out, err = self.run_cli("--app", "crawl", "ZZ", "--league", pages.LEAGUE, "--name", "Testland", "--confederation", "UEFA")
         self.assertEqual((code, err), (0, ""))
