@@ -13,7 +13,7 @@ import {
   canonicalOrder, compOf, dfsOrder, indexes, isLiveNode, nodeLabel, setting, slotCount, subtreeIds,
   type CompNode, type Model,
 } from './model.ts';
-import { DEFAULT_LIMITS, type Limits } from './limits.ts';
+import { countWords, DEFAULT_LIMITS, limitFile, limitUses, type GameLimit, type Limits } from './limits.ts';
 import {
   DATA_FILES, FILES, LEVEL, levelName, refColumns, refLabel, SETTING_KINDS, TASK_COL, TASKS,
   type DataFile, type FileName,
@@ -47,7 +47,9 @@ export type IssueCode =
   | 'entry.target' | 'entry.slot' | 'entry.slot-twice' | 'entry.team-twice' | 'entry.table-short'
   | 'entry.nation' | 'entry.pool-short' | 'entry.fixed-mover' | 'entry.empty' | 'entry.dead'
   // limits
-  | 'limit.league-size' | 'limit.compobj-rows' | 'limit.stages' | 'limit.groups' | 'asset.reused'
+  | 'limit.league-size' | 'limit.stages' | 'limit.groups' | 'asset.reused'
+  // FC 27's compdata limits (limits.ts, Live Editor's MAX_FCEDATA_*)
+  | 'limit.game' | 'limit.game-raised' | 'limit.game-reading'
   // things nobody has classified yet
   | 'settings.unknown-key' | 'tasks.unknown-action'
   // database
@@ -71,8 +73,14 @@ export interface Issue {
 }
 
 export interface ValidateOptions {
-  /** Hard limits. Defaults to DEFAULT_LIMITS (64 teams per league). */
+  /** Hard limits. Defaults to DEFAULT_LIMITS (64 teams per league, FC 27's compdata limits). */
   limits?: Limits;
+  /**
+   * The numbers of a LIVE_EDITOR_LIMITS.json that goes with the files, when there is one: with
+   * Live Editor the game holds these in place of its own. Without it, a count over FC 27's own
+   * number is read as one that an export raises.
+   */
+  raised?: Readonly<Partial<Record<GameLimit, number>>>;
   /** The FET database. Without it the name, league and team rules are skipped. */
   db?: DbLookup;
   /**
@@ -109,6 +117,7 @@ export function validate(model: Model, opts: ValidateOptions = {}): Issue[] {
   validateKnockout(model, add);
   validateEntry(model, opts.db, add);
   checkLimits(model, add, opts.limits ?? DEFAULT_LIMITS);
+  checkGameLimits(model, add, opts.limits ?? DEFAULT_LIMITS, opts.raised);
   checkCatalog(model, add);
   if (opts.db) {
     validateDb(model, opts.db, opts.nameOverrides, add);
@@ -350,9 +359,6 @@ function checkLimits(model: Model, add: AddIssue, limits: Limits): void {
         `${nodeLabel(model, group)} has ${plural(rows.length, 'slot')}; a league holds at most ${limits.maxTeamsPerLeague} teams (activeteams.txt)`);
     }
   }
-  if (limits.maxCompobjRows !== null && model.nodeList.length > limits.maxCompobjRows) {
-    add('error', 'limit.compobj-rows', 'compobj', null, `compobj.txt has ${plural(model.nodeList.length, 'row')}; the limit is ${fmt(limits.maxCompobjRows)}`);
-  }
   for (const n of model.nodes.values()) {
     if (limits.maxStagesPerCompetition !== null && n.level === LEVEL.COMP) {
       const stages = n.children.filter((c) => model.nodes.get(c)?.level === LEVEL.STAGE).length;
@@ -384,6 +390,45 @@ function checkLimits(model: Model, add: AddIssue, limits: Limits): void {
       `Asset id ${asset} is used by ${comps.length} competitions: ${comps.map((c) => `${nodeLabel(model, c)} (id ${c})`).join(', ')}`);
   }
 }
+
+/**
+ * FC 27's compdata limits (limits.ts). Samer, 9 Dec 2026: a project over one is never held. Its
+ * export raises the limit in LIVE_EDITOR_LIMITS.json, so a count over FC 27's own number is a
+ * warning that the game needs Live Editor. A count by CompForge's own reading (STAGEADVANCE,
+ * STADIUM) is a note and never holds anything. Close to a limit is said on the meters only.
+ *
+ * When the files come with a LIVE_EDITOR_LIMITS.json (`raised`), Live Editor gives the game its
+ * numbers in place of FC 27's own. A count over such a number is an error: the game cannot hold
+ * it even with Live Editor. That is Claude's reading of "never held": what CompForge writes always
+ * raises a limit far enough, so only a file from elsewhere can fall short.
+ */
+function checkGameLimits(model: Model, add: AddIssue, limits: Limits, raised?: Readonly<Partial<Record<GameLimit, number>>>): void {
+  for (const use of limitUses(model, limits)) {
+    if (use.count === null || use.own === null) continue;
+    const given = raised?.[use.limit];
+    const held = given ?? use.own;
+    const what = countWords(use);
+    const file = limitFile(use.info);
+    if (use.info.reading !== 'wiki') {
+      if (use.count <= held) continue;
+      add('info', 'limit.game-reading', file, null,
+        `${capitalize(what)}; by CompForge's reading of what ${use.key} counts, FC 27 holds ${fmt(held)}${given !== undefined ? ' with LIVE_EDITOR_LIMITS.json' : ''}. Nobody knows what it counts, so nothing is held for it${given === undefined ? `, and an export raises it to ${fmt(use.raiseTo ?? held)} in LIVE_EDITOR_LIMITS.json all the same` : ''}.`);
+      continue;
+    }
+    if (given !== undefined && use.count > given) {
+      add('error', 'limit.game-raised', file, null,
+        `${capitalize(what)}; LIVE_EDITOR_LIMITS.json raises ${use.key} to ${fmt(given)} only${given < use.own ? `, below FC 27's own ${fmt(use.own)}` : ''}, so the game cannot hold them even with Live Editor`);
+      continue;
+    }
+    if (use.count <= use.own) continue;
+    add('warn', 'limit.game', file, null, given !== undefined
+      ? `${capitalize(what)}; FC 27 holds ${fmt(use.own)} (${use.key}). LIVE_EDITOR_LIMITS.json raises it to ${fmt(given)}, so the game needs Live Editor`
+      : `${capitalize(what)}; FC 27 holds ${fmt(use.own)} (${use.key}). An export raises it to ${fmt(use.raiseTo ?? use.count)} in LIVE_EDITOR_LIMITS.json, so the game needs Live Editor`);
+  }
+}
+
+/** A message's first words: a capital, unless they start with a file's name ("standings.txt has ..."). */
+const capitalize = (s: string): string => (/^\S+\.txt\b/.test(s) ? s : s.charAt(0).toUpperCase() + s.slice(1));
 
 // ---------------------------------------------------------------------------
 // keys and actions nobody has classified
