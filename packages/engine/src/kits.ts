@@ -710,9 +710,8 @@ export interface CrestManifest {
 
 /**
  * The name a club's crest is written under: `l` and its team id (Samer, 8 Dec 2026), the way
- * the game names a club's badge. A made club's `assetid` stays the like-club's (his answer of
- * 3 Dec 2026, kept that day: "Only the file l<teamid>.png"), so the game goes on showing the
- * like-club's badge until that cell names the club itself.
+ * the game names a club's badge. A made club's `assetid` is its own team id (Samer, 9 Dec
+ * 2026; from 3 to 9 Dec it was the like-club's), so this is the name the game looks for.
  */
 export function crestFileName(team: number): string {
   return `l${team}.png`;

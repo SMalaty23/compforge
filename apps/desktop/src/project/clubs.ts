@@ -2,7 +2,8 @@
  * Making the clubs of an imported league that the game does not have (CLAUDE.md sections 4B
  * and 9). Samer decided (3 Dec 2026) that CompForge makes them through FET's tables: each
  * like a club of the game, with the real names of its squad list, player ids from 88151,
- * the like-club's `assetid`, and generic faces.
+ * and generic faces. Its `assetid` is its own team id (Samer, 9 Dec 2026; until then the
+ * like-club's, by his answer of 3 Dec).
  *
  * The engine knows the tables (`addClub`) and how a club of the world database becomes a
  * club spec (`clubFromWorld`). This file decides the rest, and all of it is Claude's:

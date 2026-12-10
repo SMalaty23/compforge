@@ -389,7 +389,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
             <p className="muted">
               {plural(ui.crestClubs ?? 0, 'made club')} {ui.crestClubs === 1 ? 'is' : 'are'} listed in crests.json. When the files are written, the kit maker writes the crest.png of each
               in the kit library into the export&apos;s <code>{CRESTS_DIR}</code> folder as l and its team id (l20001.png), 256 × 256 on a see-through ground, for FET.
-              Their assetid stays the like-club&apos;s, so the game shows the like-club&apos;s badge until that cell names the club.
+              A made club&apos;s assetid in teams.txt is its own team id, so these are the files the game looks for its badge under. Import them in FET.
             </p>
           )}
           <KitsWaitingNote waiting={ui.kitsWaiting} />

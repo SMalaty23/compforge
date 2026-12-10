@@ -7,12 +7,14 @@
  * its name says it. So the rule is the one for nations and leagues: copy what exists, and
  * change only the cells that are the new club's own.
  *
- *  - `teams`: the like-club's row with its own `teamid` and `teamname`, its own colours and
- *    founding year when they are known, and the captain and the set-piece takers pointed at
- *    its own players. `assetid` stays the like-club's (CONFIRMED, Samer, 3 Dec 2026): the
- *    game then shows the like-club's crest and kits. In stock `assetid` is the team's own id
- *    in all 870 rows. Everything else (ratings, prestige, city, rival, stadium details) is
- *    the like-club's.
+ *  - `teams`: the like-club's row with its own `teamid`, `assetid` and `teamname`, its own
+ *    colours and founding year when they are known, and the captain and the set-piece takers
+ *    pointed at its own players. `assetid` is its own team id, as it is for all 870 teams of
+ *    stock (CONFIRMED, Samer, 9 Dec 2026: "also change that assetids for the teams are not
+ *    the same as the team ids for the teams"). From 3 to 9 Dec 2026 it was the like-club's,
+ *    by his answers of 3 and 8 Dec. The game names a club's badge by it (`l<id>`), which an
+ *    export writes (crests.json). Everything else (ratings, prestige, city, rival, stadium
+ *    details) is the like-club's.
  *  - `leagueteamlinks`: stock has one row per team, in `artificialkey` order. The new row is
  *    the like-club's with the next key, its league (also as the league of the season before:
  *    813 of the 870 stock rows have the two the same), its place in the table as the season
@@ -470,6 +472,8 @@ function plan(db: Db, spec: ClubSpec): Table[] {
   // ---- teams ----
   const team = [...likeTeam];
   team[teamAt] = String(spec.teamId);
+  // Its own id, as every team of stock has (Samer, 9 Dec 2026). Until then the like-club's.
+  team[column(teams, 'assetid')] = String(spec.teamId);
   team[column(teams, 'teamname')] = name;
   colors.forEach((c, i) => {
     const hex = (c as string).slice(1);

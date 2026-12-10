@@ -165,9 +165,10 @@ describe('addClub: a stock club made again like itself', () => {
       const teams = table('teams');
       const wasTeam = rowsOf(db, 'teams', 'teamid', like)[0]!;
       const isTeam = rowsOf(made, 'teams', 'teamid', NEW_TEAM)[0]!;
-      expect(differing(teams, wasTeam, isTeam).filter((c) => c !== 'teamid' && !TAKERS.includes(c)), where).toEqual([]);
+      expect(differing(teams, wasTeam, isTeam).filter((c) => c !== 'teamid' && c !== 'assetid' && !TAKERS.includes(c)), where).toEqual([]);
       for (const taker of TAKERS) expect(cell(teams, isTeam, taker), `${where} ${taker}`).toBe(mapped(cell(teams, wasTeam, taker)));
-      expect(cell(teams, isTeam, 'assetid'), where).toBe(String(like));
+      // Its own id, as every stock team has (Samer, 9 Dec 2026).
+      expect(cell(teams, isTeam, 'assetid'), where).toBe(String(NEW_TEAM));
 
       // leagueteamlinks: the next key, and nothing played
       const links = table('leagueteamlinks');
@@ -314,9 +315,9 @@ describe('addClub: a club of its own', () => {
     const was = rowsOf(db, 'teams', 'teamid', AL_HILAL)[0]!;
     const is = rowsOf(made, 'teams', 'teamid', NEW_TEAM)[0]!;
     expect(differing(teams, was, is).filter((c) => !TAKERS.includes(c)).sort()).toEqual([
-      'foundationyear', 'teamcolor1b', 'teamcolor1g', 'teamcolor1r', 'teamid', 'teamname',
+      'assetid', 'foundationyear', 'teamcolor1b', 'teamcolor1g', 'teamcolor1r', 'teamid', 'teamname',
     ]);
-    expect(['teamname', 'foundationyear', 'rivalteam', 'assetid'].map((c) => cell(teams, is, c))).toEqual(['Al Ahly', '1907', '112139', '605']);
+    expect(['teamname', 'foundationyear', 'rivalteam', 'assetid'].map((c) => cell(teams, is, c))).toEqual(['Al Ahly', '1907', '112139', String(NEW_TEAM)]);
     expect(['teamcolor1r', 'teamcolor1g', 'teamcolor1b', 'teamcolor2r', 'teamcolor2g', 'teamcolor2b'].map((c) => cell(teams, is, c))).toEqual(['200', '16', '46', '255', '255', '255']);
     // The third colour was not given: it is still the like-club's.
     expect(['teamcolor3r', 'teamcolor3g', 'teamcolor3b'].map((c) => cell(teams, is, c))).toEqual(['1', '1', '153']);

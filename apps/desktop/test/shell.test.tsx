@@ -172,7 +172,7 @@ describe('shell', () => {
       const dir = 'exports/compforge-20261208-101500';
       const before = visibleText(panel({ step: 'none' }, { files: 26, designs: 1, crestClubs: 20 }));
       expect(before).toContain("20 made clubs are listed in crests.json. When the files are written, the kit maker writes the crest.png of each in the kit library into the export's crests folder as l and its team id (l20001.png), 256 × 256 on a see-through ground, for FET.");
-      expect(before).toContain("Their assetid stays the like-club's, so the game shows the like-club's badge until that cell names the club.");
+      expect(before).toContain("A made club's assetid in teams.txt is its own team id, so these are the files the game looks for its badge under. Import them in FET.");
 
       // With no kit to paint the kit maker runs for the crests alone.
       const writing = visibleText(panel({ step: 'none' }, { phase: { step: 'painting', dir, files: 26, kits: 0, crests: 20 }, crestClubs: 20 }));

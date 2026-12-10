@@ -8,9 +8,9 @@ see-through"). The form:
 
     {"format": "compforge-crests/1", "edge": 256, "clubs": [{"team": 20000, "name": "Al Ahly"}]}
 
-A made club's `assetid` stays the like-club's (his answer of 3 Dec 2026, kept on 8 Dec), so the
-game goes on showing the like-club's badge until that cell names the club itself: these files are
-for him to import in FET.
+A made club's `assetid` is its own team id (Samer, 9 Dec 2026; from 3 to 9 Dec it was the
+like-club's), so these are the names the game looks for its badge under. The files are for him to
+import in FET.
 """
 
 from __future__ import annotations

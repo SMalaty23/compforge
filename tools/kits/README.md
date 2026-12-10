@@ -207,8 +207,9 @@ writes the `crest.png` of each club's folder of the kit library into `crests/` i
 - A club's folder is found by its team id (`20001 Al Ahly`). A club with no crest.png yet is named, and
   the run goes on.
 - Nothing is written over; `--again` writes the crests again.
-- A made club's `assetid` stays the like-club's (Samer, 3 Dec 2026, kept on 8 Dec), so the game shows
-  the like-club's badge until that cell names the club. The files are for him to import in FET.
+- A made club's `assetid` is its own team id (Samer, 9 Dec 2026; from 3 to 9 Dec it was the
+  like-club's), so these are the names the game looks for its badge under. The files are for him to
+  import in FET.
 
 ## Pictures for the app
 
