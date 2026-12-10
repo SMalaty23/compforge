@@ -1421,6 +1421,9 @@ Asked in the chat on 9 Dec 2026, with choices to pick from, before men's nationa
 - How a competition of national teams takes its teams: **"Named teams"**, the choice Claude recommended: `FillWithTeam` rows, as the World Cup and the EURO have them; the picker adds a whole group in one click, and the list stays as picked. The other choice was "Follow the group".
 - Men's national teams only, or women's too (the game has 51 men's and 18 women's): he typed **"we only do mens because i dontr use the womens team"**. The choices were "Men's first" (the one Claude recommended) and "Both now".
 
+Asked in the chat on 9 Dec 2026, later, with two answers to pick from, after his two `LanguageStrings` files were checked (§4.9):
+- should a newer FET export of the strings load from a folder of its own, and not take the place of the fixtures in `reference/db/`: **"Not now"**. The other choice was "Yes, build it", the one Claude recommended. So the strings are read from `reference/db/` only, as before.
+
 **Still OPEN — ask, don't guess** (an answered item keeps its number, because code and messages point at the numbers):
 1. **Hard limits** other than 64 teams per league: unknown. Keep them in `limits.json` (known: `maxTeamsPerLeague: 64`; everything else `null`). When testing hits one, record it and tell Samer.
 2. **weather.txt:** order of p2/p3/p5 (Samer's notes list one fewer field than the files have).
