@@ -180,6 +180,20 @@ def badge_check(picture: Image.Image, what: str) -> str | None:
     return f"{what}: {halo}" if halo else None
 
 
+def blank_badge(sample: SampleSet, part: str) -> Badge:
+    """A crest or a maker's logo with nothing on it, at the sample's sizes: see-through everywhere, its relief flat.
+
+    A generated kit has no maker's logo, and no crest when its club's folder has none (Samer, 9 Dec
+    2026: generated kits are exported with a blank maker's logo).
+    """
+    with sample.open(part, "color") as stock:
+        size = stock.size
+    with sample.open(part, "normal") as stock_normal:
+        flat = _flat(stock_normal)
+        normal_size = stock_normal.size
+    return Badge(Image.new("RGBA", size, (0, 0, 0, 0)), Image.new("RGBA", normal_size, (*flat, 0, 255)))
+
+
 def make_badge(picture: Image.Image, sample: SampleSet, part: str, what: str, color: Rgb | None = None) -> Badge:
     """The colour and relief maps of a crest (`part` "crest") or a maker's logo ("brand_jersey") made from a picture."""
     with sample.open(part, "color") as stock:

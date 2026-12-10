@@ -30,7 +30,7 @@ from typing import Any
 
 from PIL import Image
 
-from .badge import Badge, badge_check, game_crest, make_badge
+from .badge import Badge, badge_check, blank_badge, game_crest, make_badge
 from .check import LEGEND, render_check
 from .colors import COUNT, main_colors
 from .design import Rgb, design_from_json, format_color, parse_color
@@ -230,9 +230,11 @@ def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, agai
     ready: dict[KitOrder, tuple[Badge, Badge, list[Sponsor]]] = {}
     for order in manifest.kits:
         try:
+            # A generated kit with no crest or no maker's logo gets a see-through one (Samer, 9 Dec 2026).
             ready[order] = (
-                pieces.badge(order.crest, "crest", f"{order.label}: the crest"),
-                pieces.badge(order.maker, "brand_jersey", f"{order.label}: the maker's logo", order.maker_color),
+                pieces.badge(order.crest, "crest", f"{order.label}: the crest") if order.crest is not None else blank_badge(sample, "crest"),
+                pieces.badge(order.maker, "brand_jersey", f"{order.label}: the maker's logo", order.maker_color)
+                if order.maker is not None else blank_badge(sample, "brand_jersey"),
                 pieces.sponsors(order.sponsors, order.label),
             )
         except KitError as error:
@@ -261,6 +263,9 @@ def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, agai
         slots = ", ".join(SLOT_NAMES.get(order.kit.slot, f"kit {order.kit.slot}") for order in orders)
         print(f"  {team}  {name}: {slots}")
     print(f"Painted {len(manifest.kits)} kit{'' if len(manifest.kits) == 1 else 's'} of {len(teams)} team{'' if len(teams) == 1 else 's'} into {target} ({written} files).")
+    made_up = sum(1 for order in manifest.kits if order.generated)
+    if made_up > 0:
+        print(f"{made_up} of them {'is a generated kit' if made_up == 1 else 'are generated kits'}: no picture of the real kit, a see-through maker's logo, and a see-through crest where the club's folder has none.")
     print("Shirts only: shorts and socks need a sample set of their own.")
     for warning in pieces.warnings:
         print(f"Look at this: {warning}")
