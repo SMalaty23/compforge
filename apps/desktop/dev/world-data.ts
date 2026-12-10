@@ -41,19 +41,20 @@
  * Samer's click, a club's crest.png in the kit library.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { fcIndex, matchWorld, withMatches, type Db, type FcIndex, type WorldData } from '@compforge/engine';
 import {
-  approveCrest, approveNationalCrest, decideClub, isSnapshotId, isWorldTable, loadDbDir, matchWorldFile, readCrest, readCrestPicture, readCrests, readNationalCrest, readNationalCrests,
+  approveCrest, approveNationalCrest, crestPath, decideClub, isSnapshotId, isWorldTable, loadDbDir, matchWorldFile, readCrest, readCrestPicture, readCrests, readNationalCrest, readNationalCrests,
   readSnapshot, readWorld, WorldDbError, worldSnapshots,
 } from '@compforge/engine/node';
 import type { CrestInLibrary, CrestPictureAnswer, CrestsLoad, CrestUse } from '../src/workspace/kits.ts';
 import { NO_REFRESH, type Decision, type RefreshState, type WorldLoad } from '../src/workspace/world.ts';
-import { libraryRoot, listLibrary, pythonCommand } from './kits-data.ts';
+import { libraryRoot, listLibrary, pythonCommand, runTool } from './kits-data.ts';
 
 const REPO = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 const GAME_DB = path.join(REPO, 'reference', 'db');
@@ -194,14 +195,60 @@ function compared(file: string, bytes: Buffer): CrestInLibrary {
   return readFileSync(file).equals(bytes) ? 'same' : 'other';
 }
 
-/** A crest's picture for the screen, and how the club's crest.png stands against it. Nothing is written. */
-export function crestPictureAnswer(file: string, root: string, club: string, team: number): CrestPictureAnswer | { error: string; status: number } {
+/** A crest from Wikipedia with no see-through background, with the white around it cleared by the kit maker. */
+export interface ClearedCrest {
+  bytes: Buffer;
+  /** The colour that was cleared, and how much of the picture it was. */
+  color: string;
+  share: number;
+  /** What looks wrong in it, in the kit maker's words. */
+  warnings: string[];
+}
+
+/** How a picture of a crest is cleared: the kit maker's `clear`, or a stand-in in tests. `refused` is the kit maker's own words why not. */
+export type ClearCrest = (picture: string) => Promise<ClearedCrest | { refused: string }>;
+
+/**
+ * The kit maker's `clear` (Samer, 9 Dec 2026: "Clear the background"): a crest on white, with the white around it
+ * made see-through, as a PNG. Written into a folder of its own in the system's temporary folder, read, and taken out.
+ */
+export const clearWithKitMaker: ClearCrest = async (picture) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'compforge-crest-'));
+  try {
+    const out = path.join(dir, 'crest.png');
+    const said = await runTool(['clear', picture, out], 60_000);
+    const answer = JSON.parse(said) as { color: string; share: number; warnings: string[] };
+    return { bytes: readFileSync(out), color: answer.color, share: answer.share, warnings: answer.warnings };
+  } catch (e) {
+    if ((e as { refused?: boolean }).refused === true) return { refused: e instanceof Error ? e.message : String(e) };
+    throw e;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+/** A JPEG is kept as one (`.jpg`), anything else the scraper keeps is a PNG. */
+const pictureType = (crestFile: string): string => (crestFile.endsWith('.jpg') ? 'image/jpeg' : 'image/png');
+
+/**
+ * A crest's picture for the screen, and how the club's crest.png stands against it. Nothing is written into the library.
+ * A crest with no see-through background is shown as it would go in: with its white cleared (`cleared`), or as it is
+ * with why it cannot be (`refused`).
+ */
+export async function crestPictureAnswer(file: string, root: string, club: string, team: number, clear: ClearCrest = clearWithKitMaker): Promise<CrestPictureAnswer | { error: string; status: number }> {
   try {
     const crest = readCrest(file, club) ?? readNationalCrest(file, club);
     if (crest === null || crest.file === null) return { error: `The world database has no crest picture of ${club}`, status: 404 };
     const bytes = readCrestPicture(file, crest);
     const there = libraryCrest(root, team);
-    return { type: 'image/png', base64: bytes.toString('base64'), library: there === null ? 'none' : compared(there.file, bytes) };
+    const library = (shown: Buffer): CrestInLibrary => (there === null ? 'none' : compared(there.file, shown));
+    if (crest.seeThrough === true) return { type: pictureType(crest.file), base64: bytes.toString('base64'), library: library(bytes) };
+    const cleared = await clear(crestPath(file, crest));
+    if ('refused' in cleared) return { type: pictureType(crest.file), base64: bytes.toString('base64'), library: library(bytes), refused: cleared.refused };
+    return {
+      type: 'image/png', base64: cleared.bytes.toString('base64'), library: library(cleared.bytes),
+      cleared: { color: cleared.color, share: cleared.share, warnings: cleared.warnings },
+    };
   } catch (e) {
     if (e instanceof WorldDbError) return { error: e.message, status: 409 };
     throw e;
@@ -210,19 +257,26 @@ export function crestPictureAnswer(file: string, root: string, club: string, tea
 
 /**
  * Samer's click on "Use it as its crest": the club's crest from Wikipedia into its folder of the
- * kit library as crest.png, and marked as his in the world database. Refused, with nothing
- * written: a crest the kit maker would refuse, and a crest.png of another picture unless the
- * call says to replace it (his second click). A crest.png that is this picture already is only
- * marked. The club's folder is made when it has none, as the library makes one for every made club.
+ * kit library as crest.png, and marked as his in the world database. A crest with no see-through
+ * background goes in with the white around it cleared by the kit maker (Samer, 9 Dec 2026: "Clear
+ * the background"). Refused, with nothing written: a crest the kit maker would refuse even so, and a
+ * crest.png of another picture unless the call says to replace it (his second click). A crest.png that
+ * is this picture already is only marked. The club's folder is made when it has none, as the library
+ * makes one for every made club.
  */
-export function useCrest(file: string, root: string, ask: CrestAsk): CrestUse | { error: string; status: number } {
+export async function useCrest(file: string, root: string, ask: CrestAsk, clear: ClearCrest = clearWithKitMaker): Promise<CrestUse | { error: string; status: number }> {
   try {
     const club = readCrest(file, ask.club);
     const national = club === null ? readNationalCrest(file, ask.club) : null;
     const crest = club ?? national;
     if (crest === null || crest.file === null || crest.sha256 === null) return { error: `The world database has no crest picture of ${ask.club}`, status: 404 };
-    if (crest.note !== null || crest.seeThrough !== true) return { error: crest.note ?? 'The kit maker would refuse this crest: it has no see-through background.', status: 409 };
-    const bytes = readCrestPicture(file, crest);
+    if (crest.seeThrough === true && crest.note !== null) return { error: crest.note, status: 409 };
+    let bytes = readCrestPicture(file, crest);
+    if (crest.seeThrough !== true) {
+      const cleared = await clear(crestPath(file, crest));
+      if ('refused' in cleared) return { error: cleared.refused, status: 409 };
+      bytes = cleared.bytes;
+    }
     const there = libraryCrest(root, ask.team) ?? libraryCrest(listLibrary(root, [{ team: ask.team, name: ask.name }]).root, ask.team);
     if (there === null) return { error: `The kit library has no folder for team ${ask.team}`, status: 500 };
     const place = `${there.folder}/crest.png`;
@@ -480,8 +534,8 @@ export function worldData(): Plugin {
           jsonBody(req, MAX_BODY).then((body) => {
             const asked = parseCrestAsk(body);
             if ('error' in asked) return say(400, asked.error);
-            const answer = using ? useCrest(worldFile(), libraryRoot(), asked) : crestPictureAnswer(worldFile(), libraryRoot(), asked.club, asked.team);
-            return 'error' in answer ? say(answer.status, answer.error) : json(answer);
+            return (using ? useCrest(worldFile(), libraryRoot(), asked) : crestPictureAnswer(worldFile(), libraryRoot(), asked.club, asked.team))
+              .then((answer) => ('error' in answer ? say(answer.status, answer.error) : json(answer)));
           }).catch((e: unknown) => say((e as { status?: number }).status ?? 500, e instanceof Error ? e.message : String(e)));
           return undefined;
         }

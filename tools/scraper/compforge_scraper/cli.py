@@ -273,7 +273,10 @@ def _national(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> 
     finally:
         conn.close()
     badges = sum(1 for outcome in report.outcomes if outcome.crest)
-    print(f"{len(report.teams)} of {len(teams)} articles read: {report.with_list} with a list of players, {badges} with a badge the kit maker takes.")
+    # A badge on a solid ground, or a JPEG, is kept too: the Kits screen clears it when its ground is white (Samer, 9 Dec 2026).
+    solid = sum(1 for row in report.crests if row.crest_png is not None and row.see_through == 0)
+    more = f", {solid} more with a badge on a solid ground, which the Kits screen clears when that is white" if solid else ""
+    print(f"{len(report.teams)} of {len(teams)} articles read: {report.with_list} with a list of players, {badges} with a badge the kit maker takes{more}.")
     for outcome in report.outcomes:
         if outcome.players == 0 or not outcome.crest:
             print(f"  look at this: {outcome.name}: {outcome.said}")

@@ -12,7 +12,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addNationalTeam, applyDbOperations, ARAB_LEAGUE, birthDay, isDbOperation, madeTeamsWords, nationalTeamsMade, parseProject, projectCrests, builtInGroups, checkNationalTeam, CLUB_TABLES, columnIndex, defaultLikeTeam, fifaCodeOf, freeAgentsTeam, isClubTable, matchListed,
+  addNationalTeam, applyDbOperations, applyOperations, ARAB_LEAGUE, birthDay, friendlyPlaces, isDbOperation, madeTeamsWords, nationalTeamCount, nationalTeamsMade, nodePath, parseProject,
+  prepareExport, projectCrests, resolvePath, slotCount, builtInGroups, checkNationalTeam, CLUB_TABLES, columnIndex, defaultLikeTeam, fifaCodeOf, freeAgentsTeam, isClubTable, matchListed,
   menNationalLeague, menNationalTeams, modelPool, nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationPlayers, rankLevel, rateSquad, serializeTable, teamIdsInStrings,
   teamsOfGroup, toInt, usedTeamIds, validate, type ClubPlayerSpec, type Db, type NationalListed, type Table,
 } from '../src/index.ts';
@@ -297,6 +298,42 @@ describe('national teams in a project file', () => {
     // What an export says about it calls it a national team, not a made club.
     expect(nationalTeamsMade(project.operations)).toBe(1);
     expect(madeTeamsWords(0, nationalTeamsMade(project.operations))).toBe('1 national team');
+  });
+
+  it('gives the men\'s international friendly a place for each national team it makes, and leaves stock as it is (Samer, 9 Dec 2026)', () => {
+    // Stock: the men's friendly (C900) has a place for each of the 51 men's national teams, the women's (C901) for each of the 18.
+    const stock = stockModel();
+    const fits = friendlyPlaces(stock, db).map((f) => [nodePath(stock, f.competition), f.women, f.before, f.after, f.teams]);
+    expect(fits).toEqual([['C900', false, 51, 51, 51], ['C901', true, 18, 18, 18]]);
+    expect([nationalTeamCount(db, false), nationalTeamCount(db, true)]).toEqual([51, 18]);
+
+    next = 88151;
+    const squad = nationalSquad(db, { like: CAMEROON_TEAM, nation: SENEGAL, list: listOf(SENEGAL, 20, MADE_UP), nextPlayerId: () => next++ });
+    const operations = parseProject(JSON.parse(JSON.stringify({ version: 2, compdata: 'stock', operations: [{ op: 'addNationalTeam', spec: { teamId: 1667, like: CAMEROON_TEAM, nation: SENEGAL, name: 'Senegal', squad: squad.squad } }] }))).operations;
+    const { db: after } = applyDbOperations(db, operations);
+    const model = stockModel();
+    applyOperations(model, operations, { db: after });
+    const men = resolvePath(model, 'C900/S1/G1')!;
+    const women = resolvePath(model, 'C901/S1/G1')!;
+    expect([slotCount(model, men), slotCount(model, women)]).toEqual([52, 18]);
+    // Its new place goes on from the last: positions 0 to 51, with no gap.
+    expect(model.rows.standings.filter((r) => toInt(r[0]) === men).map((r) => toInt(r[1]))).toEqual(Array.from({ length: 52 }, (_, i) => i));
+    expect(model.rows.standings.length).toBe(stock.rows.standings.length + 1);
+    // Written out, it stands right after the friendly's other places.
+    const written = prepareExport(model, { db: after });
+    const lines = written.files!.standings!.split('\r\n');
+    const where = lines.indexOf(`${resolvePath(written.model, 'C900/S1/G1')},51`);
+    expect(lines[where - 1]).toBe(`${resolvePath(written.model, 'C900/S1/G1')},50`);
+    expect(written.errors).toBe(0);
+
+    // Without a national team of its own a project leaves the friendlies alone, and with the friendly taken out there is nothing to fit.
+    const plain = stockModel();
+    applyOperations(plain, [{ op: 'removeNode', node: 'UEFA/ENGL/C201' }], { db: after });
+    expect(slotCount(plain, resolvePath(plain, 'C900/S1/G1')!)).toBe(51);
+    const gone = stockModel();
+    applyOperations(gone, [{ op: 'removeNode', node: 'C900' }, ...operations], { db: after });
+    expect(resolvePath(gone, 'C900')).toBeUndefined();
+    expect(slotCount(gone, resolvePath(gone, 'C901/S1/G1')!)).toBe(18);
   });
 
   it('says the teams a project makes in words', () => {

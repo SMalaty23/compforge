@@ -228,7 +228,10 @@ const devServerSource: DataSource = {
   },
   crestPicture: async (club, team) => {
     const answer = await askWorld<CrestPictureAnswer>('crest', { club, team });
-    return { address: `data:${answer.type};base64,${answer.base64}`, library: answer.library };
+    return {
+      address: `data:${answer.type};base64,${answer.base64}`, library: answer.library,
+      ...(answer.cleared !== undefined ? { cleared: answer.cleared } : {}), ...(answer.refused !== undefined ? { refused: answer.refused } : {}),
+    };
   },
   useCrest: (club, team, name, replace) => askWorld<CrestUse>('crest/use', { club, team, name, replace }),
 };

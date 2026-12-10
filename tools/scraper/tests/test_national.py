@@ -21,7 +21,7 @@ from compforge_scraper.fetch import Reply
 
 from . import pages
 from .fakes import FakeWorld, html
-from .pictures import badge
+from .pictures import badge, jpeg
 
 MEDIA_ROBOTS_URL = f"https://{wiki.MEDIA_HOST}/robots.txt"
 MEDIA_ROBOTS = "User-agent: *\nDisallow: /wikipedia/commons/archive/\n"
@@ -304,6 +304,20 @@ class NationalCommandTest(unittest.TestCase):
         kept = snapshot.listing(self.db)
         self.assertTrue(kept)
         self.assertEqual(kept[-1].what, "national all")
+
+    def test_a_badge_that_is_a_jpeg_photo_is_kept_for_the_kits_screen_to_clear(self) -> None:
+        # Samer, 9 Dec 2026: "Clear the background". A national team's JPEG badge is asked for and kept as it is, as a .jpg.
+        address = "https://upload.wikimedia.org/wikipedia/en/b/b2/Northland_FA_badge.jpg"
+        cell = pages.crest_cell("Northland_FA_badge.jpg", 300, 300, "//upload.wikimedia.org/wikipedia/en/b/b2/Northland_FA_badge.jpg" + pages.VISITS)
+        self.world.answer(wiki.url_for("Northland national football team"), html(pages.with_crest(northland_page(), cell)))
+        self.world.answer(address, Reply(200, {"content-type": "image/jpeg"}, jpeg(300, 300)))
+        code, out, err = self.run_cli("national", "NO", "--seed", self.seed)
+        self.assertEqual((code, err), (0, ""))
+        ((file, source, see_through, width),) = self.query(f"SELECT crest_png, source, see_through, width FROM national_assets WHERE team_id = '{NORTHLAND}'")
+        self.assertRegex(file, r"^crests/wikipedia_Q9100002-[0-9a-f]{12}\.jpg$")
+        self.assertEqual((source, see_through, width), (address, 0, 300))
+        self.assertTrue((self.db.parent / file).is_file())
+        self.assertIn("0 with a badge the kit maker takes, 1 more with a badge on a solid ground, which the Kits screen clears when that is white", out)
 
     def test_offline_builds_the_same_and_a_second_run_asks_for_nothing(self) -> None:
         self.assertEqual(self.run_cli("national", "TL", "NO", "--seed", self.seed)[0], 0)

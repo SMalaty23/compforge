@@ -14,7 +14,7 @@ import { removeNode } from './edit.ts';
 import { crestManifest, kitManifest, kitsReport, type ClubKitsReport, type CrestManifest, type KitClubRef, type KitManifest } from './kits.ts';
 import { addLeague, type LeagueRowSpec } from './league.ts';
 import { addNation, type NationSpec } from './nation.ts';
-import { addNationalTeam, type NationalTeamSpec } from './national.ts';
+import { addNationalTeam, fitFriendlies, type NationalTeamSpec } from './national.ts';
 import { addPool, type PoolSpec } from './pool.ts';
 import { addCompetition, type CompetitionSpec } from './templates/index.ts';
 import { nodePath, resolvePath, type Model, type Row } from './model.ts';
@@ -265,7 +265,15 @@ export function applyOperations(model: Model, operations: readonly Operation[], 
       throw new Error(`operation ${i + 1} (${op.op}): ${e instanceof Error ? e.message.replace(/^(addCompetition|addNation|removeNode|simplify|replaceCompetition): /, '') : String(e)}`);
     }
   });
+  // The compdata side of a national team the project makes: a place in the international friendly of its kind, as
+  // each of stock's has one (Samer, 9 Dec 2026). Last, on what every operation left; the app does the same (`fitFriendlies`).
+  if (options.db && makesNationalTeams(operations)) fitFriendlies(model, options.db);
   return log;
+}
+
+/** True when a project makes a national team (`addNationalTeam`): then its international friendlies are fitted to the teams. */
+export function makesNationalTeams(operations: readonly Operation[]): boolean {
+  return operations.some((op) => op.op === 'addNationalTeam');
 }
 
 /**

@@ -7,7 +7,7 @@
  */
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { builtInGroups, columnIndex, nationPlayers, resolvePath, teamsOfGroup, type WorldData, type WorldNationalPlayer, type WorldNationalTeam } from '@compforge/engine';
+import { builtInGroups, columnIndex, nationPlayers, resolvePath, slotCount, teamsOfGroup, type WorldData, type WorldNationalPlayer, type WorldNationalTeam } from '@compforge/engine';
 import { Screens } from '../src/App.tsx';
 import { createCtx, type Ctx } from '../src/model/context.ts';
 import { exportDryRun } from '../src/model/simulate.ts';
@@ -114,6 +114,9 @@ describe('national teams: one made from the world database', () => {
     expect(working.operations.map((op) => op.op)).toEqual(['addNationalTeam']);
     expect(working.counts.errors).toBe(0);
     expect(exportBlocker(working)).toBeNull();
+    // The men's international friendly has a place for it too: 52 where stock has 51, one more line of standings.txt.
+    expect(slotCount(working.model, resolvePath(working.model, 'C900/S1/G1')!)).toBe(52);
+    expect(working.added).toContainEqual({ file: 'standings', lines: 1 });
     // Its names are the game's own, so nothing is added in FET.
     expect(working.strings.filter(([key]) => key.startsWith('TeamName_1667'))).toEqual([]);
     expect(ctx.teams.get(1667)?.name).toBe('Senegal');

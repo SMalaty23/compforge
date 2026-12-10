@@ -14,6 +14,10 @@
     kits.py check <kind> <picture>  whether the kit maker takes a picture as a piece of the kit
                                     library (reference, crest, maker or sponsor), as JSON: what
                                     the Kits screen asks before a picture it is given goes in
+    kits.py clear <picture> <out>   a crest on one plain colour (a national team's badge on white,
+                                    say) with that colour around it made see-through, as a PNG;
+                                    what the Kits screen puts in when a crest from Wikipedia has
+                                    no see-through background
 
 Nothing here reaches the network. The sample kit set and the kit library are read and never
 changed.
@@ -32,6 +36,7 @@ from PIL import Image
 
 from .badge import Badge, badge_check, blank_badge, game_crest, make_badge
 from .check import LEGEND, render_check
+from .clear import clear_background, inside_warning
 from .colors import COUNT, main_colors
 from .design import Rgb, design_from_json, format_color, parse_color
 from .kitset import kit_folder, write_kit
@@ -123,6 +128,9 @@ def _parser() -> argparse.ArgumentParser:
     check = commands.add_parser("check", help="whether the kit maker takes a picture as a piece of the kit library")
     check.add_argument("kind", choices=sorted(KINDS), help="what the picture is to be: reference (a picture of a real kit), crest, maker or sponsor")
     check.add_argument("picture", type=Path, help="the picture")
+    clear = commands.add_parser("clear", help="a crest on one plain colour, with that colour around it made see-through")
+    clear.add_argument("picture", type=Path, help="the crest: png, jpg or webp, with no see-through background")
+    clear.add_argument("out", type=Path, help="where the crest with its background cleared goes, as a PNG")
     return parser
 
 
@@ -378,6 +386,26 @@ def _check(kind: str, picture: Path) -> int:
     return 0
 
 
+def _clear(picture: Path, out: Path) -> int:
+    """A crest with no see-through background, on one plain colour: that colour around it made see-through
+    (Samer, 9 Dec 2026), and checked as a crest of the kit library is. Written whole or not at all."""
+    what = "The crest"
+    cleared = clear_background(open_picture(picture, what), what)
+    # What the kit maker would refuse in it now, it refuses, and what looks wrong in it is said: white inside it that went
+    # too, and a rim.
+    warnings = [w for w in (inside_warning(cleared, what), badge_check(cleared.image, what)) if w]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    part = out.with_name(out.name + ".part")
+    try:
+        cleared.image.save(part, "PNG")
+        part.replace(out)
+    finally:
+        part.unlink(missing_ok=True)
+    color = "#" + "".join(f"{c:02x}" for c in cleared.color)
+    print(json.dumps({"color": color, "share": round(cleared.share, 4), "width": cleared.image.size[0], "height": cleared.image.size[1], "warnings": warnings}))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_output()
     args = _parser().parse_args(argv)
@@ -394,6 +422,8 @@ def main(argv: list[str] | None = None) -> int:
             return _colors(args.picture, args.count)
         if args.command == "check":
             return _check(args.kind, args.picture)
+        if args.command == "clear":
+            return _clear(args.picture, args.out)
     except KitError as error:
         print(f"kits: {error}", file=sys.stderr)
         return 1

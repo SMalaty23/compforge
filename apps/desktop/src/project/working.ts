@@ -8,8 +8,8 @@
  * export would write. The source model is never changed (CLAUDE.md section 0.2).
  */
 import {
-  addClub, addCompetition, addLeague, addNation, addNationalTeam, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, deletionEffect, indexes, LEVEL, modelPool,
-  limitUses, nodePath, raisedLimits, setting,
+  addClub, addCompetition, addLeague, addNation, addNationalTeam, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, deletionEffect, fitFriendlies, indexes, LEVEL, modelPool,
+  limitUses, makesNationalTeams, nodePath, raisedLimits, setting,
   prepareExport, refreshModels, removeNode, replaceCompetition, replaceTables,
   resolvePath, serialize, stringsToAdd, teamNameStrings, toInt, totalLinesChanged,
   type ClubSpec, type CompdataFiles, type Db, type DeletionEffect, type FileName, type GameLimit, type Issue, type IssueCounts, type LeagueRowSpec, type LimitUse,
@@ -590,6 +590,10 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     return made.built;
   });
   const simplified = wanted.map((one) => (early.includes(one) ? stock!.built[early.indexOf(one)]! : madeLate[late.indexOf(one)]!));
+
+  // A place in the international friendly for each national team the project makes, as stock's 51 have one (Samer,
+  // 9 Dec 2026). Last, as the command line's `applyOperations` does it, so an export is built the same both ways.
+  if (makesNationalTeams(operations)) fitFriendlies(model, db);
 
   const overrides = Object.fromEntries(names);
   const result = prepareExport(model, { db, nameOverrides: overrides });

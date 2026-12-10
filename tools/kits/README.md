@@ -16,6 +16,7 @@ npm run kits -- paint <export folder>      paint every kit an export asks for
 npm run kits -- preview <designs.json> --out <folder>     small pictures of designs, for the app
 npm run kits -- colors <picture>           the main colours of a picture of a real kit, as JSON
 npm run kits -- check <kind> <picture>     whether it takes a picture as a piece of the library, as JSON
+npm run kits -- clear <picture> <out.png>  a crest on white with the white around it made see-through
 ```
 
 `--sample <folder>` before the command names another sample kit set, `--library <folder>` another
@@ -217,6 +218,27 @@ writes the `crest.png` of each club's folder of the kit library into `crests/` i
 - A made club's `assetid` is its own team id (Samer, 9 Dec 2026; from 3 to 9 Dec it was the
   like-club's), so these are the names the game looks for its badge under. The files are for him to
   import in FET.
+
+## A crest on white (clear)
+
+Many national teams' badges on Wikipedia are a PNG on a solid white ground, or a JPEG photo, and a crest
+needs a see-through background. Samer, 9 Dec 2026: "Clear the background". `clear <picture> <out.png>`
+(`clear.py`) makes the white around a badge see-through and writes it as a PNG, which the Kits screen
+puts into the club's folder as its `crest.png` on his click.
+
+- Only a white ground (each of its red, green and blue at least 224) on 97% or more of the picture's edge
+  is cleared. A colour is the badge's own: Switzerland's red shield fills its picture, and clearing the
+  red would leave a white cross. Anything else is refused with why, and nothing is written.
+- Only the white joined to the picture's edge goes: a white inside the badge that its outline encloses
+  stays. The two pixels next to the badge are unblended from the white, so no light rim is left.
+- The result is checked as any crest is (`badge_check`): too small or nothing left is refused, a rim is
+  said. A picture longer than 1024 pixels is brought down to that first.
+- White inside a badge that a gap in its outline joins to the white around it goes too. When the background
+  reaches a patch of 3% of the picture or more only through gaps narrower than 5 pixels, the kit maker says
+  so ("some white inside it went see-through too"), and the Kits screen shows it before the click. Of the
+  national badges it says so of Macau's (its ball's white panels, 13%) and Mauritius's (4%).
+- Of the 74 national badges on a solid ground read on 9 Dec 2026 (44 PNGs and 30 JPEGs), 38 are cleared
+  (21 and 17); the 36 others have no plain white edge, or are Switzerland's flag.
 
 ## Pictures for the app
 

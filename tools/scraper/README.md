@@ -164,7 +164,10 @@ countries of the game's nations list that have a country code (the British four 
   number (the first list only), position, date of birth (the date the page keeps for machines), caps, goals and
   club (the words, and the article it links; the club's flag is left out). A recent call-up marked as retired from
   the team (RET) is left out, and the other marks (INJ, PRE, SUS, WD ...) are taken off the name.
-- **Its badge** is read and kept as a club's crest is (`crests.py`, below), into `national_assets`.
+- **Its badge** is read and kept as a club's crest is (`crests.py`, below), into `national_assets`. One thing differs
+  (Samer, 9 Dec 2026: "Clear the background"): a badge that is a JPEG photo is asked for too and kept as
+  `crests/<team>-<fingerprint>.jpg`. Such a badge, and a PNG on a solid ground, has `see_through` 0: the Kits screen
+  has the kit maker clear the white around it (`kits.py clear`) before it goes into the kit library.
 - **What is kept** (schema version 5): `national_teams` (one a country), `national_squads` (`called` is `current`
   or `recent`) and `national_assets`. A list is replaced whole when the article has one; an article that has
   dropped its list keeps the list read before.

@@ -150,11 +150,25 @@ export type CrestsLoad =
 /** How a club's crest.png in the kit library stands against its crest from Wikipedia. */
 export type CrestInLibrary = 'none' | 'same' | 'other';
 
+/**
+ * A crest from Wikipedia that had no see-through background, with the white around it cleared by the kit maker (Samer,
+ * 9 Dec 2026: "Clear the background"): the colour cleared, how much of the picture it was, and what looks wrong in it.
+ */
+export interface CrestCleared {
+  color: string;
+  share: number;
+  warnings: string[];
+}
+
 /** A crest's picture for the screen, and how the club's crest.png stands against it. */
 export interface CrestPicture {
-  /** A PNG as a `data:` address. */
+  /** The picture as a `data:` address: what would go into the folder, so the cleared one where it was cleared. */
   address: string;
   library: CrestInLibrary;
+  /** Its white was cleared: the picture is the one that goes in. */
+  cleared?: CrestCleared;
+  /** It has no see-through background and cannot be cleared: the kit maker's words why. */
+  refused?: string;
 }
 
 /** What the dev server answers a crest's picture with. */
@@ -162,6 +176,8 @@ export interface CrestPictureAnswer {
   type: string;
   base64: string;
   library: CrestInLibrary;
+  cleared?: CrestCleared;
+  refused?: string;
 }
 
 /** What putting a crest into the kit library did: where it is, whether another crest.png went, and the crest as the world database has it now. */

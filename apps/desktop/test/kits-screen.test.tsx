@@ -205,11 +205,28 @@ describe('Kits screen', () => {
       expect(same).not.toContain('Use it');
     });
 
+    it('clears the white around a crest that has no see-through background, and offers that (Samer, 9 Dec 2026)', () => {
+      const solid = crest({ seeThrough: false, note: 'The kit maker would refuse it: it has no see-through background (every pixel of it is solid), so it would show as a square on the shirt.' });
+      // While the kit maker is at it.
+      expect(words(kitsHref(NILE), state, { ...LIB, ...crests(solid) })).toContain('It has no see-through background: the kit maker is looking whether the white around it can be cleared...');
+      const cleared: Partial<KitsUi> = { crestPictures: new Map([[nile, { address: 'data:image/png;base64,Q0xFQVJFRA==', library: 'none', cleared: { color: '#ffffff', share: 0.61, warnings: [] } }]]) };
+      const html = page(kitsHref(NILE), state, { ...LIB, ...crests(solid), ...cleared });
+      const text = visibleText(html);
+      expect(html).toContain('<img src="data:image/png;base64,Q0xFQVJFRA==" alt="Nile City: its crest on Wikipedia, its white cleared"/>');
+      expect(text).toContain('From Wikipedia, white cleared');
+      expect(text).toContain('Its picture on Wikipedia sits on white (#ffffff), with no see-through background. CompForge made the white around the badge see-through, 61% of the picture: what is shown here is what goes into the folder.');
+      expect(html).toContain('>Use it as its crest</button>');
+      expect(text).toContain('It goes into the folder as crest.png, with its white cleared.');
+      expect(text).not.toContain('square on the shirt');
+    });
+
     it('is not offered when the kit maker would refuse it, or when there is none', () => {
       const refused = crest({ seeThrough: false, note: 'The kit maker would refuse it: it has no see-through background (every pixel of it is solid), so it would show as a square on the shirt.' });
-      const text = words(kitsHref(NILE), state, { ...LIB, ...crests(refused), ...shown('none') });
+      const why = 'The crest has no see-through background, and its background is not one plain colour: 80% of its edge is near #ffffff (it takes 97%).';
+      const not: Partial<KitsUi> = { crestPictures: new Map([[nile, { address: 'data:image/png;base64,Q1JFU1Q=', library: 'none', refused: why }]]) };
+      const text = words(kitsHref(NILE), state, { ...LIB, ...crests(refused), ...not });
       // The folder of this made-up library has a crest.png of its own, which is shown under it.
-      expect(text).toContain('so it would show as a square on the shirt. Crest · crest.png Another picture... Home kit · home.jpg');
+      expect(text).toContain(`${why} Crest · crest.png Another picture... Home kit · home.jpg`);
       expect(text).not.toContain('Use it');
       const none = crest({ file: null, width: null, height: null, seeThrough: null, sha256: null, page: null, note: 'its Wikipedia page has no picture at the top of its infobox' });
       expect(words(kitsHref(NILE), state, { ...LIB, ...crests(none) })).toContain(
