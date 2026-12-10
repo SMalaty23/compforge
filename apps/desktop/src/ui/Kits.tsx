@@ -732,7 +732,11 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
   const entry = ui.crests?.get(club.source);
   const crest = entry?.crest ?? null;
   const picture = ui.crestPictures.get(club.source);
-  const usable = crest !== null && crest.file !== null && crest.note === null && crest.seeThrough === true;
+  const shownPicture = picture !== undefined && !('error' in picture) ? picture : undefined;
+  // A crest with no see-through background goes in with the white around it cleared, when the kit maker can (Samer, 9 Dec 2026).
+  const solid = crest !== null && crest.file !== null && crest.seeThrough !== true;
+  const cleared = shownPicture?.cleared;
+  const usable = crest !== null && crest.file !== null && (solid ? cleared !== undefined : crest.note === null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const { onWantCrest, onUseCrest } = ui;
@@ -774,8 +778,8 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
   return (
     <div className="kits-wikicrest" aria-label="Its crest from Wikipedia">
       <figure className="kit-thumb">
-        {picture !== undefined && !('error' in picture) ? <img src={picture.address} alt={`${club.name}: its crest on Wikipedia`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
-        <figcaption>From Wikipedia</figcaption>
+        {shownPicture !== undefined ? <img src={shownPicture.address} alt={`${club.name}: its crest on Wikipedia${cleared ? ', its white cleared' : ''}`} /> : <span className="kit-thumb-blank" aria-hidden="true" />}
+        <figcaption>{cleared ? 'From Wikipedia, white cleared' : 'From Wikipedia'}</figcaption>
       </figure>
       <div className="kits-wikicrest-said">
         <p>
@@ -785,12 +789,21 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
           {crest.page !== null && <span className="muted"> Its page says who made it and under which licence.</span>}
         </p>
         {picture !== undefined && 'error' in picture && <p className="imp-note is-warn">The picture cannot be shown: {picture.error}</p>}
-        {!usable && <p className="imp-note is-warn">{crest.note ?? 'The kit maker would refuse it.'}</p>}
+        {solid && picture === undefined && <p className="hint" role="status">It has no see-through background: the kit maker is looking whether the white around it can be cleared...</p>}
+        {solid && cleared !== undefined && (
+          <p>
+            Its picture on Wikipedia sits on white ({cleared.color}), with no see-through background. CompForge made the white around the badge see-through,
+            {` ${Math.round(cleared.share * 100)}% of the picture`}: what is shown here is what goes into the folder.
+          </p>
+        )}
+        {solid && cleared !== undefined && cleared.warnings.map((w) => <p key={w} className="imp-note is-warn">Look at this: {w}</p>)}
+        {solid && shownPicture?.refused !== undefined && <p className="imp-note is-warn">{shownPicture.refused}</p>}
+        {!solid && !usable && <p className="imp-note is-warn">{crest.note ?? 'The kit maker would refuse it.'}</p>}
         {usable && library === 'same' && <p className="kit-status is-real">This is its crest.png</p>}
         {usable && project && library === 'none' && (
           <p>
             <button type="button" className="imp-btn is-primary" disabled={busy} onClick={() => use(false)}>{busy ? 'Putting it into the folder...' : 'Use it as its crest'}</button>{' '}
-            <span className="bfield-hint">It is copied into the folder as crest.png.</span>
+            <span className="bfield-hint">{cleared ? 'It goes into the folder as crest.png, with its white cleared.' : 'It is copied into the folder as crest.png.'}</span>
           </p>
         )}
         {usable && project && library === 'other' && (

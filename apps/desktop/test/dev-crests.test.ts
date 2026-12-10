@@ -2,11 +2,14 @@
  * The dev server's way from a club's crest in the world database to its folder of the kit
  * library (dev/world-data.ts; KITS.md): the crests are listed and shown without writing a thing,
  * and a crest is put into the library as crest.png only on Samer's click, a crest.png of another
- * picture only on his second.
+ * picture only on his second. A crest with no see-through background goes in with the white around it
+ * cleared by the kit maker (Samer, 9 Dec 2026: "Clear the background").
  *
  * The world databases are made from the scraper's own schema file, and the "pictures" are a few
- * made-up bytes: the dev server copies them and compares them, and never looks into them.
+ * made-up bytes: the dev server copies them and compares them, and never looks into them. Clearing is
+ * a stand-in there; the last part runs the kit maker itself on a picture drawn for it.
  */
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -15,7 +18,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import type { WorldData } from '@compforge/engine';
 import { readCrest } from '@compforge/engine/node';
-import { crestPictureAnswer, crestsAnswer, parseCrestAsk, useCrest } from '../dev/world-data.ts';
+import { clearWithKitMaker, crestPictureAnswer, crestsAnswer, parseCrestAsk, useCrest, type ClearCrest } from '../dev/world-data.ts';
 import { writeWorld } from '../../../packages/engine/test/worlddb-helpers.ts';
 import { club, competition, country, season } from './world-helpers.ts';
 
@@ -24,6 +27,10 @@ let made = 0;
 
 const PICTURE = Buffer.from('a made-up crest');
 const OTHER = Buffer.from('another made-up crest');
+const CLEARED = Buffer.from('a made-up crest with its white cleared');
+/** Stand-ins for the kit maker's `clear`: one that clears the white, one that refuses as it does when the edge is not one colour. */
+const clears: ClearCrest = async () => ({ bytes: CLEARED, color: '#ffffff', share: 0.61, warnings: [] });
+const refuses: ClearCrest = async () => ({ refused: 'The crest has no see-through background, and its background is not one plain colour: 80% of its edge is near #ffffff (it takes 97%).' });
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 /**
@@ -79,58 +86,103 @@ describe('the crests of the world database on the dev server', () => {
     }
   });
 
-  it('shows a crest and how the club\'s crest.png stands against it, and writes nothing', () => {
+  it('shows a crest and how the club\'s crest.png stands against it, and writes nothing', async () => {
     const { file, library } = setUp();
-    const shown = crestPictureAnswer(file, library, 'test:harbour', 20001);
+    const shown = await crestPictureAnswer(file, library, 'test:harbour', 20001, refuses);
     expect(shown).toEqual({ type: 'image/png', base64: PICTURE.toString('base64'), library: 'none' });
     mkdirSync(path.dirname(crestFile(library)), { recursive: true });
     writeFileSync(crestFile(library), OTHER);
-    expect(crestPictureAnswer(file, library, 'test:harbour', 20001)).toMatchObject({ library: 'other' });
+    expect(await crestPictureAnswer(file, library, 'test:harbour', 20001, refuses)).toMatchObject({ library: 'other' });
     writeFileSync(crestFile(library), PICTURE);
-    expect(crestPictureAnswer(file, library, 'test:harbour', 20001)).toMatchObject({ library: 'same' });
+    expect(await crestPictureAnswer(file, library, 'test:harbour', 20001, refuses)).toMatchObject({ library: 'same' });
     expect(readCrest(file, 'test:harbour')!.approved).toBe(false);
     // A club with no picture, and a picture that is not the one the database says it is.
-    expect(crestPictureAnswer(file, library, 'test:north', 20003)).toMatchObject({ status: 404 });
+    expect(await crestPictureAnswer(file, library, 'test:north', 20003, refuses)).toMatchObject({ status: 404 });
     writeFileSync(path.join(path.dirname(file), ...readCrest(file, 'test:mill')!.file!.split('/')), 'changed on disk');
-    expect(crestPictureAnswer(file, library, 'test:mill', 20002)).toMatchObject({ status: 409 });
+    expect(await crestPictureAnswer(file, library, 'test:mill', 20002, clears)).toMatchObject({ status: 409 });
   });
 
-  it('puts a crest into the club\'s folder on a click, makes the folder when it has none, and marks it as his', () => {
+  it('puts a crest into the club\'s folder on a click, makes the folder when it has none, and marks it as his', async () => {
     const { file, library } = setUp();
-    const used = useCrest(file, library, HARBOUR);
+    const used = await useCrest(file, library, HARBOUR, refuses);
     expect(used).toMatchObject({ place: 'clubs/20001 Harbour City/crest.png', replaced: false, crest: { approved: true, sha256: sha(PICTURE) } });
     expect(readFileSync(crestFile(library)).equals(PICTURE)).toBe(true);
     expect(readCrest(file, 'test:harbour')!.approved).toBe(true);
     expect(existsSync(`${crestFile(library)}.part`)).toBe(false);
     // Again: the picture is there already, and nothing changes.
-    expect(useCrest(file, library, HARBOUR)).toMatchObject({ replaced: false });
-    expect(crestPictureAnswer(file, library, 'test:harbour', 20001)).toMatchObject({ library: 'same' });
+    expect(await useCrest(file, library, HARBOUR, refuses)).toMatchObject({ replaced: false });
+    expect(await crestPictureAnswer(file, library, 'test:harbour', 20001, refuses)).toMatchObject({ library: 'same' });
   });
 
-  it('replaces another crest.png only on the second click', () => {
+  it('replaces another crest.png only on the second click', async () => {
     const { file, library } = setUp();
     // The club's folder is found by its team id, whatever else its name says.
     mkdirSync(path.join(library, 'clubs', '20001 Harbour'), { recursive: true });
     writeFileSync(crestFile(library, '20001 Harbour'), OTHER);
-    const first = useCrest(file, library, HARBOUR);
+    const first = await useCrest(file, library, HARBOUR, refuses);
     expect(first).toMatchObject({ status: 409 });
     expect('error' in first && first.error).toContain('Only a second click');
     expect(readFileSync(crestFile(library, '20001 Harbour')).equals(OTHER)).toBe(true);
     expect(readCrest(file, 'test:harbour')!.approved).toBe(false);
-    const second = useCrest(file, library, { ...HARBOUR, replace: true });
+    const second = await useCrest(file, library, { ...HARBOUR, replace: true }, refuses);
     expect(second).toMatchObject({ place: 'clubs/20001 Harbour/crest.png', replaced: true });
     expect(readFileSync(crestFile(library, '20001 Harbour')).equals(PICTURE)).toBe(true);
     expect(existsSync(crestFile(library))).toBe(false);
   });
 
-  it('never puts a crest the kit maker would refuse, or one that is not there, into the library', () => {
+  it('never puts a crest the kit maker would refuse, or one that is not there, into the library', async () => {
     const { file, library } = setUp();
-    const refused = useCrest(file, library, { club: 'test:mill', team: 20002, name: 'Mill Town', replace: true });
+    const refused = await useCrest(file, library, { club: 'test:mill', team: 20002, name: 'Mill Town', replace: true }, refuses);
     expect(refused).toMatchObject({ status: 409 });
-    expect('error' in refused && refused.error).toContain('no see-through background');
-    expect(useCrest(file, library, { club: 'test:north', team: 20003, name: 'Northgate United', replace: true })).toMatchObject({ status: 404 });
-    expect(useCrest(file, library, { club: 'test:nobody', team: 20004, name: 'Nobody', replace: true })).toMatchObject({ status: 404 });
+    expect('error' in refused && refused.error).toContain('its background is not one plain colour');
+    expect(await useCrest(file, library, { club: 'test:north', team: 20003, name: 'Northgate United', replace: true }, clears)).toMatchObject({ status: 404 });
+    expect(await useCrest(file, library, { club: 'test:nobody', team: 20004, name: 'Nobody', replace: true }, clears)).toMatchObject({ status: 404 });
     expect(existsSync(path.join(library, 'clubs', '20002 Mill Town', 'crest.png'))).toBe(false);
     expect(existsSync(path.join(library, 'clubs', '20003 Northgate United', 'crest.png'))).toBe(false);
+  });
+
+  it('shows a crest on white with its white cleared, and puts that in on the click (Samer, 9 Dec 2026)', async () => {
+    const { file, library } = setUp();
+    // Mill Town's crest has no see-through background: the screen is shown what would go in, and what was cleared.
+    const shown = await crestPictureAnswer(file, library, 'test:mill', 20002, clears);
+    expect(shown).toEqual({ type: 'image/png', base64: CLEARED.toString('base64'), library: 'none', cleared: { color: '#ffffff', share: 0.61, warnings: [] } });
+    // Where it cannot be cleared, the picture as it is and the kit maker's words why.
+    const not = await crestPictureAnswer(file, library, 'test:mill', 20002, refuses);
+    expect(not).toMatchObject({ base64: OTHER.toString('base64'), refused: expect.stringContaining('not one plain colour') });
+    // A crest with a see-through background is never cleared.
+    expect(await crestPictureAnswer(file, library, 'test:harbour', 20001, async () => { throw new Error('cleared'); })).toMatchObject({ base64: PICTURE.toString('base64') });
+
+    const used = await useCrest(file, library, { club: 'test:mill', team: 20002, name: 'Mill Town', replace: false }, clears);
+    expect(used).toMatchObject({ place: 'clubs/20002 Mill Town/crest.png', replaced: false, crest: { approved: true, sha256: sha(OTHER) } });
+    expect(readFileSync(path.join(library, 'clubs', '20002 Mill Town', 'crest.png')).equals(CLEARED)).toBe(true);
+    expect(await crestPictureAnswer(file, library, 'test:mill', 20002, clears)).toMatchObject({ library: 'same' });
+  });
+});
+
+/** Two pictures drawn for the kit maker: a red disc on white, and one whose edge is half blue. Without Python and Pillow there are none. */
+const drawnCrests = path.join(scratch, 'drawn');
+const drawn = spawnSync('python', [
+  '-c',
+  [
+    'import sys',
+    'from pathlib import Path',
+    'from PIL import Image, ImageDraw',
+    'out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)',
+    'disc = Image.new("RGB", (200, 200), (255, 255, 255)); ImageDraw.Draw(disc).ellipse((30, 30, 170, 170), fill=(200, 16, 32)); disc.save(out / "on-white.png")',
+    'ImageDraw.Draw(disc).rectangle((0, 0, 99, 199), fill=(0, 60, 160)); disc.save(out / "mixed.png")',
+  ].join('\n'),
+  drawnCrests,
+], { encoding: 'utf8' });
+
+describe.skipIf(drawn.status !== 0)('the kit maker clearing a crest for the dev server', () => {
+  it('clears the white around a badge into a PNG, and refuses an edge that is not one colour', async () => {
+    const cleared = await clearWithKitMaker(path.join(drawnCrests, 'on-white.png'));
+    expect('refused' in cleared).toBe(false);
+    if ('refused' in cleared) return;
+    expect(cleared.bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
+    expect(cleared.color).toBe('#ffffff');
+    expect(cleared.share).toBeGreaterThan(0.4);
+    const mixed = await clearWithKitMaker(path.join(drawnCrests, 'mixed.png'));
+    expect(mixed).toMatchObject({ refused: expect.stringContaining('its background is not one plain colour') });
   });
 });
