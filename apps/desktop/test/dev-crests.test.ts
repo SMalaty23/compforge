@@ -18,7 +18,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import type { WorldData } from '@compforge/engine';
 import { readCrest } from '@compforge/engine/node';
-import { clearWithKitMaker, crestPictureAnswer, crestsAnswer, parseCrestAsk, useCrest, type ClearCrest } from '../dev/world-data.ts';
+import { clearWithKitMaker, crestPictureAnswer, crestsAnswer, parseCrestAsk, putCrest, useCrest, type ClearCrest, type CrestAsk } from '../dev/world-data.ts';
 import { writeWorld } from '../../../packages/engine/test/worlddb-helpers.ts';
 import { club, competition, country, season } from './world-helpers.ts';
 
@@ -156,6 +156,78 @@ describe('the crests of the world database on the dev server', () => {
     expect(used).toMatchObject({ place: 'clubs/20002 Mill Town/crest.png', replaced: false, crest: { approved: true, sha256: sha(OTHER) } });
     expect(readFileSync(path.join(library, 'clubs', '20002 Mill Town', 'crest.png')).equals(CLEARED)).toBe(true);
     expect(await crestPictureAnswer(file, library, 'test:mill', 20002, clears)).toMatchObject({ library: 'same' });
+  });
+});
+
+describe('the button that puts every team\'s crest in, team by team (Samer, 10 Dec 2026)', () => {
+  const MILL: CrestAsk = { club: 'test:mill', team: 20002, name: 'Mill Town', replace: false };
+  const millCrest = (library: string): string => path.join(library, 'clubs', '20002 Mill Town', 'crest.png');
+  const SAID = 'The crest: some white inside it went see-through too, about 13% of the picture in one patch, because a gap in its outline joins it to the white around it. Look at it before it goes in.';
+  /** The kit maker clears the white, and says to look at it. */
+  const warns: ClearCrest = async () => ({ bytes: CLEARED, color: '#ffffff', share: 0.61, warnings: [SAID] });
+
+  it('takes "look" besides "replace", and nothing else', () => {
+    expect(parseCrestAsk({ ...HARBOUR, look: true })).toEqual({ ...HARBOUR, look: true });
+    expect(parseCrestAsk({ ...HARBOUR, look: false })).toEqual(HARBOUR);
+    expect(parseCrestAsk({ ...HARBOUR, look: 'yes' })).toHaveProperty('error');
+  });
+
+  it('answers with what came of a team, and a team it passes over is an answer and no error', async () => {
+    const { file, library } = setUp();
+    expect(await putCrest(file, library, HARBOUR, refuses)).toMatchObject({
+      outcome: 'in', place: 'clubs/20001 Harbour City/crest.png', replaced: false, cleared: false, crest: { approved: true, sha256: sha(PICTURE) },
+    });
+    expect(readFileSync(crestFile(library)).equals(PICTURE)).toBe(true);
+    // Asked again, it is its crest.png already.
+    expect(await putCrest(file, library, HARBOUR, refuses)).toMatchObject({ outcome: 'same', place: 'clubs/20001 Harbour City/crest.png', crest: { approved: true } });
+    // None on its page, none read, refused by the kit maker: said, with nothing written.
+    expect(await putCrest(file, library, { club: 'test:north', team: 20003, name: 'Northgate United', replace: false }, clears)).toEqual({
+      outcome: 'none', why: 'its Wikipedia page has no picture at the top of its infobox',
+    });
+    expect(await putCrest(file, library, { club: 'test:nobody', team: 20004, name: 'Nobody', replace: false }, clears)).toEqual({
+      outcome: 'none', why: 'no crest has been read for it from Wikipedia yet',
+    });
+    expect(await putCrest(file, library, MILL, refuses)).toEqual({ outcome: 'refused', why: expect.stringContaining('its background is not one plain colour') });
+    expect(existsSync(millCrest(library))).toBe(false);
+    expect(existsSync(path.join(library, 'clubs', '20003 Northgate United', 'crest.png'))).toBe(false);
+  });
+
+  it('puts a crest to look at in only with "look", and shows it cleared until then', async () => {
+    const { file, library } = setUp();
+    expect(await putCrest(file, library, MILL, warns)).toEqual({ outcome: 'look', warnings: [SAID], picture: CLEARED.toString('base64') });
+    expect(existsSync(millCrest(library))).toBe(false);
+    expect(readCrest(file, 'test:mill')!.approved).toBe(false);
+    expect(await putCrest(file, library, { ...MILL, look: true }, warns)).toMatchObject({ outcome: 'in', cleared: true, replaced: false, crest: { approved: true } });
+    expect(readFileSync(millCrest(library)).equals(CLEARED)).toBe(true);
+    // Once it is in, it is its crest.png, looked at or not.
+    expect(await putCrest(file, library, MILL, warns)).toMatchObject({ outcome: 'same' });
+  });
+
+  it('never writes over another crest.png without "replace", and asks about that before a crest to look at', async () => {
+    const { file, library } = setUp();
+    mkdirSync(path.dirname(crestFile(library)), { recursive: true });
+    writeFileSync(crestFile(library), OTHER);
+    expect(await putCrest(file, library, HARBOUR, refuses)).toEqual({ outcome: 'other', place: 'clubs/20001 Harbour City/crest.png' });
+    expect(readFileSync(crestFile(library)).equals(OTHER)).toBe(true);
+    expect(readCrest(file, 'test:harbour')!.approved).toBe(false);
+    expect(await putCrest(file, library, { ...HARBOUR, replace: true }, refuses)).toMatchObject({ outcome: 'in', replaced: true });
+    expect(readFileSync(crestFile(library)).equals(PICTURE)).toBe(true);
+    // A crest to look at whose folder has another crest.png: "other" first; with "replace" alone it waits to be looked at.
+    mkdirSync(path.dirname(millCrest(library)), { recursive: true });
+    writeFileSync(millCrest(library), OTHER);
+    expect(await putCrest(file, library, MILL, warns)).toMatchObject({ outcome: 'other' });
+    expect(await putCrest(file, library, { ...MILL, look: true }, warns)).toMatchObject({ outcome: 'other' });
+    expect(await putCrest(file, library, { ...MILL, replace: true }, warns)).toMatchObject({ outcome: 'look' });
+    expect(readFileSync(millCrest(library)).equals(OTHER)).toBe(true);
+    expect(await putCrest(file, library, { ...MILL, replace: true, look: true }, warns)).toMatchObject({ outcome: 'in', replaced: true, cleared: true });
+    expect(readFileSync(millCrest(library)).equals(CLEARED)).toBe(true);
+  });
+
+  it('is what the click on one team does, with the same words where it refuses', async () => {
+    const { file, library } = setUp();
+    // The click is on a crest Samer has looked at: one the kit maker says to look at goes in.
+    expect(await useCrest(file, library, MILL, warns)).toMatchObject({ place: 'clubs/20002 Mill Town/crest.png', replaced: false, crest: { approved: true } });
+    expect(readFileSync(millCrest(library)).equals(CLEARED)).toBe(true);
   });
 });
 

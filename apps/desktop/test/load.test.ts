@@ -97,7 +97,7 @@ describe('the tables a club has rows in', () => {
     },
     write: never, world: never, decideClub: never, snapshot: never, startReading: never, readingState: never, stopReading: never, readingOffer: never, loadBundle: never,
     previewKits: never, paintKits: never,
-    kitLibrary: never, kitLibraryPicture: never, kitColors: never, addKitPicture: never, crests: never, crestPicture: never, useCrest: never,
+    kitLibrary: never, kitLibraryPicture: never, kitColors: never, addKitPicture: never, crests: never, crestPicture: never, useCrest: never, putCrest: never,
   });
 
   it('are left on disk until a club is made, and then read once', async () => {

@@ -11,8 +11,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { WorldData } from '@compforge/engine';
 import {
-  libraryAddQuery, pngAddress, type CrestPicture, type CrestPictureAnswer, type CrestsLoad, type CrestUse, type KitLibrary, type KitPicture, type KitPreviewAnswer,
-  type LibraryAdd, type LibraryAdded, type PictureColor, type PreviewKitDesign,
+  libraryAddQuery, pngAddress, type CrestAllow, type CrestPicture, type CrestPictureAnswer, type CrestPut, type CrestsLoad, type CrestUse, type KitLibrary, type KitPicture,
+  type KitPreviewAnswer, type LibraryAdd, type LibraryAdded, type PictureColor, type PreviewKitDesign,
 } from './kits.ts';
 import { NO_OFFER, NO_READING, type Decision, type ReadingAsk, type ReadingOffer, type ReadingState, type WorldLoad } from './world.ts';
 
@@ -100,6 +100,12 @@ export interface DataSource {
    * crest.png. A crest.png of another picture is replaced only with `replace` (his second click).
    */
   useCrest(club: string, team: number, name: string, replace: boolean): Promise<CrestUse>;
+  /**
+   * One team of the button that puts every team's crest from Wikipedia in (Samer, 10 Dec 2026): the same as his click,
+   * but a team it passes over is an answer that says why. Another crest.png is replaced, and a crest the kit maker says to
+   * look at goes in, only where `allow` says he said yes.
+   */
+  putCrest(club: string, team: number, name: string, allow: CrestAllow): Promise<CrestPut>;
 }
 
 /** The desktop window has no command that reads the world database yet (it would be a fifth Rust command). */
@@ -154,6 +160,9 @@ const tauriSource: DataSource = {
     throw new Error(NO_WORLD_IN_THE_WINDOW);
   },
   useCrest: async () => {
+    throw new Error(NO_WORLD_IN_THE_WINDOW);
+  },
+  putCrest: async () => {
     throw new Error(NO_WORLD_IN_THE_WINDOW);
   },
 };
@@ -255,6 +264,7 @@ const devServerSource: DataSource = {
     };
   },
   useCrest: (club, team, name, replace) => askWorld<CrestUse>('crest/use', { club, team, name, replace }),
+  putCrest: (club, team, name, allow) => askWorld<CrestPut>('crest/put', { club, team, name, replace: allow.replace, look: allow.look }),
 };
 
 /**

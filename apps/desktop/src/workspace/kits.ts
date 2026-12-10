@@ -186,3 +186,28 @@ export interface CrestUse {
   replaced: boolean;
   crest: WorldCrest;
 }
+
+/**
+ * What one team's crest from Wikipedia came to when the button for every team asked for it (Samer, 10 Dec 2026: "a
+ * button that uses every team['s] crest.png available ... instead of me having to click"). A team it passes over is an
+ * answer that says why, not an error, so one call after another goes through every team.
+ */
+export type CrestPut =
+  /** It is the team's crest.png now, and marked as his: written (`replaced`: in place of another picture), with its white cleared or not. */
+  | { outcome: 'in'; place: string; replaced: boolean; cleared: boolean; crest: WorldCrest }
+  /** Its crest.png is this very picture already: only marked as his. */
+  | { outcome: 'same'; place: string; crest: WorldCrest }
+  /** Its folder has a crest.png of another picture, and the call did not say to replace it: nothing is written. */
+  | { outcome: 'other'; place: string }
+  /** Its white was cleared, and the kit maker says to look at it ("some white inside it went see-through too"): not put in unless the call says so. `picture` is the cleared PNG, in base64. */
+  | { outcome: 'look'; warnings: string[]; picture: string }
+  /** The kit maker would refuse it, even with its white cleared: its words why. */
+  | { outcome: 'refused'; why: string }
+  /** The world database has no picture of its crest: none was read, or its page gave none. */
+  | { outcome: 'none'; why: string };
+
+/** What Samer has said yes to for one team, beyond what the button does by itself: replacing another crest.png, a crest to look at. */
+export interface CrestAllow {
+  replace: boolean;
+  look: boolean;
+}

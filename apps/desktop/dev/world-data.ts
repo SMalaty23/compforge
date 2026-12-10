@@ -33,6 +33,12 @@
  *                                folder of the kit library as crest.png, and marked as his in the
  *                                file. A crest.png that is another picture is replaced only when
  *                                the call says `"replace": true` (his second click).
+ *   POST /__world/crest/put      `{ "club", "team", "name", "replace": false, "look": false }`: the
+ *                                same for one team of the button that puts every team's crest in
+ *                                (Samer, 10 Dec 2026). A team it passes over is an answer that says
+ *                                why (`CrestPut`), not an error: another crest.png is replaced only
+ *                                with `"replace": true`, a crest the kit maker says to look at goes
+ *                                in only with `"look": true`.
  *
  * A reading is the one thing here that reaches the network, and this server does not do it
  * itself: it starts the scraper (tools/scraper), which asks one page at a time, obeys
@@ -44,7 +50,7 @@
  * The built desktop app has no world database yet: that takes a Rust command of its own.
  * `reference/` is only ever read. What is written is the world database, and by the scraper
  * what it keeps next to it (the pages, the bundles, the snapshots, the crests); and, on
- * Samer's click, a club's crest.png in the kit library.
+ * Samer's click (or his button for every team), a club's crest.png in the kit library.
  */
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
@@ -52,12 +58,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
-import { fcIndex, matchWorld, withMatches, type Db, type FcIndex, type WorldData } from '@compforge/engine';
+import { fcIndex, matchWorld, withMatches, type Db, type FcIndex, type WorldCrest, type WorldData } from '@compforge/engine';
 import {
   approveCrest, approveNationalCrest, crestPath, decideClub, isSnapshotId, isWorldTable, loadDbDir, matchWorldFile, readCrest, readCrestPicture, readCrests, readNationalCrest, readNationalCrests,
   readSnapshot, readWorld, WorldDbError, worldSnapshots,
 } from '@compforge/engine/node';
-import type { CrestInLibrary, CrestPictureAnswer, CrestsLoad, CrestUse } from '../src/workspace/kits.ts';
+import type { CrestInLibrary, CrestPictureAnswer, CrestPut, CrestsLoad, CrestUse } from '../src/workspace/kits.ts';
 import type { Decision, WorldLoad } from '../src/workspace/world.ts';
 import { libraryRoot, listLibrary, runTool } from './kits-data.ts';
 import { keepBundle, MAX_BUNDLE, parseReadingAsk, readingOffer, readings } from './readings.ts';
@@ -168,22 +174,28 @@ export function crestsAnswer(file: string): CrestsLoad {
   }
 }
 
-/** What a crest call has to say: a club of the world database and the team id CompForge made it as; to use it, the club's name and whether to replace. */
+/**
+ * What a crest call has to say: a club of the world database and the team id CompForge made it as; to use it, the club's
+ * name and whether to replace. `look`, for the button that puts every team's crest in: a crest the kit maker says to look
+ * at goes in too (Samer has seen it).
+ */
 export interface CrestAsk {
   club: string;
   team: number;
   name: string;
   replace: boolean;
+  look?: boolean;
 }
 
 export function parseCrestAsk(body: unknown): CrestAsk | { error: string } {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return { error: 'a crest is asked for as { "club": "...", "team": ... }' };
-  const { club, team, name, replace } = body as Record<string, unknown>;
+  const { club, team, name, replace, look } = body as Record<string, unknown>;
   if (typeof club !== 'string' || club === '' || club.length > 200) return { error: '"club" has to be the id of a club of the world database' };
   if (typeof team !== 'number' || !Number.isInteger(team) || team <= 0) return { error: '"team" has to be the team id of the club CompForge made' };
   if (name !== undefined && (typeof name !== 'string' || name.length > 200)) return { error: '"name" has to be the club\'s name' };
   if (replace !== undefined && typeof replace !== 'boolean') return { error: '"replace" is true or false' };
-  return { club, team, name: typeof name === 'string' ? name : String(team), replace: replace === true };
+  if (look !== undefined && typeof look !== 'boolean') return { error: '"look" is true or false' };
+  return { club, team, name: typeof name === 'string' ? name : String(team), replace: replace === true, ...(look === true ? { look: true } : {}) };
 }
 
 /** A club's crest.png in the kit library, when its folder has one: the folder's place and the file. */
@@ -259,49 +271,82 @@ export async function crestPictureAnswer(file: string, root: string, club: strin
 }
 
 /**
- * Samer's click on "Use it as its crest": the club's crest from Wikipedia into its folder of the
- * kit library as crest.png, and marked as his in the world database. A crest with no see-through
- * background goes in with the white around it cleared by the kit maker (Samer, 9 Dec 2026: "Clear
- * the background"). Refused, with nothing written: a crest the kit maker would refuse even so, and a
- * crest.png of another picture unless the call says to replace it (his second click). A crest.png that
- * is this picture already is only marked. The club's folder is made when it has none, as the library
- * makes one for every made club.
+ * One team's crest from Wikipedia into its folder of the kit library as crest.png, and marked as Samer's in the world
+ * database: what his click on "Use it as its crest" does, and what the button that puts every team's crest in does for
+ * each team (Samer, 10 Dec 2026). A crest with no see-through background goes in with the white around it cleared by the
+ * kit maker (Samer, 9 Dec 2026: "Clear the background"). Passed over, with nothing written, and the answer says why:
+ *
+ *   - a crest the world database has no picture of (`none`), or one the kit maker would refuse even so (`refused`);
+ *   - a crest.png of another picture, unless the call says to replace it (`other`; Samer, 10 Dec 2026: "One more button");
+ *   - a crest whose white was cleared and that the kit maker says to look at, unless the call says it was looked at
+ *     (`look`, with the cleared picture; Samer, 10 Dec 2026: "Show them, one button").
+ *
+ * A crest.png that is this picture already is only marked (`same`). The club's folder is made when it has none, as the
+ * library makes one for every made club. What is checked first is Claude's: another crest.png before a crest to look at,
+ * so that nothing of Samer's own is replaced on the word "Put these in too".
  */
-export async function useCrest(file: string, root: string, ask: CrestAsk, clear: ClearCrest = clearWithKitMaker): Promise<CrestUse | { error: string; status: number }> {
+export async function putCrest(file: string, root: string, ask: CrestAsk, clear: ClearCrest = clearWithKitMaker): Promise<CrestPut | { error: string; status: number }> {
   try {
     const club = readCrest(file, ask.club);
     const national = club === null ? readNationalCrest(file, ask.club) : null;
     const crest = club ?? national;
-    if (crest === null || crest.file === null || crest.sha256 === null) return { error: `The world database has no crest picture of ${ask.club}`, status: 404 };
-    if (crest.seeThrough === true && crest.note !== null) return { error: crest.note, status: 409 };
+    if (crest === null) return { outcome: 'none', why: 'no crest has been read for it from Wikipedia yet' };
+    if (crest.file === null || crest.sha256 === null) return { outcome: 'none', why: crest.note ?? 'its Wikipedia page gave none' };
+    if (crest.seeThrough === true && crest.note !== null) return { outcome: 'refused', why: crest.note };
     let bytes = readCrestPicture(file, crest);
+    let warnings: string[] = [];
     if (crest.seeThrough !== true) {
       const cleared = await clear(crestPath(file, crest));
-      if ('refused' in cleared) return { error: cleared.refused, status: 409 };
+      if ('refused' in cleared) return { outcome: 'refused', why: cleared.refused };
       bytes = cleared.bytes;
+      warnings = cleared.warnings;
     }
     const there = libraryCrest(root, ask.team) ?? libraryCrest(listLibrary(root, [{ team: ask.team, name: ask.name }]).root, ask.team);
     if (there === null) return { error: `The kit library has no folder for team ${ask.team}`, status: 500 };
     const place = `${there.folder}/crest.png`;
+    const sha256 = crest.sha256;
+    const approve = (): WorldCrest => (national !== null ? approveNationalCrest(file, ask.club, sha256) : approveCrest(file, ask.club, sha256));
     const before = compared(there.file, bytes);
-    if (before === 'other' && !ask.replace) {
-      return { error: `${place} is there already, and it is another picture. Only a second click puts the crest from Wikipedia in its place.`, status: 409 };
+    if (before === 'same') return { outcome: 'same', place, crest: approve() };
+    if (before === 'other' && !ask.replace) return { outcome: 'other', place };
+    if (warnings.length > 0 && ask.look !== true) return { outcome: 'look', warnings, picture: bytes.toString('base64') };
+    // Written whole or not at all: the kit maker never finds half a crest.
+    const part = `${there.file}.part`;
+    try {
+      writeFileSync(part, bytes);
+      renameSync(part, there.file);
+    } finally {
+      rmSync(part, { force: true });
     }
-    if (before !== 'same') {
-      // Written whole or not at all: the kit maker never finds half a crest.
-      const part = `${there.file}.part`;
-      try {
-        writeFileSync(part, bytes);
-        renameSync(part, there.file);
-      } finally {
-        rmSync(part, { force: true });
-      }
-    }
-    const approved = national !== null ? approveNationalCrest(file, ask.club, crest.sha256) : approveCrest(file, ask.club, crest.sha256);
-    return { place, replaced: before === 'other', crest: approved };
+    return { outcome: 'in', place, replaced: before === 'other', cleared: crest.seeThrough !== true, crest: approve() };
   } catch (e) {
     if (e instanceof WorldDbError) return { error: e.message, status: 409 };
     throw e;
+  }
+}
+
+/**
+ * Samer's click on "Use it as its crest": `putCrest` for one team he has looked at, so a crest the kit maker says to look
+ * at goes in. What it passes over is refused with nothing written, in the words it always had: a crest.png of another
+ * picture is replaced only when the call says so (his second click).
+ */
+export async function useCrest(file: string, root: string, ask: CrestAsk, clear: ClearCrest = clearWithKitMaker): Promise<CrestUse | { error: string; status: number }> {
+  const put = await putCrest(file, root, { ...ask, look: true }, clear);
+  if ('error' in put) return put;
+  switch (put.outcome) {
+    case 'in':
+      return { place: put.place, replaced: put.replaced, crest: put.crest };
+    case 'same':
+      return { place: put.place, replaced: false, crest: put.crest };
+    case 'other':
+      return { error: `${put.place} is there already, and it is another picture. Only a second click puts the crest from Wikipedia in its place.`, status: 409 };
+    case 'refused':
+      return { error: put.why, status: 409 };
+    case 'look':
+      // Not with `look` set: kept for the switch to say every answer.
+      return { error: put.warnings.join(' '), status: 409 };
+    case 'none':
+      return { error: `The world database has no crest picture of ${ask.club}`, status: 404 };
   }
 }
 
@@ -421,15 +466,17 @@ export function worldData(): Plugin {
           }
         }
 
-        if ((parts.length === 1 && parts[0] === 'crest') || (parts.length === 2 && parts[0] === 'crest' && parts[1] === 'use')) {
+        if ((parts.length === 1 && parts[0] === 'crest') || (parts.length === 2 && parts[0] === 'crest' && (parts[1] === 'use' || parts[1] === 'put'))) {
           if (req.method !== 'POST') return say(405, 'a crest is asked for with POST');
           if (foreign) return say(403, 'crests are handed to the app only');
-          const using = parts.length === 2;
+          const how = parts[1];
           jsonBody(req, MAX_BODY).then((body) => {
             const asked = parseCrestAsk(body);
             if ('error' in asked) return say(400, asked.error);
-            return (using ? useCrest(worldFile(), libraryRoot(), asked) : crestPictureAnswer(worldFile(), libraryRoot(), asked.club, asked.team))
-              .then((answer) => ('error' in answer ? say(answer.status, answer.error) : json(answer)));
+            const answer: Promise<CrestPictureAnswer | CrestUse | CrestPut | { error: string; status: number }> = how === 'use'
+              ? useCrest(worldFile(), libraryRoot(), asked)
+              : how === 'put' ? putCrest(worldFile(), libraryRoot(), asked) : crestPictureAnswer(worldFile(), libraryRoot(), asked.club, asked.team);
+            return answer.then((a) => ('error' in a ? say(a.status, a.error) : json(a)));
           }).catch((e: unknown) => say((e as { status?: number }).status ?? 500, e instanceof Error ? e.message : String(e)));
           return undefined;
         }
