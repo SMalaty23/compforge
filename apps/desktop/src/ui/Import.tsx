@@ -20,6 +20,7 @@ import { applyImport, planImport, type ImportDraft, type ImportPlan } from '../p
 import { builderHref, importHref, worldHref } from '../router.ts';
 import type { Decision, WorldLoad } from '../workspace/world.ts';
 import { Dotted } from './bits.tsx';
+import { LimitMeters } from './Limits.tsx';
 import { MakeClubsPanel } from './MakeClubs.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
 import { NO_UPDATES, UpdatesPanel, type UpdatesUi } from './Updates.tsx';
@@ -190,16 +191,17 @@ export function BudgetPanel({ budget }: { budget: Budget }): ReactNode {
           <p className="meter-note">
             {league.over
               ? `A league of the game holds ${fmt(league.limit)} clubs at most: this one has ${fmt(league.clubs - league.limit)} too many.`
-              : `A league of the game holds ${fmt(league.limit)} clubs at most. It is the one hard limit that is known.`}
+              : `A league of the game holds ${fmt(league.limit)} clubs at most.`}
           </p>
         </div>
       )}
+      <LimitMeters meters={budget.limits} />
       <dl className="budget-counters">
         {budget.counters.map((c) => <Counter key={c.key} counter={c} />)}
       </dl>
       <p className="meter-note">
-        What the game holds now, with your project in it. Where a limit is not known nothing is held back:
-        when a test in the game finds one, it goes into limits.json and shows here.
+        The database, with your project in it. How many leagues and teams the game holds is not known, so nothing is held back for them:
+        when a test in the game finds a limit, it goes into limits.json and shows here.
       </p>
     </section>
   );

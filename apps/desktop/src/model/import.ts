@@ -10,13 +10,14 @@
  */
 import {
   countMatches, DEFAULT_LIMITS, finalOrder, lastFinishedSeason, latestSeason, LEVEL, nodePath, setting, toInt,
-  type Limits, type MatchCounts, type MatchStatus, type WorldClub, type WorldCompetition, type WorldCountry, type WorldData, type WorldFormat,
+  type GameLimit, type Limits, type MatchCounts, type MatchStatus, type WorldClub, type WorldCompetition, type WorldCountry, type WorldData, type WorldFormat,
   type WorldKind, type WorldSeason, type WorldTableRow,
 } from '@compforge/engine';
 import { leagueLines } from '../project/league.ts';
 import type { Working } from '../project/working.ts';
 import { cached, type Ctx } from './context.ts';
 import { fold, plural } from './format.ts';
+import { limitMeters, limitsAdded, type LimitMeter } from './limits.ts';
 import { dbNationName, leagueName, teamName } from './names.ts';
 
 // ---------------------------------------------------------------------------
@@ -158,9 +159,9 @@ export interface ImportClub {
   made: { teamId: number; like: GameClub } | null;
 }
 
-/** How much of the game a thing takes: what it held when it was loaded, what the project added, and the most it takes. */
+/** How much of the game's database a thing takes: what it held when it was loaded, what the project added, and the most it takes. */
 export interface BudgetCounter {
-  key: 'leagues' | 'teams' | 'competitions' | 'objects';
+  key: 'leagues' | 'teams';
   label: string;
   stock: number;
   yours: number;
@@ -169,9 +170,12 @@ export interface BudgetCounter {
 }
 
 export interface Budget {
-  /** The open competition's clubs against the one limit that is known: clubs in one league. */
+  /** The open competition's clubs against the limit of clubs in one league. */
   league: { clubs: number; limit: number; over: boolean } | null;
+  /** The database: leagues and teams, whose limits nobody knows yet. */
   counters: BudgetCounter[];
+  /** FC 27's compdata limits (the engine's limits.ts), with the project in the game. */
+  limits: LimitMeter[];
   /** Clubs of the open competition that are not in the game and are not made yet. */
   toMake: number;
   /** Clubs of it that CompForge makes (CLAUDE.md section 4B). */
@@ -210,18 +214,17 @@ export interface ProjectAdds {
   leagues: number;
   /** Clubs it makes (CLAUDE.md section 4B). */
   teams: number;
-  competitions: number;
-  objects: number;
+  /** What it adds to each of FC 27's compdata limits: fewer than nothing where it takes more out than it puts in. */
+  limits: Readonly<Partial<Record<GameLimit, number>>>;
 }
 
-export const NOTHING_ADDED: ProjectAdds = { leagues: 0, teams: 0, competitions: 0, objects: 0 };
+export const NOTHING_ADDED: ProjectAdds = { leagues: 0, teams: 0, limits: {} };
 
-export function projectAdds(working: Pick<Working, 'leagues' | 'clubs' | 'designs' | 'added'>): ProjectAdds {
+export function projectAdds(working: Pick<Working, 'leagues' | 'clubs' | 'limits' | 'stockLimits'>): ProjectAdds {
   return {
     leagues: working.leagues.filter((l) => l.error === null).length,
     teams: working.clubs.filter((c) => c.error === null).length,
-    competitions: working.designs.reduce((n, d) => n + d.paths.length, 0),
-    objects: working.added.find((a) => a.file === 'compobj')?.lines ?? 0,
+    limits: limitsAdded(working.limits, working.stockLimits),
   };
 }
 
@@ -324,14 +327,6 @@ function clubRow(ctx: Ctx, club: WorldClub, lastPlace: number | null, made: Made
   };
 }
 
-function countObjects(ctx: Ctx): { competitions: number; objects: number } {
-  return cached(ctx, 'import:objects', () => {
-    let competitions = 0;
-    for (const node of ctx.model.nodes.values()) if (node.level === LEVEL.COMP || node.level === LEVEL.SPECIAL) competitions++;
-    return { competitions, objects: ctx.model.nodes.size };
-  });
-}
-
 /**
  * The game budget for one competition of the world database. `ctx` is the working data: the
  * game with the project in it. `made` is how many of the competition's clubs CompForge makes.
@@ -339,16 +334,14 @@ function countObjects(ctx: Ctx): { competitions: number; objects: number } {
 export function budgetOf(
   ctx: Ctx, competition: Pick<ImportCompetition, 'kind' | 'clubs' | 'counts'>, adds: ProjectAdds, limits: Readonly<Limits> = DEFAULT_LIMITS, made = 0,
 ): Budget {
-  const { competitions, objects } = countObjects(ctx);
   const limit = limits.maxTeamsPerLeague;
   return {
     league: competition.kind === 'league' && limit !== null ? { clubs: competition.clubs, limit, over: competition.clubs > limit } : null,
     counters: [
       { key: 'leagues', label: 'Leagues in the database', stock: ctx.leagues.size - adds.leagues, yours: adds.leagues, limit: limits.maxLeagues },
       { key: 'teams', label: 'Teams in the database', stock: ctx.teams.size - adds.teams, yours: adds.teams, limit: limits.maxTeams },
-      { key: 'competitions', label: 'Competitions', stock: competitions - adds.competitions, yours: adds.competitions, limit: limits.maxCompetitions },
-      { key: 'objects', label: 'Objects in compobj', stock: objects - adds.objects, yours: adds.objects, limit: limits.maxCompobjRows },
     ],
+    limits: cached(ctx, `import:limits:${JSON.stringify(adds.limits)}:${JSON.stringify(limits.game)}`, () => limitMeters(ctx.model, adds.limits, limits)),
     toMake: Math.max(0, competition.counts.missing - made),
     made,
     toReview: competition.counts.review + competition.counts.unmatched,

@@ -1,0 +1,105 @@
+/* FC 27's compdata limits as meters (ui/Limits.tsx): the game budget on Import, and the Export panel. */
+
+.limits {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.limits-title {
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.2px;
+}
+
+.limit-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px 18px;
+}
+
+.limit-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.limit-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+}
+
+.limit-label {
+  font-size: 13px;
+  color: var(--ink-soft);
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.limit-reading {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 0 6px;
+}
+
+.limit-count {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.limit-count b {
+  font-family: var(--font-title);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.limit-yours {
+  color: var(--coral-soft);
+}
+
+.limit-words {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.limit-meter.is-close .meter-bar > span {
+  background: var(--amber);
+}
+
+.limit-meter.is-close .limit-words,
+.limit-meter.is-close .limit-count b {
+  color: var(--amber);
+}
+
+.limit-meter.is-over .meter-bar > span {
+  background: var(--zone-releg);
+}
+
+.limit-meter.is-over .limit-words,
+.limit-meter.is-over .limit-count b {
+  color: #ff8b8e;
+}
+
+.export-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.export-limits .limit-list {
+  grid-template-columns: 1fr;
+}

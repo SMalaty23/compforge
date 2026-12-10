@@ -75,10 +75,15 @@ describe('Import screen', () => {
   it('shows the game budget of the open league', () => {
     const page = text('#/import/AA');
     expect(page).toContain('Game budget Clubs in this league 3 of 64');
-    expect(page).toContain('A league of the game holds 64 clubs at most. It is the one hard limit that is known.');
+    expect(page).toContain('A league of the game holds 64 clubs at most.');
     expect(page).toContain(`Leagues in the database ${ctx.leagues.size} limit not known`);
     expect(page).toContain(`Teams in the database ${ctx.teams.size} limit not known`);
-    expect(page).toContain(`Objects in compobj ${ctx.model.nodes.size.toLocaleString('en-GB')} limit not known`);
+    // FC 27's compdata limits (Live Editor's numbers for FC 27), with stock's four close ones amber.
+    expect(page).toContain(`Objects (compobj.txt) ${ctx.model.nodes.size.toLocaleString('en-GB')} of 2,500 575 left.`);
+    expect(page).toContain('Table places (standings.txt) 5,693 of 6,000 307 left: less than a tenth.');
+    expect(page).toContain('Not counted, because nobody knows what the game counts for them: fixtures (6,300), statistics (28,000), deep sim (50).');
+    expect(html('#/import/AA').match(/class="limit-meter is-close"/g)).toHaveLength(4);
+    expect(html('#/import/AA')).toMatch(/role="meter" aria-label="Table places \(standings\.txt\)" aria-valuemin="0" aria-valuemax="6000" aria-valuenow="5693"/);
     expect(html('#/import/AA')).toMatch(/role="meter" aria-label="Clubs in this league" aria-valuemin="0" aria-valuemax="64" aria-valuenow="3"/);
     // A cup has clubs to look up, but the limit is about leagues.
     expect(text(importHref('AA', 'test:CUP'))).not.toContain('Clubs in this league');

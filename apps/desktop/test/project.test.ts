@@ -53,9 +53,17 @@ describe('a new design', () => {
     expect(working.designs.map((d) => [d.id, d.error])).toEqual(state.designs.map((d) => [d.id, null]));
     expect(working.designs.map((d) => d.path)).toEqual(state.designs.map(pathOf));
     expect(working.counts.errors).toBe(0);
-    // One warning for each competition: its name is not in the language database yet. The pre-season tournament has no name,
-    // as in stock, and the two cups that hang together are two competitions.
-    expect(working.issues.filter((i) => i.sev === 'warn').map((i) => i.code)).toEqual(Array.from({ length: 11 }, () => 'name.missing'));
+    // Twelve competitions on top of stock pass three of FC 27's limits: 116 competitions of 115, 6,351 table places of 6,000 and
+    // 689 board objectives of 670. Never held (Samer, 9 Dec 2026): a warning each, and the export raises them for Live Editor.
+    // Then one warning for each competition: its name is not in the language database yet. The pre-season tournament has no
+    // name, as in stock, and the two cups that hang together are two competitions.
+    expect(working.issues.filter((i) => i.sev === 'warn').map((i) => i.code)).toEqual([
+      'limit.game', 'limit.game', 'limit.game', ...Array.from({ length: 11 }, () => 'name.missing'),
+    ]);
+    expect(working.issues.filter((i) => i.code === 'limit.game').map((i) => i.msg.split(';')[0])).toEqual([
+      'compids.txt has 116 rows', 'standings.txt has 6,351 rows', 'objectives.txt has 689 rows',
+    ]);
+    expect(working.liveEditor).toMatchObject({ COMPAVGS: 120, STAGEADVANCE: 120, STANDINGS: 6360, OBJECTIVES: 690, SETTINGS: 5500 });
     expect(working.files).not.toBeNull();
   });
 });
