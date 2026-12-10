@@ -54,9 +54,13 @@ ALIASES: dict[str, tuple[str, ...]] = {
 
 _HEADING = re.compile(r"<h([2-4])\b[^>]*>(.*?)</h\1>", re.IGNORECASE | re.DOTALL)
 _TAG = re.compile(r"<[^>]+>")
-_TOP_LINE = re.compile(r"^top[- ]level leagues?\b", re.IGNORECASE)
-#: Words that mark a women's league in a list's line or a league's name.
-_WOMEN = re.compile(r"\bwom[ae]n(?:'s)?\b|\bladies\b|\bfemenin|\bf[ée]minin|\bfrauen\b|\bputri\b", re.IGNORECASE)
+#: The line that names a country's top league. The lists write it "Top-level league:", "Top-level leagues:",
+#: "Top professional leagues:" (Mexico) and "League:" (San Marino).
+_TOP_LINE = re.compile(r"^(?:top(?:[- ]level| professional)?\s+)?leagues?\s*:", re.IGNORECASE)
+#: Words that mark a women's league in a league's name.
+_WOMEN = re.compile(r"\bwom[ae]n(?:'s)?\b|\bladies\b|\bfemenin|\bf[ée]minin|\bfrauen\b|\bputri\b|\bfemra\b", re.IGNORECASE)
+#: What a line says right after a league to mark it a women's one: "USL Super League (women)".
+_AFTER_WOMEN = re.compile(r"\s*\((?:women|female|ladies)\)", re.IGNORECASE)
 
 
 class FindError(Exception):
@@ -134,10 +138,32 @@ class ListedLeague:
     women: bool
 
 
+def _pieces(item: wiki.Node) -> list[tuple[wiki.Link, str]]:
+    """The article links of a list item in their order, each with the words that follow it up to the next link
+    ("Major League Soccer" with " (men), "). A list inside the item is left out: its items are read on their own."""
+    out: list[tuple[wiki.Link, str]] = []
+
+    def walk(node: wiki.Node) -> None:
+        for child in node.children:
+            if isinstance(child, str):
+                if out:
+                    out[-1] = (out[-1][0], out[-1][1] + child)
+            elif child._hidden() or child.tag in ("ul", "ol"):
+                continue
+            elif child.tag == "a" and wiki.links(child):
+                out.append((wiki.links(child)[0], ""))
+            else:
+                walk(child)
+
+    walk(item)
+    return out
+
+
 def top_leagues(section: str) -> list[ListedLeague]:
-    """The leagues the section's "Top-level league:" line names, in its order: each item of the line's own list
-    when it has one, else the line itself. A link to a language ("Arabic language") is not a league, and neither
-    is a red link (the wiki has no such article, so there is nothing to read)."""
+    """The leagues the section's top-league line names, in its order: the links of the line, or of each item of
+    its own list when it has one. A league is a women's one by its name or by "(women)" right after it. A link to a
+    language ("Arabic language") is not a league, and neither is a red link (the wiki has no such article, so there
+    is nothing to read)."""
     root = wiki.parse_html(section)
     line = next((li for li in root.find_all("li") if li.inside("table") is None and _TOP_LINE.match(li.line())), None)
     if line is None:
@@ -145,14 +171,11 @@ def top_leagues(section: str) -> list[ListedLeague]:
     items = [li for li in line.find_all("li")] or [line]
     out: list[ListedLeague] = []
     for item in items:
-        links = [link for link in wiki.links(item) if not link.title.endswith(" language")]
-        if not links:
-            continue
-        first = links[0]
-        if first.missing:
-            continue
-        words = item.line()
-        out.append(ListedLeague(title=first.title, text=first.text, women=bool(_WOMEN.search(words) or _WOMEN.search(first.title))))
+        for link, after in _pieces(item):
+            if link.missing or link.title.endswith(" language") or any(o.title == link.title for o in out):
+                continue
+            women = bool(_WOMEN.search(f"{link.title} {link.text}") or _AFTER_WOMEN.match(after))
+            out.append(ListedLeague(title=link.title, text=link.text, women=women))
     return out
 
 

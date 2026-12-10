@@ -165,6 +165,27 @@ class AppTest(unittest.TestCase):
         said = self.found(out)
         self.assertEqual(said["leagues"], [{"article": pages.LEAGUE, "name": pages.LEAGUE, "tier": 1, "tierSaid": False, "clubs": None, "via": "list"}])
 
+    def test_the_line_is_read_as_the_lists_write_it(self) -> None:
+        # One line with several leagues, each a women's one by its name or by "(women)" right after it (the USA, Canada,
+        # Austria); a line headed "Top professional leagues:" (Mexico) or "League:" (San Marino); and a red link.
+        one_line = section(
+            "Westland",
+            f"{pages.link('Westland Major League')} (men), {pages.link('Westland Women’s League', 'National Women’s League')} (women) "
+            f"and {pages.link('Westland Super League')} (women), {pages.link('Westland Frauen Liga')}",
+        )
+        self.assertEqual(
+            [(league.title, league.women) for league in finder.top_leagues(one_line)],
+            [("Westland Major League", False), ("Westland Women’s League", True), ("Westland Super League", True), ("Westland Frauen Liga", True)],
+        )
+        for label in ("Top professional leagues", "League", "Top-level leagues"):
+            text = pages.heading(2, "Eastland") + f"<ul><li>Football association: {pages.link('Eastland FA')}</li><li>{label}: {pages.link('Eastland League')} (men)</li></ul>"
+            self.assertEqual([league.title for league in finder.top_leagues(text)], ["Eastland League"], label)
+        # A line that is no league's: the association, a ranking.
+        text = pages.heading(2, "Eastland") + f"<ul><li>Football association: {pages.link('Eastland FA')}</li><li>League ranking: 4th</li></ul>"
+        self.assertEqual(finder.top_leagues(text), [])
+        red = pages.heading(2, "Eastland") + f"<ul><li>Top-level league: {pages.link('Eastland Premier', missing=True)}</li></ul>"
+        self.assertEqual(finder.top_leagues(red), [])
+
     def test_a_section_is_read_to_its_end_and_no_further(self) -> None:
         part = finder.country_section(self.uefa, "Northland")
         assert part is not None
