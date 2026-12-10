@@ -103,9 +103,10 @@ def clubs_of(conn: sqlite3.Connection, country_id: str) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def file_name(club_id: str, sha256: str) -> str:
-    """The name a club's crest is kept under: its id made safe for a file name, and the start of the picture's fingerprint."""
-    return f"{re.sub(r'[^A-Za-z0-9]+', '_', club_id).strip('_') or 'club'}-{sha256[:12]}.png"
+def file_name(club_id: str, sha256: str, ext: str = "png") -> str:
+    """The name a club's crest is kept under: its id made safe for a file name, and the start of the picture's fingerprint.
+    A JPEG (a national team's badge, which the Kits screen clears) ends in .jpg."""
+    return f"{re.sub(r'[^A-Za-z0-9]+', '_', club_id).strip('_') or 'club'}-{sha256[:12]}.{ext}"
 
 
 def _keep(folder: Path, name: str, data: bytes) -> None:
@@ -119,8 +120,9 @@ def _keep(folder: Path, name: str, data: bytes) -> None:
     os.replace(part, path)
 
 
-def _crest_of(club: sqlite3.Row, fetcher: Fetcher, folder: Path) -> tuple[Row | None, Outcome]:
-    """One club's crest: the row to write (None: nothing to write) and what happened."""
+def _crest_of(club: sqlite3.Row, fetcher: Fetcher, folder: Path, jpeg: bool = False) -> tuple[Row | None, Outcome]:
+    """One club's crest: the row to write (None: nothing to write) and what happened. With `jpeg` a crest that is a
+    JPEG photo is asked for too: a national team's badge, whose white the Kits screen clears (Samer, 9 Dec 2026)."""
     club_id, name, page_url = club["club_id"], club["name"], club["source_url"]
 
     def outcome(row: Row | None, said: str, usable: bool = False) -> tuple[Row | None, Outcome]:
@@ -170,13 +172,13 @@ def _crest_of(club: sqlite3.Row, fetcher: Fetcher, folder: Path) -> tuple[Row | 
     if picture is None:
         why = "; ".join(crest.passed) or "the page shows it in no size"
         return nothing(f"its crest ({crest.file}) is shown in no size that may be asked for: {why}", file_page=crest.page)
-    if picture.url.lower().endswith((".jpg", ".jpeg")):
+    if picture.url.lower().endswith((".jpg", ".jpeg")) and not jpeg:
         return nothing(
             f"its crest is a JPEG photo ({crest.file}), which has no see-through background; a crest texture needs one. It was not asked for",
             source=picture.url, file_page=crest.page,
         )
     try:
-        got = fetcher.get_file(picture.url, KINDS)
+        got = fetcher.get_file(picture.url, KINDS + (("image/jpeg",) if jpeg else ()))
     except NotCached:
         return outcome(None, f"its crest is not in the cache ({picture.url}), and this run asks the network for nothing")
     except Blocked:
@@ -191,7 +193,7 @@ def _crest_of(club: sqlite3.Row, fetcher: Fetcher, folder: Path) -> tuple[Row | 
         return nothing(f"what {picture.url} sent is not a crest: {e}", source=picture.url, file_page=crest.page)
 
     sha = hashlib.sha256(got.body).hexdigest()
-    name_on_disk = file_name(club_id, sha)
+    name_on_disk = file_name(club_id, sha, "jpg" if facts.format == "jpeg" else "png")
     _keep(folder, name_on_disk, got.body)
     refusal = facts.refusal()
     size = f"{facts.width} x {facts.height}"

@@ -210,7 +210,9 @@ describe('world.db: crests', () => {
   it('makes a path only out of what the scraper writes', () => {
     const file = withCrests();
     expect(crestPath(file, { file: FILE })).toBe(path.join(path.dirname(file), 'crests', `test_harbour-${SHA.slice(0, 12)}.png`));
-    for (const bad of [null, '../world.db', 'crests/../world.db', 'crests/a.png', `snapshots/test_harbour-${SHA.slice(0, 12)}.png`, `/crests/x-${SHA.slice(0, 12)}.png`, 'crests\\x-' + SHA.slice(0, 12) + '.png']) {
+    // A national team's badge that is a JPEG photo is kept as a .jpg (Samer, 9 Dec 2026: its white is cleared on the Kits screen).
+    expect(crestPath(file, { file: `crests/wikipedia_Q1-${SHA.slice(0, 12)}.jpg` })).toBe(path.join(path.dirname(file), 'crests', `wikipedia_Q1-${SHA.slice(0, 12)}.jpg`));
+    for (const bad of [null, '../world.db', 'crests/../world.db', 'crests/a.png', `snapshots/test_harbour-${SHA.slice(0, 12)}.png`, `/crests/x-${SHA.slice(0, 12)}.png`, 'crests\\x-' + SHA.slice(0, 12) + '.png', `crests/x-${SHA.slice(0, 12)}.jpeg`, `crests/x-${SHA.slice(0, 12)}.gif`]) {
       expect(() => crestPath(file, { file: bad }), String(bad)).toThrow(WorldDbError);
     }
   });

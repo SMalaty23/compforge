@@ -365,7 +365,7 @@ export function matchWorldFile(file: string, db: Db): { world: WorldData; saved:
 /** The folder next to a world database that holds the crests the scraper read (its crests.py). */
 export const CRESTS_FOLDER = 'crests';
 /** How the scraper names a crest's file: the club, then the start of the picture's fingerprint. */
-const CREST_FILE = /^crests\/[A-Za-z0-9_]+-[0-9a-f]{12}\.png$/;
+const CREST_FILE = /^crests\/[A-Za-z0-9_]+-[0-9a-f]{12}\.(png|jpg)$/;
 
 function crestOf(r: Row): WorldCrest {
   return {
@@ -403,7 +403,8 @@ export function readCrest(file: string, clubId: string): WorldCrest | null {
 
 /**
  * The file of a crest's picture on disk, next to the database. Only a path the scraper writes is
- * made into one (`crests/<club>-<fingerprint>.png`): anything else in the column is refused.
+ * made into one (`crests/<club>-<fingerprint>.png`, or `.jpg` for a national team's badge that is a
+ * JPEG photo, whose white the Kits screen clears): anything else in the column is refused.
  */
 export function crestPath(file: string, crest: Pick<WorldCrest, 'file'>): string {
   if (crest.file === null || !CREST_FILE.test(crest.file)) throw new WorldDbError(`"${crest.file}" is not where the scraper keeps a crest`);

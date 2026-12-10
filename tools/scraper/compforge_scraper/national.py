@@ -221,7 +221,7 @@ def read_national_teams(teams: list[SeedTeam], fetcher: Fetcher, db_path: str | 
         )
         players = _rows_of(national)
         report.teams.append((row, players))
-        crest_row, crest_said = crest_reader._crest_of({"club_id": team_id, "name": team.name, "source_url": url}, fetcher, folder)
+        crest_row, crest_said = crest_reader._crest_of({"club_id": team_id, "name": team.name, "source_url": url}, fetcher, folder, jpeg=True)
         if crest_row is not None:
             report.crests.append(crest_row)
         listed = f"{len(national.squad)} called up last, {len(national.recent)} more in the last twelve months" if players else "no list of players on its article"
