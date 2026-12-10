@@ -82,8 +82,21 @@ def recent_table(rows: list[tuple[str, str, str, str, int, str, str, str, str]])
     return f'<table class="sortable wikitable plainrowheaders"><tbody>{head}{body}</tbody></table>'
 
 
+def _ranked(box: str) -> str:
+    """An infobox with FIFA's ranking under it, then the Elo ranking, whose rows have the same names."""
+    rows = "".join(
+        f'<tr><th colspan="2" class="infobox-header">{title}</th></tr>'
+        + "".join(f'<tr><th scope="row" class="infobox-label">{label}</th><td class="infobox-data">{value}</td></tr>' for label, value in values)
+        for title, values in [
+            ("FIFA ranking", [("Current", '18 <span style="font-size:smaller;">(25 November 2026)</span>'), ("Highest", "12 (January 2026)")]),
+            ("Elo ranking", [("Current", "30 (1 December 2026)")]),
+        ]
+    )
+    return box.replace("</tbody></table>", rows + "</tbody></table>", 1)
+
+
 def testland_page(with_list: bool = True) -> str:
-    box = pages.infobox(
+    box = _ranked(pages.infobox(
         "Testland",
         [
             ("Nickname(s)", "<i>The Gulls</i>"),
@@ -94,7 +107,7 @@ def testland_page(with_list: bool = True) -> str:
             ("Captain", pages.link("Adam Keeper")),
             ("FIFA code", "TLD"),
         ],
-    )
+    ))
     players: list[Player] = [
         ("1", "GK", pages.link("Adam Keeper") + " (captain)", "16 November 1999", "1999-11-16", 27, "6", "0", _club("Testland", "Harbour City F.C.", "Harbour City")),
         ("4", "DF", pages.link("Ben Stopper (footballer)", "Ben Stopper"), "20 June 1991", "1991-06-20", 35, "108", "2", _club("Northland", "Northgate United", "Northgate")),
@@ -142,6 +155,8 @@ class ReadNationalTest(unittest.TestCase):
         page = wiki.read_national(testland_page())
         assert page is not None
         self.assertEqual((page.facts.item, page.name, page.fifa_code, page.confederation, page.zone), ("Q9100001", "Testland", "TLD", "CAF", "WAFU"))
+        # FIFA's place, not the Elo ranking's "Current" below it.
+        self.assertEqual((page.fifa_rank, page.captain), (18, "Adam Keeper"))
         self.assertEqual(
             [(p.name, p.article, p.number, p.position, p.born, p.caps, p.goals, p.club, p.club_article) for p in page.squad],
             [
@@ -226,8 +241,8 @@ class NationalCommandTest(unittest.TestCase):
         code, out, err = self.run_cli("national", "all", "--seed", self.seed)
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(
-            self.query("SELECT team_id, country_id, name, fifa_code, confederation, zone, source_id FROM national_teams ORDER BY team_id"),
-            [(TESTLAND, "TL", "Testland", "TLD", "CAF", "WAFU", "Q9100001"), (NORTHLAND, "NO", "Northland", "NLD", "UEFA", None, "Q9100002")],
+            self.query("SELECT team_id, country_id, name, fifa_code, confederation, zone, source_id, fifa_rank, captain FROM national_teams ORDER BY team_id"),
+            [(TESTLAND, "TL", "Testland", "TLD", "CAF", "WAFU", "Q9100001", 18, "Adam Keeper"), (NORTHLAND, "NO", "Northland", "NLD", "UEFA", None, "Q9100002", None, None)],
         )
         self.assertEqual(
             self.query("SELECT listed, called, name, number, position, born, caps, goals, club, club_article, source_id FROM national_squads ORDER BY listed"),
@@ -299,6 +314,25 @@ class SchemaTest(unittest.TestCase):
                 tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
                 self.assertTrue({"national_teams", "national_squads", "national_assets"} <= tables)
                 self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 5)
+            finally:
+                conn.close()
+
+    def test_a_national_teams_table_without_rank_and_captain_gets_them(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "world.db"
+            conn = db.connect(path)
+            conn.close()
+            conn = sqlite3.connect(path)
+            conn.execute("DROP TABLE national_assets")
+            conn.execute("DROP TABLE national_squads")
+            conn.execute("DROP TABLE national_teams")
+            conn.execute("CREATE TABLE national_teams (team_id TEXT PRIMARY KEY, country_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, fifa_code TEXT, confederation TEXT, zone TEXT, source TEXT NOT NULL, source_id TEXT NOT NULL, source_url TEXT) WITHOUT ROWID")
+            conn.commit()
+            conn.close()
+            conn = db.connect(path)
+            try:
+                columns = [row[1] for row in conn.execute("PRAGMA table_info(national_teams)")]
+                self.assertEqual(columns[-2:], ["fifa_rank", "captain"])
             finally:
                 conn.close()
 

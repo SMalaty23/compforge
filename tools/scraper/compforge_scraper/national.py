@@ -114,6 +114,8 @@ class TeamRow:
     zone: str | None
     source_id: str
     source_url: str
+    fifa_rank: int | None = None
+    captain: str | None = None
 
 
 @dataclass(frozen=True)
@@ -212,7 +214,7 @@ def read_national_teams(teams: list[SeedTeam], fetcher: Fetcher, db_path: str | 
         row = TeamRow(
             team_id=team_id, country_id=team.country, country_name=team.name, confederation_of_country=team.confederation,
             name=team.name, fifa_code=national.fifa_code, confederation=national.confederation or team.confederation, zone=national.zone,
-            source_id=facts.item or f"title:{facts.title}", source_url=wiki.url_for(facts.title),
+            source_id=facts.item or f"title:{facts.title}", source_url=wiki.url_for(facts.title), fifa_rank=national.fifa_rank, captain=national.captain,
         )
         players = _rows_of(national)
         report.teams.append((row, players))
@@ -241,13 +243,17 @@ def write_national(conn: sqlite3.Connection, report: Report) -> None:
                 conn.execute("DELETE FROM national_teams WHERE team_id = ?", (old,))
             conn.execute(
                 """
-                INSERT INTO national_teams (team_id, country_id, name, fifa_code, confederation, zone, source, source_id, source_url)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO national_teams (team_id, country_id, name, fifa_code, confederation, zone, source, source_id, source_url, fifa_rank, captain)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (team_id) DO UPDATE SET
                   country_id = excluded.country_id, name = excluded.name, fifa_code = excluded.fifa_code, confederation = excluded.confederation,
-                  zone = excluded.zone, source = excluded.source, source_id = excluded.source_id, source_url = excluded.source_url
+                  zone = excluded.zone, source = excluded.source, source_id = excluded.source_id, source_url = excluded.source_url,
+                  fifa_rank = excluded.fifa_rank, captain = excluded.captain
                 """,
-                (team.team_id, team.country_id, team.name, team.fifa_code, team.confederation, team.zone, SOURCE, team.source_id, team.source_url),
+                (
+                    team.team_id, team.country_id, team.name, team.fifa_code, team.confederation, team.zone, SOURCE, team.source_id, team.source_url,
+                    team.fifa_rank, team.captain,
+                ),
             )
             if players is None:
                 continue

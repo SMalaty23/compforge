@@ -191,9 +191,12 @@ function readNational(db: DatabaseSync): WorldNationalTeam[] {
     });
     squads.set(String(r.team_id), list);
   }
-  return all(db, 'SELECT team_id, country_id, name, fifa_code, confederation, zone, source_url FROM national_teams ORDER BY name, team_id').map((r) => ({
+  // The rank and the captain came a little after the table itself: a file without them says nothing about either.
+  const columns = new Set(all(db, 'PRAGMA table_info(national_teams)').map((r) => String(r.name)));
+  const more = columns.has('fifa_rank') && columns.has('captain') ? 'fifa_rank, captain' : 'NULL AS fifa_rank, NULL AS captain';
+  return all(db, `SELECT team_id, country_id, name, fifa_code, confederation, zone, source_url, ${more} FROM national_teams ORDER BY name, team_id`).map((r) => ({
     id: String(r.team_id), countryId: String(r.country_id), name: String(r.name), fifaCode: text(r.fifa_code), confederation: text(r.confederation),
-    zone: text(r.zone), url: text(r.source_url), squad: squads.get(String(r.team_id)) ?? [],
+    zone: text(r.zone), url: text(r.source_url), fifaRank: num(r.fifa_rank), captain: text(r.captain), squad: squads.get(String(r.team_id)) ?? [],
   }));
 }
 

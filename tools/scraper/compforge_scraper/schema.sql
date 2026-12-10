@@ -211,6 +211,10 @@ CREATE TABLE IF NOT EXISTS national_teams (
   source        TEXT NOT NULL,
   source_id     TEXT NOT NULL,
   source_url    TEXT,
+  -- Its place in FIFA's ranking as the infobox gives it ("Current"), and the captain it names. Last, because
+  -- a file made before them gets them added at the end of the table (db.py).
+  fifa_rank     INTEGER,
+  captain       TEXT,
   UNIQUE (source, source_id)
 ) WITHOUT ROWID;
 

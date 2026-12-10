@@ -195,6 +195,10 @@ export interface WorldNationalTeam {
   confederation: string | null;
   zone: string | null;
   url: string | null;
+  /** Its place in FIFA's ranking as the infobox gives it now. The game keeps a national team's place in league 78's table (`currenttableposition`). */
+  fifaRank: number | null;
+  /** The captain the infobox names. */
+  captain: string | null;
   /** The players called up last, then the others called up in the last twelve months, in the article's order. Empty when it lists none. */
   squad: WorldNationalPlayer[];
 }

@@ -1002,6 +1002,9 @@ class NationalPage:
     #: The confederation and the regional union, as the infobox names them before their brackets: "CAF", "WAFU".
     confederation: str | None
     zone: str | None
+    #: Its place in FIFA's ranking as the infobox gives it now ("Current" under "FIFA ranking"), and its captain.
+    fifa_rank: int | None = None
+    captain: str | None = None
     #: The players called up last, in the page's order. Empty when the page has no such list.
     squad: tuple[NationalPlayer, ...] = ()
     #: The others called up in the last twelve months ("Recent call-ups"), in the page's order.
@@ -1110,6 +1113,7 @@ def read_national(text: str) -> NationalPage | None:
     code = box.words("fifa code") if box is not None else None
     code = code.strip().upper() if code is not None and re.fullmatch(r"\s*[A-Za-z]{3}\s*", code) else None
     part = _national_part(text)
+    captain = _before_bracket(box.first_line("captain")) if box is not None else None
     return NationalPage(
         facts=facts,
         name=(box.title.strip() or None) if box is not None else None,
@@ -1118,7 +1122,27 @@ def read_national(text: str) -> NationalPage | None:
         zone=_before_bracket(box.words("sub-confederation")) if box is not None else None,
         squad=read_national_squad(part),
         recent=read_national_squad(part, "recent call-ups"),
+        fifa_rank=_fifa_rank(box),
+        captain=captain if captain is not None and 0 < len(captain) <= 80 else None,
     )
+
+
+def _fifa_rank(box: Infobox | None) -> int | None:
+    """The place under "FIFA ranking" that the infobox calls "Current". The Elo ranking below it has rows of the same
+    names, so the rows are read in their order and only the FIFA part counts."""
+    if box is None or box.table is None:
+        return None
+    under_fifa = False
+    for row in box.table.find_all("tr"):
+        if row.inside("table") is not box.table:
+            continue
+        cells = [c for c in row.elements() if c.tag in ("th", "td")]
+        if len(cells) == 1:
+            under_fifa = _label(cells[0].line()) == "fifa ranking"
+        elif under_fifa and len(cells) == 2 and _label(cells[0].line()) == "current":
+            found = re.match(r"\s*(\d{1,3})\b", cells[1].line())
+            return int(found.group(1)) if found else None
+    return None
 
 
 def _national_part(text: str) -> str:

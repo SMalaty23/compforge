@@ -44,6 +44,8 @@ def schema_sql() -> str:
 ADDED_COLUMNS = (
     ("clubs", "kit_maker", "TEXT"),
     ("clubs", "sponsor", "TEXT"),
+    ("national_teams", "fifa_rank", "INTEGER"),
+    ("national_teams", "captain", "TEXT"),
 )
 
 
