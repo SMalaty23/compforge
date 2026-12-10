@@ -30,10 +30,13 @@
  */
 import { addClub, clubSquad, missingClubTables, type ClubPlayerSpec, type ClubSpec, type SquadGroup, positionGroup } from './club.ts';
 import { columnIndex, replaceTables, stringText, type Db, type Table } from './db.ts';
+import { addRows } from './edit.ts';
 import { FIFA_TO_ISO } from './fifa.ts';
 import type { ClubKits } from './kits.ts';
 import { addPool } from './pool.ts';
+import { setting, slotCount, type Model } from './model.ts';
 import { BIRTHDATE_DAY_ZERO } from './ratings.ts';
+import { LEVEL } from './schema.ts';
 import { layOverSquad, splitName, type ListedPlayer } from './squad.ts';
 import { plural, toInt } from './util.ts';
 import { clubNames, type ClubNames } from './worlddb/make.ts';
@@ -742,4 +745,72 @@ export function fifaCodeOf(db: Db, nation: number): string | null {
   // The game writes Curaçao as the Netherlands Antilles (AN); FIFA's code goes by its own, CW.
   const iso = found.iso === 'AN' ? 'CW' : found.iso;
   return Object.entries(FIFA_TO_ISO).find(([, country]) => country === iso)?.[0] ?? null;
+}
+
+// -- the international friendlies -----------------------------------------------------------------
+
+/**
+ * An international friendly and its places (Samer, 9 Dec 2026: "as we increase national teams int
+ * friendlies standings need to increase"). What the files say (CONFIRMED from data): stock has two
+ * competitions of `comp_type INTERFRIENDLY`, C900 for men and C901 for women (`is_women_competition
+ * true`), each one stage with one group that no task fills: the game puts the national teams in it
+ * itself (CLAUDE.md §4.5). Its group has a place for every national team of its kind: 51 for the 51
+ * men's teams of list 78 of teamnationlinks.txt, 18 for the 18 women's of list 2136.
+ */
+export interface FriendlyPlaces {
+  /** The competition and its one group, by their working ids. */
+  competition: number;
+  group: number;
+  women: boolean;
+  /** Its places (its rows of standings.txt) before and after `fitFriendlies`. */
+  before: number;
+  after: number;
+  /** The national teams of its kind in the database: the rows of that kind's list in teamnationlinks.txt. */
+  teams: number;
+}
+
+/** The list of national teams of one kind: the international league of leagues.txt for men, or for women. */
+function nationalList(db: Db, women: boolean): number | null {
+  const leagues = db.tables.get('leagues');
+  if (!leagues) return null;
+  const row = leagues.rows.find((r) => r[at(leagues, 'isinternationalleague')] === '1' && r[at(leagues, 'iswomencompetition')] === (women ? '1' : '0'));
+  return row ? toInt(row[at(leagues, 'leagueid')]) : null;
+}
+
+/** How many national teams of one kind the database has (stock: 51 men's, 18 women's). Null when its tables cannot say. */
+export function nationalTeamCount(db: Db, women: boolean): number | null {
+  const list = nationalList(db, women);
+  const links = db.tables.get('teamnationlinks');
+  if (list === null || !links) return null;
+  return links.rows.filter((r) => toInt(r[at(links, 'leagueid')]) === list).length;
+}
+
+/**
+ * The international friendlies of a model, each with how many places it has and how many it needs: one for every
+ * national team of its kind. A friendly that is not one stage with one group is passed over. Nothing is changed.
+ */
+export function friendlyPlaces(model: Model, db: Db): FriendlyPlaces[] {
+  const out: FriendlyPlaces[] = [];
+  for (const node of model.nodes.values()) {
+    if (node.level !== LEVEL.COMP || setting(model, node.id, 'comp_type') !== 'INTERFRIENDLY') continue;
+    const women = (setting(model, node.id, 'is_women_competition') ?? '').trim().toLowerCase() === 'true';
+    const teams = nationalTeamCount(db, women);
+    const groups = node.children.flatMap((stage) => model.nodes.get(stage)?.children ?? []).filter((g) => model.nodes.get(g)?.level === LEVEL.GROUP);
+    if (teams === null || node.children.length !== 1 || groups.length !== 1) continue;
+    const places = slotCount(model, groups[0]!);
+    out.push({ competition: node.id, group: groups[0]!, women, before: places, after: Math.max(places, teams), teams });
+  }
+  return out;
+}
+
+/**
+ * Gives every international friendly the places it is short of, one for each national team of its kind, after
+ * the ones it has (positions go on from its last). It never takes a place away. In place; returns what it did.
+ */
+export function fitFriendlies(model: Model, db: Db): FriendlyPlaces[] {
+  const fits = friendlyPlaces(model, db);
+  for (const f of fits) {
+    if (f.after > f.before) addRows(model, 'standings', Array.from({ length: f.after - f.before }, (_, i) => [f.group, f.before + i]));
+  }
+  return fits;
 }
