@@ -215,10 +215,11 @@ describe('making clubs', () => {
     // Player ids from 88151, one after another through all four squads.
     const players = clubs.flatMap((c) => c.spec.squad.map((p) => p.playerId));
     expect(players).toEqual(players.map((_, i) => 88151 + i));
-    // Everybody of a squad list is in under his own name; the club without a list keeps the like-club's players.
-    expect(clubs.map((c) => c.spec.squad.filter((p) => p.name !== undefined).length)).toEqual([16, 25, 20, 0]);
+    // Everybody of a squad list is in under his own name; where a list has nobody, and up to 27 players, a filler (Samer, 10 Dec 2026).
+    expect(clubs.map((c) => c.spec.squad.filter((p) => p.name !== undefined && !p.filler).length)).toEqual([16, 25, 20, 0]);
+    expect(clubs.map((c) => c.spec.squad.filter((p) => p.filler).length)).toEqual([11, 2, 7, 27]);
     expect(clubs[3]!.notes).toEqual([
-      `No squad list: all ${clubs[3]!.spec.squad.length} players are the like-club's, under their own names.`,
+      'No squad list: all 27 players are fillers, made-up players.',
       "The source gives no colours and no founding year for it: they are the like-club's.",
     ]);
     // They are no longer left out, and each took the place it finished in last season.

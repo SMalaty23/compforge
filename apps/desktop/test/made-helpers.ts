@@ -8,6 +8,7 @@
  *   20002 Delta Port           #0044aa
  *   20003 Canal Bank of Sinai  no colours in the source
  */
+import { clubSquad, type ClubPlayerSpec, type Db } from '@compforge/engine';
 import type { Ctx } from '../src/model/context.ts';
 import { makeClubs } from '../src/project/clubs.ts';
 import type { MadeClub, NationDesign, ProjectState } from '../src/project/design.ts';
@@ -56,4 +57,25 @@ export function clubOf(state: ProjectState, teamId: number): MadeClub {
   const club = clubsOf(state).find((c) => c.spec.teamId === teamId);
   if (!club) throw new Error(`no made club ${teamId}`);
   return club;
+}
+
+/**
+ * A project as it was made before fillers (Samer, 10 Dec 2026): a place a club's list has nobody for that the sheet needs is
+ * the like-club's player under his own name, and nothing past those places. Its players stay rated, as on 9 Dec 2026.
+ */
+export function beforeFillers(state: ProjectState, db: Db = clubWorkspace().db): ProjectState {
+  const old = (club: MadeClub): MadeClub => {
+    const needed = new Set(clubSquad(db, club.spec.like).filter((m) => m.needed).map((m) => m.playerId));
+    const firsts = new Set<number>();
+    const squad = club.spec.squad.flatMap((p): ClubPlayerSpec[] => {
+      const first = !firsts.has(p.like);
+      firsts.add(p.like);
+      if (!p.filler) return [p];
+      if (!first || !needed.has(p.like)) return [];
+      const { name: _n, nationality: _c, filler: _f, ...kept } = p;
+      return [kept];
+    });
+    return { ...club, spec: { ...club.spec, squad } };
+  };
+  return { ...state, designs: state.designs.map((d) => (d.clubs ? { ...d, clubs: d.clubs.map(old) } : d)) };
 }

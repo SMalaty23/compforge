@@ -27,8 +27,8 @@
  * world database. Pure: the world arrives as data, the game is the context every screen reads.
  */
 import {
-  ageOn, clubFromWorld, clubLeagueIds, columnIndex, fcNations, filledIn, FIRST_NEW_PLAYER_ID, FIRST_NEW_TEAM_ID, freeIds, latestSeason, leagueRatings, mappedTeam,
-  missingClubTables, modelPool, namesOfPlayers, POSITION_NAMES, rateSquad, squadPlaces, toInt, usedPlayerIds, usedTeamIds,
+  ageOn, clubFromWorld, clubLeagueIds, clubSquad, columnIndex, fcNations, filledIn, FILLER_CLUB_SIZE, fillSquad, FIRST_NEW_PLAYER_ID, FIRST_NEW_TEAM_ID, freeIds, latestSeason,
+  leagueRatings, mappedTeam, missingClubTables, modelPool, namesOfPlayers, plural, POSITION_NAMES, rateSquad, squadPlaces, toInt, usedPlayerIds, usedTeamIds,
   type ModelPool, type SquadPlace,
   type WorldClub, type WorldCompetition, type WorldData, type WorldSeason,
 } from '@compforge/engine';
@@ -36,6 +36,7 @@ import { cached, type Ctx } from '../model/context.ts';
 import { groupsInWords, lastTable } from '../model/import.ts';
 import { leagueName, teamName, text } from '../model/names.ts';
 import { madeClubsOf, updateDesign, type Design, type MadeClub, type ProjectState } from './design.ts';
+import { fillerNamer, fillerNamesInUse } from './fillers.ts';
 import { leagueIdOf } from './league.ts';
 import type { Working } from './working.ts';
 
@@ -95,9 +96,11 @@ export interface MadeRow {
   abbr3: string;
   /** The club of the game it is made like. */
   like: LikeChoice;
-  /** Its players: how many come from the squad list, and how many are the like-club's under their own names. */
+  /** Its players: how many come from the squad list, how many are fillers, and the rest are the like-club's under their own names. */
   players: number;
   listed: number;
+  /** Made-up players where its list has nobody (Samer, 10 Dec 2026). */
+  fillers: number;
   /** Where it finished last season as the project has it; null when the like-club's place stays. */
   lastPlace: number | null;
   /** The same as the world database has it today: its own place, or the place it takes. The two differ until the league is brought up to date. */
@@ -153,6 +156,24 @@ export interface ClubsPlan {
   levels: LevelChoice[];
   /** Made clubs whose players are not rated yet: copies of the like-club's, as every made club's were until 9 Dec 2026. */
   unrated: number;
+  /** The game's name of the league's country, whose fillers' names and nationality the clubs get; null when it is not known. */
+  country: string | null;
+  /** Made clubs that still have players of the like-club under their own names, or fewer than 27 players (`needsFillers`). */
+  toFill: number;
+}
+
+/**
+ * True when a made club still has a player of the like-club under his own name, or fewer than 27 players: a club made
+ * before fillers (Samer, 10 Dec 2026: "A button", `fillClubs`).
+ */
+export function needsFillers(club: MadeClub): boolean {
+  const squad = Array.isArray(club.spec.squad) ? club.spec.squad : [];
+  return squad.length < FILLER_CLUB_SIZE || squad.some((p) => p.name === undefined && !p.existing && !p.filler);
+}
+
+/** The nation of the country a design's league is played in, from the row CompForge writes for it (else the league of the game). */
+function countryOf(ctx: Ctx, working: Pick<Working, 'leagues'>, design: string, leagueId: number): number | null {
+  return working.leagues.find((l) => l.design === design)?.spec?.countryId ?? ctx.leagues.get(leagueId)?.countryId ?? null;
 }
 
 const byStrength = (a: LikeChoice, b: LikeChoice): number => (b.overall ?? -1) - (a.overall ?? -1) || a.id - b.id;
@@ -261,7 +282,7 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
     return {
       source: club.source, teamId: club.spec.teamId, name: club.names.full, abbr3: club.names.abbr3,
       like: { id: club.spec.like, name: teamName(ctx, club.spec.like), overall: ctx.teams.get(club.spec.like)?.overall ?? null },
-      players: squad.length, listed: squad.filter((p) => p.name !== undefined).length,
+      players: squad.length, listed: squad.filter((p) => p.name !== undefined && !p.filler).length, fillers: squad.filter((p) => p.filler).length,
       lastPlace: club.spec.lastPosition ?? null,
       lastInFile: lastOf.place.get(club.source) ?? null,
       lastOwn: lastOf.own.has(club.source),
@@ -283,6 +304,7 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
   const last = lastTable(comp);
   const levels = levelChoices(ctx, working);
   const levelNow = levelOf(ctx, working, design);
+  const country = countryOf(ctx, working, design.id, leagueId);
   return {
     design: design.id, leagueId,
     likeLeague: likeLeagueId === null ? null : { id: likeLeagueId, name: leagueName(ctx, likeLeagueId) },
@@ -294,6 +316,7 @@ export function planClubs(ctx: Ctx, state: ProjectState, world: WorldData, worki
     toMake, made, rivalChoices, lastFree: lastOf.free, toReview, choices,
     level: levelNow === null ? null : { ...(levels.find((l) => l.id === levelNow) ?? { id: levelNow, name: leagueName(ctx, levelNow), ratings: [] }), picked: design.level === levelNow },
     levels, unrated: mine.filter((c) => !isRated(c)).length,
+    country: country === null ? null : ctx.nations.get(country)?.name ?? null, toFill: mine.filter(needsFillers).length,
   };
 }
 
@@ -580,6 +603,8 @@ export type MakeResult =
     ok: true; state: ProjectState; made: number; failed: { name: string; why: string }[];
     /** Why the clubs that were made are not rated (their players are then copies of the like-club's), when they are not. */
     unrated?: string;
+    /** Fillers the clubs that were made got: made-up players where their lists have nobody, and up to 27 players. */
+    fillers: number;
   }
   | { ok: false; why: string };
 
@@ -631,8 +656,12 @@ export function makeClubs(
   const last = new Map((lastTable(comp)?.rows ?? []).map((r) => [r.clubId, r.position]));
   const others = otherTables(world, { state, design: design.id }, lastTable(comp)?.season.season ?? null);
   const nations = fcNations(ctx.db);
+  // Fillers where a list has nobody, up to 27 players, of the league's country (Samer, 10 Dec 2026).
+  const country = countryOf(ctx, working, design.id, leagueId);
+  const fillers = country === null ? undefined : { size: FILLER_CLUB_SIZE, nationality: country, name: fillerNamer(ctx, world, country, fillerNamesInUse(state)) };
   const made: MadeClub[] = [];
   const failed: { name: string; why: string }[] = [];
+  let filled = 0;
   for (const row of rows) {
     const club = byId.get(row.id);
     const like = likes.get(row.id) ?? row.like;
@@ -648,8 +677,10 @@ export function makeClubs(
       const draft = clubFromWorld(ctx.db, club, {
         teamId: teamIds[made.length]!, like, leagueId, tablePosition: row.place, nextPlayerId, takenAbbr3: taken, nations,
         ...(lastPosition !== undefined ? { lastPosition, champion: lastPosition === 1 } : {}),
+        ...(fillers ? { fillers } : {}),
       });
       taken.add(draft.names.abbr3);
+      filled += draft.fillers;
       made.push(inOrder({
         source: row.id, spec: draft.spec, ...(other ? { lastIn: other.design } : {}),
         // Who makes its kit and whose name is on its shirt, when the source says: kept so that an update can say what changed.
@@ -671,8 +702,89 @@ export function makeClubs(
   } as Design, made));
   // Their players are rated like the level at once (PLAYERS.md §4). The clubs made before keep theirs.
   const rated = rateClubs(ctx, next, working, design.id, madeNow);
-  if (!rated.ok) return { ok: true, state: next, made: made.length, failed, unrated: rated.why };
-  return { ok: true, state: rated.state, made: made.length, failed };
+  if (!rated.ok) return { ok: true, state: next, made: made.length, failed, unrated: rated.why, fillers: filled };
+  return { ok: true, state: rated.state, made: made.length, failed, fillers: filled };
+}
+
+export type FillResult =
+  | { ok: true; state: ProjectState; clubs: number; renamed: number; added: number; failed: string[]; unrated?: string }
+  | { ok: false; why: string };
+
+/** A made club's notes, with what said its players stood under the like-club's names taken out (they are fillers now). */
+const notesWithout = (notes: readonly string[]): string[] => notes.filter((n) => !/under (his|their) own names?/.test(n));
+
+/**
+ * Give fillers to made clubs that were made before them (Samer, 10 Dec 2026: "A button"): every club `only` names (all
+ * that need them, left out) that has a player of the like-club under his own name, or fewer than 27 players (`fillSquad`).
+ * Such a player is a filler now, with the same id, number, place, rating and model player, and a name and the country
+ * of the league; a squad below 27 gets more fillers, which are rated like the club's other players (`rateClubs`) when
+ * its players are rated. Nothing else of a club changes. Needs the squads.
+ */
+export function fillClubs(ctx: Ctx, state: ProjectState, world: WorldData, working: Pick<Working, 'leagues'>, designId: string, only?: ReadonlySet<string>): FillResult {
+  const design = state.designs.find((d) => d.id === designId);
+  const clubs = design?.clubs ?? [];
+  const todo = new Set(clubs.filter((c) => (only === undefined || only.has(c.source)) && needsFillers(c)).map((c) => c.source));
+  if (!design || todo.size === 0) return { ok: false, why: 'Every club made here has its fillers already.' };
+  const missing = missingClubTables(ctx.db);
+  if (missing.length > 0) {
+    return { ok: false, why: `Fillers are laid over the squad tables, and ${missing.map((m) => `${m}.txt`).join(', ')} ${missing.length === 1 ? 'is' : 'are'} not read yet.` };
+  }
+  const leagueId = leagueIdOf(design);
+  const country = leagueId === null ? null : countryOf(ctx, working, design.id, leagueId);
+  if (country === null) return { ok: false, why: 'The country of this league is not known, so its fillers would have no country.' };
+
+  // Ids nothing uses: in the tables as they are with the project in them, and in what the project makes.
+  const usedPlayers = usedPlayerIds(ctx.db);
+  for (const club of madeClubsOf(state)) for (const p of Array.isArray(club.spec.squad) ? club.spec.squad : []) usedPlayers.add(p.playerId);
+  for (const team of state.nationalTeams ?? []) for (const p of Array.isArray(team.spec.squad) ? team.spec.squad : []) usedPlayers.add(p.playerId);
+  let nextPlayer = FIRST_NEW_PLAYER_ID;
+  const nextPlayerId = (): number => {
+    while (usedPlayers.has(nextPlayer)) nextPlayer++;
+    usedPlayers.add(nextPlayer);
+    return nextPlayer;
+  };
+  const name = fillerNamer(ctx, world, country, fillerNamesInUse(state));
+  // Model players other made players have, project-wide: nobody gets one of them.
+  const owner = new Map<number, number>();
+  for (const club of madeClubsOf(state)) for (const p of Array.isArray(club.spec.squad) ? club.spec.squad : []) if (p.model !== undefined) owner.set(p.model, club.spec.teamId);
+  for (const team of state.nationalTeams ?? []) for (const p of Array.isArray(team.spec.squad) ? team.spec.squad : []) if (p.model !== undefined) owner.set(p.model, team.spec.teamId);
+  let pool: ModelPool | null = null;
+  let renamed = 0;
+  let added = 0;
+  const failed: string[] = [];
+  const unrated: string[] = [];
+  const next = clubs.map((club) => {
+    if (!todo.has(club.source)) return club;
+    try {
+      const done = fillSquad(clubSquad(ctx.db, club.spec.like), club.spec.squad, { size: FILLER_CLUB_SIZE, name, nationality: country, nextPlayerId });
+      let squad = done.squad;
+      // A club whose players are rated: its new fillers get model players for the rating it has, and its other players keep theirs.
+      if (club.rating !== undefined && squad.some((p) => !p.existing && p.model === undefined)) {
+        try {
+          pool ??= modelPool(ctx.db, madeTeams(state));
+          const used = new Set([...owner].filter(([, team]) => team !== club.spec.teamId).map(([model]) => model));
+          squad = rateSquad(ctx.db, { like: club.spec.like, squad }, club.rating, { pool, used }).squad;
+          for (const p of squad) if (p.model !== undefined) owner.set(p.model, club.spec.teamId);
+        } catch (e) {
+          unrated.push(`${club.names.full}: ${e instanceof Error ? e.message.replace(/^rateSquad: /, '') : String(e)}`);
+        }
+      }
+      renamed += done.renamed;
+      added += done.added;
+      const said = [
+        done.renamed > 0 ? `${plural(done.renamed, 'player')} who stood under the like-club's names ${done.renamed === 1 ? 'is a filler' : 'are fillers'} now, with the same places, numbers and ratings` : '',
+        done.added > 0 ? `${plural(done.added, 'more filler')} fill${done.added === 1 ? 's' : ''} the squad up to ${FILLER_CLUB_SIZE}` : '',
+      ].filter((s) => s !== '');
+      const notes = said.length === 0 ? club.notes : [...notesWithout(club.notes), `Fillers, made-up players: ${said.join(', and ')}.`];
+      return inOrder({ ...club, spec: { ...club.spec, squad }, notes });
+    } catch (e) {
+      failed.push(`${club.names.full}: ${e instanceof Error ? e.message : String(e)}`);
+      return club;
+    }
+  });
+  if (renamed + added === 0) return { ok: false, why: failed.length > 0 ? failed.join(' ') : 'Every club made here has its fillers already.' };
+  const filled = updateDesign(state, designId, (d) => ({ ...d, clubs: next }) as Design);
+  return { ok: true, state: filled, clubs: todo.size - failed.length, renamed, added, failed, ...(unrated.length > 0 ? { unrated: unrated.join(' ') } : {}) };
 }
 
 /**
@@ -856,6 +968,8 @@ export interface MadePlayer {
   age: number | null;
   /** The player of the game he plays like: his name, his club and his own rating. Null for a copy of the like-player. */
   model: { id: number; name: string; club: string; rating: number } | null;
+  /** True for a filler: a made-up player where its list has nobody (Samer, 10 Dec 2026). */
+  filler: boolean;
 }
 
 /** The model-player pool of a project's working data: the men's club leagues without the clubs it makes. Kept with the context. */
@@ -895,6 +1009,7 @@ export function madePlayers(ctx: Ctx, state: ProjectState, club: MadeClub): Made
       playerId: p.playerId,
       name: names.get(p.playerId) ?? (p.name ? (p.name.common || `${p.name.first} ${p.name.last}`) : names.get(p.like) ?? String(p.playerId)),
       number: p.number,
+      filler: p.filler === true,
       position: POSITION_NAMES[places[i]!.position] ?? '?',
       place: places[i]!.place,
       rating: cell(row, 'overallrating'),

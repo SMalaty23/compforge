@@ -13,8 +13,9 @@
  * game it is made like, its level, and its players rated. Nothing here knows React or the disk.
  */
 import {
-  addNationalTeam, builtInGroups, checkNationalTeam, defaultLikeTeam, FIRST_NEW_PLAYER_ID, fcNations, fifaCodeOf, fold, matchListed, menNationalTeams, missingClubTables, modelPool,
-  nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationFor, nationPlayers, nextFreeTeamId, rankLevel, rateSquad, replaceTables, teamIdsInStrings, usedPlayerIds, usedTeamIds,
+  addNationalTeam, builtInGroups, checkNationalTeam, clubSquad, defaultLikeTeam, fillSquad, FIRST_NEW_PLAYER_ID, fcNations, fifaCodeOf, fold, listedName, matchListed, menNationalTeams,
+  missingClubTables, modelPool, NATIONAL_SQUAD_SIZE, nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationFor, nationPlayers, nextFreeTeamId, rankLevel, rateSquad,
+  replaceTables, teamIdsInStrings, usedPlayerIds, usedTeamIds,
   type Db,
   type ClubNames, type ClubPlayerSpec, type NationalListed, type NationalMember, type NationalTeamSpec, type NationGroup, type StringTeamId, type WorldData,
   type WorldNationalTeam,
@@ -22,6 +23,7 @@ import {
 import { cached, type Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import { madeClubsOf, type GroupDesign, type MadeNationalTeam, type ProjectState } from './design.ts';
+import { fillerNamer, fillerNamesInUse } from './fillers.ts';
 
 /** The nation of the game a national team of the world database plays for: by its country's code, the British four by their names. */
 export function nationOfTeam(ctx: Ctx, team: Pick<WorldNationalTeam, 'countryId' | 'name'>): number | null {
@@ -209,7 +211,9 @@ export function planNationalTeam(ctx: Ctx, state: ProjectState, world: WorldData
   };
   let squad: ReturnType<typeof nationalSquad>;
   try {
-    squad = nationalSquad(ctx.db, { like, nation, list, made, nextPlayerId });
+    // Fillers, made-up players of the nation, where its list, its recent call-ups and its players of the game leave places, and up to 26 (Samer, 10 Dec 2026).
+    const fillers = { name: fillerNamer(ctx, world, nation, fillerNamesInUse(state)) };
+    squad = nationalSquad(ctx.db, { like, nation, list, made, nextPlayerId, fillers });
   } catch (e) {
     return base({ teamId, idFrom, like, error: (e instanceof Error ? e.message : String(e)).replace(/^addNationalTeam: /, '') });
   }
@@ -307,11 +311,12 @@ export function makeNationalTeams(
     }
     next = { ...next, nationalTeams: [...(next.nationalTeams ?? []), team] };
     made.push(plan.name);
-    // The next team is planned on the tables with this one in them. The model players stay the clubs' leagues'.
+    // The next team is planned on the tables with this one in them. The model players stay the clubs' leagues', and the
+    // names fillers are made from the real players' (its made players are of its list, whose names are there already).
     try {
       const db: Db = addNationalTeam(run.db, team.spec);
-      const pool = run.cache.get('national:pool');
-      run = { ...run, db, cache: new Map(pool !== undefined ? [['national:pool', pool]] : []) };
+      const kept = ['national:pool', 'fillers:names'].flatMap((key): [string, unknown][] => (run.cache.has(key) ? [[key, run.cache.get(key)]] : []));
+      run = { ...run, db, cache: new Map(kept) };
     } catch {
       // Said where the team is listed; the next one is planned without it.
     }
@@ -345,6 +350,54 @@ export function remakeNationalTeam(ctx: Ctx, state: ProjectState, world: WorldDa
   };
   if (level === undefined) delete again.levelTyped;
   else again.levelTyped = true;
+  return { ok: true, state: { ...state, nationalTeams: (state.nationalTeams ?? []).map((t) => (t.source === source ? again : t)) } };
+}
+
+/**
+ * A made national team of fewer than 26 players filled up with fillers (Samer, 10 Dec 2026: "26 a national team"), as a
+ * team made today is: fillers in reserve, over the like-team's reserves and then further copies (`fillSquad`), each a
+ * made-up player of the nation rated around the team's level. Its players stay as they are, ids, places and models.
+ */
+export function fillNationalTeam(ctx: Ctx, state: ProjectState, world: WorldData | null, source: string): NationalResult {
+  const team = (state.nationalTeams ?? []).find((t) => t.source === source);
+  if (!team) return { ok: false, why: 'There is no such national team in the project.' };
+  const squad = Array.isArray(team.spec.squad) ? team.spec.squad : [];
+  if (squad.length >= NATIONAL_SQUAD_SIZE) return { ok: false, why: `It has ${plural(squad.length, 'player')} already.` };
+  const missing = missingClubTables(ctx.db);
+  if (missing.length > 0) return { ok: false, why: `Fillers are laid over the squad tables, and ${missing.map((m) => `${m}.txt`).join(', ')} ${missing.length === 1 ? 'is' : 'are'} not read yet.` };
+  const usedPlayers = usedPlayerIds(ctx.db);
+  for (const club of madeClubsOf(state)) for (const p of Array.isArray(club.spec.squad) ? club.spec.squad : []) usedPlayers.add(p.playerId);
+  for (const t of state.nationalTeams ?? []) for (const p of Array.isArray(t.spec.squad) ? t.spec.squad : []) usedPlayers.add(p.playerId);
+  let next = FIRST_NEW_PLAYER_ID;
+  const nextPlayerId = (): number => {
+    while (usedPlayers.has(next)) next++;
+    usedPlayers.add(next);
+    return next;
+  };
+  const like = clubSquad(ctx.db, team.spec.like);
+  const name = fillerNamer(ctx, world, team.spec.nation, fillerNamesInUse(state));
+  const done = fillSquad(like, squad, { size: NATIONAL_SQUAD_SIZE, name, nationality: team.spec.nation, nextPlayerId });
+  if (done.added === 0) return { ok: false, why: `${team.names.full} has nobody to lay a filler over.` };
+  let rated: ClubPlayerSpec[] = done.squad;
+  const notes = [...team.notes];
+  try {
+    const own = new Set(done.squad.filter((p) => p.existing).map((p) => p.playerId));
+    rated = rateSquad(ctx.db, { like: team.spec.like, squad: done.squad }, team.level, {
+      pool: cached(ctx, 'national:pool', () => modelPool(ctx.db, new Set(madeClubsOf(state).map((c) => c.spec.teamId)))),
+      used: new Set([...modelsInUse(state, team.source), ...own]),
+    }).squad;
+  } catch (e) {
+    notes.push(`Its fillers keep the like-players' abilities: ${e instanceof Error ? e.message : String(e)}.`);
+  }
+  const group = new Map(like.map((m) => [m.playerId, m.group]));
+  const members: NationalMember[] = [
+    ...team.members,
+    ...rated.slice(squad.length).map((p): NationalMember => ({
+      playerId: p.playerId, existing: false, name: listedName(p.name!), group: group.get(p.like) ?? null, from: 'filler', club: null, overall: p.rating ?? null, number: p.number, plays: false,
+    })),
+  ];
+  notes.push(`${plural(done.added, 'filler')}, made-up ${done.added === 1 ? 'player' : 'players'} of the nation, ${done.added === 1 ? 'fills' : 'fill'} the squad up to ${NATIONAL_SQUAD_SIZE}.`);
+  const again: MadeNationalTeam = { ...team, spec: { ...team.spec, squad: rated }, members, notes };
   return { ok: true, state: { ...state, nationalTeams: (state.nationalTeams ?? []).map((t) => (t.source === source ? again : t)) } };
 }
 

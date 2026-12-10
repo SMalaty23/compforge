@@ -283,6 +283,18 @@
   color: var(--muted);
 }
 
+/* A filler in a made club's squad (Samer, 10 Dec 2026): a made-up player where the list has nobody. */
+.mk-filler {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+  text-transform: lowercase;
+}
+
 .mk-made-about {
   font-size: 13px;
   color: var(--ink-soft);

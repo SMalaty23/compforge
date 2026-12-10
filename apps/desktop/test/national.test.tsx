@@ -249,6 +249,29 @@ describe('the National teams screen', () => {
     expect(text).toContain('Its names are the game\'s own strings.');
   });
 
+  it('shows fillers in a made team\'s squad, and offers to fill a team made before them up to 26 (Samer, 10 Dec 2026)', () => {
+    // Sudan: its 23 of the list, nobody of the game, and fillers up to 26.
+    const state = (makeNationalTeam(at(EMPTY_PROJECT).ctx, EMPTY_PROJECT, world, SUDAN, { teamId: 90000 }) as { state: ProjectState }).state;
+    const sudan = state.nationalTeams![0]!;
+    const reserves = sudan.members.filter((m) => m.from === 'filler' && !m.plays);
+    expect(sudan.members).toHaveLength(26);
+    expect(reserves.length).toBeGreaterThanOrEqual(2);
+    const text = page(nationalHref('conf:CAF', SUDAN), state);
+    expect(text).toContain(`${reserves[0]!.name}`);
+    expect(text).toContain(`a filler, made up (player ${reserves[0]!.playerId}) · in reserve`);
+    expect(text).not.toContain('it was made before fillers');
+    // As made before fillers: without the fillers in reserve.
+    const ids = new Set(reserves.map((m) => m.playerId));
+    const before: ProjectState = {
+      ...state,
+      nationalTeams: [{ ...sudan, spec: { ...sudan.spec, squad: sudan.spec.squad.filter((p) => !ids.has(p.playerId)) }, members: sudan.members.filter((m) => !ids.has(m.playerId)) }],
+    };
+    const old = page(nationalHref('conf:CAF', SUDAN), before);
+    expect(old).toContain(`It has ${26 - ids.size} players: it was made before fillers. A national team made now has 26, with fillers, made-up players of Sudan, where its list has nobody. `
+      + `Filled up, its players stay as they are and ${ids.size} fillers come in, in reserve.`);
+    expect(old).toContain('Fill it up to 26 with fillers');
+  });
+
   it('is in the top nav', () => {
     expect(page('#/national')).toMatch(/National teams/);
   });
@@ -331,7 +354,8 @@ describe('reading the national teams from the screen', () => {
     const withAlgeria = scraper();
     withAlgeria.offer = { ...offer, countries: [...offer.countries, { id: 'DZ', name: 'Algeria', confederation: 'CAF', seed: null, leagues: [] }] };
     expect(page(nationalHref('conf:CAF', algeria), world, withAlgeria).text).toContain(
-      'Algeria: make its national team The world database has no article of Algeria\'s national team: the nation\'s best players of the game stand in, when it has enough. '
+      'Algeria: make its national team The world database has no article of Algeria\'s national team: the nation\'s best players of the game stand in, and fillers, '
+      + 'made-up players of Algeria, where it has too few. '
       + 'Read its team from Wikipedia From Wikipedia: the articles of 1 men\'s national team with their players and badges: about 2 pages, one every 3 seconds: a few seconds.',
     );
     expect(page(nationalHref('conf:CAF', algeria), world).text).not.toContain('Read its team from Wikipedia');

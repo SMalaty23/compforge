@@ -21,6 +21,7 @@ import { NO_SCRAPER, type ScraperUi } from '../src/ui/Reading.tsx';
 import type { Workspace } from '../src/workspace/load.ts';
 import { NO_OFFER, NO_READING, type FoundLeagues, type ReadingOffer, type ReadingState } from '../src/workspace/world.ts';
 import { clubWorkspace, stockCtx, stockWorkspace } from './helpers.ts';
+import { beforeFillers } from './made-helpers.ts';
 import { workingCtx } from './project-helpers.ts';
 import { visibleText } from './render.ts';
 import { clubsWorld, importWorld, sampleWorld, splitWorld } from './world-helpers.ts';
@@ -341,10 +342,11 @@ describe('Import screen: making the clubs the game does not have', () => {
     // From the top of the table down, and what the source gives for each.
     const rows = [...html.matchAll(/<tr><td class="mk-place">(\d+)<\/td><th scope="row">([^<]+)<\/th>.*?<td class="mk-about">([^<]+)<\/td><\/tr>/g)].map((m) => `${m[1]} ${m[2]}: ${m[3]}`);
     expect(rows).toEqual([
-      '1 Delta Stars: 16 players on its squad list; no colours',
-      '2 Nile City: 25 players on its squad list',
-      '3 Delta Port: 20 players on its squad list; no founding year',
-      "4 Canal Bank of Sinai: no squad list: the like-club&#x27;s players stay, under their own names; no colours and no founding year",
+      // Fillers where a list has nobody, and up to 27 players (Samer, 10 Dec 2026).
+      '1 Delta Stars: 16 players on its squad list, fillers up to 27; no colours',
+      '2 Nile City: 25 players on its squad list, fillers up to 27',
+      '3 Delta Port: 20 players on its squad list, fillers up to 27; no founding year',
+      '4 Canal Bank of Sinai: no squad list: 27 fillers; no colours and no founding year',
     ]);
     // The like-club is a choice: the strongest club of the like league is picked for the top of the table.
     const strongest = [...ctx.links.get(350)!].map((l) => ({ id: l.teamId, overall: ctx.teams.get(l.teamId)!.overall ?? -1 })).sort((a, b) => b.overall - a.overall || a.id - b.id)[0]!;
@@ -353,6 +355,8 @@ describe('Import screen: making the clubs the game does not have', () => {
     expect(words).toContain(`The clubs are in the order of the table of 2026/27 after 3 games, laid over the clubs of ${saudi} from the strongest down (the number is the club's rating).`);
     expect(words).toContain(`A made club keeps the like-club's stadium, city, kits, crest and tactics. Its rating comes from ${saudi}, and each of its players plays like a real player of `
       + "his position at his rating; their looks are the like-players', with generic faces. "
+      + 'Where its list has nobody, and up to 27 players, it gets fillers: made-up players of Egypt, each with a first and a last name from two different real players '
+      + 'of Egypt, rated like the others. '
       + "Its place of last season is read from 2025/26; a club that is not in that table keeps the like-club's.");
     expect(html).toMatch(/<button type="button" class="imp-btn is-primary">Make these 4 clubs<\/button>/);
     // The squads are read: nothing to wait for.
@@ -393,14 +397,14 @@ describe('Import screen: making the clubs the game does not have', () => {
     expect(words).toContain(`4 clubs made by CompForge : team ids 20000 to 20003, ${players} players. They are in its league , and an export writes them into the tables for FET.`);
     expect(html).toContain(`<a href="${builderHref('d1')}">its league</a>`);
     expect(words).toContain(`Delta Stars DEL rated ${ratedOf(made, 'test:n2')} · team 20000 · like ${likeOf(made, 'test:n2')} · rival ${rivalOf(made, 'test:n2')} (not picked) `
-      + "· 23 players: 16 of its list, 7 the like-club's");
+      + '· 27 players: 16 of its list, 11 fillers');
     expect(words).toContain(`Canal Bank of Sinai CAN rated ${ratedOf(made, 'test:n3')} · team 20003 · like ${likeOf(made, 'test:n3')} · rival ${rivalOf(made, 'test:n3')} (not picked) `
-      + "· 20 players, the like-club's names");
+      + '· 27 players, all fillers');
     // Where each finished last season, as the source has it.
     expect(words).toContain('Last season: 1st, the champions.');
     expect(words).toContain('Last season: 3rd.');
     expect(words).toContain("Last season: the source has no place for it, so the like-club's stays.");
-    expect(words).toContain("No squad list: all 20 players are the like-club's, under their own names.");
+    expect(words).toContain('No squad list: all 27 players are fillers, made-up players.');
     expect(words).toContain("The source gives no colours and no founding year for it: they are the like-club's.");
     expect(html.match(/<button type="button" class="imp-btn is-quiet">Take it out<\/button>/g)).toHaveLength(4);
     expect(words).toContain('Take them all out Each has four names to add in FET (strings_to_add.txt). Its ids stay as they are for as long as it is in the project.');
@@ -435,8 +439,8 @@ describe('Import screen: making the clubs the game does not have', () => {
     const picked = setRival(workingCtx(working), made, 'd1', 'test:n1', 20002);
     const html = page(address, picked, nile, squads);
     const words = visibleText(html);
-    expect(words).toContain(`Nile City NCY rated ${ratedOf(picked, 'test:n1')} · team 20001 · like ${likeOf(picked, 'test:n1')} · rival Delta Port · 26 players`);
-    expect(words).toContain(`Delta Port DET rated ${ratedOf(picked, 'test:n4')} · team 20002 · like ${likeOf(picked, 'test:n4')} · rival Nile City (not picked) · 23 players`);
+    expect(words).toContain(`Nile City NCY rated ${ratedOf(picked, 'test:n1')} · team 20001 · like ${likeOf(picked, 'test:n1')} · rival Delta Port · 27 players`);
+    expect(words).toContain(`Delta Port DET rated ${ratedOf(picked, 'test:n4')} · team 20002 · like ${likeOf(picked, 'test:n4')} · rival Nile City (not picked) · 27 players`);
     expect(list(html, 'Nile City').filter((o) => o.includes('*'))).toEqual(['20002* Delta Port']);
     expect(list(html, 'Delta Port')[0]).toBe('* Not picked: Nile City, which has it as its rival');
     // A club of the game that was picked from outside the league is on the list too.
@@ -471,6 +475,20 @@ describe('Import screen: making the clubs the game does not have', () => {
     expect(html).toContain(`<button type="button" class="imp-btn is-primary">Rate the players of these 4 clubs like ${saudi}</button>`);
     expect(words).toContain(`Delta Stars DEL not rated · team 20000`);
     expect(words).toContain('its players are not rated yet');
+  });
+
+  it('offers fillers to clubs made before 10 Dec 2026, which keep the like-club\'s players under their own names (Samer: "A button")', () => {
+    const before = beforeFillers(made, squads.db);
+    const html = page(address, before, nile, squads);
+    const words = visibleText(html);
+    const kept = before.designs[0]!.clubs!.reduce((n, c) => n + c.spec.squad.filter((p) => p.name === undefined).length, 0);
+    expect(words).toContain(`4 clubs were made before fillers: ${kept} players of ${saudi} stand where their lists have nobody, under their own names, and 4 clubs have fewer than 27 players. `
+      + 'Fillers are made-up players of Egypt: each one\'s first and last name come from two different real players of Egypt. Such a player becomes a filler with the same '
+      + 'place, number and rating, and a squad is filled up to 27.');
+    expect(html).toContain('<button type="button" class="imp-btn is-primary">Give these 4 clubs fillers</button>');
+    expect(words).toMatch(/Delta Stars DEL rated \d+ · team 20000 · .* · 23 players: 16 of its list, 7 the like-club's/);
+    // A project whose clubs were made with fillers has nothing to give.
+    expect(visibleText(page(address, made, nile, squads))).not.toContain('made before fillers');
   });
 
   it('lets a club that was not in the league last season take the place of a club that has left it', () => {

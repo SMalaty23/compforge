@@ -12,12 +12,12 @@
  * `project/national.ts` and the engine's national.ts.
  */
 import { useMemo, useState, type ReactNode } from 'react';
-import { menNationalTeams, type NationalMember, type NationGroup, type WorldData } from '@compforge/engine';
+import { menNationalTeams, NATIONAL_SQUAD_SIZE, type NationalMember, type NationGroup, type WorldData } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import type { GroupDesign, ProjectState } from '../project/design.ts';
 import {
-  allGroups, freeTeamIdOf, groupSummary, makeNationalTeam, makeNationalTeams, nationNameOf, nationRows, nextGroupId, planNationalTeam, remakeNationalTeam, scraperCodesOf, unmakeNationalTeam,
+  allGroups, fillNationalTeam, freeTeamIdOf, groupSummary, makeNationalTeam, makeNationalTeams, nationNameOf, nationRows, nextGroupId, planNationalTeam, remakeNationalTeam, scraperCodesOf, unmakeNationalTeam,
   withGroup, withoutGroup, type NationRow,
 } from '../project/national.ts';
 import type { Working } from '../project/working.ts';
@@ -319,8 +319,8 @@ function SquadTable({ members }: { members: readonly NationalMember[] }): ReactN
             <td className="muted">{m.club ?? '–'}</td>
             <td className="mk-num">{m.overall ?? '–'}</td>
             <td className="muted">
-              {m.existing ? `in the game (player ${m.playerId})` : `made for it (player ${m.playerId})`}
-              {m.from !== 'current' && ` · ${FROM_WORDS[m.from]}`}
+              {m.existing ? `in the game (player ${m.playerId})` : m.from === 'filler' ? `a filler, made up (player ${m.playerId})` : `made for it (player ${m.playerId})`}
+              {m.from !== 'current' && m.from !== 'filler' && ` · ${FROM_WORDS[m.from]}`}
               {!m.plays && ' · in reserve'}
             </td>
           </tr>
@@ -384,7 +384,10 @@ function PlanPanel({ ctx, row, data, project, scraper }: { ctx: Ctx; row: Nation
       {row.world === null
         ? (
           <>
-            <p className="imp-note is-warn">The world database has no article of {row.name}&apos;s national team: the nation&apos;s best players of the game stand in, when it has enough.</p>
+            <p className="imp-note is-warn">
+              The world database has no article of {row.name}&apos;s national team: the nation&apos;s best players of the game stand in, and fillers, made-up players
+              of {row.name}, where it has too few.
+            </p>
             <ReadOneTeam ctx={ctx} row={row} scraper={scraper} />
           </>
         )
@@ -470,6 +473,7 @@ function MadePanel({ ctx, row, data, project, group }: { ctx: Ctx; row: NationRo
   const [level, setLevel] = useState(String(team.level));
   const [sure, setSure] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
+  const squadsReady = project.squads === undefined || project.squads.step === 'ready';
   const remake = (choices: { like?: number; level?: number | null }): void => {
     const result = remakeNationalTeam(ctx, project.state, data, team.source, choices);
     if (result.ok) {
@@ -490,6 +494,30 @@ function MadePanel({ ctx, row, data, project, group }: { ctx: Ctx; row: NationRo
         Its kits are on the <a href={kitsHref(team.spec.teamId)}>Kits screen</a>.
       </p>
       {built?.error && <p className="imp-note is-warn">It cannot be written: {built.error}</p>}
+      {team.spec.squad.length < NATIONAL_SQUAD_SIZE && (
+        // Samer, 10 Dec 2026: fillers up to "26 a national team". A team made before them keeps its squad until this is pressed.
+        <div className="imp-note is-warn">
+          <p>
+            It has {plural(team.spec.squad.length, 'player')}: it was made before fillers. A national team made now has {NATIONAL_SQUAD_SIZE}, with fillers, made-up players
+            of {row.name}, where its list has nobody. Filled up, its players stay as they are and {NATIONAL_SQUAD_SIZE - team.spec.squad.length} fillers come in, in reserve.
+          </p>
+          {!squadsReady && project.squads && <SquadsNote squads={project.squads} />}
+          <button
+            type="button" className="imp-btn is-primary" disabled={!squadsReady}
+            onClick={() => {
+              const result = fillNationalTeam(ctx, project.state, data, team.source);
+              if (result.ok) {
+                setSaid(null);
+                project.onChange(result.state);
+              } else {
+                setSaid(result.why);
+              }
+            }}
+          >
+            Fill it up to {NATIONAL_SQUAD_SIZE} with fillers
+          </button>
+        </div>
+      )}
       <div className="nat-choices">
         <label className="nat-field">
           <span>Made like</span>

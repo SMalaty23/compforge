@@ -14,12 +14,12 @@
  * club it came out of).
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { missingClubTables, type WorldData } from '@compforge/engine';
+import { FILLER_CLUB_SIZE, missingClubTables, type WorldData } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { ordinal, plural } from '../model/format.ts';
 import {
-  madePlayers, makeClubs, planClubs, rateClubs, setClubRating, setLastAs, setLevel, setRival, unmakeClubs, type ClubsPlan, type ClubToMake, type LevelChoice,
-  type LikeChoice, type MadePlayer, type MadeRow, type RateResult,
+  fillClubs, madePlayers, makeClubs, planClubs, rateClubs, setClubRating, setLastAs, setLevel, setRival, unmakeClubs, type ClubsPlan, type ClubToMake, type FillResult,
+  type LevelChoice, type LikeChoice, type MadePlayer, type MadeRow, type RateResult,
 } from '../project/clubs.ts';
 import type { MadeClub, ProjectState } from '../project/design.ts';
 import { builderHref } from '../router.ts';
@@ -35,9 +35,11 @@ const span = (ids: readonly number[]): string => {
   return low === high ? String(low) : `${low} to ${high}`;
 };
 
-/** What the source gives a club, in a few words. */
+/** What the source gives a club, in a few words. Where its list has nobody, and up to 27 players, it gets fillers (Samer, 10 Dec 2026). */
 function sourceGives(row: ClubToMake): string {
-  const squad = row.listed === 0 ? "no squad list: the like-club's players stay, under their own names" : `${plural(row.listed, 'player')} on its squad list`;
+  const squad = row.listed === 0
+    ? `no squad list: ${FILLER_CLUB_SIZE} fillers`
+    : `${plural(row.listed, 'player')} on its squad list${row.listed < FILLER_CLUB_SIZE ? `, fillers up to ${FILLER_CLUB_SIZE}` : ''}`;
   const lacks = [!row.colors && 'colours', !row.founded && 'founding year'].filter((w): w is string => typeof w === 'string');
   return lacks.length === 0 ? squad : `${squad}; no ${lacks.join(' and no ')}`;
 }
@@ -74,6 +76,15 @@ function ToMake({ plan, likes, onLike }: { plan: ClubsPlan; likes: ReadonlyMap<s
       </tbody>
     </table>
   );
+}
+
+/** A made club's players in a few words: "27 players: 14 of its list, 13 fillers", and the like-club's under their own names, when it has any. */
+function squadWords(row: MadeRow): string {
+  const kept = row.players - row.listed - row.fillers;
+  const parts = [row.listed > 0 ? `${row.listed} of its list` : '', row.fillers > 0 ? plural(row.fillers, 'filler') : '', kept > 0 ? `${kept} the like-club's` : ''].filter((s) => s !== '');
+  if (parts.length === 1 && kept > 0) return `${plural(row.players, 'player')}, the like-club's names`;
+  if (parts.length === 1 && row.fillers > 0) return `${plural(row.players, 'player')}, all fillers`;
+  return `${plural(row.players, 'player')}: ${parts.join(', ')}`;
 }
 
 /** What a club's rival is while nobody picks one, with who says so: the first choice of its list. */
@@ -137,6 +148,32 @@ function Level({ plan, busy, onLevel, onRate }: { plan: ClubsPlan; busy: boolean
   );
 }
 
+/**
+ * Clubs made before fillers (Samer, 10 Dec 2026: "A button"): they keep the like-club's players under their own names where
+ * their lists have nobody, until the button gives them fillers.
+ */
+function FillersNote({ plan, busy, onFill }: { plan: ClubsPlan; busy: boolean; onFill: () => void }): ReactNode {
+  if (plan.toFill === 0) return null;
+  const kept = plan.made.reduce((n, row) => n + row.players - row.listed - row.fillers, 0);
+  const short = plan.made.filter((row) => row.players < FILLER_CLUB_SIZE).length;
+  const country = plan.country ?? 'the league\'s country';
+  return (
+    <div className="imp-note is-warn">
+      <p>
+        {plan.toFill === 1 ? 'One club was' : `${plan.toFill} clubs were`} made before fillers:
+        {kept > 0 ? ` ${plural(kept, 'player')} of ${plan.likeLeague?.name ?? 'the like-clubs'} ${kept === 1 ? 'stands' : 'stand'} where ${kept === 1 ? 'its list has' : 'their lists have'} nobody, under ${kept === 1 ? 'his' : 'their'} own ${kept === 1 ? 'name' : 'names'}` : ''}
+        {kept > 0 && short > 0 ? ', and' : ''}
+        {short > 0 ? ` ${plural(short, 'club')} ${short === 1 ? 'has' : 'have'} fewer than ${FILLER_CLUB_SIZE} players` : ''}.
+        {' '}Fillers are made-up players of {country}: each one&apos;s first and last name come from two different real players of {country}. Such a player
+        becomes a filler with the same place, number and rating, and a squad is filled up to {FILLER_CLUB_SIZE}.
+      </p>
+      <button type="button" className="imp-btn is-primary" disabled={busy} onClick={onFill}>
+        {busy ? 'Reading the squads of the game...' : `Give ${plan.toFill === 1 ? 'this club' : `these ${plan.toFill} clubs`} fillers`}
+      </button>
+    </div>
+  );
+}
+
 const PLACE_WORD: Readonly<Record<MadePlayer['place'], string>> = { eleven: 'eleven', bench: 'bench', reserve: 'reserve' };
 
 /** A made club's players (PLAYERS.md §4.5): position, rating, potential, age, and the player of the game each plays like. */
@@ -160,7 +197,10 @@ function Squad({ players }: { players: readonly MadePlayer[] }): ReactNode {
         {players.map((p) => (
           <tr key={p.playerId}>
             <td className="mk-place">{p.number}</td>
-            <th scope="row">{p.name}</th>
+            <th scope="row">
+              {p.name}
+              {p.filler && <span className="mk-filler" title="A made-up player where the squad list has nobody">filler</span>}
+            </th>
             <td>{p.position}</td>
             <td className="muted">{PLACE_WORD[p.place]}</td>
             <td className="mk-num">{p.rating ?? '–'}</td>
@@ -254,9 +294,7 @@ function Made({ rows, rivals, left, busy, onRival, onLast, onRating, onRemove, p
                 <span className="mk-made-name"><b>{row.name}</b> <span className="mk-code">{row.abbr3}</span></span>
                 <span className="mk-made-about">
                   {row.rating === null ? 'not rated' : `rated ${row.rating}${row.ratingTyped ? ' (typed)' : ''}`} · team {row.teamId} · like {row.like.name}
-                  {' '}· {row.rival === null ? 'no rival' : `rival ${row.rival.name}${row.rival.picked ? '' : ' (not picked)'}`} · {row.listed === 0
-                    ? `${plural(row.players, 'player')}, the like-club's names`
-                    : `${plural(row.players, 'player')}: ${row.listed} of its list${row.players > row.listed ? `, ${row.players - row.listed} the like-club's` : ''}`}
+                  {' '}· {row.rival === null ? 'no rival' : `rival ${row.rival.name}${row.rival.picked ? '' : ' (not picked)'}`} · {squadWords(row)}
                 </span>
               </summary>
               <div className="mk-made-more">
@@ -297,7 +335,7 @@ function Made({ rows, rivals, left, busy, onRival, onLast, onRating, onRemove, p
 }
 
 /** Something that waits for the squad tables, done with what the render has once they are in. */
-type Pending = { kind: 'make' } | { kind: 'rate' } | { kind: 'level'; level: number } | { kind: 'rating'; source: string; rating: number | null };
+type Pending = { kind: 'make' } | { kind: 'rate' } | { kind: 'fill' } | { kind: 'level'; level: number } | { kind: 'rating'; source: string; rating: number | null };
 
 export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; world: WorldData; project: ProjectHandle; design: string }): ReactNode {
   const { state, working, squads } = project;
@@ -316,9 +354,22 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
       return;
     }
     const unrated = done.unrated === undefined ? '' : ` Their players are not rated yet: ${done.unrated}`;
+    const fillers = done.fillers > 0 ? ` ${plural(done.fillers, 'filler')} stand where their lists have nobody.` : '';
     setSaid(done.failed.length === 0 && unrated === ''
-      ? { tone: 'ok', text: `Made ${plural(done.made, 'club')}, their players rated like ${plan?.level?.name ?? 'the level'}.` }
-      : { tone: 'warn', text: `Made ${plural(done.made, 'club')}.${done.failed.length > 0 ? ` Not made: ${done.failed.map((f) => `${f.name} (${f.why})`).join('; ')}.` : ''}${unrated}` });
+      ? { tone: 'ok', text: `Made ${plural(done.made, 'club')}, their players rated like ${plan?.level?.name ?? 'the level'}.${fillers}` }
+      : { tone: 'warn', text: `Made ${plural(done.made, 'club')}.${fillers}${done.failed.length > 0 ? ` Not made: ${done.failed.map((f) => `${f.name} (${f.why})`).join('; ')}.` : ''}${unrated}` });
+    project.onChange(done.state);
+  };
+  /** What giving fillers did, said on the panel. */
+  const filled = (done: FillResult): void => {
+    if (!done.ok) {
+      setSaid({ tone: 'warn', text: done.why });
+      return;
+    }
+    const what = [done.renamed > 0 ? `${plural(done.renamed, 'player')} under the like-club's names ${done.renamed === 1 ? 'is a filler' : 'are fillers'} now` : '', done.added > 0 ? `${plural(done.added, 'filler')} came in` : '']
+      .filter((s) => s !== '').join(', and ');
+    const trouble = [...done.failed, ...(done.unrated !== undefined ? [`Not rated: ${done.unrated}`] : [])];
+    setSaid({ tone: trouble.length > 0 ? 'warn' : 'ok', text: `Fillers for ${plural(done.clubs, 'club')}: ${what}.${trouble.length > 0 ? ` ${trouble.join(' ')}` : ''}` });
     project.onChange(done.state);
   };
   /** What a rating did, said on the panel. */
@@ -332,6 +383,7 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
   };
   const run = (action: Pending): void => {
     if (action.kind === 'make') make();
+    else if (action.kind === 'fill') filled(fillClubs(ctx, state, world, working, design));
     else if (action.kind === 'rate') rated(rateClubs(ctx, state, working, design), `Rated like ${plan?.level?.name ?? 'the level'}`);
     else if (action.kind === 'level') rated(setLevel(ctx, state, working, design, action.level), 'The level changed');
     else rated(setClubRating(ctx, state, working, design, action.source, action.rating), action.rating === null ? 'Back to what the level gives it' : `Rated ${action.rating}`);
@@ -379,6 +431,8 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
             The clubs are in the order of {plan.order}, laid over the clubs of {plan.likeLeague?.name ?? 'the league'} from the strongest down (the number is the club&apos;s rating).
             A made club keeps the like-club&apos;s stadium, city, kits, crest and tactics. Its rating comes from {plan.level?.name ?? 'the league it is rated like'}, and each
             of its players plays like a real player of his position at his rating; their looks are the like-players&apos;, with generic faces.
+            {' '}Where its list has nobody, and up to {FILLER_CLUB_SIZE} players, it gets fillers: made-up players of {plan.country ?? 'its country'}, each with a first
+            and a last name from two different real players of {plan.country ?? 'that country'}, rated like the others.
             {' '}{plan.lastSeason === null
               ? "The source has no one final order of last season, so a made club's place of last season is the like-club's as well."
               : plan.lastGroups === ''
@@ -412,6 +466,7 @@ export function MakeClubsPanel({ ctx, world, project, design }: { ctx: Ctx; worl
             {' '}They are in <a href={builderHref(plan.design)}>its league</a>, and an export writes them into the tables for FET.
           </p>
           <Level plan={plan} busy={waiting} onLevel={(level) => act({ kind: 'level', level })} onRate={() => act({ kind: 'rate' })} />
+          <FillersNote plan={plan} busy={waiting} onFill={() => act({ kind: 'fill' })} />
           <Made
             rows={plan.made} rivals={plan.rivalChoices} left={plan.lastFree} busy={waiting}
             onRival={(source, rival) => project.onChange(setRival(ctx, state, plan.design, source, rival))}
