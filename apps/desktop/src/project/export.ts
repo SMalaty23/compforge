@@ -95,7 +95,8 @@ export function kitsWaiting(working: Pick<Working, 'operations'>): KitsWaiting {
     // A kit that cannot be read holds the export already (`exportBlocker`).
     return { clubs: made.length, bare: 0, drafts: 0, lines: [] };
   }
-  const real = new Set(report.filter((c) => c.real.length > 0).map((c) => c.team));
+  // A club with a real or a generated kit wears a kit of its own in the game.
+  const real = new Set(report.filter((c) => c.real.length + c.generated.length > 0).map((c) => c.team));
   const waiting = report.filter((c) => c.waiting.length > 0);
   return {
     clubs: made.length,
@@ -122,7 +123,9 @@ export function kitFilesBlocker(working: Pick<Working, 'operations'>, library: K
   const there = new Set([...library.clubs.flatMap((c) => c.files), ...library.makers, ...library.sponsors].map((f) => f.place));
   const missing = new Set<string>();
   for (const kit of manifest.kits) {
-    for (const place of [kit.reference, kit.crest, kit.maker.logo, ...kit.sponsors.map((s) => s.logo)]) if (!there.has(place)) missing.add(place);
+    // A generated kit names only what it has: no picture of the real kit, no maker's logo, a crest when its club's folder had one.
+    const named = [kit.reference, kit.crest, kit.maker?.logo, ...kit.sponsors.map((s) => s.logo)].filter((p): p is string => p !== undefined);
+    for (const place of named) if (!there.has(place)) missing.add(place);
   }
   if (missing.size === 0) return null;
   const named = [...missing];

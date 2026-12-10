@@ -501,10 +501,10 @@ describe('kits.json: what an export asks the kit maker to paint', () => {
 
   it('says for every club which kits are written and what the others still need', () => {
     expect(kitsReport(clubs)).toEqual([
-      { team: 20001, name: 'Zamalek', real: [0, 2], waiting: [{ slot: 1, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }] },
-      { team: 20002, name: 'No kits of its own', real: [], waiting: [] },
-      { team: 20003, name: 'Drafts only', real: [], waiting: [{ slot: 0, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }, { slot: 1, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }] },
-      { team: 20000, name: 'Al Ahly', real: [0, 1, 2], waiting: [] },
+      { team: 20001, name: 'Zamalek', real: [0, 2], generated: [], waiting: [{ slot: 1, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }] },
+      { team: 20002, name: 'No kits of its own', real: [], generated: [], waiting: [] },
+      { team: 20003, name: 'Drafts only', real: [], generated: [], waiting: [{ slot: 0, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }, { slot: 1, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }] },
+      { team: 20000, name: 'Al Ahly', real: [0, 1, 2], generated: [], waiting: [] },
     ]);
   });
 });
@@ -532,5 +532,49 @@ describe('crests.json: the made clubs, for the kit maker to write their crests',
     const project = parseProject(JSON.parse(JSON.stringify({ version: 2, compdata: 'stock', operations: [{ op: 'addClub', spec: { teamId: 20000, like: 605, name: 'Al Ahly', leagueId: 9001 } }] })));
     expect(projectCrests(project.operations)).toEqual(crestManifest([{ teamId: 20000, name: 'Al Ahly' }]));
     expect(projectCrests([])).toBeNull();
+  });
+});
+
+describe('generated kits (Samer, 9 Dec 2026: exported as kits)', () => {
+  /** A generated kit: a design with its number colour, and no picture of the real kit. */
+  const generated = (slot: number, more: Partial<ClubKit> = {}): ClubKit => {
+    const draft = kit(slot, more);
+    return { ...draft, colors: { number: KIT_NUMBER_LIGHT, ...draft.colors }, generated: true };
+  };
+
+  it('needs nothing but the colour of its numbers', () => {
+    expect(kitNeeds(generated(0))).toEqual([]);
+    expect(kitNeeds({ ...generated(0), colors: { body: RED } })).toEqual(['number']);
+    // A kit that is not generated still needs every piece.
+    expect(kitNeeds({ ...generated(0), generated: false })).toEqual(['reference', 'crest', 'maker', 'sponsors']);
+    expect(() => paintedKit({ ...generated(0), generated: 'yes' } as unknown as ClubKit)).toThrow(/"generated" is true or false/);
+  });
+
+  it('is spelled out with the pieces it names, and no sponsor', () => {
+    expect(realKit(generated(1))).toEqual({ ...paintedKit(generated(1)), sponsors: [], generated: true });
+    expect(realKit(generated(1, { pieces: { crest: PIECES.crest! } }))).toEqual({ ...paintedKit(generated(1)), crest: PIECES.crest, sponsors: [], generated: true });
+  });
+
+  it('is written into its own slot like a real kit: home, away and goalkeeper each in theirs', () => {
+    const made = addClub(db, again(ARSENAL, { like: SAMPLE_KIT, kits: [generated(0), generated(1, { pattern: 'hoops', colors: { body: WHITE, second: BLACK } }), generated(2, { colors: { body: '#1c7a3c' } })] }));
+    const rows = kitRows(made, NEW_TEAM);
+    // Arsenal has a third kit: its row stays, the three generated kits take slots 0 to 2.
+    expect(slotsOf(rows)).toEqual(['0', '1', '2', '3']);
+    expect(rows.slice(0, 3).map((r) => cells(r, 'teamcolorprim').join(','))).toEqual(['204,0,0', '255,255,255', '28,122,60']);
+    expect(rows.slice(0, 3).every((r) => cell(r, KIT_LEAGUE_PATCH_COLUMN) === '13')).toBe(true);
+    const plain = kitRows(addClub(db, again(ARSENAL)), NEW_TEAM);
+    expect(rows[3]).toEqual(plain[3]);
+  });
+
+  it('is listed in kits.json as generated, with the pieces it has and no others', () => {
+    const manifest = kitManifest([{ teamId: 20001, name: 'Zamalek', kits: { like: SAMPLE_KIT, kits: [generated(0, { pieces: { crest: PIECES.crest! } }), generated(1), kit(2)] } }])!;
+    expect(manifest.kits.map((k) => [k.slot, k.generated, k.reference, k.crest, k.maker, k.sponsors])).toEqual([
+      [0, true, undefined, PIECES.crest, undefined, []],
+      [1, true, undefined, undefined, undefined, []],
+    ]);
+    expect(JSON.parse(formatKitManifest(manifest)).kits[1]).not.toHaveProperty('reference');
+    expect(kitsReport([{ teamId: 20001, name: 'Zamalek', kits: { like: SAMPLE_KIT, kits: [generated(0), real(1), kit(2)] } }])).toEqual([
+      { team: 20001, name: 'Zamalek', real: [1], generated: [0], waiting: [{ slot: 2, needs: ['reference', 'crest', 'maker', 'sponsors', 'number'] }] },
+    ]);
   });
 });
