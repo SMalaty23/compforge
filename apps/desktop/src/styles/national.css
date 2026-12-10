@@ -41,6 +41,16 @@
   font-size: 13px;
 }
 
+/* "Should it take the next free team id, 20020?" with its button (Samer, 10 Dec 2026). */
+.nat-free {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
 .nat-field input,
 .nat-field select {
   max-width: 260px;

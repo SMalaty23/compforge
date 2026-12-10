@@ -28,7 +28,7 @@
  * the order players are laid over the like-team's places in, how a squad that is short is topped up,
  * the default like-team and level. Pure: the tables arrive as data.
  */
-import { addClub, clubSquad, missingClubTables, type ClubPlayerSpec, type ClubSpec, type SquadGroup, positionGroup } from './club.ts';
+import { addClub, clubSquad, FIRST_NEW_TEAM_ID, missingClubTables, type ClubPlayerSpec, type ClubSpec, type SquadGroup, positionGroup } from './club.ts';
 import { columnIndex, replaceTables, stringText, type Db, type Table } from './db.ts';
 import { addRows } from './edit.ts';
 import { FIFA_TO_ISO } from './fifa.ts';
@@ -179,6 +179,20 @@ export function teamIdsInStrings(db: Db, used: { has(id: number): boolean }, nam
     if (fifaCode !== null && abbr === fifaCode.toUpperCase() && names.some((n) => shareWord(n, text))) out.push({ teamId, text, by: 'code' });
   }
   return out.sort((a, b) => (a.by === b.by ? 0 : a.by === 'name' ? -1 : 1) || a.teamId - b.teamId);
+}
+
+/**
+ * The next team id from `from` up that a new national team can take, for a nation the strings name no
+ * team for (Samer, 10 Dec 2026: "if it doesnt have a national teams id just tell should it pick the
+ * free one ... the next free number that works"). It is in no loaded table and no compdata row (`used`),
+ * and the language strings name no team under it: a team takes the strings' names of its id
+ * (`nationalTeamNames`), so an id another team's names are under would give it that team's names.
+ * From 20000, where the clubs CompForge makes are numbered too (Claude's: the block both draw on).
+ */
+export function nextFreeTeamId(db: Db, used: { has(id: number): boolean }, from: number = FIRST_NEW_TEAM_ID): number {
+  for (let id = Math.max(1, Math.floor(from)); ; id++) {
+    if (!used.has(id) && !db.strings?.has(`TeamName_${id}`)) return id;
+  }
 }
 
 /** The ids of the women's national teams, lowest and highest (stock: 112999 to 131877). */

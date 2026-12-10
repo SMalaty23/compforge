@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addNationalTeam, applyDbOperations, applyOperations, ARAB_LEAGUE, birthDay, friendlyPlaces, isDbOperation, madeTeamsWords, nationalTeamCount, nationalTeamsMade, nodePath, parseProject,
   prepareExport, projectCrests, resolvePath, slotCount, builtInGroups, checkNationalTeam, CLUB_TABLES, columnIndex, defaultLikeTeam, fifaCodeOf, freeAgentsTeam, isClubTable, matchListed,
-  menNationalLeague, menNationalTeams, modelPool, nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationPlayers, rankLevel, rateSquad, serializeTable, teamIdsInStrings,
+  menNationalLeague, menNationalTeams, modelPool, nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationPlayers, nextFreeTeamId, rankLevel, rateSquad, serializeTable, teamIdsInStrings,
   teamsOfGroup, toInt, usedTeamIds, validate, type ClubPlayerSpec, type Db, type NationalListed, type Table,
 } from '../src/index.ts';
 import { isValidatorTable, loadDbDir } from '../src/node.ts';
@@ -69,6 +69,22 @@ describe('national teams: what the files have', () => {
     expect(teamIdsInStrings(db, used, ['Canada'], 'CAN')).toEqual([]);
     // Nothing is made up for a nation the strings do not name.
     expect(teamIdsInStrings(db, used, ['Sudan'], 'SDN')).toEqual([]);
+  });
+
+  it('offers the next free team id that works, for a nation the strings name no team for', () => {
+    // Samer, 10 Dec 2026: "if it doesnt have a national teams id just tell should it pick the free one".
+    const used = usedTeamIds(db, stockModel());
+    // From 20000, where the clubs CompForge makes are numbered: stock uses none of it.
+    expect(nextFreeTeamId(db, used)).toBe(20000);
+    // An id in use is passed over, and so is one the strings name a team under: the team would take that team's names.
+    expect(nextFreeTeamId(db, new Set([...used, 20000, 20001]))).toBe(20002);
+    const named: Db = { ...db, strings: new Map([...(db.strings ?? []), ['TeamName_20002', 'Somebody FC']]) };
+    expect(nextFreeTeamId(named, new Set([...used, 20000, 20001]))).toBe(20003);
+    // From another number. Stock's strings name Algeria's old team 111448, which no table has: it is passed over.
+    expect(nextFreeTeamId(db, used, 90000)).toBe(90000);
+    const after = nextFreeTeamId(db, used, 111448);
+    expect(after).toBeGreaterThan(111448);
+    expect(used.has(after) || db.strings!.has(`TeamName_${after}`)).toBe(false);
   });
 
   it('takes a national team\'s names from the strings when they have them', () => {

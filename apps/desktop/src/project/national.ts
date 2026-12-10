@@ -14,7 +14,7 @@
  */
 import {
   addNationalTeam, builtInGroups, checkNationalTeam, defaultLikeTeam, FIRST_NEW_PLAYER_ID, fcNations, fifaCodeOf, fold, matchListed, menNationalTeams, missingClubTables, modelPool,
-  nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationFor, nationPlayers, rankLevel, rateSquad, replaceTables, teamIdsInStrings, usedPlayerIds, usedTeamIds,
+  nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationFor, nationPlayers, nextFreeTeamId, rankLevel, rateSquad, replaceTables, teamIdsInStrings, usedPlayerIds, usedTeamIds,
   type Db,
   type ClubNames, type ClubPlayerSpec, type NationalListed, type NationalMember, type NationalTeamSpec, type NationGroup, type StringTeamId, type WorldData,
   type WorldNationalTeam,
@@ -28,6 +28,11 @@ export function nationOfTeam(ctx: Ctx, team: Pick<WorldNationalTeam, 'countryId'
   const nations = cached(ctx, 'national:nations', () => fcNations(ctx.db));
   // The game writes Curaçao as the Netherlands Antilles: its name finds it.
   return nationFor({ name: team.name, iso2: team.countryId.slice(0, 2), fcNationId: null }, nations);
+}
+
+/** The next free team id that works for a new national team, as the project stands (`nextFreeTeamId`, from 20000). */
+export function freeTeamIdOf(ctx: Ctx): number {
+  return nextFreeTeamId(ctx.db, usedTeamIds(ctx.db, ctx.model));
 }
 
 /** The national team of the world database of a nation, or null. */
@@ -124,6 +129,11 @@ export interface NationalPlan {
   world: WorldNationalTeam | null;
   /** The ids the strings name for it, best first. */
   stringIds: StringTeamId[];
+  /**
+   * The next free team id that works, offered when the strings name none (Samer, 10 Dec 2026: "if it doesnt have a
+   * national teams id just tell should it pick the free one"): free in every table and named by no string, from 20000.
+   */
+  freeId: number;
   /** Its id: Samer's pick, else the strings' first; null while there is none, and he has to pick one. */
   teamId: number | null;
   /** Where the id comes from. */
@@ -155,9 +165,10 @@ export function planNationalTeam(ctx: Ctx, state: ProjectState, world: WorldData
   const fifa = team?.fifaCode ?? fifaCodeOf(ctx.db, nation);
   const used = usedTeamIds(ctx.db, ctx.model);
   const stringIds = teamIdsInStrings(ctx.db, used, [name, ...(team ? [team.name] : [])], fifa);
+  const freeId = nextFreeTeamId(ctx.db, used);
   const list = listOf(team);
   const base = (more: Partial<NationalPlan>): NationalPlan => ({
-    nation, name, world: team, stringIds, teamId: null, idFrom: null, like: 0, level: 0, levelOwn: true, names: null, inStrings: false, members: [], notes: [], spec: null, error: null,
+    nation, name, world: team, stringIds, freeId, teamId: null, idFrom: null, like: 0, level: 0, levelOwn: true, names: null, inStrings: false, members: [], notes: [], spec: null, error: null,
     ...more,
   });
   const missing = missingClubTables(ctx.db);
@@ -220,7 +231,9 @@ export function planNationalTeam(ctx: Ctx, state: ProjectState, world: WorldData
   }
   const ratingOf = new Map(rated.map((p) => [p.playerId, p.rating]));
   const members = squad.members.map((m) => (m.existing ? m : { ...m, overall: ratingOf.get(m.playerId) ?? null }));
-  if (teamId === null) return base({ like, level, levelOwn: choices.level === undefined, members, notes, error: `The game's language strings name no team for ${name}. Pick its team id.` });
+  if (teamId === null) {
+    return base({ like, level, levelOwn: choices.level === undefined, members, notes, error: `The game's language strings name no team for ${name}. Pick its team id, or take the next free one, ${freeId}.` });
+  }
 
   const { names, inStrings } = nationalTeamNames(ctx.db, teamId, name, fifa);
   const captain = team?.captain ? members.find((m) => fold(m.name) === fold(team.captain!))?.playerId : undefined;
@@ -279,11 +292,11 @@ export function makeNationalTeams(
     let plan = planNationalTeam(run, next, world, nation);
     if (plan.teamId === null && plan.spec === null && plan.error !== null && /Pick its team id/.test(plan.error)) {
       if (nextId === undefined) {
-        failed.push({ name: plan.name, why: 'the language strings name no team for it, and no id to start from was given' });
+        failed.push({ name: plan.name, why: 'the language strings name no team for it, and no id to start from was given ("Use the next free ids")' });
         continue;
       }
-      const used = usedTeamIds(run.db, run.model);
-      while (used.has(nextId)) nextId++;
+      // The next id from there that works: free in every table, and named by no string (another team's names are under such an id).
+      nextId = nextFreeTeamId(run.db, usedTeamIds(run.db, run.model), nextId);
       plan = planNationalTeam(run, next, world, nation, { teamId: nextId });
       nextId++;
     }

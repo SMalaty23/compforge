@@ -17,8 +17,8 @@ import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import type { GroupDesign, ProjectState } from '../project/design.ts';
 import {
-  allGroups, groupSummary, makeNationalTeam, makeNationalTeams, nationNameOf, nationRows, nextGroupId, planNationalTeam, remakeNationalTeam, scraperCodesOf, unmakeNationalTeam, withGroup,
-  withoutGroup, type NationRow,
+  allGroups, freeTeamIdOf, groupSummary, makeNationalTeam, makeNationalTeams, nationNameOf, nationRows, nextGroupId, planNationalTeam, remakeNationalTeam, scraperCodesOf, unmakeNationalTeam,
+  withGroup, withoutGroup, type NationRow,
 } from '../project/national.ts';
 import type { Working } from '../project/working.ts';
 import { kitsHref, nationalHref } from '../router.ts';
@@ -208,6 +208,7 @@ function MakeGroup({ ctx, rows, data, project }: { ctx: Ctx; rows: NationRow[]; 
   if (can.length === 0) return null;
   const squadsReady = project.squads === undefined || project.squads.step === 'ready';
   const start = /^\d{1,6}$/.test(from.trim()) ? Number(from.trim()) : undefined;
+  const freeId = freeTeamIdOf(ctx);
   return (
     <section className="imp-plan" aria-label="Make the group's national teams">
       <h3 className="budget-title">Make its national teams</h3>
@@ -219,7 +220,19 @@ function MakeGroup({ ctx, rows, data, project }: { ctx: Ctx; rows: NationRow[]; 
         <span>For a nation the strings name no team for, ids from</span>
         <input type="text" inputMode="numeric" value={from} placeholder="e.g. 90000" onChange={(e) => setFrom(e.currentTarget.value)} />
       </label>
-      <span className="hint">Left empty, those nations are left out. Made clubs start at 20000; the free block runs from 16832 to 100080.</span>
+      {/* Samer, 10 Dec 2026: "just tell should it pick the free one ... the next free number that works". */}
+      {start === undefined ? (
+        <span className="nat-free">
+          <span>A nation the strings name no team for is left out unless it has an id. Should those take the next free team ids, from <b>{freeId}</b>?</span>
+          <button type="button" className="imp-btn" onClick={() => setFrom(String(freeId))}>Use the next free ids</button>
+        </span>
+      ) : (
+        <span className="hint">
+          {start === freeId ? 'They take the next free team ids from there, one after another.' : 'They take the lowest free team ids from there, one after another.'}
+          {' '}An id in a table, or one the game&apos;s strings name another team under, is passed over.
+        </span>
+      )}
+      <span className="hint">Made clubs start at 20000; the free block runs from 16832 to 100080.</span>
       {!squadsReady && project.squads && <SquadsNote squads={project.squads} />}
       <div className="imp-plan-foot">
         <button
@@ -391,6 +404,15 @@ function PlanPanel({ ctx, row, data, project, scraper }: { ctx: Ctx; row: Nation
             <>
               <input type="text" inputMode="numeric" value={pick} placeholder="Pick one" onChange={(e) => setPick(e.currentTarget.value)} />
               <small className="muted">The game&apos;s language strings name no team for {row.name}, so its id is yours to pick. Its four names then go to strings_to_add.txt.</small>
+              {/* Samer, 10 Dec 2026: "just tell should it pick the free one ... the next free number that works". */}
+              {teamId === undefined ? (
+                <span className="nat-free">
+                  <span>Should it take the next free team id, <b>{plan.freeId}</b>?</span>
+                  <button type="button" className="imp-btn" onClick={() => setPick(String(plan.freeId))}>Use {plan.freeId}</button>
+                </span>
+              ) : teamId === plan.freeId ? (
+                <small className="muted">The next free team id: in no table, and the game&apos;s strings name no team under it.</small>
+              ) : null}
             </>
           ) : (
             <>

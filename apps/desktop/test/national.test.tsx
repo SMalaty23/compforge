@@ -99,7 +99,7 @@ describe('national teams: one made from the world database', () => {
     const { ctx } = at(EMPTY_PROJECT);
     const plan = planNationalTeam(ctx, EMPTY_PROJECT, world, SUDAN);
     expect(plan.teamId).toBeNull();
-    expect(plan.error).toBe("The game's language strings name no team for Sudan. Pick its team id.");
+    expect(plan.error).toBe("The game's language strings name no team for Sudan. Pick its team id, or take the next free one, 20000.");
     expect(planNationalTeam(ctx, EMPTY_PROJECT, world, SUDAN, { teamId: 1395 }).error).toBe('Team id 1395 is in use already. Pick another.');
     const picked = planNationalTeam(ctx, EMPTY_PROJECT, world, SUDAN, { teamId: 90000 });
     expect([picked.error, picked.teamId, picked.inStrings, picked.names?.abbr3]).toEqual([null, 90000, false, 'SDN']);
@@ -152,7 +152,7 @@ describe('national teams: a group made at once', () => {
     const without = makeNationalTeams(ctx, EMPTY_PROJECT, world, [SENEGAL, NIGERIA, SUDAN, 103]);
     // Cameroon (103) has a team already; Sudan's id is not in the strings and no id was given.
     expect(without.made).toEqual(['Senegal', 'Nigeria']);
-    expect(without.failed).toEqual([{ name: 'Sudan', why: 'the language strings name no team for it, and no id to start from was given' }]);
+    expect(without.failed).toEqual([{ name: 'Sudan', why: 'the language strings name no team for it, and no id to start from was given ("Use the next free ids")' }]);
     const all = makeNationalTeams(ctx, EMPTY_PROJECT, world, [SENEGAL, NIGERIA, SUDAN, KUWAIT], 90000);
     expect(all.made).toEqual(['Senegal', 'Nigeria', 'Sudan', 'Kuwait']);
     expect(all.state.nationalTeams!.map((t) => [t.names.full, t.spec.teamId])).toEqual([['Senegal', 1667], ['Nigeria', 1393], ['Sudan', 90000], ['Kuwait', 111392]]);
@@ -251,6 +251,42 @@ describe('the National teams screen', () => {
 
   it('is in the top nav', () => {
     expect(page('#/national')).toMatch(/National teams/);
+  });
+
+  it('asks whether a nation the strings name no team for should take the next free team id', () => {
+    // Samer, 10 Dec 2026: "if it doesnt have a national teams id just tell should it pick the free one ... the next free number that works".
+    const { ctx } = at(EMPTY_PROJECT);
+    const plan = planNationalTeam(ctx, EMPTY_PROJECT, world, SUDAN);
+    expect(plan.stringIds).toEqual([]);
+    expect(plan.freeId).toBe(20000);
+    expect(plan.error).toBe('The game\'s language strings name no team for Sudan. Pick its team id, or take the next free one, 20000.');
+    const text = page(nationalHref('conf:CAF', SUDAN));
+    // (The words are read off the page as they stand, with a space where the number is in bold.)
+    expect(text).toContain('Team id The game\'s language strings name no team for Sudan, so its id is yours to pick. Its four names then go to strings_to_add.txt. Should it take the next free team id, 20000 ? Use 20000');
+    // A nation the strings name a team for is not asked.
+    expect(page(nationalHref('conf:CAF', SENEGAL))).not.toContain('Should it take the next free team id');
+    // Taken, the team is made with it.
+    const made = makeNationalTeam(ctx, EMPTY_PROJECT, world, SUDAN, { teamId: plan.freeId });
+    expect(made.ok).toBe(true);
+    const state = (made as { state: ProjectState }).state;
+    expect(state.nationalTeams?.[0]?.spec.teamId).toBe(20000);
+    // The next one is the next free id: 20000 is in use now.
+    const later = at(state);
+    expect(planNationalTeam(later.ctx, state, world, KUWAIT).freeId).toBe(20001);
+  });
+
+  it('asks the same for a group, and makes the nations the strings name no team for with the next free ids', () => {
+    const text = page(nationalHref('conf:CAF'));
+    expect(text).toContain('A nation the strings name no team for is left out unless it has an id. Should those take the next free team ids, from 20000 ? Use the next free ids');
+    const { ctx } = at(EMPTY_PROJECT);
+    const result = makeNationalTeams(ctx, EMPTY_PROJECT, world, [SUDAN, NIGERIA, SENEGAL], 20000);
+    // Senegal takes the id the strings name for it; Sudan the next free one. (Nigeria's list is too short to make a team of.)
+    const ids = new Map((result.state.nationalTeams ?? []).map((t) => [t.spec.nation, t.spec.teamId]));
+    expect(ids.get(SENEGAL)).toBe(1667);
+    expect(ids.get(SUDAN)).toBe(20000);
+    // Without an id to start from, the nation is left out and the screen's button is named.
+    const none = makeNationalTeams(ctx, EMPTY_PROJECT, world, [SUDAN]);
+    expect(none.failed).toEqual([{ name: 'Sudan', why: 'the language strings name no team for it, and no id to start from was given ("Use the next free ids")' }]);
   });
 });
 
