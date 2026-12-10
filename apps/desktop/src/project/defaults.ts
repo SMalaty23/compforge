@@ -41,7 +41,7 @@ export const RESERVED_ASSET_IDS: readonly KeptAssetId[] = [
   { assetId: 9004, nationId: 111, tier: 3 },
 ];
 /** Stock pre-season tournaments are C90001 to C90011. */
-const FIRST_PRESEASON_CODE = 90012;
+export const FIRST_PRESEASON_CODE = 90012;
 
 const DEFAULT_NAMES: Readonly<Record<DesignKind, string>> = {
   league: 'New league',

@@ -12,8 +12,10 @@ import {
 } from '../model/competition.ts';
 import type { Ctx } from '../model/context.ts';
 import { ordinal, plural } from '../model/format.ts';
+import { deletionOf, replacementOf } from '../project/design.ts';
 import { bracketHref, competitionHref, worldHref, type CompetitionViewName } from '../router.ts';
 import { Dotted, KitBadge } from './bits.tsx';
+import { DeleteBox, DeletedPage, type DeleteProject } from './Delete.tsx';
 import { FileCard } from './FileCard.tsx';
 import { Simplifier, type SimplifyProject } from './Simplify.tsx';
 import { StructureView } from './Structure.tsx';
@@ -316,10 +318,14 @@ const VIEWS: readonly { view: CompetitionViewName; label: string }[] = [
 
 export function CompetitionScreen({ ctx, path, view, focus = null, project }: {
   ctx: Ctx; path: string | null; view: CompetitionViewName; focus?: string | null;
-  /** The project, for the simplifier: without it a simplification can be looked at and not made. */
-  project?: SimplifyProject | undefined;
+  /** The project, for the simplifier and for deleting a stock competition: without it a simplification can be looked at and not made, and nothing can be deleted. */
+  project?: (SimplifyProject & DeleteProject) | undefined;
 }): ReactNode {
   const vm = path === null ? null : competitionView(ctx, path);
+  // A stock competition the project deletes, with nothing in its place, has a page of its own: what went, and Undo.
+  if (!vm && path !== null && project && deletionOf(project.state, path) && !replacementOf(project.state, path)) {
+    return <DeletedPage key={`deleted:${path}`} ctx={ctx} path={path} project={project} />;
+  }
   if (!vm || path === null) {
     return (
       <main className="comp-page">
@@ -350,6 +356,7 @@ export function CompetitionScreen({ ctx, path, view, focus = null, project }: {
           ))}
         </div>
       </header>
+      {project && <DeleteBox key={`delete:${path}`} ctx={ctx} path={path} project={project} />}
       {/* A key of its own: the Structure view next to it is keyed by the path too, and two parts with one key leave a stale one on screen. */}
       <Simplifier key={`simplifier:${path}`} ctx={ctx} path={path} project={project} />
       {view === 'fan' && <FanView vm={vm} />}

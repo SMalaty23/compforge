@@ -157,6 +157,11 @@ export function exportBlocker(working: Working): string | null {
   if (stale > 0) {
     return `${stale === 1 ? 'One simplification' : `${stale} simplifications`} of this project cannot be made any more. Open ${stale === 1 ? 'its competition' : 'their competitions'} to see why and to take ${stale === 1 ? 'it' : 'them'} off.`;
   }
+  // So is a deletion of a stock competition: one that is not as the project has it holds the export.
+  const off = working.deleted.filter((d) => d.error !== null).length;
+  if (off > 0) {
+    return `${off === 1 ? 'One deletion' : `${off} deletions`} of this project ${off === 1 ? 'is' : 'are'} not as the project has ${off === 1 ? 'it' : 'them'}. Open ${off === 1 ? 'its competition' : 'their competitions'} to see why.`;
+  }
   if (working.counts.errors > 0 || working.files === null) {
     return `The validator has ${working.counts.errors === 1 ? 'an error' : `${working.counts.errors} errors`}. Nothing is exported until ${working.counts.errors === 1 ? 'it is' : 'they are'} fixed.`;
   }

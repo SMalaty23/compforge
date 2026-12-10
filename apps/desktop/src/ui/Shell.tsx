@@ -16,6 +16,7 @@ import type { SimplifyOverview } from '../model/simplify.ts';
 import type { ExportDryRun } from '../model/simulate.ts';
 import type { FileName } from '@compforge/engine';
 import { bracketHref, builderHref, competitionHref, importHref, kitsHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
+import { DeletedList, type DeletionsUi } from './Delete.tsx';
 import { SimplifierList } from './Simplify.tsx';
 
 export interface NavTargets {
@@ -41,14 +42,15 @@ export type KitsOutcome = { painted: true; report: string } | { painted: false; 
 
 /**
  * What the project adds or changes, in words: "1 country and 2 competitions", "1 country, 1 competition and 20 clubs",
- * "1 simplification". Null when it changes nothing.
+ * "1 simplification", "1 competition and 1 deletion". Null when it changes nothing.
  */
-export function yours(ui: Pick<ExportUi, 'designs' | 'nations' | 'clubs' | 'simplified'>): string | null {
+export function yours(ui: Pick<ExportUi, 'designs' | 'nations' | 'clubs' | 'simplified' | 'deleted'>): string | null {
   const parts = [
     (ui.nations ?? 0) > 0 && plural(ui.nations ?? 0, 'country', 'countries'),
     ui.designs > 0 && plural(ui.designs, 'competition'),
     (ui.clubs ?? 0) > 0 && plural(ui.clubs ?? 0, 'club'),
     (ui.simplified ?? 0) > 0 && plural(ui.simplified ?? 0, 'simplification'),
+    (ui.deleted ?? 0) > 0 && plural(ui.deleted ?? 0, 'deletion'),
   ].filter((p): p is string => typeof p === 'string');
   if (parts.length === 0) return null;
   return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
@@ -66,6 +68,8 @@ export interface ExportUi {
   clubs?: number;
   /** Competitions the project has simplified (SMART.md §2). */
   simplified?: number;
+  /** Stock competitions the project deletes, with a design in their place or not (Samer, 9 Dec 2026). */
+  deleted?: number;
   /** Files an export writes. */
   files: number;
   /** Lines the project adds to each compdata file; fewer than nothing where a simplification takes more out than was added. */
@@ -201,7 +205,7 @@ type SimplifierState =
   /** It could not be made. The validator's own list stands without it. */
   | { step: 'failed'; model: Model; message: string };
 
-function Status({ ws, simplifier }: { ws: Workspace; simplifier?: SimplifierUi | undefined }): ReactNode {
+function Status({ ws, simplifier, deletions }: { ws: Workspace; simplifier?: SimplifierUi | undefined; deletions?: DeletionsUi | undefined }): ReactNode {
   const [open, setOpen] = useState(false);
   const [found, setFound] = useState<SimplifierState>({ step: 'looking' });
   const box = useRef<HTMLDivElement>(null);
@@ -264,6 +268,7 @@ function Status({ ws, simplifier }: { ws: Workspace; simplifier?: SimplifierUi |
           </div>
           <IssueList ws={ws} onPick={() => setOpen(false)} />
           <p className="issues-foot">Errors block an export, warnings ask first, notes are only notes. Export to FET also plays the dry run first.</p>
+          {deletions && <DeletedList ui={deletions} onPick={() => setOpen(false)} />}
           {simplifier && simplifierNow.step === 'looking' && <p className="simp-list-wait" role="status">Simplifier: looking at every competition...</p>}
           {simplifier && simplifierNow.step === 'failed' && <p className="simp-list-wait">The simplifier&apos;s list could not be made ({simplifierNow.message}).</p>}
           {simplifier && simplifierNow.step === 'done' && <SimplifierList overview={simplifierNow.overview} onUndo={simplifier.onUndo} onPick={() => setOpen(false)} />}
@@ -472,8 +477,8 @@ const NAV: readonly { screen: Screen; label: string }[] = [
   { screen: 'kits', label: 'Kits' },
 ];
 
-export function Shell({ ws, screen, nav, exportUi, simplifier, children }: {
-  ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; simplifier?: SimplifierUi | undefined; children: ReactNode;
+export function Shell({ ws, screen, nav, exportUi, simplifier, deletions, children }: {
+  ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; simplifier?: SimplifierUi | undefined; deletions?: DeletionsUi | undefined; children: ReactNode;
 }): ReactNode {
   const href = (s: Screen): string => {
     if (s === 'world') return worldHref(nav.world);
@@ -496,7 +501,7 @@ export function Shell({ ws, screen, nav, exportUi, simplifier, children }: {
           ))}
         </nav>
         <div className="topbar-right">
-          <Status ws={ws} simplifier={simplifier} />
+          <Status ws={ws} simplifier={simplifier} deletions={deletions} />
           <Export ws={ws} ui={exportUi} />
         </div>
       </header>

@@ -1,0 +1,150 @@
+/* Deleting a stock competition, and a design in its place (Samer, 9 Dec 2026). The panel and the lines reuse the simplifier's look (simplify.css). */
+
+/* ---------------------------------------------------------------- the bar on a stock competition */
+
+.dlt-bar {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  font-size: 13px;
+}
+
+.dlt-bar .simp-btn {
+  padding: 4px 10px;
+  border-color: var(--line);
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.dlt-bar .simp-btn:hover {
+  border-color: var(--coral);
+  background: rgb(255 107 74 / 10%);
+  color: #fff;
+}
+
+/* ---------------------------------------------------------------- the panel */
+
+.dlt-panel {
+  border-color: var(--coral);
+}
+
+.dlt-lead {
+  margin: 0;
+  max-width: 110ch;
+  color: var(--ink-soft);
+}
+
+.dlt-warn {
+  margin: 0;
+  max-width: 110ch;
+  color: var(--amber);
+}
+
+.dlt-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dlt-links li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 12px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--zone-releg);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+}
+
+.dlt-links.is-plain li {
+  border-left-color: var(--dot);
+}
+
+.dlt-links input {
+  flex: none;
+  accent-color: var(--pitch);
+}
+
+.dlt-reader {
+  color: var(--pitch-soft);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.dlt-where {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.dlt-kind {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.dlt-kind select {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+  color: var(--ink);
+  font: inherit;
+}
+
+.dlt-checks .is-ok .simp-check-mark {
+  color: var(--pitch-soft);
+}
+
+/* ---------------------------------------------------------------- the Builder: a design in a deleted competition's place */
+
+.dlt-replaces .simp-btn {
+  margin-top: 6px;
+  padding: 4px 10px;
+}
+
+.dlt-points {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.dlt-point {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--dot);
+  border-radius: var(--radius-sm);
+  background: var(--panel-deep);
+}
+
+.dlt-point.is-pointed,
+.dlt-point.is-already { border-left-color: var(--pitch); }
+.dlt-point.is-can { border-left-color: var(--zone-playoff); }
+.dlt-point.is-failed { border-left-color: var(--amber); }
+.dlt-point.is-cannot,
+.dlt-point.is-goes { border-left-color: var(--zone-releg); }
+
+.dlt-point .simp-btn {
+  align-self: flex-start;
+}
+
+.dlt-state {
+  color: var(--muted);
+}
+
+.dlt-point.is-pointed .dlt-state,
+.dlt-point.is-already .dlt-state { color: var(--pitch-soft); }
+.dlt-point.is-failed .dlt-state { color: var(--amber); }

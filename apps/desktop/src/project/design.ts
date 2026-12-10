@@ -8,9 +8,9 @@
  */
 import {
   blocksFromOptions, cupFromOptions, cupPairFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, leaguePhaseFromOptions,
-  OWN_TABLE, playoffFromOptions, preseasonFromOptions, relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
+  OWN_TABLE, playoffFromOptions, preseasonFromOptions, readPathRows, relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
   type BlocksOptions, type ClubNames, type ClubSpec, type CompetitionSpec, type CupOptions, type FillSpec, type GroupsKnockoutOptions, type Half,
-  type HalfSeasonFinals, type LeagueOptions, type LeaguePhaseOptions, type Model, type NationSpec, type PlayoffOptions, type PoolClub, type PreseasonOptions,
+  type HalfSeasonFinals, type LeagueOptions, type LeaguePhaseOptions, type Model, type NationSpec, type PathRow, type PlayoffOptions, type PoolClub, type PreseasonOptions,
   type RelegationPlayoffOptions, type SeasonWindow, type SplitLeagueOptions, type SuperCupOptions,
 } from '@compforge/engine';
 
@@ -258,8 +258,41 @@ export interface UpdateLogEntry {
   to: string | null;
 }
 
+/**
+ * A stock competition the project takes out of the files (Samer, 9 Dec 2026: "delete pre existing
+ * comps and rebuild them with other stuff, or just delete them"). It is taken out again every time
+ * the project is built (`project/working.ts`), with the rows of other competitions that name it.
+ * A design that makes a competition at its address (its parent and its asset id: Samer, 9 Dec 2026,
+ * "always its id") takes its place.
+ */
+export interface Deletion {
+  /** Its path: `UEFA/ENGL/C201`. */
+  competition: string;
+  /** Its name on the day it was deleted, for the lists once it is gone. */
+  name: string;
+  /**
+   * Rows of other competitions that named it and that the design in its place is to name instead,
+   * with their ids written as paths. Every other row that named it goes with it. They are kept
+   * while no design is in its place, and are used again when one is.
+   */
+  pointed?: PathRow[];
+}
+
+/** A line of the project's log about a stock competition that was deleted, or put back. */
+export interface DeleteLogEntry {
+  /** When, as an ISO time. */
+  at: string;
+  what: 'deleted' | 'restored';
+  competition: string;
+  name: string;
+  /** What went with it, or came back: its objects, its own lines, and rows of other competitions. */
+  objects: number;
+  lines: number;
+  rows: number;
+}
+
 /** One line of the project's log (the paper's changes.log). */
-export type LogEntry = SimplifyLogEntry | UpdateLogEntry;
+export type LogEntry = SimplifyLogEntry | UpdateLogEntry | DeleteLogEntry;
 
 /** How many lines the log keeps: the newest. */
 export const LOG_KEPT = 200;
@@ -271,7 +304,9 @@ export interface ProjectState {
   nations?: NationDesign[];
   /** The competitions that are simplified, in the order they were. */
   simplified?: Simplification[];
-  /** What was simplified and put back, and which updates were applied and undone, oldest first. It is in the project, so an export writes it into project.json. */
+  /** The stock competitions the project deletes, in the order they were deleted. */
+  deleted?: Deletion[];
+  /** What was simplified, deleted and put back, and which updates were applied and undone, oldest first. It is in the project, so an export writes it into project.json. */
   log?: LogEntry[];
   /**
    * The reading of the world database the project was built from: the id of its snapshot
@@ -341,10 +376,83 @@ export const UPDATES_KEPT = 20;
 
 export const EMPTY_PROJECT: ProjectState = { version: 1, designs: [] };
 
-/** True when the project changes nothing: no competition, no country, no simplification. A log alone changes nothing. */
+/** True when the project changes nothing: no competition, no country, no simplification, no deletion. A log alone changes nothing. */
 export function changesNothing(state: ProjectState): boolean {
-  return state.designs.length === 0 && (state.nations ?? []).length === 0 && (state.simplified ?? []).length === 0;
+  return state.designs.length === 0 && (state.nations ?? []).length === 0 && (state.simplified ?? []).length === 0 && (state.deleted ?? []).length === 0;
 }
+
+/** The deletion of the stock competition at `path`, when the project has one. */
+export function deletionOf(state: ProjectState, path: string): Deletion | undefined {
+  return (state.deleted ?? []).find((d) => d.competition === path);
+}
+
+/**
+ * The design that takes the place of a deleted competition: the one that makes a competition at
+ * its address (its parent and its asset id), with which of its competitions that is.
+ */
+export function replacementOf(state: ProjectState, path: string): { design: Design; part: number } | null {
+  for (const design of state.designs) {
+    let paths: string[];
+    try {
+      paths = pathsOf(design);
+    } catch {
+      continue;
+    }
+    const part = paths.indexOf(path);
+    if (part !== -1) return { design, part };
+  }
+  return null;
+}
+
+/**
+ * The project with a stock competition deleted, and a line in its log. A competition is deleted
+ * once: a second deletion takes the place of the first. Its simplification goes with it, because
+ * there is nothing left to simplify.
+ */
+export function withDeleted(state: ProjectState, made: Deletion, noted: Omit<DeleteLogEntry, 'what' | 'competition' | 'name'>): ProjectState {
+  const others = (state.deleted ?? []).filter((d) => d.competition !== made.competition);
+  const { simplified: _old, ...rest } = state;
+  const simplified = (state.simplified ?? []).filter((s) => s.competition !== made.competition);
+  return {
+    ...rest,
+    ...(simplified.length > 0 ? { simplified } : {}),
+    deleted: [...others, { competition: made.competition, name: made.name, ...(made.pointed && made.pointed.length > 0 ? { pointed: made.pointed.map(copyRow) } : {}) }],
+    log: logged(state, { ...noted, what: 'deleted', competition: made.competition, name: made.name }),
+  };
+}
+
+/**
+ * The project with a deletion taken off again (undo), and a line in its log with the numbers of
+ * the day it was made. A design in its place is left as it is: `project/delete.ts` gives it a
+ * number of its own first, so that it does not stand where the stock competition is back.
+ */
+export function withoutDeleted(state: ProjectState, path: string, at: string): ProjectState {
+  const gone = deletionOf(state, path);
+  if (!gone) return state;
+  const made = (state.log ?? []).findLast((entry): entry is DeleteLogEntry => entry.what === 'deleted' && entry.competition === path);
+  const { deleted: _old, ...rest } = state;
+  const left = (state.deleted ?? []).filter((d) => d !== gone);
+  return {
+    ...rest,
+    ...(left.length > 0 ? { deleted: left } : {}),
+    log: logged(state, { at, what: 'restored', competition: path, name: gone.name, objects: made?.objects ?? 0, lines: made?.lines ?? 0, rows: made?.rows ?? 0 }),
+  };
+}
+
+/** The project with the rows of other competitions that the design in a deleted competition's place names instead. */
+export function withPointed(state: ProjectState, path: string, rows: readonly PathRow[]): ProjectState {
+  if (!deletionOf(state, path)) return state;
+  return {
+    ...state,
+    deleted: (state.deleted ?? []).map((d) => {
+      if (d.competition !== path) return d;
+      const { pointed: _old, ...rest } = d;
+      return rows.length > 0 ? { ...rest, pointed: rows.map(copyRow) } : rest;
+    }),
+  };
+}
+
+const copyRow = (row: PathRow): PathRow => ({ file: row.file, cells: [...row.cells] });
 
 /** The simplification of the competition at `path`, when the project has one. */
 export function simplificationOf(state: ProjectState, path: string): Simplification | undefined {
@@ -914,16 +1022,29 @@ export function parseProjectState(json: unknown): ProjectState {
     nations.push(raw as unknown as NationDesign);
   }
   const simplified = readSimplified(json.simplified);
+  const deleted = readDeleted(json.deleted);
   const log = readLog(json.log);
   const world = isRecord(json.world) && isText(json.world.snapshot) ? { snapshot: json.world.snapshot } : null;
   const updates = readUpdates(json.updates);
   return {
-    version: 1, designs, ...(nations.length > 0 ? { nations } : {}), ...(simplified.length > 0 ? { simplified } : {}), ...(log.length > 0 ? { log } : {}),
+    version: 1, designs, ...(nations.length > 0 ? { nations } : {}), ...(simplified.length > 0 ? { simplified } : {}),
+    ...(deleted.length > 0 ? { deleted } : {}), ...(log.length > 0 ? { log } : {}),
     ...(world ? { world } : {}), ...(updates.length > 0 ? { updates } : {}),
   };
 }
 
 const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
+
+/** The deletions of a saved project: a competition once, with its name and the rows pointed at what is in its place. Whether one can still be made is seen when the project is built. */
+function readDeleted(raw: unknown): Deletion[] {
+  const out: Deletion[] = [];
+  for (const entry of Array.isArray(raw) ? (raw as unknown[]) : []) {
+    if (!isRecord(entry) || !isText(entry.competition) || out.some((d) => d.competition === entry.competition)) continue;
+    const pointed = entry.pointed === undefined ? [] : (readPathRows(entry.pointed) ?? []);
+    out.push({ competition: entry.competition, name: isText(entry.name) ? entry.name : entry.competition, ...(pointed.length > 0 ? { pointed } : {}) });
+  }
+  return out;
+}
 
 /** The simplifications of a saved project: a competition once, each with the paths that went. Whether one still fits is seen when the project is built. */
 function readSimplified(raw: unknown): Simplification[] {
@@ -945,6 +1066,13 @@ function readLog(raw: unknown): LogEntry[] {
     if (!isRecord(entry) || !isText(entry.at) || Number.isNaN(Date.parse(entry.at))) continue;
     if ((entry.what === 'updated' || entry.what === 'update-undone') && isText(entry.batch)) {
       out.push({ at: entry.at, what: entry.what, batch: entry.batch, changes: count(entry.changes), from: snapshot(entry.from), to: snapshot(entry.to) });
+      continue;
+    }
+    if ((entry.what === 'deleted' || entry.what === 'restored') && isText(entry.competition)) {
+      out.push({
+        at: entry.at, what: entry.what, competition: entry.competition, name: isText(entry.name) ? entry.name : entry.competition,
+        objects: count(entry.objects), lines: count(entry.lines), rows: count(entry.rows),
+      });
       continue;
     }
     if (!isText(entry.competition) || (entry.what !== 'simplified' && entry.what !== 'undone')) continue;

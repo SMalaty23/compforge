@@ -8,14 +8,16 @@
  * export would write. The source model is never changed (CLAUDE.md section 0.2).
  */
 import {
-  addClub, addCompetition, addLeague, addNation, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, modelPool, nodePath, prepareExport, refreshModels,
-  replaceTables,
+  addClub, addCompetition, addLeague, addNation, addPool, applySimplify, changedTables, cloneModel, columnIndex, DATA_FILES, deletionEffect, indexes, LEVEL, modelPool, nodePath, setting,
+  prepareExport, refreshModels, removeNode, replaceCompetition, replaceTables,
   resolvePath, serialize, stringsToAdd, teamNameStrings, toInt, totalLinesChanged,
-  type ClubSpec, type CompdataFiles, type Db, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation, type PoolClub,
-  type ReplacedModel, type SimplifyEffect, type Table,
+  type ClubSpec, type CompdataFiles, type Db, type DeletionEffect, type FileName, type Issue, type IssueCounts, type LeagueRowSpec, type Model, type Operation,
+  type PathRow, type PoolClub, type ReplacedModel, type SimplifyEffect, type Table,
 } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
-import { buildOrder, changesNothing, extraNamesOf, partsOf, specOf, type MadeClub, type ProjectState, type Simplification } from './design.ts';
+import {
+  buildOrder, changesNothing, extraNamesOf, partsOf, pathsOf, replacementOf, specOf, type Deletion, type MadeClub, type ProjectState, type Simplification,
+} from './design.ts';
 import { leagueIdOf, leagueRowOf } from './league.ts';
 import { poolPlanOf } from './pool.ts';
 
@@ -94,6 +96,32 @@ export interface BuiltSimplification {
   error: string | null;
 }
 
+/** A deletion of the project (Samer, 9 Dec 2026), as it came out when the project was built. */
+export interface BuiltDeletion {
+  /** The stock competition's path. */
+  competition: string;
+  /** The design that was built in its place, by id; null when it is only taken out. */
+  replacedBy: string | null;
+  /** What went with it, worked out on the files it was taken out of. Null when it could not be taken out. */
+  effect: DeletionEffect | null;
+  /** Its level (a competition, or a pre-season tournament), and last season's places of its table, champion first, `-1` where nobody is known: what a design in its place takes over. Null and empty when it could not be taken out. */
+  level: number | null;
+  lastSeason: number[];
+  /** Its `comp_type` (`LEAGUE`, `CUP`...), '' when it had none: which format a design in its place starts as. */
+  compType: string;
+  /** The rows of other competitions the project asked to name the design in its place: */
+  /** ...that name it now, */
+  pointed: PathRow[];
+  /** ...that it writes itself, so the old row went (a play-off's link to its league), */
+  already: PathRow[];
+  /** ...that it has nothing for at their address: they went, */
+  failed: { row: PathRow; why: string }[];
+  /** ...and that are not in the files. */
+  missing: PathRow[];
+  /** Why it is not as the project has it, in the engine's words. Nothing is exported until it is put right. */
+  error: string | null;
+}
+
 export interface Working {
   model: Model;
   /** The database every screen reads and the export is checked against: the loaded one, with the project's leagues and clubs written in. */
@@ -113,6 +141,8 @@ export interface Working {
   pools: BuiltPool[];
   /** The project's simplifications, in its own order. */
   simplified: BuiltSimplification[];
+  /** The stock competitions the project deletes, in its own order. */
+  deleted: BuiltDeletion[];
   /** Local names of the designed competitions, by string id. */
   nameOverrides: ReadonlyMap<string, string>;
   /** What an export would write, or null while the validator has errors. */
@@ -147,10 +177,43 @@ function simplifyIn(model: Model, wanted: Simplification, db: Db): { built: Buil
   }
 }
 
-/** The loaded model with the simplifications of its own competitions made. */
-interface SimplifiedStep {
+/** A deletion that is not made, with why. */
+const notDeleted = (competition: string, error: string): BuiltDeletion => ({
+  competition, replacedBy: null, effect: null, level: null, lastSeason: [], compType: '', pointed: [], already: [], failed: [], missing: [], error,
+});
+
+/** Last season's places of a competition (initteams.txt), champion first, `-1` where nobody is known. */
+function lastSeasonIn(model: Model, comp: number): number[] {
+  const out: number[] = [];
+  for (const row of indexes(model).initteams.get(comp) ?? []) {
+    const place = toInt(row[1]);
+    if (place >= 0) out[place] = toInt(row[2]);
+  }
+  return Array.from(out, (team) => (team === undefined || Number.isNaN(team) ? -1 : team));
+}
+
+/** What a deletion records about the competition before it goes. */
+function recordOf(model: Model, comp: number): Pick<BuiltDeletion, 'effect' | 'level' | 'lastSeason' | 'compType'> {
+  return { effect: deletionEffect(model, comp), level: model.nodes.get(comp)!.level, lastSeason: lastSeasonIn(model, comp), compType: setting(model, comp, 'comp_type') ?? '' };
+}
+
+/** A stock competition taken out of a model, in place, with the rows of other competitions that name it. */
+function deleteIn(model: Model, path: string): { built: BuiltDeletion; operation: Operation | null } {
+  const id = resolvePath(model, path);
+  const node = id === undefined ? undefined : model.nodes.get(id);
+  if (id === undefined || !node || (node.level !== LEVEL.COMP && node.level !== LEVEL.SPECIAL)) {
+    return { built: notDeleted(path, `there is no competition at "${path}" in the files any more`), operation: null };
+  }
+  const was = recordOf(model, id);
+  removeNode(model, id);
+  return { built: { competition: path, replacedBy: null, ...was, pointed: [], already: [], failed: [], missing: [], error: null }, operation: { op: 'removeNode', node: path } };
+}
+
+/** The loaded model with the project's deletions of stock competitions and the simplifications of its own competitions made. */
+interface StockStep {
   key: string;
   model: Model;
+  deleted: BuiltDeletion[];
   built: BuiltSimplification[];
   operations: Operation[];
 }
@@ -158,21 +221,27 @@ interface SimplifiedStep {
 /**
  * The last such step per loaded model. The check of one simplification takes about a third of a
  * second and the working model is built again on every change of a design, so the step is done
- * again only when the simplifications themselves have changed.
+ * again only when the deletions or the simplifications themselves have changed.
  */
-const simplifiedSteps = new WeakMap<Model, SimplifiedStep>();
+const stockSteps = new WeakMap<Model, StockStep>();
 
-function simplifiedBase(base: Model, db: Db, wanted: readonly Simplification[]): SimplifiedStep {
-  const key = JSON.stringify(wanted);
-  const done = simplifiedSteps.get(base);
+/** Deletions first: a simplification is checked on the files as the project has them. */
+function stockBase(base: Model, db: Db, deletions: readonly string[], wanted: readonly Simplification[]): StockStep {
+  const key = JSON.stringify([deletions, wanted]);
+  const done = stockSteps.get(base);
   if (done?.key === key) return done;
-  const step: SimplifiedStep = { key, model: cloneModel(base), built: [], operations: [] };
+  const step: StockStep = { key, model: cloneModel(base), deleted: [], built: [], operations: [] };
+  for (const path of deletions) {
+    const made = deleteIn(step.model, path);
+    step.deleted.push(made.built);
+    if (made.operation) step.operations.push(made.operation);
+  }
   for (const one of wanted) {
     const made = simplifyIn(step.model, one, db);
     step.built.push(made.built);
     if (made.operation) step.operations.push(made.operation);
   }
-  simplifiedSteps.set(base, step);
+  stockSteps.set(base, step);
   return step;
 }
 
@@ -235,7 +304,7 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     // The database of a workspace is another one once the squad tables are read (workspace/load.ts).
     if (!same || same.db !== base.db) {
       same = {
-        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], clubs: [], pools: [], simplified: [],
+        model: base.model, db: base.db, tables: [], issues: base.issues, counts: base.counts, designs: [], nations: [], leagues: [], clubs: [], pools: [], simplified: [], deleted: [],
         nameOverrides: new Map(),
         files: base.counts.errors === 0 ? serialize(base.model) : null,
         added: [], renumbered: { objects: 0, lines: 0 }, operations: [], strings: [],
@@ -245,12 +314,22 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     return same;
   }
 
-  // Simplifications first, where the competition is one of the loaded files (SMART.md §2): the designs are built on what is
-  // left. One of a competition the project builds itself is made last, when that competition and the database are whole.
+  // The stock competitions the project deletes (Samer, 9 Dec 2026). One that a design takes the place of is taken out when that
+  // design is built, so the new one sits where the old one sat; every other one is taken out first.
+  const deletions = state.deleted ?? [];
+  const deletedPaths = new Set(deletions.map((d) => d.competition));
+  const replaced = new Map<string, Deletion>(deletions.filter((d) => replacementOf(state, d.competition) !== null).map((d) => [d.competition, d]));
+  const plain = deletions.filter((d) => !replaced.has(d.competition)).map((d) => d.competition);
+  const builtDeletions = new Map<string, BuiltDeletion>();
+
+  // Simplifications next, where the competition is one of the loaded files (SMART.md §2): the designs are built on what is
+  // left. One of a competition the project builds itself, a design in a deleted one's place too, is made last, when that
+  // competition and the database are whole.
   const wanted = state.simplified ?? [];
-  const early = wanted.filter((s) => resolvePath(base.model, s.competition) !== undefined);
+  const early = wanted.filter((s) => resolvePath(base.model, s.competition) !== undefined && !deletedPaths.has(s.competition));
   const late = wanted.filter((s) => !early.includes(s));
-  const stock = early.length > 0 ? simplifiedBase(base.model, base.db, early) : null;
+  const stock = early.length > 0 || plain.length > 0 ? stockBase(base.model, base.db, plain, early) : null;
+  for (const one of stock?.deleted ?? []) builtDeletions.set(one.competition, one);
 
   let model = cloneModel(stock?.model ?? base.model);
   let db = base.db;
@@ -285,12 +364,32 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
       const parent = resolvePath(trial, design.parent);
       if (parent === undefined) throw new Error(`there is nothing at "${design.parent}" to put it under`);
       const parts = partsOf(design);
+      const at = pathsOf(design);
       const made: { comp: number; op: Operation }[] = [];
+      /** The deletions this design takes the place of, as they came out. Kept only when the whole design is built. */
+      const taken: BuiltDeletion[] = [];
       parts.forEach((_, i) => {
         const spec = specOf(trial, design, i);
-        made.push({ comp: addCompetition(trial, parent, spec).comp, op: { op: 'addCompetition', parent: design.parent, spec } });
+        const deletion = replaced.get(at[i]!);
+        // Only the one design the project has at that address takes the place (`replacementOf`); a second one there is refused as a duplicate.
+        const takes = deletion !== undefined && !builtDeletions.has(deletion.competition) && replacementOf(state, deletion.competition)?.design.id === design.id;
+        const old = takes ? resolvePath(trial, deletion.competition) : undefined;
+        if (deletion && takes && old !== undefined) {
+          // The design takes the stock competition's place: built where it sat, with the rows of other competitions the project points at it.
+          const was = recordOf(trial, old);
+          const result = replaceCompetition(trial, old, spec, { point: deletion.pointed ?? [], strict: false });
+          const lost = result.failed.length + result.missing.length;
+          taken.push({
+            competition: deletion.competition, replacedBy: design.id, ...was, pointed: result.pointed, already: result.already, failed: result.failed, missing: result.missing,
+            error: lost === 0 ? null : `${lost === 1 ? 'a row' : `${lost} rows`} of other competitions that the project points at it cannot be pointed at it any more`,
+          });
+          made.push({ comp: result.comp, op: { op: 'replaceCompetition', node: deletion.competition, spec, ...(result.pointed.length > 0 ? { point: result.pointed } : {}) } });
+        } else {
+          made.push({ comp: addCompetition(trial, parent, spec).comp, op: { op: 'addCompetition', parent: design.parent, spec } });
+        }
       });
       model = trial;
+      for (const one of taken) builtDeletions.set(one.competition, one);
       const paths = made.map((m) => nodePath(model, m.comp));
       designs.push({ id: design.id, path: paths[0] ?? null, paths, error: null });
       // The league it is played in, when the database does not have it: written before its competition is read.
@@ -329,8 +428,20 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     } catch (e) {
       designs.push({ id: design.id, path: null, paths: [], error: clean(e) });
       for (const club of design.clubs ?? []) toMake.push({ design: design.id, club, leagueId: null });
+      // A stock competition this design was to take the place of is deleted all the same: it is only taken out.
+      for (const deletion of replaced.values()) {
+        if (builtDeletions.has(deletion.competition) || replacementOf(state, deletion.competition)?.design.id !== design.id) continue;
+        const made = deleteIn(model, deletion.competition);
+        builtDeletions.set(deletion.competition, made.built);
+        if (made.operation) operations.push(made.operation);
+      }
     }
   }
+  // A design at the address of a deleted competition that the files no longer have is a competition of its own.
+  for (const deletion of replaced.values()) {
+    if (!builtDeletions.has(deletion.competition)) builtDeletions.set(deletion.competition, notDeleted(deletion.competition, `there is no competition at "${deletion.competition}" in the files any more`));
+  }
+  const deleted = deletions.map((d) => builtDeletions.get(d.competition) ?? notDeleted(d.competition, 'it was not taken out'));
 
   // What was built is listed in the project's own order, whatever order it was built in.
   const listed = new Map(state.designs.map((design, i) => [design.id, i]));
@@ -429,6 +540,7 @@ export function buildWorking(base: Pick<Workspace, 'model' | 'db' | 'issues' | '
     clubs,
     pools,
     simplified,
+    deleted,
     nameOverrides: names,
     files: result.files,
     added,

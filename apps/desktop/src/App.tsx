@@ -12,6 +12,7 @@ import { simplifyOverview } from './model/simplify.ts';
 import { exportDryRun } from './model/simulate.ts';
 import { defaultNationKey } from './model/world.ts';
 import { checkProject } from './project/check.ts';
+import { restoreDeleted } from './project/delete.ts';
 import { EMPTY_PROJECT, madeClubsOf, parseProjectState, withoutSimplified, type ProjectState } from './project/design.ts';
 import { exportBlocker, exportDirOf, exportFileCount, kitFilesBlocker, kitsToPaint, kitsWaiting, planExport, tableFile } from './project/export.ts';
 import { previewKey } from './project/kits.ts';
@@ -22,6 +23,7 @@ import { BracketScreen } from './ui/Bracket.tsx';
 import { BuilderScreen } from './ui/Builder.tsx';
 import type { SquadsUi } from './ui/NationBuild.tsx';
 import { CompetitionScreen } from './ui/Competition.tsx';
+import { deletedItems, type DeletionsUi } from './ui/Delete.tsx';
 import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Import.tsx';
 import { KitsScreen, NO_KIT_PICTURES, type KitsUi } from './ui/Kits.tsx';
 import { Shell, type ExportPhase, type ExportUi, type KitsOutcome, type SimplifierUi } from './ui/Shell.tsx';
@@ -130,6 +132,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     nations: (state.nations ?? []).length,
     clubs: working.clubs.length,
     simplified: working.simplified.length,
+    deleted: (state.deleted ?? []).length,
     files: exportFileCount(working),
     added: working.added,
     strings: working.strings.length,
@@ -183,7 +186,12 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     overview: () => simplifyOverview(ctx, working.simplified),
     onUndo: project ? (path) => project.onChange(withoutSimplified(state, path, new Date().toISOString())) : undefined,
   };
-  return <Shell ws={ws} screen={route.screen} nav={nav} exportUi={exportUi} simplifier={simplifier}>{page}</Shell>;
+  // The stock competitions the project deletes, listed in the validator's panel, each with Undo (Samer, 9 Dec 2026).
+  const deletions: DeletionsUi = {
+    items: deletedItems(state, working),
+    onUndo: project ? (path) => project.onChange(restoreDeleted(ctx, state, path, new Date().toISOString())) : undefined,
+  };
+  return <Shell ws={ws} screen={route.screen} nav={nav} exportUi={exportUi} simplifier={simplifier} deletions={deletions}>{page}</Shell>;
 }
 
 type Load = { state: 'loading'; step: string } | { state: 'ready'; ws: Workspace } | { state: 'failed'; message: string };

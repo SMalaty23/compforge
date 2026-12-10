@@ -30,6 +30,7 @@ import { bracketHref, builderHref, competitionHref } from '../router.ts';
 import { Guard } from './Crash.tsx';
 import { CheckField, GAMES, NumberField, SeasonField, SelectField, SortField, TextField } from './fields.tsx';
 import { BlockPalette, BlocksForm, PickedInspector, type ContinentalEdit } from './BlocksEditor.tsx';
+import { ReplacesBox } from './Delete.tsx';
 import { EntryList, type PoolEdit } from './EntryList.tsx';
 import { FlowBoard, type Picked } from './FlowBoard.tsx';
 import { ImportedNote } from './ImportedNote.tsx';
@@ -565,8 +566,8 @@ interface BoardEdit {
   rows: BoardRowsVM;
 }
 
-function Inspector({ ctx, vm, open, state, onChange, board }: {
-  ctx: Ctx; vm: BuilderVM; open: OpenDesign; state: ProjectState; onChange: BuilderProps['onChange']; board: BoardEdit | null;
+function Inspector({ ctx, vm, open, state, working, onChange, board }: {
+  ctx: Ctx; vm: BuilderVM; open: OpenDesign; state: ProjectState; working: Working; onChange: BuilderProps['onChange']; board: BoardEdit | null;
 }): ReactNode {
   const { design } = open;
   const change = (next: (d: Design) => Design): void => onChange(updateDesign(state, design.id, next));
@@ -587,6 +588,7 @@ function Inspector({ ctx, vm, open, state, onChange, board }: {
           onChange={(n) => edit(design.kind === 'preseason' ? { code: n } : { assetId: n })}
         />
       </div>
+      <ReplacesBox ctx={ctx} state={state} working={working} design={design.id} onChange={(next) => onChange(next)} />
       {design.kind === 'league' && <LeagueForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'aperturaClausura' && <AperturaClausuraForm vm={vm} design={design} edit={edit} />}
       {design.kind === 'splitLeague' && <SplitLeagueForm vm={vm} design={design} edit={edit} />}
@@ -917,7 +919,7 @@ export function BuilderScreen({ ctx, state, working, openId, home, onChange }: B
       </section>
       {open && (
         <Guard key={open.design.id} fallback={(message) => <BrokenInspector message={message} onRemove={() => onChange(removeDesign(state, open.design.id), null)} />}>
-          {pickedInspector ?? <Inspector ctx={ctx} vm={vm} open={open} state={state} onChange={onChange} board={board} />}
+          {pickedInspector ?? <Inspector ctx={ctx} vm={vm} open={open} state={state} working={working} onChange={onChange} board={board} />}
         </Guard>
       )}
     </main>

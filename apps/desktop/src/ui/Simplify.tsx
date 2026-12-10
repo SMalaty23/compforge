@@ -182,6 +182,12 @@ export function SimplifyLog({ log }: { log: readonly LogEntry[] }): ReactNode {
                 {entry.what === 'updated' ? 'Updated from the world database' : 'Undid an update from the world database'}: {plural(entry.changes, 'change')}
                 {' '}(<a href="#/import">batch {entry.batch}</a>).
               </span>
+            ) : 'rows' in entry ? (
+              // A stock competition deleted, or put back (Samer, 9 Dec 2026).
+              <span>
+                {entry.what === 'deleted' ? 'Deleted' : 'Put back'} <a href={competitionHref(entry.competition)}>{entry.name}</a>: {plural(entry.objects, 'object')} and{' '}
+                {plural(entry.lines, 'line')}{entry.rows > 0 && <>, and {plural(entry.rows, 'row')} of other competitions</>}{entry.what === 'deleted' ? ' taken out' : ' back'}.
+              </span>
             ) : (
               <span>
                 {LOG_WORD[entry.what]} <a href={competitionHref(entry.competition, 'structure')}>{entry.name}</a>: {plural(entry.objects, 'object')} and {plural(entry.lines, 'line')}
