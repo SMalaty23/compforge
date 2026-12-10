@@ -105,6 +105,25 @@ def read_seed(path: str | Path) -> Seed:
     return parse_seed(data, str(path))
 
 
+def seed_json(seed: Seed) -> dict[str, Any]:
+    """A seed as its file has it: what `parse_seed` reads back as the same seed. A key a league does not need is
+    left out (a level only for a page that does not say it, as a seed written by hand has it)."""
+    country: dict[str, Any] = {"id": seed.country_id, "name": seed.country_name}
+    if seed.confederation is not None:
+        country["confederation"] = seed.confederation
+    leagues: list[dict[str, Any]] = []
+    for league in seed.leagues:
+        entry: dict[str, Any] = {"article": league.article}
+        if league.tier is not None:
+            entry["tier"] = league.tier
+        if league.women:
+            entry["women"] = True
+        if league.season is not None:
+            entry["season"] = league.season
+        leagues.append(entry)
+    return {"format": SEED_FORMAT, "source": SOURCE, "country": country, "leagues": leagues}
+
+
 # ---------------------------------------------------------------------------
 # clubs
 # ---------------------------------------------------------------------------

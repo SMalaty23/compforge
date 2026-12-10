@@ -2,9 +2,15 @@
 
 Part of CompForge (CLAUDE.md section 9). Python 3.11 or newer, standard library only: nothing to install.
 
+**CompForge's screens start every reading below on a button** (Samer, 9 Dec 2026: the scraper "NEEDS TO BE APART
+OF COMPFORGE"): the National teams screen, the Kits screen and the Import screen, through the app's dev server
+(`apps/desktop/dev/readings.ts`). The command line stays for whoever wants it.
+
 ```
 python tools/scraper/world.py crawl EG                read Egypt's leagues from Wikipedia into data/world.db
 python tools/scraper/world.py crawl EG --offline      the same from the pages already on disk, with no network
+python tools/scraper/world.py find SA                 find Saudi Arabia's leagues on Wikipedia's list of its confederation
+python tools/scraper/world.py crawl SA --league "Saudi Pro League"   read a country with no seed; its seed is kept in data/seeds
 python tools/scraper/world.py load my-country.json    put a bundle written by hand into data/world.db
 python tools/scraper/world.py show                    say what is in data/world.db
 python tools/scraper/world.py crests EG               read the crests of Egypt's clubs from their Wikipedia pages
@@ -62,6 +68,29 @@ country and the Wikipedia articles of its leagues:
 
 A league can also carry `"tier"` (for a page that does not say its level), `"women": true`, and `"season"` (the title
 of a season's article, for a league whose page links no current season).
+
+A seed is looked for in `seeds/` next to the database first (`data/seeds/`: the seeds CompForge keeps), then in
+`tools/scraper/seeds/` (the ones that come with the tools).
+
+**A country with no seed** is read by its leagues: `crawl SA --league "Saudi Pro League" --league "Saudi First Division
+League"`, the top league first. Its name and confederation come from the seed of national teams
+(`seeds/national-teams.json`), or from `--name` and `--confederation`. `"Title|2"` gives a league's level when its
+page does not say it. Once it is loaded, the seed is kept in `data/seeds/SA.json`, so "Check for updates" reads it
+again; a crawl that stops keeps none, so a wrong title never holds up the next reading.
+
+**Finding a country's leagues** (`find SA`; Samer, 9 Dec 2026: "Found, I confirm"). Wikipedia keeps one list of the
+top-division clubs of each confederation ("List of top-division football clubs in AFC countries" and its five
+siblings). A country has a section there headed with its name, and in it a line "Top-level league: ...". `find` reads
+that list (one page for a whole confederation, kept on disk like every page), then the top league's own article, and
+the league its infobox names under "Relegation to", down to the third level. It writes nothing into the database: it
+says what it found, and the Import screen offers it for Samer to confirm. Where a list heads a country with another
+name ("Korea Republic" for South Korea) the names are in `find.ALIASES`; a women's league is not offered. Code:
+`compforge_scraper/find.py`.
+
+**`--app`** (before the command) adds lines a program reads, for CompForge's screens: `@progress <done> <total> <what>`
+for every article a crawl reads (total 0: how many there are is not known while it reads), every club whose crest was
+looked for and every national team read; and, for `find`, `@found <json>` with what it found. Everything else is said
+as without it.
 
 From each league's page the crawl goes to the season that is on, to the one before it when the current one is not
 over, and to the page of every club those seasons name. It asks for nothing else. For Egypt's top league that is 30
@@ -186,7 +215,8 @@ the English Wikipedia (`https://en.wikipedia.org/wiki/<Article>`): its robots.tx
 leaves the articles open. `crests` also asks `upload.wikimedia.org` for the pictures those pages show, each as the
 bytes the site sent (`Fetcher.get_file`), and the Arabic Wikipedia (`ar.wikipedia.org`) for the article of a club
 whose English page shows no crest. `national` reads national teams' articles of the English Wikipedia and their
-badges the same way. The fetcher
+badges the same way, and `find` its lists of top-division clubs and the articles of the leagues they name. The
+fetcher
 
 - asks only the hosts a crawl names, only over https, and never an address with a query in it;
 - reads the host's robots.txt first and obeys it (a copy is good for a day);

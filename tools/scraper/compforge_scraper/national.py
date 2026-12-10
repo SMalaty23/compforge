@@ -179,9 +179,16 @@ def _rows_of(page: wiki.NationalPage) -> list[PlayerRow] | None:
     return rows
 
 
-def read_national_teams(teams: list[SeedTeam], fetcher: Fetcher, db_path: str | Path, say: Callable[[str], None] | None = None) -> Report:
+def read_national_teams(
+    teams: list[SeedTeam],
+    fetcher: Fetcher,
+    db_path: str | Path,
+    say: Callable[[str], None] | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> Report:
     """Read the articles of the teams, and keep their badges under crests/. The database is not written:
-    `write_national` does that once every team of a run has been read.
+    `write_national` does that once every team of a run has been read. `progress` hears the name of every
+    team once it is done with (for the app's screens: how far a reading is).
 
     Blocked (a site refused) stops the run. A team whose article cannot be had for another reason is said,
     and the run goes on.
@@ -191,8 +198,11 @@ def read_national_teams(teams: list[SeedTeam], fetcher: Fetcher, db_path: str | 
     report = Report()
 
     def said(team: SeedTeam, line: str, **more: Any) -> None:
+        # Every team ends here once: what came of it is said, and the run counts it as done.
         report.outcomes.append(Outcome(team.country, team.name, line, **more))
         talk(f"  {team.name}: {line}")
+        if progress is not None:
+            progress(team.name)
 
     for team in teams:
         url = wiki.url_for(team.article)

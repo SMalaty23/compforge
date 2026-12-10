@@ -5,6 +5,10 @@
     world.py crawl <seed>...         read a country's leagues from Wikipedia: pages into data/cache,
                                      a bundle into data/bundles, the bundle into data/world.db
     world.py crawl <seed> --offline  the same from the pages already in the cache, with no network
+    world.py crawl SA --league "Saudi Pro League"   read a country with no seed: its leagues by their
+                                     articles. Once it is loaded, its seed is kept in data/seeds/SA.json
+    world.py find <country>          find a country's leagues on Wikipedia's list of the top-division clubs
+                                     of its confederation, and the leagues below the top one
     world.py crests <country>...     read the crests of a country's clubs from their Wikipedia pages:
                                      pictures into data/crests, a row for each club into data/world.db
     world.py crests <country> --offline   the same from the pages and pictures already in the cache
@@ -13,10 +17,17 @@
     world.py national all --offline  the same from the pages and pictures already in the cache
     world.py snapshots               list the snapshots kept next to the database
 
+A seed is looked for in seeds/ next to the database first (data/seeds: the ones CompForge keeps), then in
+tools/scraper/seeds (the ones that come with the tools).
+
 A `load`, a `crawl`, a `crests` or a `national` that changes what the database says about the world
 keeps a snapshot of it afterwards, in snapshots/ next to the database (snapshot.py).
 
-Only `crawl`, `crests` and `national` reach the network, and only through fetch.py.
+Only `crawl`, `find`, `crests` and `national` reach the network, and only through fetch.py.
+
+`--app` is for CompForge's screens, which start these commands on Samer's buttons (apps/desktop/dev):
+it adds lines a program reads, `@progress <done> <total> <what>` (total 0 when it is not known yet) and,
+for `find`, `@found <json>`. Everything else is said as without it.
 """
 
 from __future__ import annotations
@@ -32,15 +43,63 @@ from typing import Any, Callable
 
 from . import crests as crest_reader
 from . import db, snapshot
+from . import find as finder
 from . import national as national_reader
 from . import wikipedia as wiki
 from .bundle import Bundle, BundleError, load_bundle, parse_bundle, read_bundle
-from .crawl import SOURCE, CrawlError, Report, crawl, read_seed
-from .fetch import FetchError, Fetcher
+from .crawl import SOURCE, CrawlError, Report, Seed, SeedLeague, crawl, parse_seed, read_seed, seed_json
+from .fetch import FetchError, Fetcher, Page
 
 REPO = Path(__file__).resolve().parents[3]
 #: Seeds that come with the tools: `crawl EG` reads seeds/EG.json.
 SEEDS = Path(__file__).resolve().parents[1] / "seeds"
+#: A country's code as a seed and the database write it: two letters, or two and three ("GB-SCT").
+_CODE = re.compile(r"[A-Za-z]{2}(-[A-Za-z]{3})?")
+#: What `--league` takes: an article's title, and after a "|" the league's level when its page does not say it.
+_LEAGUE_ARG = re.compile(r"^(?P<article>[^|]+?)\s*(?:\|\s*(?P<tier>\d{1,2}))?$")
+
+
+def seeds_kept(db_path: Path) -> Path:
+    """Where the seeds CompForge writes are kept: seeds/ next to the database (data/seeds)."""
+    return db_path.parent / "seeds"
+
+
+def seed_file_for(code: str, db_path: Path) -> Path | None:
+    """The seed of a country: the one kept next to the database first, then the one that comes with the tools."""
+    for folder in (seeds_kept(db_path), SEEDS):
+        file = folder / f"{code.upper()}.json"
+        if file.is_file():
+            return file
+    return None
+
+
+class _Tell:
+    """The lines a program reads (`--app`): how far a reading is, and what `find` found. Silent without `--app`."""
+
+    def __init__(self, on: bool) -> None:
+        self.on = on
+
+    def progress(self, done: int, total: int, what: str) -> None:
+        if self.on:
+            print(f"@progress {done} {total} {' '.join(what.split())}", flush=True)
+
+    def found(self, data: dict[str, Any]) -> None:
+        if self.on:
+            print("@found " + json.dumps(data, ensure_ascii=False, separators=(",", ":")), flush=True)
+
+
+class _Counted:
+    """A fetcher that says, for the app, every article a crawl has read: how many there are is known only as it goes."""
+
+    def __init__(self, fetcher: Fetcher, tell: _Tell) -> None:
+        self._fetcher, self._tell, self.read = fetcher, tell, 0
+
+    def get(self, url: str) -> Page:
+        page = self._fetcher.get(url)
+        self.read += 1
+        found = wiki.article_title(url)
+        self._tell.progress(self.read, 0, found[0] if found is not None else url)
+        return page
 
 
 def default_db() -> Path:
@@ -60,18 +119,33 @@ def _utf8_output() -> None:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="world.py", description="CompForge: the real world into data/world.db.")
     parser.add_argument("--db", type=Path, default=None, help="the database file (default: data/world.db, or COMPFORGE_WORLD)")
+    parser.add_argument("--app", action="store_true", help="also say how far it is, and what find found, in lines CompForge's screens read (@progress, @found)")
     commands = parser.add_subparsers(dest="command", required=True)
     load = commands.add_parser("load", help="put bundle files into the database")
     load.add_argument("bundles", nargs="+", type=Path, help="bundle files (JSON, see tools/scraper/README.md)")
     commands.add_parser("show", help="say what is in the database")
     commands.add_parser("snapshots", help="list the snapshots kept next to the database")
     crawling = commands.add_parser("crawl", help="read a country's leagues from Wikipedia into the database")
-    crawling.add_argument("seeds", nargs="+", help="seed files, or the codes of countries that have one in tools/scraper/seeds (EG)")
+    crawling.add_argument("seeds", nargs="+", help="seed files, or the codes of countries that have a seed in data/seeds or tools/scraper/seeds (EG)")
+    crawling.add_argument(
+        "--league", action="append", default=None, metavar="ARTICLE",
+        help='read one country (its code) with these leagues, by the titles of their articles, top league first; "Title|2" gives a level its page '
+        "does not say. The country's name and confederation come from the seed of national teams. Once it is loaded, the seed is kept in seeds/ next to the database",
+    )
+    crawling.add_argument("--name", default=None, help="with --league: the country's name, when the seed of national teams does not have it")
+    crawling.add_argument("--confederation", default=None, help="with --league: the country's confederation (CAF, AFC ...)")
     crawling.add_argument("--offline", action="store_true", help="ask the network for nothing: build from the pages kept in the cache")
     crawling.add_argument("--refresh", action="store_true", help="ask for every page again instead of taking it from the cache")
     crawling.add_argument("--cache", type=Path, default=None, help="where pages are kept (default: cache/ next to the database)")
     crawling.add_argument("--bundles", type=Path, default=None, help="where bundles are written (default: bundles/ next to the database)")
     crawling.add_argument("--no-load", action="store_true", help="write the bundle and leave the database alone")
+    finding = commands.add_parser("find", help="find a country's leagues on Wikipedia's list of the top-division clubs of its confederation")
+    finding.add_argument("country", help="the country's code (SA, GB-SCT)")
+    finding.add_argument("--name", default=None, help="its name, when the seed of national teams does not have it")
+    finding.add_argument("--confederation", default=None, help="its confederation, when the seed of national teams does not have it")
+    finding.add_argument("--offline", action="store_true", help="ask the network for nothing: take the pages kept in the cache")
+    finding.add_argument("--refresh", action="store_true", help="ask for every page again instead of taking it from the cache")
+    finding.add_argument("--cache", type=Path, default=None, help="where pages are kept (default: cache/ next to the database)")
     crests = commands.add_parser("crests", help="read the crests of a country's clubs from their Wikipedia pages")
     crests.add_argument("countries", nargs="+", help="the codes of countries the database has (EG)")
     crests.add_argument("--offline", action="store_true", help="ask the network for nothing: take the pages and pictures kept in the cache")
@@ -117,13 +191,79 @@ class _Snapshots:
             print("Nothing changed in what the database says about the world" + (f": it is as snapshot {at.id} has it." if at is not None else "."))
 
 
-def _crawl(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int:
+def _country_of(code: str, path: Path, name: str | None, confederation: str | None) -> tuple[str, str | None] | str:
+    """A country's name and confederation for a seed made on the command line: as given, else as the seed of
+    national teams has them, else as the country's own seed has them. A sentence when none of them names it."""
+    if name is not None:
+        return name.strip(), confederation
+    try:
+        team = next((t for t in national_reader.read_seed(national_reader.SEED) if t.country == code), None)
+    except (national_reader.SeedError, OSError):
+        team = None
+    if team is not None:
+        return team.name, confederation or team.confederation
+    file = seed_file_for(code, path)
+    if file is not None:
+        try:
+            own = read_seed(file)
+            return own.country_name, confederation or own.confederation
+        except (CrawlError, OSError):
+            pass
+    return f"The seed of national teams does not know {code}: say its name with --name (and its confederation with --confederation)."
+
+
+def _seed_from_leagues(args: argparse.Namespace, path: Path) -> Seed | str:
+    """The seed `--league` makes: one country, its leagues in the order given. A sentence when it cannot be made."""
+    if len(args.seeds) != 1 or not _CODE.fullmatch(args.seeds[0]):
+        return "--league reads one country: give its code alone (world.py crawl SA --league \"Saudi Pro League\")."
+    code = args.seeds[0].upper()
+    country = _country_of(code, path, args.name, args.confederation)
+    if isinstance(country, str):
+        return country
+    leagues: list[dict[str, Any]] = []
+    for given in args.league:
+        found = _LEAGUE_ARG.match(given.strip())
+        if found is None:
+            return f'"{given}" is not a league\'s article: give its title, and after a "|" its level when its page does not say it.'
+        entry: dict[str, Any] = {"article": found.group("article")}
+        if found.group("tier") is not None:
+            entry["tier"] = int(found.group("tier"))
+        leagues.append(entry)
+    data = {"format": "compforge-seed/1", "source": SOURCE, "country": {"id": code, "name": country[0], "confederation": country[1]}, "leagues": leagues}
+    try:
+        # The same checks a seed file gets.
+        return parse_seed(data, f"the seed of {code}")
+    except CrawlError as e:
+        return str(e)
+
+
+def _keep_seed(seed: Seed, path: Path) -> Path:
+    """Keep a seed made on the command line next to the database, whole or not at all: the next reading finds it."""
+    file = seeds_kept(path) / f"{seed.country_id}.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    part = file.with_name(file.name + ".part")
+    part.write_text(json.dumps(seed_json(seed), ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+    os.replace(part, file)
+    return file
+
+
+def _crawl(args: argparse.Namespace, path: Path, network: dict[str, Any], tell: _Tell) -> int:
     """Seeds to bundles to the database. Nothing is loaded unless every seed could be read to the end."""
-    seeds = []
-    for given in args.seeds:
-        file = Path(given)
-        if not file.exists() and re.fullmatch(r"[A-Za-z]{2}(-[A-Za-z]{3})?", given):
-            file = SEEDS / f"{given.upper()}.json"
+    seeds: list[Seed] = []
+    made_here: Seed | None = None
+    if args.league:
+        made = _seed_from_leagues(args, path)
+        if isinstance(made, str):
+            print(f"Nothing was read. {made}", file=sys.stderr)
+            return 2
+        seeds, made_here = [made], made
+    for given in [] if made_here is not None else args.seeds:
+        file: Path | None = Path(given)
+        if not file.exists() and _CODE.fullmatch(given):
+            file = seed_file_for(given, path)
+            if file is None:
+                print(f"Nothing was read. There is no seed file {given.upper()}.json in {seeds_kept(path)} or {SEEDS}.", file=sys.stderr)
+                return 2
         if not file.is_file():
             print(f"Nothing was read. There is no seed file {file}.", file=sys.stderr)
             return 2
@@ -138,9 +278,10 @@ def _crawl(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int
     made: list[tuple[Path, dict[str, Any], Bundle, Report]] = []
     try:
         with Fetcher(cache, hosts=[wiki.HOST], offline=args.offline, refresh=args.refresh, say=print, **network) as fetcher:
+            counted = _Counted(fetcher, tell)
             for seed in seeds:
                 print(f"{seed.country_name}: reading {', '.join(league.article for league in seed.leagues)}")
-                data, report = crawl(seed, fetcher)
+                data, report = crawl(seed, counted)  # type: ignore[arg-type]  # it reads pages through get() only
                 # The same check a bundle written by hand gets: a mistake of the crawl does not reach the database.
                 made.append((bundles / f"{SOURCE}-{seed.country_id}.json", data, parse_bundle(data), report))
             asked, kept = fetcher.asked, fetcher.from_cache
@@ -179,11 +320,14 @@ def _crawl(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int
             snapshots.after()
     finally:
         conn.close()
+    if made_here is not None:
+        # Kept only once it is loaded: a seed whose article was wrong never stops the next "Check for updates".
+        print(f"Kept the seed of {made_here.country_name}: {_keep_seed(made_here, path)}")
     print(f"Database: {path}")
     return 0
 
 
-def _crests(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int:
+def _crests(args: argparse.Namespace, path: Path, network: dict[str, Any], tell: _Tell) -> int:
     """The crests of the clubs of each country, from their Wikipedia pages. Nothing is written into the
     database unless every country could be read to the end; the pictures read are kept either way."""
     if not path.exists():
@@ -202,11 +346,19 @@ def _crests(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> in
                 return 2
         cache = args.cache if args.cache is not None else path.parent / "cache"
         reports: list[crest_reader.Report] = []
+        total = sum(len(crest_reader.clubs_of(conn, code)) for code in codes)
+        done = 0
+
+        def one_more(name: str) -> None:
+            nonlocal done
+            done += 1
+            tell.progress(done, total, name)
+
         try:
             with Fetcher(cache, hosts=crest_reader.HOSTS, offline=args.offline, refresh=args.refresh, say=print, **network) as fetcher:
                 for code in codes:
                     print(f"{code}: the crests of {db.plural(len(crest_reader.clubs_of(conn, code)), 'club')}")
-                    reports.append(crest_reader.look_for_crests(conn, path, code, fetcher, say=print))
+                    reports.append(crest_reader.look_for_crests(conn, path, code, fetcher, say=print, progress=one_more))
                 asked, kept = fetcher.asked, fetcher.from_cache
         except FetchError as e:
             print(f"The reading stopped, and nothing was written into the database. {e}", file=sys.stderr)
@@ -232,7 +384,7 @@ def _crests(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> in
         conn.close()
 
 
-def _national(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int:
+def _national(args: argparse.Namespace, path: Path, network: dict[str, Any], tell: _Tell) -> int:
     """Men's national teams from their Wikipedia articles: their players and badges. Nothing is written into
     the database unless every article asked for could be read to the end; the pages and pictures read are
     kept either way, so a run that stopped goes on where it was."""
@@ -251,7 +403,14 @@ def _national(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> 
     try:
         with Fetcher(cache, hosts=national_reader.HOSTS, offline=args.offline, refresh=args.refresh, say=print, **budget, **network) as fetcher:
             print("Reading " + db.plural(len(teams), "men's national team", "men's national teams") + " from Wikipedia")
-            report = national_reader.read_national_teams(teams, fetcher, path, say=print)
+            done = 0
+
+            def one_more(name: str) -> None:
+                nonlocal done
+                done += 1
+                tell.progress(done, len(teams), name)
+
+            report = national_reader.read_national_teams(teams, fetcher, path, say=print, progress=one_more)
             asked, kept = fetcher.asked, fetcher.from_cache
     except FetchError as e:
         print(f"The reading stopped, and nothing was written into the database. {e}", file=sys.stderr)
@@ -284,18 +443,62 @@ def _national(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> 
     return 0
 
 
+def _find(args: argparse.Namespace, path: Path, network: dict[str, Any], tell: _Tell) -> int:
+    """A country's leagues as Wikipedia's list of its confederation names them (find.py). Nothing is written into
+    the database: what is found is said, and the app offers it for Samer to confirm."""
+    if not _CODE.fullmatch(args.country):
+        print(f'Nothing was read. "{args.country}" is not a country\'s code (SA, GB-SCT).', file=sys.stderr)
+        return 2
+    code = args.country.upper()
+    country = _country_of(code, path, args.name, args.confederation)
+    if isinstance(country, str):
+        print(f"Nothing was read. {country}", file=sys.stderr)
+        return 2
+    name, confederation = country
+    cache = args.cache if args.cache is not None else path.parent / "cache"
+    try:
+        # The list, the top league's article, and one article for each league below it: a handful of pages at most.
+        with Fetcher(cache, hosts=[wiki.HOST], offline=args.offline, refresh=args.refresh, say=print, **{"budget": 10, **network}) as fetcher:
+            found = finder.find_leagues(code, name, confederation, fetcher, say=print)
+            asked, kept = fetcher.asked, fetcher.from_cache
+    except finder.FindError as e:
+        print(f"Nothing was read. {e}", file=sys.stderr)
+        return 2
+    except FetchError as e:
+        print(f"The reading stopped. {e}", file=sys.stderr)
+        return 3
+    print(f"Asked the site {db.plural(asked, 'time')}; {db.plural(kept, 'page')} came from the cache ({cache}).")
+    if found.leagues:
+        for league in found.leagues:
+            level = f"level {league.tier}" + ("" if league.tier_said else " (its article does not say it)")
+            clubs = "" if league.clubs is None else f", {db.plural(league.clubs, 'club')}"
+            print(f"  {league.name}: {level}{clubs}. Its article: {league.article}")
+    else:
+        print(f"No league of {name} was found.")
+    for note in found.notes:
+        print(f"  look at this: {note}")
+    seed = seed_file_for(code, path)
+    if seed is not None:
+        print(f"{name} has a seed already: {seed}")
+    tell.found(found.as_json())
+    return 0
+
+
 def main(argv: list[str] | None = None, *, network: dict[str, Any] | None = None) -> int:
     """`network` is for the tests: a made-up site and clock for the fetcher instead of the real ones."""
     _utf8_output()
     args = _parser().parse_args(argv)
     path: Path = args.db if args.db is not None else default_db()
+    tell = _Tell(args.app)
 
     if args.command == "crawl":
-        return _crawl(args, path, network or {})
+        return _crawl(args, path, network or {}, tell)
+    if args.command == "find":
+        return _find(args, path, network or {}, tell)
     if args.command == "crests":
-        return _crests(args, path, network or {})
+        return _crests(args, path, network or {}, tell)
     if args.command == "national":
-        return _national(args, path, network or {})
+        return _national(args, path, network or {}, tell)
 
     if args.command in ("show", "snapshots") and not path.exists():
         print(f"{path} is not there yet. Fill it first: world.py crawl EG (or world.py load <bundle.json>)")

@@ -265,6 +265,14 @@ class NationalCommandTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_for_the_app_it_says_how_far_it_is_team_by_team(self) -> None:
+        code, out, err = self.run_cli("--app", "national", "all", "--seed", self.seed)
+        self.assertEqual((code, err), (0, ""))
+        # Every team once, when it is done with, out of all the run reads: also a team whose article is not there.
+        self.assertEqual([line for line in out.splitlines() if line.startswith("@")], ["@progress 1 3 Testland", "@progress 2 3 Northland", "@progress 3 3 Nowhere"])
+        # Without --app nothing of it is said.
+        self.assertNotIn("@progress", self.run_cli("national", "all", "--seed", self.seed, "--offline")[1])
+
     def test_the_teams_are_read_written_and_said(self) -> None:
         code, out, err = self.run_cli("national", "all", "--seed", self.seed)
         self.assertEqual((code, err), (0, ""))

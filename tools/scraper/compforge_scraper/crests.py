@@ -205,9 +205,17 @@ def _crest_of(club: sqlite3.Row, fetcher: Fetcher, folder: Path, jpeg: bool = Fa
     return outcome(row, said, usable=refusal is None)
 
 
-def look_for_crests(conn: sqlite3.Connection, db_path: str | Path, country_id: str, fetcher: Fetcher, say: Callable[[str], None] | None = None) -> Report:
+def look_for_crests(
+    conn: sqlite3.Connection,
+    db_path: str | Path,
+    country_id: str,
+    fetcher: Fetcher,
+    say: Callable[[str], None] | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> Report:
     """Read the crests of a country's clubs, and keep the pictures under crests/. The database is not written:
-    `write_crests` does that once every country of a run has been read.
+    `write_crests` does that once every country of a run has been read. `progress` hears the name of every club
+    once it has been looked at (for the app's screens: how far a reading is).
 
     Blocked (a site refused) stops the run. A club whose page or picture cannot be had for another reason gets
     a row that says so, and the run goes on.
@@ -219,6 +227,8 @@ def look_for_crests(conn: sqlite3.Connection, db_path: str | Path, country_id: s
         row, outcome = _crest_of(club, fetcher, folder)
         report.outcomes.append(outcome)
         talk(f"  {outcome.name}: {outcome.said}")
+        if progress is not None:
+            progress(outcome.name)
         if row is not None:
             report.rows.append(row)
     return report

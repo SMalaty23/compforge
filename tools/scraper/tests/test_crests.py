@@ -185,6 +185,15 @@ class CrestsTest(Harness):
         self.assertIn("ZZ: 1 of 4 clubs have a crest the kit maker takes", out)
         self.assertEqual(out.count("look at this:"), 3)
 
+    def test_for_the_app_it_says_how_far_it_is_club_by_club(self) -> None:
+        code, out, err = self.run_cli("--app", "crests", "ZZ")
+        self.assertEqual((code, err), (0, ""))
+        lines = [line for line in out.splitlines() if line.startswith("@")]
+        # Every club once, out of the clubs of the country's newest seasons.
+        self.assertEqual([line.split(" ", 3)[1:3] for line in lines], [["1", "4"], ["2", "4"], ["3", "4"], ["4", "4"]])
+        self.assertEqual(sorted(line.split(" ", 3)[3] for line in lines), ["Harbour City", "Northgate United", "Port Vale Bay", "Riverside Athletic"])
+        self.assertNotIn("@progress", self.run_cli("crests", "ZZ", "--offline", network=self.no_network())[1])
+
     def test_offline_builds_the_same_from_the_cache(self) -> None:
         self.assertEqual(self.run_cli("crests", "ZZ")[0], 0)
         rows = self.rows()
