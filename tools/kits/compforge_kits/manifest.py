@@ -62,11 +62,15 @@ class KitOrder:
     kit: KitRef
     name: str
     design: Design
-    reference: str
-    crest: str
-    maker: str
+    #: The picture of the real kit, the crest and the maker's logo. Every kit names all three but a
+    #: generated one (Samer, 9 Dec 2026), which names a crest only when its club's folder had one.
+    reference: str | None = None
+    crest: str | None = None
+    maker: str | None = None
     maker_color: Rgb | None = None
     sponsors: tuple[SponsorOrder, ...] = ()
+    #: Made by the app's kit generator, not from a picture of the real kit.
+    generated: bool = False
 
     @property
     def label(self) -> str:
@@ -132,7 +136,25 @@ def _order(entry: Any, index: int) -> KitOrder:
         raise KitError(f"{what}: the name has to be text.")
     named = f"{what} ({name})" if name else what
     design = design_from_json(entry, named)
+    generated = entry.get("generated", False)
+    if not isinstance(generated, bool):
+        raise KitError(f"{named}: \"generated\" is true or false, not {generated!r}.")
     maker = entry.get("maker")
+    if generated:
+        # A generated kit names only what it has: a crest when its club's folder had one, maybe a maker's logo.
+        if maker is not None and not isinstance(maker, dict):
+            raise KitError(f"{named}: \"maker\" has to be an object with its logo.")
+        return KitOrder(
+            kit=kit,
+            name=name,
+            design=design,
+            reference=place_from_json(entry["reference"], "reference", f"{named}: the picture of the real kit") if "reference" in entry else None,
+            crest=place_from_json(entry["crest"], "crest", f"{named}: the crest") if "crest" in entry else None,
+            maker=place_from_json(maker.get("logo"), "maker", f"{named}: the maker's logo") if maker is not None else None,
+            maker_color=parse_color(maker["color"], f"{named}: the colour of the maker's logo") if maker is not None and "color" in maker else None,
+            sponsors=sponsors_from_json(entry["sponsors"], named) if "sponsors" in entry else (),
+            generated=True,
+        )
     if not isinstance(maker, dict):
         raise KitError(f"{named} names no maker's logo: \"maker\" has to be an object with its logo.")
     return KitOrder(

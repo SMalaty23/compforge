@@ -113,7 +113,31 @@ class KitSetTest(unittest.TestCase):
         self.assertFalse((self.out / "20000").exists())
 
 
+def generated_entry(team: int, slot: int, **more: Any) -> dict[str, Any]:
+    """A generated kit as kits.json lists it: a design, its number colour, and no pieces but what it has."""
+    return {
+        "team": team, "slot": slot, "year": 0, "name": f"Club {team}", "pattern": "hoops",
+        "colors": {"body": "#cc0000", "second": "#ffffff", "trim": "#ffffff"}, "sponsors": [], "generated": True, **more,
+    }
+
+
 class ManifestTest(unittest.TestCase):
+    def test_a_generated_kit_names_only_what_it_has(self) -> None:
+        read = parse_manifest(manifest(generated_entry(20000, 0), generated_entry(20000, 1, crest="clubs/20000 Club 20000/crest.png")))
+        first, second = read.kits
+        self.assertEqual((first.generated, first.reference, first.crest, first.maker, first.sponsors), (True, None, None, None, ()))
+        self.assertEqual(second.crest, "clubs/20000 Club 20000/crest.png")
+        for bad, message in (
+            (generated_entry(20000, 0, generated="yes"), "\"generated\" is true or false"),
+            (generated_entry(20000, 0, crest="crest.png"), "the crest 'crest.png' is not a place"),
+            (generated_entry(20000, 0, maker="makers/Maker.png"), "\"maker\" has to be an object"),
+        ):
+            with self.assertRaisesRegex(KitError, message):
+                parse_manifest(manifest(bad))
+        # A kit that is not generated still names every piece.
+        with self.assertRaisesRegex(KitError, "the picture of the real kit None is not a place"):
+            parse_manifest(manifest({k: v for k, v in kit_entry(20000, 0).items() if k != "reference"}))
+
     def test_a_list_of_kits_is_read_with_its_pieces(self) -> None:
         read = parse_manifest(manifest(
             kit_entry(20000, 0),
@@ -193,6 +217,27 @@ class PaintCommandTest(unittest.TestCase):
         path = self.export / MANIFEST_NAME
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
+
+    def test_generated_kits_are_painted_with_a_crest_when_there_is_one_and_a_blank_logo(self) -> None:
+        self.write_manifest(manifest(
+            generated_entry(20000, 0, crest="clubs/20000 Club 20000/crest.png"),
+            generated_entry(20000, 1, pattern="halves"),
+            generated_entry(20000, 2, pattern="plain", colors={"body": "#ffd700"}),
+        ))
+        code, out, err = self.run_cli("paint", str(self.export))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("20000  Club 20000: home, away, goalkeeper", out)
+        self.assertIn("3 of them are generated kits", out)
+        folder = self.export / KITS_DIR / "20000"
+        self.assertEqual(len(list(folder.iterdir())), 54)
+        with Image.open(folder / "crest_20000_0_0_color.png") as crest:
+            self.assertGreater(crest.getchannel("A").getextrema()[1], 0, "the home kit has its club's crest")
+        for slot in (1, 2):
+            with Image.open(folder / f"crest_20000_{slot}_0_color.png") as crest, Image.open(folder / f"brand_jersey_20000_{slot}_0_color.png") as logo:
+                self.assertEqual(crest.getchannel("A").getextrema(), (0, 0), "no crest named: a see-through one")
+                self.assertEqual(logo.getchannel("A").getextrema(), (0, 0), "no maker's logo: a see-through one")
+        with Image.open(folder / "brand_jersey_20000_0_0_normal.png") as normal:
+            self.assertEqual(len(normal.getcolors() or []), 1, "a blank logo's relief is flat")
 
     def test_paint_puts_every_kit_of_an_export_into_a_folder_per_team(self) -> None:
         self.write_manifest(manifest(kit_entry(20000, 0), kit_entry(20000, 1), kit_entry(20000, 2), kit_entry(20001, 0, name="Zamalek SC")))

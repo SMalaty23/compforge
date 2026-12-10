@@ -245,7 +245,7 @@ describe('a made club with kits of its own', () => {
 describe('what the Kits screen is told', () => {
   it('lists every made club with its kits, real and drafts', () => {
     const plan = planKits(ctx, state, at(state).working, LIBRARY);
-    expect(plan).toEqual({ clubs: plan.clubs, real: 0, drafts: 0, dressed: 0 });
+    expect(plan).toEqual({ clubs: plan.clubs, real: 0, generated: 0, drafts: 0, dressed: 0 });
     expect(plan.clubs.map((c) => [c.teamId, c.name, c.design, c.kits, c.free, c.colors, c.error])).toEqual([
       [STARS, 'Delta Stars', 'd1', [], [0, 1, 2, 3, 4], [], null],
       [NILE, 'Nile City', 'd1', [], [0, 1, 2, 3, 4], ['#cc0000', '#ffffff'], null],

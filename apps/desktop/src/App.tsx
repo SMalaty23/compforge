@@ -139,6 +139,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     tables: working.tables.map((t) => tableFile(t.name)),
     kits: painted.kits,
     kitClubs: painted.clubs,
+    kitsGenerated: painted.manifest?.kits.filter((k) => k.generated === true).length ?? 0,
     crestClubs: projectCrests(working.operations)?.clubs.length ?? 0,
     kitsWaiting: waiting,
     // The dry run of what would be written: the same run the Simulate season screen opens on.

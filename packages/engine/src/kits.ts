@@ -147,6 +147,13 @@ export interface ClubKit extends KitDesign {
   slot: number;
   /** The pieces of the real kit. A kit is written only when it has them all (`kitNeeds`). */
   pieces?: KitPieces;
+  /**
+   * Made by the kit generator, not from a picture of the real kit. Samer, 9 Dec 2026: generated
+   * kits are exported as kits, in their slots, with the club's crest when its folder has one, a
+   * see-through maker's logo and no sponsor. So a generated kit needs nothing but the colour of
+   * its numbers (`kitNeeds`); what pieces it names are used.
+   */
+  generated?: boolean;
 }
 
 /** A kit as its texture files name it: `jersey_<team>_<slot>_<year>_color.png`. */
@@ -194,15 +201,23 @@ export interface PaintedSponsor {
   color?: string;
 }
 
-/** The pieces of a kit that has them all. */
+/**
+ * The pieces of a kit that is written. A kit from a picture of the real kit has them all; a
+ * generated kit has what it names, and no picture of the real kit.
+ */
 export interface RealPieces {
-  reference: string;
-  crest: string;
-  maker: { logo: string; color?: string };
+  /** Made by the kit generator (Samer, 9 Dec 2026), not from a picture of the real kit. */
+  generated?: true;
+  /** The picture of the real kit it was made from. Every kit has one but a generated kit. */
+  reference?: string;
+  /** The club's crest. Left out (a generated kit only): the kit maker writes a see-through one. */
+  crest?: string;
+  /** The maker's logo. Left out (a generated kit only): the kit maker writes a see-through one. */
+  maker?: { logo: string; color?: string };
   sponsors: PaintedSponsor[];
 }
 
-/** A kit that has all its pieces: the only kind that is written and painted. */
+/** A kit that is written and painted: one with all its pieces, or a generated one. */
 export interface RealKit extends PaintedKit, RealPieces {}
 
 /** What a kit can still need before it is written (KITS.md: crest, maker's logo, sponsors, design, number colours). */
@@ -343,6 +358,7 @@ export function paintedKit(kit: ClubKit, what = 'the kit'): PaintedKit {
     return value === 'body' || value === 'second' ? value : fail(`the ${key} are painted in the body colour or the second ("body", "second"), got ${JSON.stringify(value)}`);
   };
   if (kit.mirror !== undefined && typeof kit.mirror !== 'boolean') fail(`"mirror" is true or false, got ${JSON.stringify(kit.mirror)}`);
+  if (kit.generated !== undefined && typeof kit.generated !== 'boolean') fail(`"generated" is true or false, got ${JSON.stringify(kit.generated)}`);
   const shorts = color('shorts', 'the colour of the shorts') ?? body;
   checkedPieces(kit.pieces, fail);
   return {
@@ -419,6 +435,8 @@ function checkedPieces(pieces: unknown, fail: (msg: string) => never): Partial<R
  */
 export function kitNeeds(kit: ClubKit, what = 'the kit'): KitNeed[] {
   paintedKit(kit, what);
+  // A generated kit is written as it is (Samer, 9 Dec 2026); it only has to say what colour its numbers are.
+  if (kit.generated === true) return kit.colors.number === undefined ? ['number'] : [];
   const pieces: KitPieces = kit.pieces ?? {};
   const needs: KitNeed[] = [];
   if (pieces.reference === undefined) needs.push('reference');
@@ -429,13 +447,14 @@ export function kitNeeds(kit: ClubKit, what = 'the kit'): KitNeed[] {
   return needs;
 }
 
-/** A kit with all its pieces and nothing left out, or null when it still needs something (`kitNeeds`). */
+/** A kit that is written, with nothing left out (a generated one with the pieces it names), or null when it still needs something (`kitNeeds`). */
 export function realKit(kit: ClubKit, what = 'the kit'): RealKit | null {
   if (kitNeeds(kit, what).length > 0) return null;
   const fail = (msg: string): never => {
     throw new Error(`${what}: ${msg}`);
   };
-  return { ...paintedKit(kit, what), ...(checkedPieces(kit.pieces, fail) as RealPieces) };
+  const pieces = checkedPieces(kit.pieces, fail);
+  return { ...paintedKit(kit, what), ...pieces, sponsors: pieces.sponsors ?? [], ...(kit.generated === true ? { generated: true } : {}) };
 }
 
 /** How much of the shirt's texture is in each colour of a design, in percent. The four add up to 100. */
@@ -601,7 +620,8 @@ export const KITS_FORMAT = 'compforge-kits/2';
 /**
  * One kit of kits.json. The kit maker reads the design, the crest, the maker's logo and the
  * sponsors; the picture of the real kit, the shorts and the number colour are for whoever reads
- * the file.
+ * the file. A generated kit says `"generated": true` and names only the pieces it has: no
+ * picture of the real kit, a crest only when its club's folder had one, no maker's logo.
  */
 export interface KitOrder extends Omit<RealKit, 'slot'> {
   team: number;
@@ -654,25 +674,29 @@ export function kitManifest(clubs: readonly KitClubRef[]): KitManifest | null {
 export interface ClubKitsReport {
   team: number;
   name: string;
-  /** The slots it has a real kit for, in slot order: these are written and painted. */
+  /** The slots it has a real kit for, made from a picture of the real kit, in slot order: these are written and painted. */
   real: number[];
+  /** The slots it has a generated kit for (Samer, 9 Dec 2026), in slot order: these are written and painted too. */
+  generated: number[];
   /** Its kits that are not written, in slot order, each with what it still needs. */
   waiting: { slot: number; needs: KitNeed[] }[];
 }
 
 /**
  * Every club given with its kits against the rule, in the order given. A club with nothing
- * under `real` has no kit of its own in the game: every kit row it has is the like-club's.
+ * under `real` or `generated` has no kit of its own in the game: every kit row it has is the
+ * like-club's.
  */
 export function kitsReport(clubs: readonly KitClubRef[]): ClubKitsReport[] {
   return clubs.map((club) => {
     const kits = [...(club.kits?.kits ?? [])].sort((a, b) => a.slot - b.slot);
-    const needs = kits.map((kit) => ({ slot: kit.slot, needs: kitNeeds(kit, `team ${club.teamId} (${club.name})`) }));
+    const needs = kits.map((kit) => ({ slot: kit.slot, generated: kit.generated === true, needs: kitNeeds(kit, `team ${club.teamId} (${club.name})`) }));
     return {
       team: club.teamId,
       name: club.name,
-      real: needs.filter((k) => k.needs.length === 0).map((k) => k.slot),
-      waiting: needs.filter((k) => k.needs.length > 0),
+      real: needs.filter((k) => k.needs.length === 0 && !k.generated).map((k) => k.slot),
+      generated: needs.filter((k) => k.needs.length === 0 && k.generated).map((k) => k.slot),
+      waiting: needs.filter((k) => k.needs.length > 0).map(({ slot, needs: what }) => ({ slot, needs: what })),
     };
   });
 }

@@ -184,6 +184,8 @@ export interface KitRow {
   missing: string[];
   /** It is written on export: it needs nothing, and every picture it names is in the library. */
   real: boolean;
+  /** Made by the kit generator (Samer, 9 Dec 2026): written on export as it is, with no picture of the real kit. */
+  generated: boolean;
 }
 
 /** A club CompForge makes, with its kits. */
@@ -209,10 +211,11 @@ export interface KitClub {
 
 export interface KitsPlan {
   clubs: KitClub[];
-  /** Kits that are written on export, and kits that are not yet. */
+  /** Kits that are written on export (made from a picture of the real kit, or generated), and kits that are not yet. */
   real: number;
+  generated: number;
   drafts: number;
-  /** Clubs with at least one real kit. */
+  /** Clubs with at least one kit that is written. */
   dressed: number;
 }
 
@@ -224,7 +227,7 @@ export function kitRow(kit: ClubKit, library: KitLibrary | null = null): KitRow 
   const painted = paintedKit(kit, `the ${name} kit`);
   const needs = kitNeeds(kit, `the ${name} kit`);
   const missing = missingFiles(kit, library) ?? [];
-  return { slot: kit.slot, name, kit, painted, row: kitRowColors(painted), needs, missing, real: needs.length === 0 && missing.length === 0 };
+  return { slot: kit.slot, name, kit, painted, row: kitRowColors(painted), needs, missing, real: needs.length === 0 && missing.length === 0, generated: kit.generated === true };
 }
 
 /** What a kit still needs, in words: "a picture of the real kit, the club's crest and the maker's logo". */
@@ -265,7 +268,8 @@ export function planKits(ctx: Ctx, state: ProjectState, working?: Pick<Working, 
   const all = clubs.flatMap((c) => c.kits);
   return {
     clubs,
-    real: all.filter((k) => k.real).length,
+    real: all.filter((k) => k.real && !k.generated).length,
+    generated: all.filter((k) => k.real && k.generated).length,
     drafts: all.filter((k) => !k.real).length,
     dressed: clubs.filter((c) => c.kits.some((k) => k.real)).length,
   };

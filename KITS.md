@@ -309,6 +309,27 @@ The sample kit's row with the kit's colours, the club's league on the right slee
 
 Also held: an export whose real kit names a picture that is not in the library (its row would have no textures). The command line does not look in the library; the kit maker then refuses to paint.
 
+## Generated kits (Samer, 9 Dec 2026)
+
+Samer asked for kits generated in a batch: "randomly generate kits with different types of patterns for each one like batch and when they export make sure each kit is in its different type like home away gk and generate kits the away shouldnt be the same colors as the home". That goes against the paper's rule for kits (a kit is made from a picture of the real kit, and no colour is made up), so he was asked, and answered:
+
+- **Generated kits are exported as kits** ("Export them as kits"): each in its own slot (home 0, away 1, goalkeeper 2), with the club's crest when its folder of the kit library has `crest.png`, a blank maker's logo and no sponsor. The other choices were "Export only with a crest" and "Keep them as drafts".
+- **Their colours are the club's own** ("The club's own colours"): the home kit in the colours of Wikipedia's drawing of its kit (the world database), or the colours read from its crest; the away and goalkeeper kits in other colours, unlike the home kit. The other choice was "Fully random".
+
+How it is built (Claude's, where his words do not say):
+
+- A kit can be marked **generated**. It needs nothing but the colour of its numbers, and is written on export like a real kit: the sample kit's row in its slot, the club's league on the right sleeve. In kits.json it says `"generated": true` and names only the pieces it has; the kit maker writes a see-through crest and maker's logo where none is named.
+- **The generator** makes, for every made club (or one club), the home, away and goalkeeper kits:
+  - home in the club's own colours: the first is the shirt, the next one unlike it the second colour (white or near-black when there is none), a third the shorts; a club with no colours known, and no crest to read them from, gets home colours picked from a palette;
+  - away: neither of its two colours is one of the home kit's (at least 110 apart, the straight distance between two colours, of 441);
+  - goalkeeper: a bright colour, or black or grey, unlike both outfield kits;
+  - each kit of a club with a pattern of its own, picked at random among the six; sleeves, side panels, collar and cuffs, and halves or a sash the other way round, picked at random too;
+  - the colour of the numbers readable on the shirt.
+- **What it never touches:** a kit started from a picture of the real kit, or one that names any other piece. It replaces the kits it made and kits that name no piece at all (the kits the rule of 6 Dec 2026 painted). A generated kit can be changed by hand like any kit, and started again from a picture of the real kit when one is put in.
+- On the Kits screen: "Generate kits for all N clubs" and, on a club, "Generate its kits"; once there are generated kits, a second click makes them anew. A batch waits until the colours of the crests it needs are read. A generated kit says "Generated: written on export" and how it was made. The Export panel says how many of the kits in kits.json are generated.
+
+Checked (9 Dec 2026): by tests (the generator over 300 seeds: home in the club's colours, away unlike home, goalkeeper unlike both, three patterns), and in a browser pane on a dev server of Claude's own (port 1437) with the trial project of 6 Dec: 60 kits of the 20 clubs generated in one click and exported, every club with slots 0, 1 and 2, all six patterns used, no club with two kits of one pattern, no away colour closer than 112.7 to a home colour of its club, every row's main colour one of its kit's, 54 texture files a club; the command line gave the same 26 files byte for byte. **Not seen in FET or in the game.**
+
 ## Not built yet
 
 - The row's colours measured from the painted pixels.

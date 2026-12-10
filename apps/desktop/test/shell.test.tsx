@@ -140,6 +140,9 @@ describe('shell', () => {
       const before = visibleText(panel({ step: 'none' }, { files: 26, designs: 1, kits: 60, kitClubs: 20 }));
       expect(before).toContain('60 real kits of 20 clubs are listed in kits.json. When the files are written, the kit maker paints their textures into the export\'s kits folder, a folder for each team.');
       expect(visibleText(panel({ step: 'none' }, { kits: 1, kitClubs: 1 }))).toContain('1 real kit of 1 club is listed in kits.json. When the files are written, the kit maker paints its textures');
+      // Generated kits (Samer, 9 Dec 2026) are said as such.
+      expect(visibleText(panel({ step: 'none' }, { kits: 60, kitClubs: 20, kitsGenerated: 60 }))).toContain('60 generated kits of 20 clubs are listed in kits.json.');
+      expect(visibleText(panel({ step: 'none' }, { kits: 60, kitClubs: 20, kitsGenerated: 45 }))).toContain('60 kits (45 of them generated) of 20 clubs are listed in kits.json.');
       // A project that paints none says nothing about kits.
       expect(visibleText(panel({ step: 'none' }))).not.toContain('kits');
 

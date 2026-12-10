@@ -10,6 +10,8 @@ import { KIT_NUMBER_LIGHT, type ClubKit, type WorldCrest } from '@compforge/engi
 import { Screens, type ProjectProps } from '../src/App.tsx';
 import { teamName } from '../src/model/names.ts';
 import type { ProjectState } from '../src/project/design.ts';
+import { kitsToPaint, kitsWaiting } from '../src/project/export.ts';
+import { generateAll } from '../src/project/generate.ts';
 import { previewDesign, previewKey, setKit, startKit } from '../src/project/kits.ts';
 import { kitsHref, parseHash } from '../src/router.ts';
 import { NO_KIT_PICTURES, type KitsUi } from '../src/ui/Kits.tsx';
@@ -226,5 +228,51 @@ describe('Kits screen', () => {
     const text = words('#/kits/99', withHome);
     expect(text).toContain('Nothing at "99". No club CompForge makes has that team id. Choose one on the left.');
     expect(text).toContain('Nile City 1 real');
+  });
+});
+
+describe('Kits screen, generated kits (Samer, 9 Dec 2026)', () => {
+  const generated = generateAll(state, (club) => ({ colors: [...(club.spec.colors ?? [])], ...(club.spec.teamId === NILE ? { crest: CREST } : {}) }), 7);
+
+  it('offers to generate every club\'s kits, and one club\'s', () => {
+    const html = page('#/kits', state);
+    expect(html).toContain('>Generate kits for all 4 clubs</button>');
+    expect(html).toContain('>Generate its kits</button>');
+    // A club the world database has colours for says so; one with none, and no crest, says that its home colours are picked at random.
+    expect(words(kitsHref(NILE), state)).toContain("Generated kits take the club's own colours from the world database (#cc0000, #ffffff): the home kit in them, the away and goalkeeper kits in colours unlike it.");
+    expect(words(kitsHref(STARS), state)).toContain('Neither the world database nor a crest gives this club colours, so a generated home kit has colours picked at random');
+  });
+
+  it('waits for the colours of a crest when the world database has none', () => {
+    // Delta Stars has a crest in its folder and no colours of its own.
+    const library: KitLibrary = { ...LIBRARY, clubs: [{ team: STARS, folder: 'clubs/20000 Delta Stars', files: [{ place: 'clubs/20000 Delta Stars/crest.png', size: 900, at: 1 }] }, ...LIBRARY.clubs.slice(1)] };
+    expect(page('#/kits', state, { library })).toContain("(reading the colours of 1 crest...)");
+    expect(page(kitsHref(STARS), state, { library })).toContain(">Generate its kits (reading its crest&#x27;s colours...)</button>");
+    const read = new Map([['clubs/20000 Delta Stars/crest.png', [{ color: '#00843d', share: 0.7 }, { color: '#ffffff', share: 0.2 }]]]);
+    expect(words(kitsHref(STARS), state, { library, colors: read })).toContain('The world database has no colours for this club, so generated kits take the colours read from its crest (#00843d, #ffffff).');
+  });
+
+  it('shows generated kits as written on export, each in its slot, and offers to make them anew', () => {
+    const html = page(kitsHref(NILE), generated);
+    const text = visibleText(html);
+    expect(text).toContain('Kits 4 clubs · 0 real kits · 12 generated');
+    expect(text).toContain('Nile City 3 generated');
+    expect(html.match(/Generated: written on export/g)).toHaveLength(3);
+    expect(text).toContain("Home kit Generated: written on export");
+    expect(text).toContain("Made by the generator in the club's own colours, with a pattern picked at random. It is written on export as it is: with the club's crest, a blank maker's logo and no sponsor.");
+    expect(text).toContain('Away kit Generated: written on export');
+    expect(text).toContain('Made by the generator, in colours unlike the home kit, with a pattern picked at random.');
+    expect(html).toContain('>Generate the kits again for all 4 clubs</button>');
+    expect(html).toContain('>Generate its kits again</button>');
+    expect(text).not.toContain('Draft: not written');
+    // Without a crest in its folder a generated kit says so.
+    expect(words(kitsHref(STARS), generated)).toContain("with no crest (the club's folder had no crest.png)");
+  });
+
+  it('is counted on the Export panel', () => {
+    const { working } = at(generated);
+    expect(kitsWaiting(working).bare).toBe(0);
+    const paint = kitsToPaint(working);
+    expect(paint.manifest!.kits.filter((k) => k.generated === true)).toHaveLength(12);
   });
 });

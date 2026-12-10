@@ -171,8 +171,15 @@ An export of a project that paints kits has a `kits.json` at its top:
 }
 ```
 
-It lists the real kits only, those with all their pieces. A list in the old form
-(`compforge-kits/1`, kits painted by rule before 6 Dec 2026's paper) is refused: export again.
+It lists the real kits only, those with all their pieces, and the generated kits. A list in the
+old form (`compforge-kits/1`, kits painted by rule before 6 Dec 2026's paper) is refused: export
+again.
+
+A **generated kit** (the app's kit generator; Samer, 9 Dec 2026: generated kits are exported as
+kits) says `"generated": true` and names only the pieces it has: no picture of the real kit, a
+`crest` only when its club's folder had one, no `maker`, no sponsor. The kit maker writes a
+see-through crest and maker's logo where none is named (flat relief, the sample's `coeff`), and
+says how many generated kits it painted.
 
 `paint <export folder>` (or `paint <path of a kits.json>`) writes each kit's 18 files into
 `kits/<team id>/` inside the export, named by the team's own id, its kit slot (0 home, 1 away,
