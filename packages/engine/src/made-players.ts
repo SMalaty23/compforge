@@ -314,20 +314,23 @@ export interface RatedSquad {
 export function rateSquad(db: Db, spec: Pick<ClubSpec, 'like' | 'squad'>, clubRating: number, options: RateOptions): RatedSquad {
   const shape = shapeOf(db, spec.like);
   const places = squadPlaces(db, spec);
-  const target = new Map(places.map((p) => [p.playerId, placeTarget(clubRating, p.place, p.playerId)]));
+  // A player of the tables (`existing`: a national team's players) keeps his abilities and his rating; only made players get a target.
+  const target = new Map(places.filter((_p, i) => !spec.squad[i]!.existing).map((p) => [p.playerId, placeTarget(clubRating, p.place, p.playerId)]));
+  const fixed = overallsOf(db, spec.squad.filter((p) => p.existing).map((p) => p.playerId));
+  const ratingOf = (id: number): number => target.get(id) ?? fixed.get(id) ?? clubRating;
 
-  // The eleven: the made player at each of places 0 to 10, by the like-player the sheet names there.
+  // The eleven: the player at each of places 0 to 10, by the like-player the sheet names there.
   const firstOf = new Map<number, number>();
   for (const p of spec.squad) if (!firstOf.has(p.like)) firstOf.set(p.like, p.playerId);
   const eleven = shape.eleven.map((like, i) => ({ playerId: firstOf.get(like), code: shape.codes[i]! })).filter((e): e is { playerId: number; code: number } => e.playerId !== undefined);
-  const rate = (): ReturnType<typeof teamRatings> => teamRatings(eleven.map((e) => ({ position: e.code, overall: target.get(e.playerId)! })), shape.lines);
-  // Nudge the eleven, a point at a time, until the club's overall is its rating: the player furthest below his mark first, or furthest above.
+  const rate = (): ReturnType<typeof teamRatings> => teamRatings(eleven.map((e) => ({ position: e.code, overall: ratingOf(e.playerId) })), shape.lines);
+  // Nudge the made players of the eleven, a point at a time, until the club's overall is its rating: the player furthest below his mark first, or furthest above.
   const mark = (id: number): number => target.get(id)! * 100 - (100 * clubRating + PLACE_OFFSET.eleven);
   for (let guard = 0; guard < 200 && eleven.length > 0; guard++) {
     const now = rate().overall;
     if (now === clubRating) break;
     const up = now < clubRating;
-    const movable = eleven.filter((e) => (up ? target.get(e.playerId)! < TARGET_MAX : target.get(e.playerId)! > TARGET_MIN));
+    const movable = eleven.filter((e) => target.has(e.playerId) && (up ? target.get(e.playerId)! < TARGET_MAX : target.get(e.playerId)! > TARGET_MIN));
     if (movable.length === 0) break;
     movable.sort((a, b) => (up ? mark(a.playerId) - mark(b.playerId) : mark(b.playerId) - mark(a.playerId)) || a.playerId - b.playerId);
     const pick = movable[0]!.playerId;
@@ -338,6 +341,7 @@ export function rateSquad(db: Db, spec: Pick<ClubSpec, 'like' | 'squad'>, clubRa
   let nearest = 0;
   let unrated = 0;
   const squad = spec.squad.map((p, i) => {
+    if (p.existing) return p;
     const { model: _model, rating: _rating, ...rest } = p;
     const position = places[i]!.position;
     if (formulaOf(position) === null) {
@@ -362,6 +366,21 @@ export function rateSquad(db: Db, spec: Pick<ClubSpec, 'like' | 'squad'>, clubRa
   }
   if (unrated > 0) notes.push(`${plural(unrated, 'player')} ${unrated === 1 ? 'keeps' : 'keep'} the like-player's abilities: nobody of ${unrated === 1 ? 'his' : 'their'} position is in the pool.`);
   return { squad, ratings: rate(), nearest, notes };
+}
+
+/** player id -> `overallrating`, for the players asked about that players.txt has. */
+export function overallsOf(db: Db, ids: Iterable<number>): Map<number, number> {
+  const out = new Map<number, number>();
+  const players = db.tables.get('players');
+  if (!players) return out;
+  const wanted = new Set(ids);
+  if (wanted.size === 0) return out;
+  const [idAt, overallAt] = [columnIndex(players, 'playerid'), columnIndex(players, 'overallrating')];
+  for (const row of players.rows) {
+    const id = toInt(row[idAt]);
+    if (wanted.has(id)) out.set(id, toInt(row[overallAt]));
+  }
+  return out;
 }
 
 const positions = new WeakMap<Table, Map<number, number>>();

@@ -91,6 +91,8 @@ export interface LaidPlayer {
   first: boolean;
   /** True when the like-player is of another position than the list gives him (rule 2). */
   moved: boolean;
+  /** The player of the list he is, as it was given; null for a player of the like-club who stays under his own name. */
+  source: ListedPlayer | null;
 }
 
 export interface LaidOver {
@@ -225,6 +227,7 @@ export function layOverSquad(like: readonly SquadMember[], list: readonly Listed
       like: seat.like,
       first: seat.first,
       moved,
+      source: seat.listed,
     };
   });
 

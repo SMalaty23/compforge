@@ -17,6 +17,7 @@ export * from './nation.ts';
 export * from './league.ts';
 export * from './pool.ts';
 export * from './club.ts';
+export * from './national.ts';
 export * from './ratings.ts';
 export * from './made-players.ts';
 export * from './kits.ts';

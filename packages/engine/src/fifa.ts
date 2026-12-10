@@ -13,7 +13,7 @@ import type { FcNation } from './worlddb/fc.ts';
  * FIFA code -> ISO 3166 code as `data/world.db` writes a country: two letters, and
  * `GB-ENG`, `GB-SCT`, `GB-WLS`, `GB-NIR` for the four British associations.
  */
-const FIFA_TO_ISO: Readonly<Record<string, string>> = {
+export const FIFA_TO_ISO: Readonly<Record<string, string>> = {
   AFG: 'AF', AIA: 'AI', ALB: 'AL', ALG: 'DZ', AND: 'AD', ANG: 'AO', ARG: 'AR', ARM: 'AM', ARU: 'AW', ASA: 'AS', ATG: 'AG', AUS: 'AU', AUT: 'AT', AZE: 'AZ',
   BAH: 'BS', BAN: 'BD', BDI: 'BI', BEL: 'BE', BEN: 'BJ', BER: 'BM', BFA: 'BF', BHR: 'BH', BHU: 'BT', BIH: 'BA', BLR: 'BY', BLZ: 'BZ', BOL: 'BO', BOT: 'BW',
   BRA: 'BR', BRB: 'BB', BRU: 'BN', BUL: 'BG', CAM: 'KH', CAN: 'CA', CAY: 'KY', CGO: 'CG', CHA: 'TD', CHI: 'CL', CHN: 'CN', CIV: 'CI', CMR: 'CM', COD: 'CD',

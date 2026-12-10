@@ -192,8 +192,18 @@ export interface PlayerName {
 export interface ClubPlayerSpec {
   /** `playerid` of a player of the like-club: this player is a copy of him, and takes his place on the team sheet. */
   like: number;
-  /** The new player's own id. */
+  /** The new player's own id; for a player the tables have (`existing`), his id. */
   playerId: number;
+  /**
+   * True for a player the tables already have, a player of the game or of a made club: he takes the
+   * like-player's place on the team sheet and keeps everything of his own, and nothing is copied.
+   * A national team's players are such players, who stay in their clubs (every one of stock's 51 men's
+   * national teams has only players who are in another team as well). Not given with `name`,
+   * `nationality`, `model`, `rating` or `born`, which are his.
+   */
+  existing?: boolean;
+  /** His date of birth as players.txt keeps it (days from 14 October 1582). Left out, the like-player's. */
+  born?: number;
   /** The number on his shirt, 1 to 99. No two players of the squad share one. */
   number: number;
   /** His names. Left out, he has the like-player's. */
@@ -261,6 +271,19 @@ export interface ClubSpec {
    * player of the like-club's eleven and bench has to be copied, or the sheet would have a hole.
    */
   squad: readonly ClubPlayerSpec[];
+  /**
+   * Work its eight team ratings out from its eleven (PLAYERS.md §4.3). Left out: when one of its
+   * players has a model player, as for every made club since 9 Dec 2026; else they stay the
+   * like-club's.
+   */
+  rateTeam?: boolean;
+  /** `playerid` of its captain, a player of the squad, in place of the one who stands in for the like-club's captain. */
+  captain?: number;
+  /**
+   * The patch its kits of its own wear on the right sleeve (`jerseyrightsleevebadge`). Left out, its
+   * league's id (Samer, 6 Dec 2026). A national team's is 0, as on every kit of stock's national teams.
+   */
+  sleeve?: number;
 }
 
 const isInt = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n);
@@ -395,8 +418,18 @@ function plan(db: Db, spec: ClubSpec): Table[] {
     if (!playerRows.has(p.like)) fail(`${at}: player ${p.like} is in the squad of club ${spec.like} but not in players.txt`);
     if (!isInt(p.playerId) || p.playerId < 1) fail(`${at}: the player id must be a whole number from 1, got ${JSON.stringify(p.playerId)}`);
     if (newIds.has(p.playerId)) fail(`${at}: player id ${p.playerId} is in the squad twice`);
-    if (playerRows.has(p.playerId)) fail(`${at}: player ${p.playerId} is already in players.txt. Take another id`);
-    if (usedInSquads.has(p.playerId)) fail(`${at}: player id ${p.playerId} is already used in teamplayerlinks.txt. Take another id`);
+    if (p.existing !== undefined && p.existing !== true) fail(`${at}: "existing" is true or left out`);
+    if (p.existing) {
+      // A player the tables have: he stands in the like-player's place and everything else is his.
+      if (!playerRows.has(p.playerId)) fail(`${at}: player ${p.playerId} is not in players.txt`);
+      if (p.name !== undefined || p.nationality !== undefined || p.model !== undefined || p.rating !== undefined || p.born !== undefined) {
+        fail(`${at}: player ${p.playerId} is a player of the tables, so his names, country, abilities and birth date are his own`);
+      }
+    } else {
+      if (playerRows.has(p.playerId)) fail(`${at}: player ${p.playerId} is already in players.txt. Take another id`);
+      if (usedInSquads.has(p.playerId)) fail(`${at}: player id ${p.playerId} is already used in teamplayerlinks.txt. Take another id`);
+    }
+    if (p.born !== undefined && (!isInt(p.born) || p.born < 1 || p.born > 999999)) fail(`${at}: the birth date must be a day as players.txt keeps it, got ${JSON.stringify(p.born)}`);
     if (!isInt(p.number) || p.number < 1 || p.number > 99) fail(`${at}: the shirt number must be 1 to 99, got ${JSON.stringify(p.number)}`);
     const sameNumber = numbers.get(p.number);
     if (sameNumber !== undefined) fail(`${at}: number ${p.number} is already worn by player ${sameNumber} of the squad`);
@@ -418,8 +451,10 @@ function plan(db: Db, spec: ClubSpec): Table[] {
     newIds.add(p.playerId);
     numbers.set(p.number, p.playerId);
     if (!copyOf.has(p.like)) copyOf.set(p.like, p.playerId);
-    return { like: p.like, playerId: p.playerId, number: p.number, nationality: p.nationality, name: named, model: p.model, rating: p.rating };
+    return { like: p.like, playerId: p.playerId, number: p.number, nationality: p.nationality, name: named, model: p.model, rating: p.rating, existing: p.existing === true, born: p.born };
   });
+  if (spec.captain !== undefined && !newIds.has(spec.captain)) fail(`its captain ${JSON.stringify(spec.captain)} is not a player of its squad`);
+  if (spec.rateTeam !== undefined && typeof spec.rateTeam !== 'boolean') fail('"rateTeam" is true or false');
 
   // ---- the team sheet: who stands where ----
   const sheetAt: number[] = [];
@@ -467,6 +502,7 @@ function plan(db: Db, spec: ClubSpec): Table[] {
     const at = column(sheets, taker);
     sheet[at] = mapped(likeSheet[at], `named on its team sheet (${taker})`);
   }
+  if (spec.captain !== undefined) sheet[column(sheets, 'captainid')] = String(spec.captain);
   sheet[column(sheets, 'teamid')] = String(spec.teamId);
 
   // ---- teams ----
@@ -485,6 +521,7 @@ function plan(db: Db, spec: ClubSpec): Table[] {
     const at = column(teams, taker);
     team[at] = mapped(likeTeam[at], `named in teams.txt (${taker})`);
   }
+  if (spec.captain !== undefined) team[column(teams, 'captainid')] = String(spec.captain);
 
   // ---- leagueteamlinks ----
   const link = [...likeLink];
@@ -529,7 +566,7 @@ function plan(db: Db, spec: ClubSpec): Table[] {
   let real: { slot: number; row: string[] }[] = [];
   if (spec.kits !== undefined) {
     try {
-      real = paintedKitRows(kits, { teamId: spec.teamId, like: spec.like, leagueId: spec.leagueId, kits: spec.kits });
+      real = paintedKitRows(kits, { teamId: spec.teamId, like: spec.like, leagueId: spec.sleeve ?? spec.leagueId, kits: spec.kits });
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e));
     }
@@ -573,10 +610,12 @@ function plan(db: Db, spec: ClubSpec): Table[] {
   };
   const at = {
     first: column(players, 'firstnameid'), last: column(players, 'lastnameid'), common: column(players, 'commonnameid'), jersey: column(players, 'playerjerseynameid'),
-    nationality: column(players, 'nationality'), headAsset: column(players, 'headassetid'),
+    nationality: column(players, 'nationality'), headAsset: column(players, 'headassetid'), birthdate: column(players, 'birthdate'),
   };
   const head = GENERIC_HEAD.map(([col, value]) => [column(players, col), value] as const);
-  const newPlayers = entries.map((p, i) => {
+  // Only made players are new rows: a player of the tables is in the squad as he is.
+  const newPlayers = entries.flatMap((p, i) => {
+    if (p.existing) return [];
     const row = [...playerRows.get(p.like)!];
     row[playerAt] = String(p.playerId);
     if (p.name !== undefined) {
@@ -587,16 +626,19 @@ function plan(db: Db, spec: ClubSpec): Table[] {
       row[at.jersey] = nameId(p.name.jersey);
     }
     if (p.nationality !== undefined) row[at.nationality] = String(p.nationality);
+    // Before his abilities: his potential follows his age.
+    if (p.born !== undefined) row[at.birthdate] = String(p.born);
     row[at.headAsset] = String(p.playerId);
     for (const [col, value] of head) row[col] = value;
     if (p.model !== undefined) fromModel(players, row, playerRows.get(p.model)!, p.rating!, `player ${i + 1} of the squad (${p.playerId})`);
-    return row;
+    return [row];
   });
 
   // ---- the club's ratings, from its eleven, when its players are rated (PLAYERS.md §4.3) ----
-  if (entries.some((p) => p.model !== undefined)) {
+  if (spec.rateTeam ?? entries.some((p) => p.model !== undefined)) {
     const overallAt = column(players, 'overallrating');
     const ratingOf = new Map(newPlayers.map((r) => [toInt(r[playerAt]), toInt(r[overallAt])]));
+    for (const p of entries) if (p.existing) ratingOf.set(p.playerId, toInt(playerRows.get(p.playerId)![overallAt]));
     const eleven: ElevenPlace[] = [];
     for (let i = 0; i < SHEET_ELEVEN; i++) {
       const overall = ratingOf.get(toInt(sheet[sheetAt[i]!]));

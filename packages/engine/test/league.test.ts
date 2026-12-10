@@ -188,7 +188,7 @@ describe('addLeague as a project operation', () => {
     const project = parseProject({ version: 2, compdata: 'stock', operations: ops });
     expect(project.operations).toEqual(ops);
     expect(() => parseProject({ version: 2, compdata: 'stock', operations: [{ op: 'addLeague' }] })).toThrow(/operations\[0\]: "spec" must be an object/);
-    expect(() => parseProject({ version: 2, compdata: 'stock', operations: [{ op: 'addThing' }] })).toThrow(/known: addNation, addLeague, addClub, addPool, addCompetition, removeNode/);
+    expect(() => parseProject({ version: 2, compdata: 'stock', operations: [{ op: 'addThing' }] })).toThrow(/known: addNation, addLeague, addClub, addPool, addNationalTeam, addCompetition, removeNode/);
   });
 
   it('writes the database and leaves compdata alone', () => {

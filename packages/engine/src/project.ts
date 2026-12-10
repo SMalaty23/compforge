@@ -11,9 +11,10 @@ import { addClub, type ClubSpec } from './club.ts';
 import type { Db } from './db.ts';
 import { replaceCompetition, type PathRow } from './delete.ts';
 import { removeNode } from './edit.ts';
-import { crestManifest, kitManifest, kitsReport, type ClubKitsReport, type CrestManifest, type KitManifest } from './kits.ts';
+import { crestManifest, kitManifest, kitsReport, type ClubKitsReport, type CrestManifest, type KitClubRef, type KitManifest } from './kits.ts';
 import { addLeague, type LeagueRowSpec } from './league.ts';
 import { addNation, type NationSpec } from './nation.ts';
+import { addNationalTeam, type NationalTeamSpec } from './national.ts';
 import { addPool, type PoolSpec } from './pool.ts';
 import { addCompetition, type CompetitionSpec } from './templates/index.ts';
 import { nodePath, resolvePath, type Model, type Row } from './model.ts';
@@ -44,6 +45,13 @@ export type Operation =
    * the operation that writes its list's league row and after the ones that make its clubs.
    */
   | { op: 'addPool'; spec: PoolSpec }
+  /**
+   * Make a men's national team the game does not have (Samer, 9 Dec 2026): its rows made like a
+   * national team of the game, in league 78 and its list of teamnationlinks, its players of the
+   * tables and the players made for it, who are kept in the free agents too (national.ts). It
+   * changes the database, and comes after the operations that make clubs whose players it takes.
+   */
+  | { op: 'addNationalTeam'; spec: NationalTeamSpec }
   /** Add a competition from a template under `parent`, a path such as "UEFA/ENGL" ("" is the root). */
   | { op: 'addCompetition'; parent: string; spec: CompetitionSpec }
   /** Remove an object and its whole branch. `node` is a path such as "UEFA/ENGL/C202". */
@@ -143,6 +151,9 @@ export function parseProject(json: unknown): Project {
       } else if (raw.op === 'addPool') {
         if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
         operations.push({ op: 'addPool', spec: raw.spec as unknown as PoolSpec });
+      } else if (raw.op === 'addNationalTeam') {
+        if (!isRecord(raw.spec)) fail(`${at}: "spec" must be an object`);
+        operations.push({ op: 'addNationalTeam', spec: raw.spec as unknown as NationalTeamSpec });
       } else if (raw.op === 'removeNode') {
         if (typeof raw.node !== 'string' || raw.node === '') fail(`${at}: "node" must be a path such as "UEFA/ENGL/C202"`);
         operations.push({ op: 'removeNode', node: raw.node as string });
@@ -159,7 +170,7 @@ export function parseProject(json: unknown): Project {
         }
         operations.push({ op: 'simplify', competition: raw.competition as string, removes: [...(raw.removes as string[])] });
       } else {
-        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addClub, addPool, addCompetition, removeNode, simplify, replaceCompetition)`);
+        fail(`${at}: unknown op ${JSON.stringify(raw.op)} (known: addNation, addLeague, addClub, addPool, addNationalTeam, addCompetition, removeNode, simplify, replaceCompetition)`);
       }
       return undefined;
     });
@@ -182,8 +193,8 @@ export interface AppliedOperation {
 }
 
 /** True for an operation that writes FET's tables and leaves compdata alone. */
-export function isDbOperation(op: Operation): op is Extract<Operation, { op: 'addLeague' | 'addClub' | 'addPool' }> {
-  return op.op === 'addLeague' || op.op === 'addClub' || op.op === 'addPool';
+export function isDbOperation(op: Operation): op is Extract<Operation, { op: 'addLeague' | 'addClub' | 'addPool' | 'addNationalTeam' }> {
+  return op.op === 'addLeague' || op.op === 'addClub' || op.op === 'addPool' || op.op === 'addNationalTeam';
 }
 
 /**
@@ -285,6 +296,23 @@ export function applyDbOperations(db: Db | undefined, operations: readonly Opera
       }
       return;
     }
+    if (op.op === 'addNationalTeam') {
+      try {
+        if (next === undefined) throw new Error('it writes the teams and players tables, and no database tables are loaded');
+        next = addNationalTeam(next, op.spec);
+        const squad = Array.isArray(op.spec.squad) ? op.spec.squad : [];
+        const made = squad.filter((p) => !p.existing).length;
+        applied.push({
+          op,
+          objects: 0,
+          collateral: [],
+          text: `made national team ${op.spec.teamId} "${op.spec.name.trim()}" of nation ${op.spec.nation} like team ${op.spec.like}, with ${plural(squad.length, 'player')}${made > 0 ? `, ${made} of them made for it` : ''}`,
+        });
+      } catch (e) {
+        throw new Error(`operation ${i + 1} (addNationalTeam): ${e instanceof Error ? e.message.replace(/^addNationalTeam: /, '') : String(e)}`);
+      }
+      return;
+    }
     if (op.op === 'addPool') {
       try {
         if (next === undefined) throw new Error('it writes the teamnationlinks table, and no database tables are loaded');
@@ -327,12 +355,24 @@ export function applyDbOperations(db: Db | undefined, operations: readonly Opera
  * clubs' kits are made from different sample kits, or a kit's design does not work.
  */
 export function projectKits(operations: readonly Operation[]): KitManifest | null {
-  return kitManifest(operations.flatMap((op) => (op.op === 'addClub' ? [op.spec] : [])));
+  return kitManifest(teamsMade(operations));
 }
 
-/** The clubs a project makes, for the kit maker to write their crests (`crests.json`); null when it makes none. */
+/**
+ * The teams a project makes, clubs and national teams, as the kit maker knows them: an id, a name and
+ * their kits of their own. A national team wears kits like a made club (Samer, 9 Dec 2026: "Like made clubs").
+ */
+export function teamsMade(operations: readonly Operation[]): KitClubRef[] {
+  return operations.flatMap((op): KitClubRef[] => {
+    if (op.op === 'addClub') return [op.spec];
+    if (op.op === 'addNationalTeam') return [{ teamId: op.spec.teamId, name: op.spec.name, ...(op.spec.kits !== undefined ? { kits: op.spec.kits } : {}) }];
+    return [];
+  });
+}
+
+/** The teams a project makes, for the kit maker to write their crests (`crests.json`); null when it makes none. */
 export function projectCrests(operations: readonly Operation[]): CrestManifest | null {
-  return crestManifest(operations.flatMap((op) => (op.op === 'addClub' ? [op.spec] : [])));
+  return crestManifest(teamsMade(operations));
 }
 
 /**
@@ -341,7 +381,7 @@ export function projectCrests(operations: readonly Operation[]): CrestManifest |
  * leaves its slot with the like-club's row. Clubs with no kits of their own are left out.
  */
 export function projectKitsReport(operations: readonly Operation[]): ClubKitsReport[] {
-  return kitsReport(operations.flatMap((op) => (op.op === 'addClub' && op.spec.kits !== undefined ? [op.spec] : [])));
+  return kitsReport(teamsMade(operations).filter((team) => team.kits !== undefined));
 }
 
 /**

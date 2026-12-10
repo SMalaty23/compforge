@@ -191,8 +191,8 @@ function describeDb(dir: string, how: string, io: CliIo, withClubs: boolean): Db
   return { db, dir, encodings, note: `${show(io, dir)}${how}: ${parts.join(', ')}` };
 }
 
-/** True when a project makes clubs, which takes the tables a club has rows in. */
-const makesClubs = (project: Project): boolean => project.operations.some((op) => op.op === 'addClub');
+/** True when a project makes clubs or national teams, which takes the tables a club has rows in. */
+const makesClubs = (project: Project): boolean => project.operations.some((op) => op.op === 'addClub' || op.op === 'addNationalTeam');
 
 function chooseLimits(args: Args, io: CliIo): { limits: Limits; note?: string } {
   const given = args.values.get('--limits');

@@ -569,7 +569,7 @@ describe('a simplification in a project', () => {
     expect(bad({ op: 'simplify', removes })).toThrow(/operations\[0\]: "competition" must be a path/);
     expect(bad({ op: 'simplify', competition: 'C1991' })).toThrow(/operations\[0\]: "removes" must be the list of paths/);
     expect(bad({ op: 'simplify', competition: 'C1991', removes: [] })).toThrow(/"removes" must be the list of paths/);
-    expect(bad({ op: 'tidy' })).toThrow(/unknown op "tidy" \(known: addNation, addLeague, addClub, addPool, addCompetition, removeNode, simplify, replaceCompetition\)/);
+    expect(bad({ op: 'tidy' })).toThrow(/unknown op "tidy" \(known: addNation, addLeague, addClub, addPool, addNationalTeam, addCompetition, removeNode, simplify, replaceCompetition\)/);
   });
 
   it('is applied with its check, and says what it did', () => {
