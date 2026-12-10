@@ -355,7 +355,8 @@ class CrawlTest(unittest.TestCase):
         self.assertEqual(self.world.urls(), [])
 
     def test_the_seeds_that_come_with_the_tools_are_right(self) -> None:
-        files = sorted(SEEDS.glob("*.json"))
+        # A country's seed is named by its code; national-teams.json is the seed of `world.py national` (test_national.py).
+        files = sorted(file for file in SEEDS.glob("*.json") if file.name != "national-teams.json")
         self.assertIn(SEEDS / "EG.json", files)
         for file in files:
             self.assertEqual(read_seed(file).country_id, file.stem)

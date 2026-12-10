@@ -18,20 +18,21 @@ import type { Db } from '../db.ts';
 import { fcIndex } from './fc.ts';
 import { matchWorld, type MatchRun } from './match.ts';
 import type {
-  ClubMatch, MatchCandidate, MatchStatus, WorldClub, WorldClubCrest, WorldCompetition, WorldCountry, WorldCrest, WorldData, WorldFormat, WorldKind, WorldPlayer, WorldPosition,
-  WorldSeason, WorldSnapshot, WorldTable,
+  ClubMatch, MatchCandidate, MatchStatus, WorldClub, WorldClubCrest, WorldCompetition, WorldCountry, WorldCrest, WorldData, WorldFormat, WorldKind, WorldNationalPlayer,
+  WorldNationalTeam, WorldPlayer, WorldPosition, WorldSeason, WorldSnapshot, WorldTable,
 } from './types.ts';
 
 /**
  * `PRAGMA user_version` of a world.db as the scraper makes it now: its `SCHEMA_VERSION`.
  * Version 2 added the squads (`squad_players`), version 3 a club's kit maker and sponsor,
- * version 4 a club's crest (`club_assets`).
+ * version 4 a club's crest (`club_assets`), version 5 the men's national teams
+ * (`national_teams`, `national_squads`, `national_assets`).
  */
-export const WORLD_SCHEMA_VERSION = 4;
+export const WORLD_SCHEMA_VERSION = 5;
 /**
  * The oldest version this code still reads. A file of version 2 says nothing about kit makers
- * and sponsors, nor one of version 2 or 3 about crests, and each is read as that: it does not
- * have to be brought up to date first.
+ * and sponsors, nor one of version 2 or 3 about crests, nor one older than 5 about national
+ * teams, and each is read as that: it does not have to be brought up to date first.
  */
 export const WORLD_SCHEMA_OLDEST = 2;
 
@@ -86,6 +87,7 @@ function inTransaction<T>(db: DatabaseSync, work: () => T): T {
 }
 
 const all = (db: DatabaseSync, sql: string, ...params: (string | number | null)[]): Row[] => db.prepare(sql).all(...params) as Row[];
+const hasTable = (db: DatabaseSync, name: string): boolean => all(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", name).length > 0;
 const text = (v: string | number | null | undefined): string | null => (v === null || v === undefined ? null : String(v));
 const num = (v: string | number | null | undefined): number | null => (typeof v === 'number' ? v : null);
 
@@ -173,7 +175,26 @@ function read(db: DatabaseSync): WorldData {
     source: String(r.source), url: text(r.source_url), squad: squads.get(String(r.club_id)) ?? [],
     match: matches.get(String(r.club_id)) ?? null, candidates: candidates.get(String(r.club_id)) ?? [],
   }));
-  return { countries, competitions, clubs };
+  // A file older than version 5 has no national teams: it says nothing about them.
+  if (!hasTable(db, 'national_teams')) return { countries, competitions, clubs };
+  return { countries, competitions, clubs, nationalTeams: readNational(db) };
+}
+
+function readNational(db: DatabaseSync): WorldNationalTeam[] {
+  const squads = new Map<string, WorldNationalPlayer[]>();
+  for (const r of all(db, `SELECT team_id, called, name, number, position, born, caps, goals, club, club_article, source_id
+    FROM national_squads ORDER BY team_id, listed`)) {
+    const list = squads.get(String(r.team_id)) ?? [];
+    list.push({
+      called: r.called === 'recent' ? 'recent' : 'current', name: String(r.name), number: num(r.number), position: text(r.position) as WorldPosition | null,
+      born: text(r.born), caps: num(r.caps), goals: num(r.goals), club: text(r.club), clubArticle: text(r.club_article), sourceId: text(r.source_id),
+    });
+    squads.set(String(r.team_id), list);
+  }
+  return all(db, 'SELECT team_id, country_id, name, fifa_code, confederation, zone, source_url FROM national_teams ORDER BY name, team_id').map((r) => ({
+    id: String(r.team_id), countryId: String(r.country_id), name: String(r.name), fifaCode: text(r.fifa_code), confederation: text(r.confederation),
+    zone: text(r.zone), url: text(r.source_url), squad: squads.get(String(r.team_id)) ?? [],
+  }));
 }
 
 /** Everything in the file, as plain data. Nothing is written. */
@@ -341,8 +362,6 @@ export const CRESTS_FOLDER = 'crests';
 /** How the scraper names a crest's file: the club, then the start of the picture's fingerprint. */
 const CREST_FILE = /^crests\/[A-Za-z0-9_]+-[0-9a-f]{12}\.png$/;
 
-const hasTable = (db: DatabaseSync, name: string): boolean => all(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", name).length > 0;
-
 function crestOf(r: Row): WorldCrest {
   return {
     file: text(r.crest_png), source: text(r.source), page: text(r.file_page), width: num(r.width), height: num(r.height),
@@ -407,6 +426,39 @@ export function approveCrest(file: string, clubId: string, sha256: string): Worl
     const changed = db.prepare('UPDATE club_assets SET approved = 1 WHERE club_id = ? AND sha256 = ? AND crest_png IS NOT NULL').run(clubId, sha256);
     if (Number(changed.changes) === 0) throw new WorldDbError(`The crest of ${clubId} is not that picture any more: look at it again.`);
     return crestOf(all(db, `SELECT ${CREST_COLUMNS} FROM club_assets WHERE club_id = ?`, clubId)[0]!);
+  }));
+}
+
+/**
+ * Every national team of the file with its badge (`national_assets`, schema version 5), by name:
+ * `club` is the team's id. null where nobody has looked for one yet. Nothing is written.
+ */
+export function readNationalCrests(file: string): WorldClubCrest[] {
+  return using(file, true, (db) => {
+    if (!hasTable(db, 'national_teams')) return [];
+    const crests = new Map<string, WorldCrest>(all(db, `SELECT team_id, ${CREST_COLUMNS} FROM national_assets`).map((r) => [String(r.team_id), crestOf(r)]));
+    return all(db, 'SELECT team_id, name, country_id FROM national_teams ORDER BY name, team_id').map((r) => ({
+      club: String(r.team_id), name: String(r.name), country: text(r.country_id), crest: crests.get(String(r.team_id)) ?? null,
+    }));
+  });
+}
+
+/** One national team's badge, or null when the file has none for it. */
+export function readNationalCrest(file: string, teamId: string): WorldCrest | null {
+  return using(file, true, (db) => {
+    if (!hasTable(db, 'national_assets')) return null;
+    const row = all(db, `SELECT ${CREST_COLUMNS} FROM national_assets WHERE team_id = ?`, teamId)[0];
+    return row === undefined ? null : crestOf(row);
+  });
+}
+
+/** Samer put a national team's badge into the kit library: mark this very picture as his, as `approveCrest` does a club's. */
+export function approveNationalCrest(file: string, teamId: string, sha256: string): WorldCrest {
+  return using(file, false, (db) => inTransaction(db, () => {
+    if (!hasTable(db, 'national_assets')) throw new WorldDbError(`${file} has no national teams yet. Read them first: npm run scraper -- national all`);
+    const changed = db.prepare('UPDATE national_assets SET approved = 1 WHERE team_id = ? AND sha256 = ? AND crest_png IS NOT NULL').run(teamId, sha256);
+    if (Number(changed.changes) === 0) throw new WorldDbError(`The badge of ${teamId} is not that picture any more: look at it again.`);
+    return crestOf(all(db, `SELECT ${CREST_COLUMNS} FROM national_assets WHERE team_id = ?`, teamId)[0]!);
   }));
 }
 

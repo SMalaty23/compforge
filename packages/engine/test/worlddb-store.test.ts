@@ -9,8 +9,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { countMatches, fcIndex, mappedTeam, matchWorld, type MatchRun, type WorldData, type WorldPlayer } from '../src/index.ts';
 import {
-  approveCrest, crestPath, decideClub, isSnapshotId, isWorldTable, matchWorldFile, readCrest, readCrestPicture, readCrests, readSnapshot, readWorld, saveMatches, snapshotFile,
-  WORLD_SCHEMA_VERSION, WorldDbError, worldSnapshots,
+  approveCrest, approveNationalCrest, crestPath, decideClub, isSnapshotId, isWorldTable, matchWorldFile, readCrest, readCrestPicture, readCrests, readNationalCrest,
+  readNationalCrests, readSnapshot, readWorld, saveMatches, snapshotFile, WORLD_SCHEMA_VERSION, WorldDbError, worldSnapshots,
 } from '../src/node.ts';
 import { club, competition, country, loadWorldDb, SCHEMA_FILE, season, tempDir, writeWorld } from './worlddb-helpers.ts';
 
@@ -416,5 +416,57 @@ describe('world.db: snapshots', () => {
       expect(() => readSnapshot(file, bad), bad).toThrow('is not the id of a snapshot');
     }
     expect(snapshotFile(file, FIRST)).toBe(path.join(path.dirname(file), 'snapshots', `${FIRST}.db`));
+  });
+});
+
+describe('world.db: national teams', () => {
+  /** Testland with its national team: two players called up last, one recent call-up, and a badge. */
+  function withNationalTeam(): string {
+    const file = newFile();
+    writeWorld(file, testland());
+    const db = new DatabaseSync(file);
+    db.prepare(`INSERT INTO national_teams (team_id, country_id, name, fifa_code, confederation, zone, source, source_id, source_url)
+      VALUES ('wikipedia:Q9100001', 'ZZ', 'Testland', 'TLD', 'CAF', 'WAFU', 'wikipedia', 'Q9100001', 'https://en.wikipedia.org/wiki/Testland_national_football_team')`).run();
+    const add = db.prepare(`INSERT INTO national_squads (team_id, listed, called, name, number, position, born, caps, goals, club, club_article, source_id)
+      VALUES ('wikipedia:Q9100001', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    add.run(2, 'current', 'Ben Stopper', 4, 'DF', '1991-06-20', 108, 2, 'Northgate', 'Northgate United', 'title:Ben Stopper');
+    add.run(1, 'current', 'Adam Keeper', 1, 'GK', '1999-11-16', 6, 0, 'Harbour City', 'Harbour City F.C.', 'title:Adam Keeper');
+    add.run(3, 'recent', 'Eli Spare', null, 'GK', '1998-03-09', 0, 0, null, null, null);
+    db.prepare(`INSERT INTO national_assets (team_id, crest_png, source, approved, file_page, width, height, see_through, sha256, fetched, note)
+      VALUES ('wikipedia:Q9100001', 'crests/wikipedia_Q9100001-0123456789ab.png', 'https://upload.wikimedia.org/x.png', 0, NULL, 300, 300, 1, 'abc', '2026-12-09T10:00:00Z', NULL)`).run();
+    db.close();
+    return file;
+  }
+
+  it('gives every national team its players in the order of its article, the ones called up last first', () => {
+    const world = readWorld(withNationalTeam());
+    expect(world.nationalTeams).toEqual([{
+      id: 'wikipedia:Q9100001', countryId: 'ZZ', name: 'Testland', fifaCode: 'TLD', confederation: 'CAF', zone: 'WAFU',
+      url: 'https://en.wikipedia.org/wiki/Testland_national_football_team',
+      squad: [
+        { called: 'current', name: 'Adam Keeper', number: 1, position: 'GK', born: '1999-11-16', caps: 6, goals: 0, club: 'Harbour City', clubArticle: 'Harbour City F.C.', sourceId: 'title:Adam Keeper' },
+        { called: 'current', name: 'Ben Stopper', number: 4, position: 'DF', born: '1991-06-20', caps: 108, goals: 2, club: 'Northgate', clubArticle: 'Northgate United', sourceId: 'title:Ben Stopper' },
+        { called: 'recent', name: 'Eli Spare', number: null, position: 'GK', born: '1998-03-09', caps: 0, goals: 0, club: null, clubArticle: null, sourceId: null },
+      ],
+    }]);
+  });
+
+  it('reads a file older than version 5 as one that says nothing about national teams', () => {
+    const file = newFile();
+    writeWorld(file, testland());
+    const raw = new DatabaseSync(file);
+    raw.exec('DROP TABLE national_assets; DROP TABLE national_squads; DROP TABLE national_teams; PRAGMA user_version = 4');
+    raw.close();
+    expect(readWorld(file).nationalTeams).toBeUndefined();
+    expect(readNationalCrests(file)).toEqual([]);
+    expect(readNationalCrest(file, 'wikipedia:Q9100001')).toBeNull();
+  });
+
+  it("gives every national team its badge, and marks Samer's word on this very picture", () => {
+    const file = withNationalTeam();
+    expect(readNationalCrests(file).map((c) => [c.club, c.name, c.country, c.crest?.file])).toEqual([['wikipedia:Q9100001', 'Testland', 'ZZ', 'crests/wikipedia_Q9100001-0123456789ab.png']]);
+    expect(() => approveNationalCrest(file, 'wikipedia:Q9100001', 'another')).toThrow('is not that picture any more');
+    expect(approveNationalCrest(file, 'wikipedia:Q9100001', 'abc').approved).toBe(true);
+    expect(readNationalCrest(file, 'wikipedia:Q9100001')?.approved).toBe(true);
   });
 });

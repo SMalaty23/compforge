@@ -41,7 +41,8 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(summary.warnings, [])
         self.assertEqual(
             db.counts(self.conn),
-            {"countries": 1, "competitions": 2, "seasons": 2, "clubs": 4, "club_competition": 11, "formats": 2, "standings": 4, "squad_players": 0, "club_assets": 0, "fc_team_map": 0},
+            {"countries": 1, "competitions": 2, "seasons": 2, "clubs": 4, "club_competition": 11, "formats": 2, "standings": 4, "squad_players": 0, "club_assets": 0, "fc_team_map": 0,
+             "national_teams": 0, "national_squads": 0},
         )
         club = self.conn.execute("SELECT * FROM clubs WHERE club_id = 'manual:harbour'").fetchone()
         self.assertEqual(

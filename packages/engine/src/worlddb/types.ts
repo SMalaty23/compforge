@@ -156,10 +156,55 @@ export interface WorldClub {
   candidates: MatchCandidate[];
 }
 
+/**
+ * A player as a national team's article lists him (`national_squads`, schema version 5). Nothing
+ * here says which player of the game he is: that is matched when a national team is made
+ * (national.ts).
+ */
+export interface WorldNationalPlayer {
+  /** `current`: called up last ("Current squad"). `recent`: called up in the last twelve months ("Recent call-ups"). */
+  called: 'current' | 'recent';
+  name: string;
+  /** The number on his shirt; a recent call-up has none. */
+  number: number | null;
+  position: WorldPosition | null;
+  /** His date of birth, `YYYY-MM-DD`. */
+  born: string | null;
+  caps: number | null;
+  goals: number | null;
+  /** His club as the list writes it ("Al-Hilal"), and the article it links ("Al Hilal SFC"). */
+  club: string | null;
+  clubArticle: string | null;
+  sourceId: string | null;
+}
+
+/**
+ * A men's national team, from its Wikipedia article (`national_teams`, schema version 5; the
+ * scraper's `national`). Samer, 9 Dec 2026: every nation can get one, with "the real squad,
+ * Wikipedia"; men's only.
+ */
+export interface WorldNationalTeam {
+  /** `wikipedia:Q207441`. */
+  id: string;
+  /** Its country as the world database writes one: `SN`, `GB-SCT`. */
+  countryId: string;
+  name: string;
+  /** `SEN`, as the article's infobox gives it. */
+  fifaCode: string | null;
+  /** `CAF`, and its regional union, `WAFU`, as the infobox names them. */
+  confederation: string | null;
+  zone: string | null;
+  url: string | null;
+  /** The players called up last, then the others called up in the last twelve months, in the article's order. Empty when it lists none. */
+  squad: WorldNationalPlayer[];
+}
+
 export interface WorldData {
   countries: WorldCountry[];
   competitions: WorldCompetition[];
   clubs: WorldClub[];
+  /** The men's national teams the world database has (schema version 5). Left out by a file older than that. */
+  nationalTeams?: WorldNationalTeam[];
 }
 
 /**

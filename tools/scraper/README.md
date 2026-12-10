@@ -9,12 +9,15 @@ python tools/scraper/world.py load my-country.json    put a bundle written by ha
 python tools/scraper/world.py show                    say what is in data/world.db
 python tools/scraper/world.py crests EG               read the crests of Egypt's clubs from their Wikipedia pages
 python tools/scraper/world.py crests EG --offline     the same from the pages and pictures already on disk
+python tools/scraper/world.py national all            read every men's national team (or: national SN DZ) from Wikipedia
+python tools/scraper/world.py national all --offline  the same from the pages and pictures already on disk
 python tools/scraper/world.py snapshots               list the snapshots kept in data/snapshots
 npm run test:scraper                                  its tests (no network)
 ```
 
 `data/` is not in git. `world.db` can be deleted and built again: `crawl --offline` makes it from the pages in
-`data/cache/`, `load` from bundles, and `crests --offline` gives it its crests again. What was decided on the game
+`data/cache/`, `load` from bundles, `crests --offline` gives it its crests again and `national all --offline` its
+national teams. What was decided on the game
 side (`fc_team_map`, section 9, and which crest Samer put into the kit library) is the one thing a rebuild does not
 bring back.
 
@@ -146,6 +149,32 @@ the picture host's robots.txt and terms allow it.
   nothing is written; the pictures read until then are in the cache, so the next run goes on from there.
 - Code: `compforge_scraper/crests.py`.
 
+## National teams
+
+`national <country>... | all` reads men's national teams from their Wikipedia articles (Samer, 9 Dec 2026: every
+nation can get one, "its a scraper"; "Real squad, Wikipedia"; "we only do mens"). The seed is
+`seeds/national-teams.json` (`compforge-national-seed/1`): for every nation its code as `world.db` writes a country
+(`SN`, `GB-SCT`), its English name, its confederation and the title of its team's article. It lists the 212
+countries of the game's nations list that have a country code (the British four as `GB-ENG`, `GB-SCT`, `GB-WLS`,
+`GB-NIR`; Curaçao as `CW`, which the game writes `AN`).
+
+- **What is read** (`wikipedia.read_national`): the team's FIFA code, confederation and regional union from the
+  infobox ("CAF", "WAFU", without the words in brackets), and the two lists under "Players": the players called up
+  last ("Current squad") and the others called up in the last twelve months ("Recent call-ups"), each with his
+  number (the first list only), position, date of birth (the date the page keeps for machines), caps, goals and
+  club (the words, and the article it links; the club's flag is left out). A recent call-up marked as retired from
+  the team (RET) is left out, and the other marks (INJ, PRE, SUS, WD ...) are taken off the name.
+- **Its badge** is read and kept as a club's crest is (`crests.py`, below), into `national_assets`.
+- **What is kept** (schema version 5): `national_teams` (one a country), `national_squads` (`called` is `current`
+  or `recent`) and `national_assets`. A list is replaced whole when the article has one; an article that has
+  dropped its list keeps the list read before.
+- A run asks for two things a team, its article and its badge, so its request budget is twice the teams asked for
+  (the fetcher's own is 300, which a run of every team would pass). Every team is read before anything is
+  written; a refusal stops the run and nothing is written. An article that is not on the wiki is said ("the seed
+  needs the title it has"), and the run goes on.
+- Nothing is matched to the game here: the app finds which of the listed players the game has (CLAUDE.md §4B).
+- Code: `compforge_scraper/national.py`.
+
 ## Who may touch the network
 
 One module: `compforge_scraper/fetch.py`. Everything else works on what it kept on disk. The source is Wikipedia
@@ -153,7 +182,8 @@ and Wikidata, which Samer approved on 3 Dec 2026 (CLAUDE.md section 9). Of that,
 the English Wikipedia (`https://en.wikipedia.org/wiki/<Article>`): its robots.txt closes the APIs to programs and
 leaves the articles open. `crests` also asks `upload.wikimedia.org` for the pictures those pages show, each as the
 bytes the site sent (`Fetcher.get_file`), and the Arabic Wikipedia (`ar.wikipedia.org`) for the article of a club
-whose English page shows no crest. The fetcher
+whose English page shows no crest. `national` reads national teams' articles of the English Wikipedia and their
+badges the same way. The fetcher
 
 - asks only the hosts a crawl names, only over https, and never an address with a query in it;
 - reads the host's robots.txt first and obeys it (a copy is good for a day);

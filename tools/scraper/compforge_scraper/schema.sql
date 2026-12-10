@@ -197,5 +197,59 @@ CREATE TABLE IF NOT EXISTS club_assets (
   note        TEXT
 ) WITHOUT ROWID;
 
+-- A men's national team, from its Wikipedia article (`world.py national`; Samer, 9 Dec 2026: every
+-- nation can get one, with "the real squad, Wikipedia", men's only). A country has one.
+CREATE TABLE IF NOT EXISTS national_teams (
+  team_id       TEXT PRIMARY KEY,
+  country_id    TEXT NOT NULL UNIQUE REFERENCES countries (country_id),
+  name          TEXT NOT NULL,
+  -- 'SEN', as the article's infobox gives it.
+  fifa_code     TEXT,
+  -- As the infobox names them before their brackets: 'CAF', and the regional union, 'WAFU'.
+  confederation TEXT,
+  zone          TEXT,
+  source        TEXT NOT NULL,
+  source_id     TEXT NOT NULL,
+  source_url    TEXT,
+  UNIQUE (source, source_id)
+) WITHOUT ROWID;
+
+-- The players a national team's article lists: `called` 'current' for the players called up last ("Current
+-- squad"), 'recent' for the others called up in the last twelve months ("Recent call-ups"), in the article's
+-- order. Only what the list says.
+CREATE TABLE IF NOT EXISTS national_squads (
+  team_id      TEXT NOT NULL REFERENCES national_teams (team_id),
+  listed       INTEGER NOT NULL CHECK (listed >= 1),
+  called       TEXT NOT NULL CHECK (called IN ('current', 'recent')),
+  name         TEXT NOT NULL,
+  number       INTEGER CHECK (number IS NULL OR number BETWEEN 1 AND 99),
+  position     TEXT CHECK (position IS NULL OR position IN ('GK', 'DF', 'MF', 'FW')),
+  -- 'YYYY-MM-DD'.
+  born         TEXT,
+  caps         INTEGER,
+  goals        INTEGER,
+  -- His club as the list writes it ('Al-Hilal'), and the article it links ('Al Hilal SFC').
+  club         TEXT,
+  club_article TEXT,
+  -- The player's id at the source, when it has one ('title:Kalidou Koulibaly').
+  source_id    TEXT,
+  PRIMARY KEY (team_id, listed)
+) WITHOUT ROWID;
+
+-- A national team's badge, from the picture at the top of its article's infobox: as club_assets has a club's.
+CREATE TABLE IF NOT EXISTS national_assets (
+  team_id     TEXT PRIMARY KEY REFERENCES national_teams (team_id),
+  crest_png   TEXT,
+  source      TEXT,
+  approved    INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
+  file_page   TEXT,
+  width       INTEGER,
+  height      INTEGER,
+  see_through INTEGER CHECK (see_through IS NULL OR see_through IN (0, 1)),
+  sha256      TEXT,
+  fetched     TEXT,
+  note        TEXT
+) WITHOUT ROWID;
+
 CREATE INDEX IF NOT EXISTS clubs_by_country ON clubs (country_id);
 CREATE INDEX IF NOT EXISTS competitions_by_country ON competitions (country_id);

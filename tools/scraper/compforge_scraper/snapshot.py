@@ -47,11 +47,14 @@ REAL_WORLD: tuple[tuple[str, frozenset[str]], ...] = (
 #: made before them is what it was. `approved` is what Samer decided and `fetched` the day of a reading.
 LATER_REAL_WORLD: tuple[tuple[str, frozenset[str]], ...] = (
     ("club_assets", frozenset({"approved", "fetched"})),
+    ("national_teams", frozenset()),
+    ("national_squads", frozenset()),
+    ("national_assets", frozenset({"approved", "fetched"})),
 )
 #: What the game's side decided: not part of a snapshot.
 GAME_SIDE = ("fc_team_candidates", "fc_team_map")
 #: Columns of the real world's tables that hold a decision, and what a snapshot has in them instead.
-GAME_SIDE_COLUMNS = (("club_assets", "approved", 0),)
+GAME_SIDE_COLUMNS = (("club_assets", "approved", 0), ("national_assets", "approved", 0))
 
 #: The `what` of a snapshot that was kept because a reading was about to change a database no snapshot was equal to.
 AS_IT_WAS = "the database as it was before a reading"

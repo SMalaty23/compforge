@@ -8,12 +8,15 @@
     world.py crests <country>...     read the crests of a country's clubs from their Wikipedia pages:
                                      pictures into data/crests, a row for each club into data/world.db
     world.py crests <country> --offline   the same from the pages and pictures already in the cache
+    world.py national <country>...   read men's national teams (SN, or all of the seed) from their Wikipedia
+                                     articles: their players and badges into data/world.db
+    world.py national all --offline  the same from the pages and pictures already in the cache
     world.py snapshots               list the snapshots kept next to the database
 
-A `load`, a `crawl` or a `crests` that changes what the database says about the world keeps a
-snapshot of it afterwards, in snapshots/ next to the database (snapshot.py).
+A `load`, a `crawl`, a `crests` or a `national` that changes what the database says about the world
+keeps a snapshot of it afterwards, in snapshots/ next to the database (snapshot.py).
 
-Only `crawl` and `crests` reach the network, and only through fetch.py.
+Only `crawl`, `crests` and `national` reach the network, and only through fetch.py.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from typing import Any, Callable
 
 from . import crests as crest_reader
 from . import db, snapshot
+from . import national as national_reader
 from . import wikipedia as wiki
 from .bundle import Bundle, BundleError, load_bundle, parse_bundle, read_bundle
 from .crawl import SOURCE, CrawlError, Report, crawl, read_seed
@@ -73,6 +77,12 @@ def _parser() -> argparse.ArgumentParser:
     crests.add_argument("--offline", action="store_true", help="ask the network for nothing: take the pages and pictures kept in the cache")
     crests.add_argument("--refresh", action="store_true", help="ask for every page and picture again instead of taking it from the cache")
     crests.add_argument("--cache", type=Path, default=None, help="where pages and pictures are kept (default: cache/ next to the database)")
+    national = commands.add_parser("national", help="read men's national teams, their players and badges, from their Wikipedia articles")
+    national.add_argument("countries", nargs="+", help='the codes of countries in the seed (SN, GB-SCT), or "all"')
+    national.add_argument("--seed", type=Path, default=None, help="the seed of national teams (default: tools/scraper/seeds/national-teams.json)")
+    national.add_argument("--offline", action="store_true", help="ask the network for nothing: take the pages and pictures kept in the cache")
+    national.add_argument("--refresh", action="store_true", help="ask for every page and picture again instead of taking it from the cache")
+    national.add_argument("--cache", type=Path, default=None, help="where pages and pictures are kept (default: cache/ next to the database)")
     return parser
 
 
@@ -222,6 +232,55 @@ def _crests(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> in
         conn.close()
 
 
+def _national(args: argparse.Namespace, path: Path, network: dict[str, Any]) -> int:
+    """Men's national teams from their Wikipedia articles: their players and badges. Nothing is written into
+    the database unless every article asked for could be read to the end; the pages and pictures read are
+    kept either way, so a run that stopped goes on where it was."""
+    try:
+        seed = national_reader.read_seed(args.seed if args.seed is not None else national_reader.SEED)
+    except (national_reader.SeedError, OSError) as e:
+        print(f"Nothing was read. {e}", file=sys.stderr)
+        return 2
+    teams, unknown = national_reader.teams_asked(seed, args.countries)
+    if unknown:
+        print(f"Nothing was read. The seed has no national team of {', '.join(unknown)}.", file=sys.stderr)
+        return 2
+    cache = args.cache if args.cache is not None else path.parent / "cache"
+    # A team asks for its article and its badge: the budget is what this run needs, so a mistake still cannot become a flood.
+    budget = {"budget": 2 * len(teams) + 10} if "budget" not in network else {}
+    try:
+        with Fetcher(cache, hosts=national_reader.HOSTS, offline=args.offline, refresh=args.refresh, say=print, **budget, **network) as fetcher:
+            print("Reading " + db.plural(len(teams), "men's national team", "men's national teams") + " from Wikipedia")
+            report = national_reader.read_national_teams(teams, fetcher, path, say=print)
+            asked, kept = fetcher.asked, fetcher.from_cache
+    except FetchError as e:
+        print(f"The reading stopped, and nothing was written into the database. {e}", file=sys.stderr)
+        print(f"What it had read is kept in {cache}: run it again to go on from there.", file=sys.stderr)
+        return 3
+    print(f"Asked the sites {db.plural(asked, 'time')}; {kept} came from the cache ({cache}).")
+    try:
+        conn = db.connect(path)
+    except db.WorldDbError as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    try:
+        what = "national " + ("all" if len(teams) == len(seed) else " ".join(team.country for team in teams))
+        snapshots = _Snapshots(conn, path, what, network.get("now"))
+        try:
+            national_reader.write_national(conn, report)
+        finally:
+            snapshots.after()
+    finally:
+        conn.close()
+    badges = sum(1 for outcome in report.outcomes if outcome.crest)
+    print(f"{len(report.teams)} of {len(teams)} articles read: {report.with_list} with a list of players, {badges} with a badge the kit maker takes.")
+    for outcome in report.outcomes:
+        if outcome.players == 0 or not outcome.crest:
+            print(f"  look at this: {outcome.name}: {outcome.said}")
+    print(f"Database: {path}")
+    return 0
+
+
 def main(argv: list[str] | None = None, *, network: dict[str, Any] | None = None) -> int:
     """`network` is for the tests: a made-up site and clock for the fetcher instead of the real ones."""
     _utf8_output()
@@ -232,6 +291,8 @@ def main(argv: list[str] | None = None, *, network: dict[str, Any] | None = None
         return _crawl(args, path, network or {})
     if args.command == "crests":
         return _crests(args, path, network or {})
+    if args.command == "national":
+        return _national(args, path, network or {})
 
     if args.command in ("show", "snapshots") and not path.exists():
         print(f"{path} is not there yet. Fill it first: world.py crawl EG (or world.py load <bundle.json>)")

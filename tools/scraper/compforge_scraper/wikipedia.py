@@ -14,6 +14,8 @@ What is read, and from where on the page:
     and kits"), and a club's own list of them period by period, of which only a period that is
     still on counts;
   - a club's crest: the picture at the top of its infobox, and the sizes the page shows it in;
+  - a men's national team: its FIFA code, confederation and regional union (its infobox), and the
+    players called up last, under "Current squad", with their dates of birth, caps and clubs;
   - where the same article is in another language: the page's own list of languages.
 
 It reads what the page says and adds nothing: a number it cannot read is left out.
@@ -954,6 +956,184 @@ def read_squad(text: str) -> tuple[SquadPlayer, ...]:
                 )
             )
     return tuple(out)
+
+
+# -- a national team -------------------------------------------------------------
+#
+# A men's national team's article lists the players called up last under the heading "Current squad",
+# in one table: number, position, player, date of birth (age), caps, goals, club (the club's country as
+# a flag). Its infobox gives the team's FIFA code, its confederation and its regional union.
+
+_NATIONAL_COLUMNS = {
+    "no.": "number", "no": "number", "number": "number", "#": "number",
+    "pos.": "position", "pos": "position", "position": "position",
+    "player": "player", "name": "player",
+    "date of birth (age)": "born", "date of birth": "born", "born": "born",
+    "caps": "caps", "goals": "goals", "club": "club",
+}  # fmt: skip
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+@dataclass(frozen=True)
+class NationalPlayer:
+    #: The name as the list writes it: "Kalidou Koulibaly".
+    name: str
+    #: The article about the player, when the list links one that exists.
+    article: str | None
+    number: int | None
+    #: "GK", "DF", "MF" or "FW", when the list uses one of them.
+    position: str | None
+    #: His date of birth as the list gives it for machines: "1991-06-20".
+    born: str | None
+    caps: int | None
+    goals: int | None
+    #: His club as the list writes it ("Al-Hilal"), and the article it links ("Al Hilal SFC").
+    club: str | None
+    club_article: str | None
+
+
+@dataclass(frozen=True)
+class NationalPage:
+    facts: PageFacts
+    #: The heading of its infobox ("Senegal"), when it has one.
+    name: str | None
+    #: "SEN", as the infobox gives it.
+    fifa_code: str | None
+    #: The confederation and the regional union, as the infobox names them before their brackets: "CAF", "WAFU".
+    confederation: str | None
+    zone: str | None
+    #: The players called up last, in the page's order. Empty when the page has no such list.
+    squad: tuple[NationalPlayer, ...] = ()
+    #: The others called up in the last twelve months ("Recent call-ups"), in the page's order.
+    recent: tuple[NationalPlayer, ...] = ()
+
+
+def _cell_link(cell: Node) -> Link | None:
+    """The article a cell links, leaving out the link of a flag (it names a football association)."""
+    for anchor in cell.find_all("a"):
+        if any(node.has_class("flagicon") for node in _ancestors(anchor, cell)):
+            continue
+        found = article_title(anchor.attrs.get("href", ""))
+        if found is not None and not found[1] and not anchor.has_class("new") and anchor.line().strip() != "":
+            return Link(title=found[0], text=anchor.line())
+    return None
+
+
+def _ancestors(node: Node, stop: Node) -> Iterator[Node]:
+    at = node.parent
+    while at is not None and at is not stop:
+        yield at
+        at = at.parent
+
+
+#: The marks a list of recent call-ups puts after a name: injured, preliminary squad, suspended, withdrew, and the like.
+_CALL_UP_MARK = re.compile(r"\s+(?:INJ|PRE|RET|SUS|WD|COV|ILL|OTH|DEC|U\d\d)\b.*$")
+#: A player who has retired from the national team (RET) is not called up again.
+_RETIRED = re.compile(r"\s+RET\b")
+
+
+def read_national_squad(text: str, heading: str = "current squad") -> tuple[NationalPlayer, ...]:
+    """The players a national team's article lists under a heading, in the page's order: "current squad", the
+    players called up last, or "recent call-ups", the others called up in the last twelve months (a player who
+    has retired from the team is left out). Empty when the page has no such list."""
+    out: list[NationalPlayer] = []
+    seen: set[tuple[str, str | None]] = set()
+    for table in tables(parse_html(text)):
+        if not table.headings or _label(table.headings[-1]) != heading:
+            continue
+        columns: dict[str, int] = {}
+        for index, head in enumerate(table.head):
+            key = _NATIONAL_COLUMNS.get(_label(head))
+            if key is not None and key not in columns:
+                columns[key] = index
+        if "player" not in columns or "position" not in columns:
+            continue
+        for cells in table.rows:
+            if len(cells) <= max(columns.values()):
+                continue
+            cell = cells[columns["player"]]
+            if _RETIRED.search(cell.line()):
+                continue
+            # What comes after the name in brackets says something about him ("captain"), not his name; so do the marks.
+            name = _CALL_UP_MARK.sub("", re.sub(r"\s*\(.*$", "", cell.line())).strip()
+            if name == "":
+                continue
+            linked = _cell_link(cell)
+            number = _whole(cells[columns["number"]].line()) if "number" in columns else None
+            if number is not None and not 0 < number < 100:
+                number = None
+            position = cells[columns["position"]].line().strip().upper()
+            born: str | None = None
+            if "born" in columns:
+                day = next((n for n in cells[columns["born"]].walk() if n.has_class("bday")), None)
+                found = _ISO_DAY.search(dated_text(day) if day is not None else "")
+                born = found.group(0) if found else None
+            caps = _whole(cells[columns["caps"]].line()) if "caps" in columns else None
+            goals = _whole(cells[columns["goals"]].line()) if "goals" in columns else None
+            club_cell = cells[columns["club"]] if "club" in columns else None
+            club_link = _cell_link(club_cell) if club_cell is not None else None
+            club = club_cell.line().strip() if club_cell is not None else ""
+            if (name, born) in seen:
+                continue
+            seen.add((name, born))
+            out.append(
+                NationalPlayer(
+                    name=name,
+                    article=linked.title if linked is not None and name.startswith(linked.text.strip()) else None,
+                    number=number,
+                    position=position if position in POSITIONS else None,
+                    born=born,
+                    caps=caps if caps is not None and caps >= 0 else None,
+                    goals=goals if goals is not None and goals >= 0 else None,
+                    club=club if 0 < len(club) <= 80 else None,
+                    club_article=club_link.title if club_link is not None else None,
+                )
+            )
+        if out:
+            break  # the first list under the heading is the squad; another one under it is somebody else
+    return tuple(out)
+
+
+def _before_bracket(text: str | None) -> str | None:
+    if text is None:
+        return None
+    head = re.sub(r"\s*\(.*$", "", text).strip()
+    return head or None
+
+
+def read_national(text: str) -> NationalPage | None:
+    """A national team's article: its FIFA code, confederation, regional union and the players called up last."""
+    facts = page_facts(text)
+    if facts is None:
+        return None
+    box = infobox(parse_html(_infobox_part(text)))
+    code = box.words("fifa code") if box is not None else None
+    code = code.strip().upper() if code is not None and re.fullmatch(r"\s*[A-Za-z]{3}\s*", code) else None
+    part = _national_part(text)
+    return NationalPage(
+        facts=facts,
+        name=(box.title.strip() or None) if box is not None else None,
+        fifa_code=code,
+        confederation=_before_bracket(box.words("confederation")) if box is not None else None,
+        zone=_before_bracket(box.words("sub-confederation")) if box is not None else None,
+        squad=read_national_squad(part),
+        recent=read_national_squad(part, "recent call-ups"),
+    )
+
+
+def _national_part(text: str) -> str:
+    """The part of a national team's page from its "Current squad" heading to the next heading above it (its
+    "Recent call-ups" stand under the same one): a page can be a megabyte and a half, its lists a few dozen
+    kilobytes. "" when the page has no such heading."""
+    found = re.search(r'<h([23])\b[^>]*id="Current_squad"', text)
+    if found is None:
+        return ""
+    start = text.rfind("<div", 0, found.start())
+    start = start if start >= 0 and found.start() - start < 200 else found.start()
+    level = int(found.group(1))
+    after = re.compile(r"<h([2-%d])\b" % (level - 1)) if level > 2 else re.compile(r"<h2\b")
+    end = after.search(text, found.end())
+    return text[start : end.start() if end is not None else len(text)]
 
 
 @dataclass(frozen=True)

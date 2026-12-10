@@ -1,0 +1,1277 @@
+{
+ "format": "compforge-national-seed/1",
+ "source": "wikipedia",
+ "teams": [
+  {
+   "country": "AL",
+   "name": "Albania",
+   "confederation": "UEFA",
+   "article": "Albania national football team"
+  },
+  {
+   "country": "AD",
+   "name": "Andorra",
+   "confederation": "UEFA",
+   "article": "Andorra national football team"
+  },
+  {
+   "country": "AM",
+   "name": "Armenia",
+   "confederation": "UEFA",
+   "article": "Armenia national football team"
+  },
+  {
+   "country": "AT",
+   "name": "Austria",
+   "confederation": "UEFA",
+   "article": "Austria national football team"
+  },
+  {
+   "country": "AZ",
+   "name": "Azerbaijan",
+   "confederation": "UEFA",
+   "article": "Azerbaijan national football team"
+  },
+  {
+   "country": "BY",
+   "name": "Belarus",
+   "confederation": "UEFA",
+   "article": "Belarus national football team"
+  },
+  {
+   "country": "BE",
+   "name": "Belgium",
+   "confederation": "UEFA",
+   "article": "Belgium national football team"
+  },
+  {
+   "country": "BA",
+   "name": "Bosnia and Herzegovina",
+   "confederation": "UEFA",
+   "article": "Bosnia and Herzegovina national football team"
+  },
+  {
+   "country": "BG",
+   "name": "Bulgaria",
+   "confederation": "UEFA",
+   "article": "Bulgaria national football team"
+  },
+  {
+   "country": "HR",
+   "name": "Croatia",
+   "confederation": "UEFA",
+   "article": "Croatia national football team"
+  },
+  {
+   "country": "CY",
+   "name": "Cyprus",
+   "confederation": "UEFA",
+   "article": "Cyprus national football team"
+  },
+  {
+   "country": "CZ",
+   "name": "Czech Republic",
+   "confederation": "UEFA",
+   "article": "Czech Republic national football team"
+  },
+  {
+   "country": "DK",
+   "name": "Denmark",
+   "confederation": "UEFA",
+   "article": "Denmark national football team"
+  },
+  {
+   "country": "GB-ENG",
+   "name": "England",
+   "confederation": "UEFA",
+   "article": "England national football team"
+  },
+  {
+   "country": "EE",
+   "name": "Estonia",
+   "confederation": "UEFA",
+   "article": "Estonia national football team"
+  },
+  {
+   "country": "FO",
+   "name": "Faroe Islands",
+   "confederation": "UEFA",
+   "article": "Faroe Islands national football team"
+  },
+  {
+   "country": "FI",
+   "name": "Finland",
+   "confederation": "UEFA",
+   "article": "Finland national football team"
+  },
+  {
+   "country": "FR",
+   "name": "France",
+   "confederation": "UEFA",
+   "article": "France national football team"
+  },
+  {
+   "country": "GE",
+   "name": "Georgia",
+   "confederation": "UEFA",
+   "article": "Georgia national football team"
+  },
+  {
+   "country": "DE",
+   "name": "Germany",
+   "confederation": "UEFA",
+   "article": "Germany national football team"
+  },
+  {
+   "country": "GI",
+   "name": "Gibraltar",
+   "confederation": "UEFA",
+   "article": "Gibraltar national football team"
+  },
+  {
+   "country": "GR",
+   "name": "Greece",
+   "confederation": "UEFA",
+   "article": "Greece national football team"
+  },
+  {
+   "country": "HU",
+   "name": "Hungary",
+   "confederation": "UEFA",
+   "article": "Hungary national football team"
+  },
+  {
+   "country": "IS",
+   "name": "Iceland",
+   "confederation": "UEFA",
+   "article": "Iceland national football team"
+  },
+  {
+   "country": "IL",
+   "name": "Israel",
+   "confederation": "UEFA",
+   "article": "Israel national football team"
+  },
+  {
+   "country": "IT",
+   "name": "Italy",
+   "confederation": "UEFA",
+   "article": "Italy national football team"
+  },
+  {
+   "country": "KZ",
+   "name": "Kazakhstan",
+   "confederation": "UEFA",
+   "article": "Kazakhstan national football team"
+  },
+  {
+   "country": "XK",
+   "name": "Kosovo",
+   "confederation": "UEFA",
+   "article": "Kosovo national football team"
+  },
+  {
+   "country": "LV",
+   "name": "Latvia",
+   "confederation": "UEFA",
+   "article": "Latvia national football team"
+  },
+  {
+   "country": "LI",
+   "name": "Liechtenstein",
+   "confederation": "UEFA",
+   "article": "Liechtenstein national football team"
+  },
+  {
+   "country": "LT",
+   "name": "Lithuania",
+   "confederation": "UEFA",
+   "article": "Lithuania national football team"
+  },
+  {
+   "country": "LU",
+   "name": "Luxembourg",
+   "confederation": "UEFA",
+   "article": "Luxembourg national football team"
+  },
+  {
+   "country": "MT",
+   "name": "Malta",
+   "confederation": "UEFA",
+   "article": "Malta national football team"
+  },
+  {
+   "country": "MD",
+   "name": "Moldova",
+   "confederation": "UEFA",
+   "article": "Moldova national football team"
+  },
+  {
+   "country": "ME",
+   "name": "Montenegro",
+   "confederation": "UEFA",
+   "article": "Montenegro national football team"
+  },
+  {
+   "country": "NL",
+   "name": "Netherlands",
+   "confederation": "UEFA",
+   "article": "Netherlands national football team"
+  },
+  {
+   "country": "MK",
+   "name": "North Macedonia",
+   "confederation": "UEFA",
+   "article": "North Macedonia national football team"
+  },
+  {
+   "country": "GB-NIR",
+   "name": "Northern Ireland",
+   "confederation": "UEFA",
+   "article": "Northern Ireland national football team"
+  },
+  {
+   "country": "NO",
+   "name": "Norway",
+   "confederation": "UEFA",
+   "article": "Norway national football team"
+  },
+  {
+   "country": "PL",
+   "name": "Poland",
+   "confederation": "UEFA",
+   "article": "Poland national football team"
+  },
+  {
+   "country": "PT",
+   "name": "Portugal",
+   "confederation": "UEFA",
+   "article": "Portugal national football team"
+  },
+  {
+   "country": "IE",
+   "name": "Republic of Ireland",
+   "confederation": "UEFA",
+   "article": "Republic of Ireland national football team"
+  },
+  {
+   "country": "RO",
+   "name": "Romania",
+   "confederation": "UEFA",
+   "article": "Romania national football team"
+  },
+  {
+   "country": "RU",
+   "name": "Russia",
+   "confederation": "UEFA",
+   "article": "Russia national football team"
+  },
+  {
+   "country": "SM",
+   "name": "San Marino",
+   "confederation": "UEFA",
+   "article": "San Marino national football team"
+  },
+  {
+   "country": "GB-SCT",
+   "name": "Scotland",
+   "confederation": "UEFA",
+   "article": "Scotland national football team"
+  },
+  {
+   "country": "RS",
+   "name": "Serbia",
+   "confederation": "UEFA",
+   "article": "Serbia national football team"
+  },
+  {
+   "country": "SK",
+   "name": "Slovakia",
+   "confederation": "UEFA",
+   "article": "Slovakia national football team"
+  },
+  {
+   "country": "SI",
+   "name": "Slovenia",
+   "confederation": "UEFA",
+   "article": "Slovenia national football team"
+  },
+  {
+   "country": "ES",
+   "name": "Spain",
+   "confederation": "UEFA",
+   "article": "Spain national football team"
+  },
+  {
+   "country": "SE",
+   "name": "Sweden",
+   "confederation": "UEFA",
+   "article": "Sweden national football team"
+  },
+  {
+   "country": "CH",
+   "name": "Switzerland",
+   "confederation": "UEFA",
+   "article": "Switzerland national football team"
+  },
+  {
+   "country": "TR",
+   "name": "Turkey",
+   "confederation": "UEFA",
+   "article": "Turkey national football team"
+  },
+  {
+   "country": "UA",
+   "name": "Ukraine",
+   "confederation": "UEFA",
+   "article": "Ukraine national football team"
+  },
+  {
+   "country": "GB-WLS",
+   "name": "Wales",
+   "confederation": "UEFA",
+   "article": "Wales national football team"
+  },
+  {
+   "country": "DZ",
+   "name": "Algeria",
+   "confederation": "CAF",
+   "article": "Algeria national football team"
+  },
+  {
+   "country": "AO",
+   "name": "Angola",
+   "confederation": "CAF",
+   "article": "Angola national football team"
+  },
+  {
+   "country": "BJ",
+   "name": "Benin",
+   "confederation": "CAF",
+   "article": "Benin national football team"
+  },
+  {
+   "country": "BW",
+   "name": "Botswana",
+   "confederation": "CAF",
+   "article": "Botswana national football team"
+  },
+  {
+   "country": "BF",
+   "name": "Burkina Faso",
+   "confederation": "CAF",
+   "article": "Burkina Faso national football team"
+  },
+  {
+   "country": "BI",
+   "name": "Burundi",
+   "confederation": "CAF",
+   "article": "Burundi national football team"
+  },
+  {
+   "country": "CM",
+   "name": "Cameroon",
+   "confederation": "CAF",
+   "article": "Cameroon national football team"
+  },
+  {
+   "country": "CV",
+   "name": "Cape Verde",
+   "confederation": "CAF",
+   "article": "Cape Verde national football team"
+  },
+  {
+   "country": "CF",
+   "name": "Central African Republic",
+   "confederation": "CAF",
+   "article": "Central African Republic national football team"
+  },
+  {
+   "country": "TD",
+   "name": "Chad",
+   "confederation": "CAF",
+   "article": "Chad national football team"
+  },
+  {
+   "country": "KM",
+   "name": "Comoros",
+   "confederation": "CAF",
+   "article": "Comoros national football team"
+  },
+  {
+   "country": "CG",
+   "name": "Congo",
+   "confederation": "CAF",
+   "article": "Congo national football team"
+  },
+  {
+   "country": "CD",
+   "name": "DR Congo",
+   "confederation": "CAF",
+   "article": "DR Congo national football team"
+  },
+  {
+   "country": "DJ",
+   "name": "Djibouti",
+   "confederation": "CAF",
+   "article": "Djibouti national football team"
+  },
+  {
+   "country": "EG",
+   "name": "Egypt",
+   "confederation": "CAF",
+   "article": "Egypt national football team"
+  },
+  {
+   "country": "GQ",
+   "name": "Equatorial Guinea",
+   "confederation": "CAF",
+   "article": "Equatorial Guinea national football team"
+  },
+  {
+   "country": "ER",
+   "name": "Eritrea",
+   "confederation": "CAF",
+   "article": "Eritrea national football team"
+  },
+  {
+   "country": "SZ",
+   "name": "Eswatini",
+   "confederation": "CAF",
+   "article": "Eswatini national football team"
+  },
+  {
+   "country": "ET",
+   "name": "Ethiopia",
+   "confederation": "CAF",
+   "article": "Ethiopia national football team"
+  },
+  {
+   "country": "GA",
+   "name": "Gabon",
+   "confederation": "CAF",
+   "article": "Gabon national football team"
+  },
+  {
+   "country": "GM",
+   "name": "Gambia",
+   "confederation": "CAF",
+   "article": "Gambia national football team"
+  },
+  {
+   "country": "GH",
+   "name": "Ghana",
+   "confederation": "CAF",
+   "article": "Ghana national football team"
+  },
+  {
+   "country": "GN",
+   "name": "Guinea",
+   "confederation": "CAF",
+   "article": "Guinea national football team"
+  },
+  {
+   "country": "GW",
+   "name": "Guinea-Bissau",
+   "confederation": "CAF",
+   "article": "Guinea-Bissau national football team"
+  },
+  {
+   "country": "CI",
+   "name": "Ivory Coast",
+   "confederation": "CAF",
+   "article": "Ivory Coast national football team"
+  },
+  {
+   "country": "KE",
+   "name": "Kenya",
+   "confederation": "CAF",
+   "article": "Kenya national football team"
+  },
+  {
+   "country": "LS",
+   "name": "Lesotho",
+   "confederation": "CAF",
+   "article": "Lesotho national football team"
+  },
+  {
+   "country": "LR",
+   "name": "Liberia",
+   "confederation": "CAF",
+   "article": "Liberia national football team"
+  },
+  {
+   "country": "LY",
+   "name": "Libya",
+   "confederation": "CAF",
+   "article": "Libya national football team"
+  },
+  {
+   "country": "MG",
+   "name": "Madagascar",
+   "confederation": "CAF",
+   "article": "Madagascar national football team"
+  },
+  {
+   "country": "MW",
+   "name": "Malawi",
+   "confederation": "CAF",
+   "article": "Malawi national football team"
+  },
+  {
+   "country": "ML",
+   "name": "Mali",
+   "confederation": "CAF",
+   "article": "Mali national football team"
+  },
+  {
+   "country": "MR",
+   "name": "Mauritania",
+   "confederation": "CAF",
+   "article": "Mauritania national football team"
+  },
+  {
+   "country": "MU",
+   "name": "Mauritius",
+   "confederation": "CAF",
+   "article": "Mauritius national football team"
+  },
+  {
+   "country": "MA",
+   "name": "Morocco",
+   "confederation": "CAF",
+   "article": "Morocco national football team"
+  },
+  {
+   "country": "MZ",
+   "name": "Mozambique",
+   "confederation": "CAF",
+   "article": "Mozambique national football team"
+  },
+  {
+   "country": "NA",
+   "name": "Namibia",
+   "confederation": "CAF",
+   "article": "Namibia national football team"
+  },
+  {
+   "country": "NE",
+   "name": "Niger",
+   "confederation": "CAF",
+   "article": "Niger national football team"
+  },
+  {
+   "country": "NG",
+   "name": "Nigeria",
+   "confederation": "CAF",
+   "article": "Nigeria national football team"
+  },
+  {
+   "country": "RW",
+   "name": "Rwanda",
+   "confederation": "CAF",
+   "article": "Rwanda national football team"
+  },
+  {
+   "country": "SN",
+   "name": "Senegal",
+   "confederation": "CAF",
+   "article": "Senegal national football team"
+  },
+  {
+   "country": "SC",
+   "name": "Seychelles",
+   "confederation": "CAF",
+   "article": "Seychelles national football team"
+  },
+  {
+   "country": "SL",
+   "name": "Sierra Leone",
+   "confederation": "CAF",
+   "article": "Sierra Leone national football team"
+  },
+  {
+   "country": "SO",
+   "name": "Somalia",
+   "confederation": "CAF",
+   "article": "Somalia national football team"
+  },
+  {
+   "country": "ZA",
+   "name": "South Africa",
+   "confederation": "CAF",
+   "article": "South Africa national football team"
+  },
+  {
+   "country": "SS",
+   "name": "South Sudan",
+   "confederation": "CAF",
+   "article": "South Sudan national football team"
+  },
+  {
+   "country": "SD",
+   "name": "Sudan",
+   "confederation": "CAF",
+   "article": "Sudan national football team"
+  },
+  {
+   "country": "ST",
+   "name": "São Tomé and Príncipe",
+   "confederation": "CAF",
+   "article": "São Tomé and Príncipe national football team"
+  },
+  {
+   "country": "TZ",
+   "name": "Tanzania",
+   "confederation": "CAF",
+   "article": "Tanzania national football team"
+  },
+  {
+   "country": "TG",
+   "name": "Togo",
+   "confederation": "CAF",
+   "article": "Togo national football team"
+  },
+  {
+   "country": "TN",
+   "name": "Tunisia",
+   "confederation": "CAF",
+   "article": "Tunisia national football team"
+  },
+  {
+   "country": "UG",
+   "name": "Uganda",
+   "confederation": "CAF",
+   "article": "Uganda national football team"
+  },
+  {
+   "country": "ZM",
+   "name": "Zambia",
+   "confederation": "CAF",
+   "article": "Zambia national football team"
+  },
+  {
+   "country": "ZW",
+   "name": "Zimbabwe",
+   "confederation": "CAF",
+   "article": "Zimbabwe national football team"
+  },
+  {
+   "country": "AF",
+   "name": "Afghanistan",
+   "confederation": "AFC",
+   "article": "Afghanistan national football team"
+  },
+  {
+   "country": "AU",
+   "name": "Australia",
+   "confederation": "AFC",
+   "article": "Australia men's national soccer team"
+  },
+  {
+   "country": "BH",
+   "name": "Bahrain",
+   "confederation": "AFC",
+   "article": "Bahrain national football team"
+  },
+  {
+   "country": "BD",
+   "name": "Bangladesh",
+   "confederation": "AFC",
+   "article": "Bangladesh national football team"
+  },
+  {
+   "country": "BT",
+   "name": "Bhutan",
+   "confederation": "AFC",
+   "article": "Bhutan national football team"
+  },
+  {
+   "country": "BN",
+   "name": "Brunei",
+   "confederation": "AFC",
+   "article": "Brunei national football team"
+  },
+  {
+   "country": "KH",
+   "name": "Cambodia",
+   "confederation": "AFC",
+   "article": "Cambodia national football team"
+  },
+  {
+   "country": "CN",
+   "name": "China",
+   "confederation": "AFC",
+   "article": "China national football team"
+  },
+  {
+   "country": "TW",
+   "name": "Chinese Taipei",
+   "confederation": "AFC",
+   "article": "Chinese Taipei national football team"
+  },
+  {
+   "country": "GU",
+   "name": "Guam",
+   "confederation": "AFC",
+   "article": "Guam national football team"
+  },
+  {
+   "country": "HK",
+   "name": "Hong Kong",
+   "confederation": "AFC",
+   "article": "Hong Kong national football team"
+  },
+  {
+   "country": "IN",
+   "name": "India",
+   "confederation": "AFC",
+   "article": "India national football team"
+  },
+  {
+   "country": "ID",
+   "name": "Indonesia",
+   "confederation": "AFC",
+   "article": "Indonesia national football team"
+  },
+  {
+   "country": "IR",
+   "name": "Iran",
+   "confederation": "AFC",
+   "article": "Iran national football team"
+  },
+  {
+   "country": "IQ",
+   "name": "Iraq",
+   "confederation": "AFC",
+   "article": "Iraq national football team"
+  },
+  {
+   "country": "JP",
+   "name": "Japan",
+   "confederation": "AFC",
+   "article": "Japan national football team"
+  },
+  {
+   "country": "JO",
+   "name": "Jordan",
+   "confederation": "AFC",
+   "article": "Jordan national football team"
+  },
+  {
+   "country": "KW",
+   "name": "Kuwait",
+   "confederation": "AFC",
+   "article": "Kuwait national football team"
+  },
+  {
+   "country": "KG",
+   "name": "Kyrgyzstan",
+   "confederation": "AFC",
+   "article": "Kyrgyzstan national football team"
+  },
+  {
+   "country": "LA",
+   "name": "Laos",
+   "confederation": "AFC",
+   "article": "Laos national football team"
+  },
+  {
+   "country": "LB",
+   "name": "Lebanon",
+   "confederation": "AFC",
+   "article": "Lebanon national football team"
+  },
+  {
+   "country": "MO",
+   "name": "Macau",
+   "confederation": "AFC",
+   "article": "Macau national football team"
+  },
+  {
+   "country": "MY",
+   "name": "Malaysia",
+   "confederation": "AFC",
+   "article": "Malaysia national football team"
+  },
+  {
+   "country": "MV",
+   "name": "Maldives",
+   "confederation": "AFC",
+   "article": "Maldives national football team"
+  },
+  {
+   "country": "MN",
+   "name": "Mongolia",
+   "confederation": "AFC",
+   "article": "Mongolia national football team"
+  },
+  {
+   "country": "MM",
+   "name": "Myanmar",
+   "confederation": "AFC",
+   "article": "Myanmar national football team"
+  },
+  {
+   "country": "NP",
+   "name": "Nepal",
+   "confederation": "AFC",
+   "article": "Nepal national football team"
+  },
+  {
+   "country": "KP",
+   "name": "North Korea",
+   "confederation": "AFC",
+   "article": "North Korea national football team"
+  },
+  {
+   "country": "OM",
+   "name": "Oman",
+   "confederation": "AFC",
+   "article": "Oman national football team"
+  },
+  {
+   "country": "PK",
+   "name": "Pakistan",
+   "confederation": "AFC",
+   "article": "Pakistan national football team"
+  },
+  {
+   "country": "PS",
+   "name": "Palestine",
+   "confederation": "AFC",
+   "article": "Palestine national football team"
+  },
+  {
+   "country": "PH",
+   "name": "Philippines",
+   "confederation": "AFC",
+   "article": "Philippines national football team"
+  },
+  {
+   "country": "QA",
+   "name": "Qatar",
+   "confederation": "AFC",
+   "article": "Qatar national football team"
+  },
+  {
+   "country": "SA",
+   "name": "Saudi Arabia",
+   "confederation": "AFC",
+   "article": "Saudi Arabia national football team"
+  },
+  {
+   "country": "SG",
+   "name": "Singapore",
+   "confederation": "AFC",
+   "article": "Singapore national football team"
+  },
+  {
+   "country": "KR",
+   "name": "South Korea",
+   "confederation": "AFC",
+   "article": "South Korea national football team"
+  },
+  {
+   "country": "LK",
+   "name": "Sri Lanka",
+   "confederation": "AFC",
+   "article": "Sri Lanka national football team"
+  },
+  {
+   "country": "SY",
+   "name": "Syria",
+   "confederation": "AFC",
+   "article": "Syria national football team"
+  },
+  {
+   "country": "TJ",
+   "name": "Tajikistan",
+   "confederation": "AFC",
+   "article": "Tajikistan national football team"
+  },
+  {
+   "country": "TH",
+   "name": "Thailand",
+   "confederation": "AFC",
+   "article": "Thailand national football team"
+  },
+  {
+   "country": "TL",
+   "name": "Timor-Leste",
+   "confederation": "AFC",
+   "article": "Timor-Leste national football team"
+  },
+  {
+   "country": "TM",
+   "name": "Turkmenistan",
+   "confederation": "AFC",
+   "article": "Turkmenistan national football team"
+  },
+  {
+   "country": "AE",
+   "name": "United Arab Emirates",
+   "confederation": "AFC",
+   "article": "United Arab Emirates national football team"
+  },
+  {
+   "country": "UZ",
+   "name": "Uzbekistan",
+   "confederation": "AFC",
+   "article": "Uzbekistan national football team"
+  },
+  {
+   "country": "VN",
+   "name": "Vietnam",
+   "confederation": "AFC",
+   "article": "Vietnam national football team"
+  },
+  {
+   "country": "YE",
+   "name": "Yemen",
+   "confederation": "AFC",
+   "article": "Yemen national football team"
+  },
+  {
+   "country": "AR",
+   "name": "Argentina",
+   "confederation": "CONMEBOL",
+   "article": "Argentina national football team"
+  },
+  {
+   "country": "BO",
+   "name": "Bolivia",
+   "confederation": "CONMEBOL",
+   "article": "Bolivia national football team"
+  },
+  {
+   "country": "BR",
+   "name": "Brazil",
+   "confederation": "CONMEBOL",
+   "article": "Brazil national football team"
+  },
+  {
+   "country": "CL",
+   "name": "Chile",
+   "confederation": "CONMEBOL",
+   "article": "Chile national football team"
+  },
+  {
+   "country": "CO",
+   "name": "Colombia",
+   "confederation": "CONMEBOL",
+   "article": "Colombia national football team"
+  },
+  {
+   "country": "EC",
+   "name": "Ecuador",
+   "confederation": "CONMEBOL",
+   "article": "Ecuador national football team"
+  },
+  {
+   "country": "PY",
+   "name": "Paraguay",
+   "confederation": "CONMEBOL",
+   "article": "Paraguay national football team"
+  },
+  {
+   "country": "PE",
+   "name": "Peru",
+   "confederation": "CONMEBOL",
+   "article": "Peru national football team"
+  },
+  {
+   "country": "UY",
+   "name": "Uruguay",
+   "confederation": "CONMEBOL",
+   "article": "Uruguay national football team"
+  },
+  {
+   "country": "VE",
+   "name": "Venezuela",
+   "confederation": "CONMEBOL",
+   "article": "Venezuela national football team"
+  },
+  {
+   "country": "AI",
+   "name": "Anguilla",
+   "confederation": "CONCACAF",
+   "article": "Anguilla national football team"
+  },
+  {
+   "country": "AG",
+   "name": "Antigua and Barbuda",
+   "confederation": "CONCACAF",
+   "article": "Antigua and Barbuda national football team"
+  },
+  {
+   "country": "AW",
+   "name": "Aruba",
+   "confederation": "CONCACAF",
+   "article": "Aruba national football team"
+  },
+  {
+   "country": "BS",
+   "name": "Bahamas",
+   "confederation": "CONCACAF",
+   "article": "Bahamas national football team"
+  },
+  {
+   "country": "BB",
+   "name": "Barbados",
+   "confederation": "CONCACAF",
+   "article": "Barbados national football team"
+  },
+  {
+   "country": "BZ",
+   "name": "Belize",
+   "confederation": "CONCACAF",
+   "article": "Belize national football team"
+  },
+  {
+   "country": "BM",
+   "name": "Bermuda",
+   "confederation": "CONCACAF",
+   "article": "Bermuda national football team"
+  },
+  {
+   "country": "VG",
+   "name": "British Virgin Islands",
+   "confederation": "CONCACAF",
+   "article": "British Virgin Islands national football team"
+  },
+  {
+   "country": "CA",
+   "name": "Canada",
+   "confederation": "CONCACAF",
+   "article": "Canada men's national soccer team"
+  },
+  {
+   "country": "KY",
+   "name": "Cayman Islands",
+   "confederation": "CONCACAF",
+   "article": "Cayman Islands national football team"
+  },
+  {
+   "country": "CR",
+   "name": "Costa Rica",
+   "confederation": "CONCACAF",
+   "article": "Costa Rica national football team"
+  },
+  {
+   "country": "CU",
+   "name": "Cuba",
+   "confederation": "CONCACAF",
+   "article": "Cuba national football team"
+  },
+  {
+   "country": "CW",
+   "name": "Curaçao",
+   "confederation": "CONCACAF",
+   "article": "Curaçao national football team"
+  },
+  {
+   "country": "DM",
+   "name": "Dominica",
+   "confederation": "CONCACAF",
+   "article": "Dominica national football team"
+  },
+  {
+   "country": "DO",
+   "name": "Dominican Republic",
+   "confederation": "CONCACAF",
+   "article": "Dominican Republic national football team"
+  },
+  {
+   "country": "SV",
+   "name": "El Salvador",
+   "confederation": "CONCACAF",
+   "article": "El Salvador national football team"
+  },
+  {
+   "country": "GD",
+   "name": "Grenada",
+   "confederation": "CONCACAF",
+   "article": "Grenada national football team"
+  },
+  {
+   "country": "GT",
+   "name": "Guatemala",
+   "confederation": "CONCACAF",
+   "article": "Guatemala national football team"
+  },
+  {
+   "country": "GY",
+   "name": "Guyana",
+   "confederation": "CONCACAF",
+   "article": "Guyana national football team"
+  },
+  {
+   "country": "HT",
+   "name": "Haiti",
+   "confederation": "CONCACAF",
+   "article": "Haiti national football team"
+  },
+  {
+   "country": "HN",
+   "name": "Honduras",
+   "confederation": "CONCACAF",
+   "article": "Honduras national football team"
+  },
+  {
+   "country": "JM",
+   "name": "Jamaica",
+   "confederation": "CONCACAF",
+   "article": "Jamaica national football team"
+  },
+  {
+   "country": "MX",
+   "name": "Mexico",
+   "confederation": "CONCACAF",
+   "article": "Mexico national football team"
+  },
+  {
+   "country": "MS",
+   "name": "Montserrat",
+   "confederation": "CONCACAF",
+   "article": "Montserrat national football team"
+  },
+  {
+   "country": "NI",
+   "name": "Nicaragua",
+   "confederation": "CONCACAF",
+   "article": "Nicaragua national football team"
+  },
+  {
+   "country": "PA",
+   "name": "Panama",
+   "confederation": "CONCACAF",
+   "article": "Panama national football team"
+  },
+  {
+   "country": "PR",
+   "name": "Puerto Rico",
+   "confederation": "CONCACAF",
+   "article": "Puerto Rico national football team"
+  },
+  {
+   "country": "KN",
+   "name": "Saint Kitts and Nevis",
+   "confederation": "CONCACAF",
+   "article": "Saint Kitts and Nevis national football team"
+  },
+  {
+   "country": "LC",
+   "name": "Saint Lucia",
+   "confederation": "CONCACAF",
+   "article": "Saint Lucia national football team"
+  },
+  {
+   "country": "VC",
+   "name": "Saint Vincent and the Grenadines",
+   "confederation": "CONCACAF",
+   "article": "Saint Vincent and the Grenadines national football team"
+  },
+  {
+   "country": "SR",
+   "name": "Suriname",
+   "confederation": "CONCACAF",
+   "article": "Suriname national football team"
+  },
+  {
+   "country": "TT",
+   "name": "Trinidad and Tobago",
+   "confederation": "CONCACAF",
+   "article": "Trinidad and Tobago national football team"
+  },
+  {
+   "country": "TC",
+   "name": "Turks and Caicos Islands",
+   "confederation": "CONCACAF",
+   "article": "Turks and Caicos Islands national football team"
+  },
+  {
+   "country": "US",
+   "name": "United States",
+   "confederation": "CONCACAF",
+   "article": "United States men's national soccer team"
+  },
+  {
+   "country": "VI",
+   "name": "United States Virgin Islands",
+   "confederation": "CONCACAF",
+   "article": "United States Virgin Islands national soccer team"
+  },
+  {
+   "country": "AS",
+   "name": "American Samoa",
+   "confederation": "OFC",
+   "article": "American Samoa national football team"
+  },
+  {
+   "country": "CK",
+   "name": "Cook Islands",
+   "confederation": "OFC",
+   "article": "Cook Islands national football team"
+  },
+  {
+   "country": "FJ",
+   "name": "Fiji",
+   "confederation": "OFC",
+   "article": "Fiji national football team"
+  },
+  {
+   "country": "NC",
+   "name": "New Caledonia",
+   "confederation": "OFC",
+   "article": "New Caledonia national football team"
+  },
+  {
+   "country": "NZ",
+   "name": "New Zealand",
+   "confederation": "OFC",
+   "article": "New Zealand men's national football team"
+  },
+  {
+   "country": "PG",
+   "name": "Papua New Guinea",
+   "confederation": "OFC",
+   "article": "Papua New Guinea national football team"
+  },
+  {
+   "country": "WS",
+   "name": "Samoa",
+   "confederation": "OFC",
+   "article": "Samoa national football team"
+  },
+  {
+   "country": "SB",
+   "name": "Solomon Islands",
+   "confederation": "OFC",
+   "article": "Solomon Islands national football team"
+  },
+  {
+   "country": "PF",
+   "name": "Tahiti",
+   "confederation": "OFC",
+   "article": "Tahiti national football team"
+  },
+  {
+   "country": "TO",
+   "name": "Tonga",
+   "confederation": "OFC",
+   "article": "Tonga national football team"
+  },
+  {
+   "country": "VU",
+   "name": "Vanuatu",
+   "confederation": "OFC",
+   "article": "Vanuatu national football team"
+  },
+  {
+   "country": "GL",
+   "name": "Greenland",
+   "article": "Greenland national football team"
+  }
+ ]
+}

@@ -222,18 +222,26 @@ def look_for_crests(conn: sqlite3.Connection, db_path: str | Path, country_id: s
     return report
 
 
-def write_crests(conn: sqlite3.Connection, rows: list[Row]) -> None:
+#: The tables a crest's row goes into, each with the column that names whose crest it is: a club's, or a
+#: national team's (national.py; the badge of its federation).
+ASSET_TABLES = {"club_assets": "club_id", "national_assets": "team_id"}
+
+
+def write_crests(conn: sqlite3.Connection, rows: list[Row], table: str = "club_assets", key: str = "club_id") -> None:
     """Write the rows a reading found, all at once. A crest that is the same picture as before keeps Samer's
-    approval; another picture, or none, starts unapproved."""
+    approval; another picture, or none, starts unapproved. A national team's badge goes into national_assets,
+    under its team (`Row.club_id` holds whose it is)."""
+    if ASSET_TABLES.get(table) != key:
+        raise ValueError(f"crests are written into {', '.join(ASSET_TABLES)}, not {table}.{key}")
     with conn:
         for row in rows:
             conn.execute(
-                """
-                INSERT INTO club_assets (club_id, crest_png, source, approved, file_page, width, height, see_through, sha256, fetched, note)
+                f"""
+                INSERT INTO {table} ({key}, crest_png, source, approved, file_page, width, height, see_through, sha256, fetched, note)
                 VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (club_id) DO UPDATE SET
+                ON CONFLICT ({key}) DO UPDATE SET
                   crest_png = excluded.crest_png, source = excluded.source,
-                  approved = CASE WHEN club_assets.sha256 IS excluded.sha256 AND excluded.sha256 IS NOT NULL THEN club_assets.approved ELSE 0 END,
+                  approved = CASE WHEN {table}.sha256 IS excluded.sha256 AND excluded.sha256 IS NOT NULL THEN {table}.approved ELSE 0 END,
                   file_page = excluded.file_page, width = excluded.width, height = excluded.height,
                   see_through = excluded.see_through, sha256 = excluded.sha256, fetched = excluded.fetched, note = excluded.note
                 """,

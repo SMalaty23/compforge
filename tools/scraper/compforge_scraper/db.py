@@ -26,6 +26,8 @@ TABLES = (
     "squad_players",
     "club_assets",
     "fc_team_map",
+    "national_teams",
+    "national_squads",
 )
 
 
@@ -99,7 +101,17 @@ def overview(conn: sqlite3.Connection) -> list[str]:
         f"{plural(totals['clubs'], 'club')}, {totals['fc_team_map']} of them looked up in the game"
         + (f", {crests} with a crest" if crests else "")
     )
-    countries = conn.execute("SELECT country_id, name, fc_nation_id FROM countries ORDER BY name").fetchall()
+    if totals["national_teams"]:
+        listed = conn.execute("SELECT COUNT(DISTINCT team_id) FROM national_squads WHERE called = 'current'").fetchone()[0]
+        badges = conn.execute("SELECT COUNT(*) FROM national_assets WHERE crest_png IS NOT NULL").fetchone()[0]
+        teams = plural(totals["national_teams"], "men's national team", "men's national teams")
+        lines.append(f"{teams}, {listed} with the players called up last" + (f", {badges} with a badge" if badges else ""))
+    # A country the database knows only for its national team is counted in the line above.
+    countries = conn.execute(
+        "SELECT country_id, name, fc_nation_id FROM countries c "
+        "WHERE EXISTS (SELECT 1 FROM competitions k WHERE k.country_id = c.country_id) "
+        "OR NOT EXISTS (SELECT 1 FROM national_teams n WHERE n.country_id = c.country_id) ORDER BY name"
+    ).fetchall()
     for country in countries:
         nation = "" if country["fc_nation_id"] is None else f" (nation id {country['fc_nation_id']})"
         lines.append(f"{country['name']} [{country['country_id']}]{nation}")
