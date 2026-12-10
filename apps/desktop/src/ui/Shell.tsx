@@ -8,7 +8,7 @@
  * refuses an export: the simulator is approximate (Samer: "warn, then let me export").
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { compOf, CRESTS_DIR, EXPORT_DIRS, KITS_DIR, LEVEL, nodePath, type Issue, type Model } from '@compforge/engine';
+import { compOf, CRESTS_DIR, EXPORT_DIRS, KITS_DIR, LEVEL, madeTeamsWords, nodePath, type Issue, type Model } from '@compforge/engine';
 import type { Workspace } from '../workspace/load.ts';
 import { plural } from '../model/format.ts';
 import type { KitsWaiting } from '../project/export.ts';
@@ -46,11 +46,12 @@ export type KitsOutcome = { painted: true; report: string } | { painted: false; 
  * What the project adds or changes, in words: "1 country and 2 competitions", "1 country, 1 competition and 20 clubs",
  * "1 simplification", "1 competition and 1 deletion". Null when it changes nothing.
  */
-export function yours(ui: Pick<ExportUi, 'designs' | 'nations' | 'clubs' | 'simplified' | 'deleted'>): string | null {
+export function yours(ui: Pick<ExportUi, 'designs' | 'nations' | 'clubs' | 'nationalTeams' | 'simplified' | 'deleted'>): string | null {
   const parts = [
     (ui.nations ?? 0) > 0 && plural(ui.nations ?? 0, 'country', 'countries'),
     ui.designs > 0 && plural(ui.designs, 'competition'),
     (ui.clubs ?? 0) > 0 && plural(ui.clubs ?? 0, 'club'),
+    (ui.nationalTeams ?? 0) > 0 && plural(ui.nationalTeams ?? 0, 'national team'),
     (ui.simplified ?? 0) > 0 && plural(ui.simplified ?? 0, 'simplification'),
     (ui.deleted ?? 0) > 0 && plural(ui.deleted ?? 0, 'deletion'),
   ].filter((p): p is string => typeof p === 'string');
@@ -68,6 +69,8 @@ export interface ExportUi {
   nations?: number;
   /** Clubs the project makes (CLAUDE.md section 4B). */
   clubs?: number;
+  /** Men's national teams the project makes (Samer, 9 Dec 2026). */
+  nationalTeams?: number;
   /** Competitions the project has simplified (SMART.md §2). */
   simplified?: number;
   /** Stock competitions the project deletes, with a design in their place or not (Samer, 9 Dec 2026). */
@@ -282,8 +285,22 @@ function Status({ ws, simplifier, deletions }: { ws: Workspace; simplifier?: Sim
   );
 }
 
+/**
+ * Whose rows the database tables of an export carry, in words. A project that makes national teams writes rows
+ * of its own into the team tables, with or without a league of its own (a league writes its row into leagues.txt).
+ */
+function tablesHold(ui: Pick<ExportUi, 'nationalTeams' | 'tables'>): string {
+  if ((ui.nationalTeams ?? 0) === 0) return 'your new league and its clubs';
+  return (ui.tables ?? []).includes('leagues.txt') ? 'your new league, its clubs and your national teams' : 'your national teams';
+}
+
+/** "Your national teams" from "your national teams". */
+function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** What became of an export's kits and crests, under the folder it was written to. */
-function KitsNote({ kits, dir, counts }: { kits: KitsOutcome; dir: string; counts: { kits: number; crests: number } }): ReactNode {
+function KitsNote({ kits, dir, counts, team = 'club' }: { kits: KitsOutcome; dir: string; counts: { kits: number; crests: number }; team?: 'club' | 'team' }): ReactNode {
   const what = counts.kits > 0 ? (counts.crests > 0 ? 'The kits and the crests' : 'The kits') : 'The crests';
   if (!kits.painted) {
     const lists = [counts.kits > 0 && 'kits.json lists the kits', counts.crests > 0 && 'crests.json lists the clubs whose crests are written'].filter(Boolean).join(' and ');
@@ -299,13 +316,18 @@ function KitsNote({ kits, dir, counts }: { kits: KitsOutcome; dir: string; count
   // The kit maker's report ends with what it painted and what it leaves out; the lines before name each team.
   const lines = kits.report.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '');
   const said = lines.filter((line) => !/^\d+\s/.test(line));
+  // The kit maker writes a crest only for a team whose folder of the kit library has a crest.png, and says so.
+  const wrote = counts.crests > 0 && lines.some((line) => line.startsWith('Wrote the crests of '));
   return (
     <p className="muted">
       <span className="export-ok">
         {counts.kits > 0 && <>The kit maker painted the kits into its <code>{KITS_DIR}</code> folder, a folder for each team. </>}
-        {counts.crests > 0 && <>The crests are in its <code>{CRESTS_DIR}</code> folder, each named l and the club&apos;s team id.</>}
+        {wrote && <>The crests are in its <code>{CRESTS_DIR}</code> folder, each named l and {team === 'club' ? "the club's" : 'its'} team id.</>}
       </span>{' '}
-      {said.join(' ')} {counts.kits > 0 ? 'Import the textures in FET; their rows are in teamkits.txt, among the tables.' : 'Import them in FET.'}
+      {said.join(' ')}{' '}
+      {counts.kits > 0 ? 'Import the textures in FET; their rows are in teamkits.txt, among the tables.'
+        : wrote ? 'Import them in FET.'
+          : <>No crest was written. A crest is put into a {team}&apos;s folder of the kit library on the <a href={kitsHref(null)}>Kits screen</a>; to write them afterwards: <code>npm run kits -- paint {dir}</code></>}
     </p>
   );
 }
@@ -342,6 +364,9 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
   const { phase } = ui;
   const found = dry.step === 'done' ? dry.found.lines.length : 0;
   const kits = ui.kits ?? 0;
+  // National teams are teams and not clubs: the words say so when the project makes any.
+  const national = ui.nationalTeams ?? 0;
+  const team = national > 0 ? 'team' : 'club';
   return (
     <div className="issues-panel export-panel" role="dialog" aria-label="Export to FET">
       <div className="issues-head"><b>Export to FET</b></div>
@@ -351,8 +376,8 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           <p className="export-path">{phase.dir}</p>
           <p className="muted" role="status">
             {phase.kits > 0
-              ? <>The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder{phase.crests > 0 && <> and writing the crests of the clubs into its <code>{CRESTS_DIR}</code> folder</>}. That takes a few seconds for every ten kits...</>
-              : <>The kit maker is writing the crests of {plural(phase.crests, 'club')} into its <code>{CRESTS_DIR}</code> folder...</>}
+              ? <>The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder{phase.crests > 0 && <> and writing the crests of the {team}s into its <code>{CRESTS_DIR}</code> folder</>}. That takes a few seconds for every ten kits...</>
+              : <>The kit maker is writing the crests of {plural(phase.crests, team)} into its <code>{CRESTS_DIR}</code> folder...</>}
           </p>
         </>
       ) : phase.step === 'done' ? (
@@ -365,11 +390,11 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           </p>
           {(ui.tables ?? []).length > 0 && (
             <p className="muted">
-              Its <code>{EXPORT_DIRS.tables}</code> folder has the {ui.tables!.length === 1 ? 'database table' : `${ui.tables!.length} database tables`} with your new league and its clubs
+              Its <code>{EXPORT_DIRS.tables}</code> folder has the {ui.tables!.length === 1 ? 'database table' : `${ui.tables!.length} database tables`} with {tablesHold(ui)}{' '}
               in {ui.tables!.length === 1 ? 'it' : 'them'}: import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
             </p>
           )}
-          {phase.kits !== undefined && <KitsNote kits={phase.kits} dir={phase.dir} counts={phase.painted ?? { kits: 1, crests: 0 }} />}
+          {phase.kits !== undefined && <KitsNote kits={phase.kits} dir={phase.dir} counts={phase.painted ?? { kits: 1, crests: 0 }} team={team} />}
           <button type="button" className="export-again" onClick={ui.onConfirm}>Export again, to another new folder</button>
         </>
       ) : ui.blocked !== null ? (
@@ -385,20 +410,20 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           {ui.strings > 0 && <p className="muted">{plural(ui.strings, 'name')} to add in FET {ui.strings === 1 ? 'goes' : 'go'} into strings_to_add.txt.</p>}
           {(ui.tables ?? []).length > 0 && (
             <p className="muted">
-              Your new league and its clubs go into {listed(ui.tables ?? [])}: {ui.tables!.length === 1 ? 'the whole table' : 'the whole tables'}, to import into FET&apos;s database.
+              {capital(tablesHold(ui))} go into {listed(ui.tables ?? [])}: {ui.tables!.length === 1 ? 'the whole table' : 'the whole tables'}, to import into FET&apos;s database.
             </p>
           )}
           {kits > 0 && (
             <p className="muted">
-              {(ui.kitsGenerated ?? 0) === 0 ? plural(kits, 'real kit') : (ui.kitsGenerated ?? 0) === kits ? plural(kits, 'generated kit') : `${plural(kits, 'kit')} (${ui.kitsGenerated} of them generated)`} of {plural(ui.kitClubs ?? 0, 'club')} {kits === 1 ? 'is' : 'are'} listed in kits.json. When the files are written, the kit maker
+              {(ui.kitsGenerated ?? 0) === 0 ? plural(kits, 'real kit') : (ui.kitsGenerated ?? 0) === kits ? plural(kits, 'generated kit') : `${plural(kits, 'kit')} (${ui.kitsGenerated} of them generated)`} of {plural(ui.kitClubs ?? 0, team)} {kits === 1 ? 'is' : 'are'} listed in kits.json. When the files are written, the kit maker
               paints {kits === 1 ? 'its' : 'their'} textures into the export&apos;s <code>{KITS_DIR}</code> folder, a folder for each team.
             </p>
           )}
           {(ui.crestClubs ?? 0) > 0 && (
             <p className="muted">
-              {plural(ui.crestClubs ?? 0, 'made club')} {ui.crestClubs === 1 ? 'is' : 'are'} listed in crests.json. When the files are written, the kit maker writes the crest.png of each
+              {madeTeamsWords((ui.crestClubs ?? 0) - national, national)} {ui.crestClubs === 1 ? 'is' : 'are'} listed in crests.json. When the files are written, the kit maker writes the crest.png of each
               in the kit library into the export&apos;s <code>{CRESTS_DIR}</code> folder as l and its team id (l20001.png), 256 × 256 on a see-through ground, for FET.
-              A made club&apos;s assetid in teams.txt is its own team id, so these are the files the game looks for its badge under. Import them in FET.
+              {national > 0 ? ' The assetid of each in teams.txt is its own team id' : " A made club's assetid in teams.txt is its own team id"}, so these are the files the game looks for its badge under. Import them in FET.
             </p>
           )}
           <KitsWaitingNote waiting={ui.kitsWaiting} />

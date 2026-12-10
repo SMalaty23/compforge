@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { Screens } from '../src/App.tsx';
 import { bracketHref, competitionHref, parseHash, worldHref } from '../src/router.ts';
 import { exportDryRun } from '../src/model/simulate.ts';
-import { ExportPanel, issueHref, type DryRunState, type ExportUi } from '../src/ui/Shell.tsx';
+import { ExportPanel, issueHref, yours, type DryRunState, type ExportUi } from '../src/ui/Shell.tsx';
 import { stockCtx, stockWorkspace } from './helpers.ts';
 import { visibleText } from './render.ts';
 
@@ -190,6 +190,36 @@ describe('shell', () => {
       const failed = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: false, why: 'no Python' }, painted: { kits: 0, crests: 20 } } }));
       expect(failed).toContain('The crests were not made: no Python');
       expect(failed).toContain(`The export itself is whole: crests.json lists the clubs whose crests are written. To make them later: npm run kits -- paint ${dir}`);
+    });
+
+    it('calls national teams national teams, in the tables, the crests and what is yours (Samer, 9 Dec 2026)', () => {
+      const dir = 'exports/compforge-20261209-190410';
+      const tables = ['players.txt', 'teamnationlinks.txt', 'teams.txt'];
+      const only = { files: 26, designs: 1, nationalTeams: 48, crestClubs: 48, tables };
+      const before = visibleText(panel({ step: 'none' }, only));
+      expect(before).toContain('It holds the stock data and your 1 competition and 48 national teams.');
+      expect(before).toContain("Your national teams go into players.txt, teamnationlinks.txt and teams.txt: the whole tables, to import into FET's database.");
+      expect(before).toContain('48 national teams are listed in crests.json.');
+      expect(before).toContain('The assetid of each in teams.txt is its own team id, so these are the files the game looks for its badge under.');
+      expect(before).not.toContain('made club');
+      // With a league and made clubs of its own as well.
+      const both = visibleText(panel({ step: 'none' }, { ...only, clubs: 20, crestClubs: 68, tables: ['leagues.txt', ...tables] }));
+      expect(both).toContain('Your new league, its clubs and your national teams go into leagues.txt');
+      expect(both).toContain('20 made clubs and 48 national teams are listed in crests.json.');
+      expect(yours({ designs: 1, clubs: 20, nationalTeams: 48 })).toBe('1 competition, 20 clubs and 48 national teams');
+
+      const writing = visibleText(panel({ step: 'none' }, { ...only, phase: { step: 'painting', dir, files: 26, kits: 0, crests: 48 } }));
+      expect(writing).toContain('The kit maker is writing the crests of 48 teams into its crests folder...');
+      const after = visibleText(panel({ step: 'none' }, { ...only, phase: { step: 'done', dir, files: 26 } }));
+      expect(after).toContain("Its squadfiles folder has the 3 database tables with your national teams in them: import them into FET's database as well.");
+
+      // The kit maker wrote no crest, because no team has a crest.png in the kit library yet: the panel does not say that they are written.
+      const report = 'No crest.png in the kit library (data/kits/library) for: Tunisia (1391), Nigeria (1393).';
+      const none = visibleText(panel({ step: 'none' }, { ...only, phase: { step: 'done', dir, files: 26, kits: { painted: true, report }, painted: { kits: 0, crests: 48 } } }));
+      expect(none).not.toContain('The crests are in its crests folder');
+      expect(none).toContain(`${report} No crest was written. A crest is put into a team's folder of the kit library on the Kits screen ; to write them afterwards: npm run kits -- paint ${dir}`);
+      const some = visibleText(panel({ step: 'none' }, { ...only, phase: { step: 'done', dir, files: 26, kits: { painted: true, report: `Wrote the crests of 2 clubs into ${dir}/crests (l1391.png, l1393.png), 256x256 on a see-through ground, for FET.` }, painted: { kits: 0, crests: 48 } } }));
+      expect(some).toContain('The crests are in its crests folder, each named l and its team id.');
     });
 
     it('says which kits it does not write, and that those clubs wear the like-clubs\' kits (KITS.md)', () => {

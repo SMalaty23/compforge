@@ -1,5 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { missingClubTables, projectCrests, type WorldClubCrest, type WorldData } from '@compforge/engine';
+import { missingClubTables, nationalTeamsMade, projectCrests, type WorldClubCrest, type WorldData } from '@compforge/engine';
 import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
 import { currentSource, refreshBlocker, startRoute } from './workspace/source.ts';
 import type { CrestPicture, KitLibrary, KitPicture, LibraryAdd, LibraryAdded, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
@@ -132,6 +132,8 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     designs: state.designs.length,
     nations: (state.nations ?? []).length,
     clubs: working.clubs.length,
+    // As crests.json counts them: the national teams the project's operations make.
+    nationalTeams: nationalTeamsMade(working.operations),
     simplified: working.simplified.length,
     deleted: (state.deleted ?? []).length,
     files: exportFileCount(working),

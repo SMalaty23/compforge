@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addNationalTeam, applyDbOperations, ARAB_LEAGUE, birthDay, isDbOperation, parseProject, projectCrests, builtInGroups, checkNationalTeam, CLUB_TABLES, columnIndex, defaultLikeTeam, fifaCodeOf, freeAgentsTeam, isClubTable, matchListed,
+  addNationalTeam, applyDbOperations, ARAB_LEAGUE, birthDay, isDbOperation, madeTeamsWords, nationalTeamsMade, parseProject, projectCrests, builtInGroups, checkNationalTeam, CLUB_TABLES, columnIndex, defaultLikeTeam, fifaCodeOf, freeAgentsTeam, isClubTable, matchListed,
   menNationalLeague, menNationalTeams, modelPool, nationalLevel, nationalPlayerIds, nationalSquad, nationalTeamNames, nationPlayers, rankLevel, rateSquad, serializeTable, teamIdsInStrings,
   teamsOfGroup, toInt, usedTeamIds, validate, type ClubPlayerSpec, type Db, type NationalListed, type Table,
 } from '../src/index.ts';
@@ -294,6 +294,16 @@ describe('national teams in a project file', () => {
     expect(after!.teamIds!.has(1667)).toBe(true);
     expect(projectCrests(project.operations)?.clubs.map((c) => c.team)).toEqual([1667]);
     expect(() => applyDbOperations(undefined, project.operations)).toThrow('operation 1 (addNationalTeam): it writes the teams and players tables');
+    // What an export says about it calls it a national team, not a made club.
+    expect(nationalTeamsMade(project.operations)).toBe(1);
+    expect(madeTeamsWords(0, nationalTeamsMade(project.operations))).toBe('1 national team');
+  });
+
+  it('says the teams a project makes in words', () => {
+    expect(madeTeamsWords(20, 0)).toBe('20 made clubs');
+    expect(madeTeamsWords(0, 48)).toBe('48 national teams');
+    expect(madeTeamsWords(20, 48)).toBe('20 made clubs and 48 national teams');
+    expect(madeTeamsWords(0, 0)).toBe('');
   });
 });
 

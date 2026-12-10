@@ -90,7 +90,7 @@ function Groups({ ctx, groups, selected, state, onNew }: { ctx: Ctx; groups: Nat
         return (
           <a key={g.id} href={nationalHref(g.id)} className={`side-nation${g.id === selected ? ' is-selected' : ''}`} aria-current={g.id === selected ? 'page' : undefined}>
             <span className="side-nation-name">{g.name}{own.has(g.id) && <small className="muted"> · yours</small>}</span>
-            <span className="side-nation-tag" title={`${have} of its ${g.nations.length} nations have a men's national team`}>{have}/{g.nations.length}</span>
+            <span className="side-nation-tag" title={`${have} of its ${plural(g.nations.length, 'nation')} ${have === 1 ? 'has' : 'have'} a men's national team`}>{have}/{g.nations.length}</span>
           </a>
         );
       })}

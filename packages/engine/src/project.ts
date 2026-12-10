@@ -375,6 +375,18 @@ export function projectCrests(operations: readonly Operation[]): CrestManifest |
   return crestManifest(teamsMade(operations));
 }
 
+/** The teams a project makes, in words: "20 made clubs", "48 national teams", "20 made clubs and 48 national teams". */
+export function madeTeamsWords(clubs: number, national: number): string {
+  return [clubs > 0 && plural(clubs, 'made club'), national > 0 && plural(national, 'national team')]
+    .filter((part): part is string => typeof part === 'string')
+    .join(' and ');
+}
+
+/** How many national teams a project makes (`addNationalTeam`). */
+export function nationalTeamsMade(operations: readonly Operation[]): number {
+  return operations.filter((op) => op.op === 'addNationalTeam').length;
+}
+
 /**
  * The kits of every club a project makes that has kits of its own, against Samer's rule
  * (KITS.md): which are written, and what the others still need. A kit that is not written

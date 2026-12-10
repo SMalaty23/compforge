@@ -40,7 +40,7 @@ import {
 import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import {
-  clearAllKits, clearKits, clubFolder, crestOf, kitRow, movedPicture, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, slotPicture, sourceColors, startKit,
+  clearAllKits, clearKits, clubFolder, crestOf, kitRow, movedPicture, NATIONAL_DESIGN, needsWords, planKits, previewDesign, previewKey, removeKit, setKit, slotOfPicture, slotPicture, sourceColors, startKit,
   withColor, withPattern, withPiece, withSponsors, type KitClub, type KitRow, type KitsPlan,
 } from '../project/kits.ts';
 import type { ProjectState } from '../project/design.ts';
@@ -1203,6 +1203,8 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
     );
   }
   const withKits = plan.clubs.filter((c) => c.kits.length > 0).length;
+  // National teams are teams and not clubs: the bar says so when it has any (Samer, 9 Dec 2026).
+  const word = plan.clubs.some((c) => c.design === NATIONAL_DESIGN) ? 'team' : 'club';
   return (
     <div className="world">
       <Sidebar plan={plan} selected={open?.teamId ?? null} />
@@ -1210,11 +1212,11 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
         <div className="kits-bar">
           <span>
             <b>Kits</b>{' '}
-            <Dotted parts={[plural(plan.clubs.length, 'club'), `${plan.real} real ${plan.real === 1 ? 'kit' : 'kits'}`, plan.generated > 0 && `${plan.generated} generated`, plan.drafts > 0 && plural(plan.drafts, 'draft')]} />
+            <Dotted parts={[plural(plan.clubs.length, word), `${plan.real} real ${plan.real === 1 ? 'kit' : 'kits'}`, plan.generated > 0 && `${plan.generated} generated`, plan.drafts > 0 && plural(plan.drafts, 'draft')]} />
           </span>
           {project && (
             <TwoClicks
-              label={`${generatedClubs(project.state) > 0 ? 'Generate the kits again' : 'Generate kits'} for ${plan.clubs.length === 1 ? 'the club' : `all ${plan.clubs.length} clubs`}${crestsLeft > 0 ? ` (reading the colours of ${plural(crestsLeft, 'crest')}...)` : ''}`}
+              label={`${generatedClubs(project.state) > 0 ? 'Generate the kits again' : 'Generate kits'} for ${plan.clubs.length === 1 ? `the ${word}` : `all ${plan.clubs.length} ${word}s`}${crestsLeft > 0 ? ` (reading the colours of ${plural(crestsLeft, 'crest')}...)` : ''}`}
               again="Click again: every generated kit is made anew" careful={generatedClubs(project.state) > 0}
               title="Each club's home, away and goalkeeper kits, each with a pattern picked at random; kits started from a picture of the real kit stay"
               onDo={() => {
@@ -1231,7 +1233,7 @@ export function KitsScreen({ ctx, team, project, kits }: { ctx: Ctx; team: numbe
           <button type="button" className="imp-btn" onClick={kits.onLibrary}>Look in the library again</button>
           {project && withKits > 0 && (
             <TwoClicks
-              label={`Take the kits off ${withKits === 1 ? 'the club' : `all ${withKits} clubs`}`}
+              label={`Take the kits off ${withKits === 1 ? `the ${word}` : `all ${withKits} ${word}s`}`}
               again="Click again to take them off: every kit is lost" careful
               title="Every club has the kit rows of the club it is made like again"
               onDo={() => project.onChange(clearAllKits(project.state))}

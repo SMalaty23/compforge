@@ -26,7 +26,7 @@ import {
   writeTablesDir, type TextEncoding,
 } from './node.ts';
 import {
-  applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, projectCrests, projectKits, projectKitsReport, stringsToAdd, type AppliedOperation,
+  applyDbOperations, applyOperations, formatStringsToAdd, madeTeamsWords, nationalTeamsMade, parseProject, PROJECT_VERSION, projectCrests, projectKits, projectKitsReport, stringsToAdd, type AppliedOperation,
   type Project,
 } from './project.ts';
 
@@ -336,6 +336,8 @@ function cmdExport(args: Args, io: CliIo): number {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
   const kitTeams = kits === null ? 0 : new Set(kits.kits.map((k) => k.team)).size;
+  // National teams are teams and not clubs: the words say so when a project makes any.
+  const national = nationalTeamsMade(project.operations);
   const tables = dbChoice.db && db ? changedTables(dbChoice.db, db) : [];
   const tableFiles = tables.map((t) => `${t.name}.txt`);
 
@@ -454,12 +456,12 @@ function cmdExport(args: Args, io: CliIo): number {
   }
   if (kits !== null) {
     io.out('');
-    io.out(`  ${plural(kits.kits.length, 'kit')} of ${plural(kitTeams, 'club')} to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint ${show(io, outDir)}`);
+    io.out(`  ${plural(kits.kits.length, 'kit')} of ${plural(kitTeams, national > 0 ? 'team' : 'club')} to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint ${show(io, outDir)}`);
     io.out(`  The kit maker paints their textures into the export's ${KITS_DIR} folder, a folder for each team.`);
   }
   if (crests !== null) {
     io.out('');
-    io.out(`  ${plural(crests.clubs.length, 'made club')} listed in ${CRESTS_FILE}: npm run kits -- paint ${show(io, outDir)} writes the crest.png of each in the kit library`);
+    io.out(`  ${madeTeamsWords(crests.clubs.length - national, national)} listed in ${CRESTS_FILE}: npm run kits -- paint ${show(io, outDir)} writes the crest.png of each in the kit library`);
     io.out(`  into the export's ${CRESTS_DIR} folder as ${crestFileName(crests.clubs[0]!.team)} and so on, ${CREST_EDGE}x${CREST_EDGE} on a see-through ground, for FET.`);
   }
   if (kitsWaiting.length > 0) {
