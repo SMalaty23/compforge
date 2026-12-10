@@ -205,6 +205,23 @@ export function exportFileCount(working: Working): number {
     + (kitsToPaint(working).manifest !== null ? 1 : 0) + (projectCrests(working.operations) !== null ? 1 : 0) + 1;
 }
 
+/**
+ * The project as the command line reads it: `compforge export project.json <out>` gives the same compdata again, and
+ * "Open a project file..." brings the Builder's own project back from its `builder` part. An export writes it at the
+ * top of its folder; starting over and opening a file save the project that is put aside as one too.
+ */
+export function projectFile(base: Pick<Workspace, 'origin'>, state: ProjectState, working: Pick<Working, 'nameOverrides' | 'operations'>): ExportFile {
+  const project: Project = {
+    version: PROJECT_VERSION,
+    compdata: base.origin.compdataDir,
+    db: base.origin.dbDir,
+    nameOverrides: Object.fromEntries(working.nameOverrides),
+    operations: working.operations,
+    builder: state,
+  };
+  return { name: PROJECT_FILE, bytes: encodeText(`${JSON.stringify(project, null, 2)}\n`, 'utf8') };
+}
+
 export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEncodings'>, state: ProjectState, working: Working, when: Date): ExportCheck {
   const reason = exportBlocker(working);
   if (reason !== null || working.files === null) return { ok: false, reason: reason ?? 'Nothing to export.' };
@@ -228,16 +245,7 @@ export function planExport(base: Pick<Workspace, 'origin' | 'encodings' | 'dbEnc
   const crests = projectCrests(working.operations);
   if (crests !== null) files.push({ name: CRESTS_FILE, bytes: encodeText(formatCrestManifest(crests), 'utf8') });
 
-  // The project as the command line reads it: `compforge export project.json <out>` gives the same compdata again.
-  const project: Project = {
-    version: PROJECT_VERSION,
-    compdata: base.origin.compdataDir,
-    db: base.origin.dbDir,
-    nameOverrides: Object.fromEntries(working.nameOverrides),
-    operations: working.operations,
-    builder: state,
-  };
-  files.push({ name: PROJECT_FILE, bytes: encodeText(`${JSON.stringify(project, null, 2)}\n`, 'utf8') });
+  files.push(projectFile(base, state, working));
 
   return {
     ok: true,

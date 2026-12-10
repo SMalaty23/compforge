@@ -15,7 +15,8 @@ import { defaultNationKey } from './model/world.ts';
 import { checkProject } from './project/check.ts';
 import { restoreDeleted } from './project/delete.ts';
 import { EMPTY_PROJECT, madeClubsOf, parseProjectState, withoutSimplified, type ProjectState } from './project/design.ts';
-import { exportBlocker, exportDirOf, exportFileCount, kitFilesBlocker, kitsToPaint, kitsWaiting, planExport, tableFile } from './project/export.ts';
+import { exportBlocker, exportDirOf, exportFileCount, kitFilesBlocker, kitsToPaint, kitsWaiting, planExport, projectFile, tableFile } from './project/export.ts';
+import { copyFolder, holdsOf, readProjectFile, type CopyReason } from './project/file.ts';
 import { previewKey } from './project/kits.ts';
 import { readingsWanted } from './project/update.ts';
 import { buildWorking, type Working } from './project/working.ts';
@@ -28,6 +29,7 @@ import { deletedItems, type DeletionsUi } from './ui/Delete.tsx';
 import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Import.tsx';
 import { KitsScreen, NO_KIT_PICTURES, type KitsUi } from './ui/Kits.tsx';
 import { NationalTeamsScreen } from './ui/NationalTeams.tsx';
+import type { ProjectPhase, ProjectUi } from './ui/ProjectMenu.tsx';
 import { Shell, type ExportPhase, type ExportUi, type KitsOutcome, type SimplifierUi } from './ui/Shell.tsx';
 import { SimulateScreen } from './ui/Simulate.tsx';
 import type { UpdatesUi, UpdateTools } from './ui/Updates.tsx';
@@ -104,6 +106,8 @@ export interface ProjectProps {
   onExport: () => void;
   /** Reading the tables a club has rows in, which making a club takes. Without it a screen cannot ask for them. */
   squads?: SquadsUi;
+  /** Starting the project over and opening a project file (the top bar's Project button). */
+  file?: ProjectUi;
 }
 
 /**
@@ -210,7 +214,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     items: deletedItems(state, working),
     onUndo: project ? (path) => project.onChange(restoreDeleted(ctx, state, path, new Date().toISOString())) : undefined,
   };
-  return <Shell ws={ws} screen={route.screen} nav={nav} exportUi={exportUi} simplifier={simplifier} deletions={deletions}>{page}</Shell>;
+  return <Shell ws={ws} screen={route.screen} nav={nav} exportUi={exportUi} simplifier={simplifier} deletions={deletions} projectUi={project?.file}>{page}</Shell>;
 }
 
 type Load = { state: 'loading'; step: string } | { state: 'ready'; ws: Workspace } | { state: 'failed'; message: string };
@@ -687,6 +691,50 @@ export function App(): ReactNode {
     })();
   }, [base, settled, working]);
 
+  // Starting the project over, and opening a project file (Samer, 9 Dec 2026: "Start project over"). The project that is
+  // put aside is saved first, as an export's project.json in a folder of its own: when that cannot be written, nothing changes.
+  const [projectPhase, setProjectPhase] = useState<ProjectPhase>({ step: 'idle' });
+  const keepCopy = useCallback(async (why: CopyReason): Promise<string | null> => {
+    if (!base || !working || holdsOf(settled) === null) return null;
+    const file = projectFile(base, settled, working);
+    return currentSource().write(copyFolder(new Date(), why), file.name, file.bytes);
+  }, [base, settled, working]);
+  /** Put the project aside, then put `next` in its place: what the World and Competition tabs remembered goes with it. */
+  const replaceProject = useCallback((why: CopyReason, next: ProjectState, done: string): void => {
+    setProjectPhase({ step: 'saving' });
+    void (async () => {
+      let copy: string | null;
+      try {
+        copy = await keepCopy(why);
+      } catch (e) {
+        setProjectPhase({ step: 'failed', text: `Nothing changed: the project could not be saved first (${e instanceof Error ? e.message : String(e)}).` });
+        return;
+      }
+      const none: Memory = { world: null, competition: null };
+      setMemory(none);
+      store(MEMORY_KEY, none);
+      onChange(next, undefined, builderHref(null));
+      setProjectPhase({ step: 'done', text: done, copy });
+    })();
+  }, [keepCopy, onChange]);
+  const projectUi = useMemo<ProjectUi>(() => ({
+    holds: holdsOf(project),
+    phase: projectPhase,
+    onStartOver: () => replaceProject('start-over', EMPTY_PROJECT, 'Started over: the project is empty, back to stock FC 27.'),
+    onPick: (name, text) => {
+      const read = text === null ? { ok: false as const, why: 'it could not be read' } : readProjectFile(text);
+      setProjectPhase(read.ok
+        ? { step: 'picked', name, holds: holdsOf(read.state), dropped: read.dropped, state: read.state }
+        : { step: 'failed', text: `${name} was not opened: ${read.why}.` });
+    },
+    onOpen: () => {
+      if (projectPhase.step !== 'picked') return;
+      const { name, holds, state } = projectPhase;
+      replaceProject('opening', state, `Opened ${name}: ${holds === null ? 'it adds nothing to the stock data' : `your ${holds}`}.`);
+    },
+    onLeave: () => setProjectPhase({ step: 'idle' }),
+  }), [project, projectPhase, replaceProject]);
+
   if (load.state === 'failed') {
     return (
       <div className="boot">
@@ -711,7 +759,7 @@ export function App(): ReactNode {
   }
   return (
     <Screens
-      ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport, squads: squadsUi }} world={worldUi} kits={kitsUi}
+      ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport, squads: squadsUi, file: projectUi }} world={worldUi} kits={kitsUi}
     />
   );
 }

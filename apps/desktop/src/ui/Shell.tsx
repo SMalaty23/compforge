@@ -19,6 +19,7 @@ import type { FileName } from '@compforge/engine';
 import { bracketHref, builderHref, competitionHref, importHref, kitsHref, nationalHref, screenHref, simulateHref, worldHref, type Screen } from '../router.ts';
 import { DeletedList, type DeletionsUi } from './Delete.tsx';
 import { ExportLimits } from './Limits.tsx';
+import { ProjectMenu, type ProjectUi } from './ProjectMenu.tsx';
 import { SimplifierList } from './Simplify.tsx';
 
 export interface NavTargets {
@@ -520,8 +521,11 @@ const NAV: readonly { screen: Screen; label: string }[] = [
   { screen: 'kits', label: 'Kits' },
 ];
 
-export function Shell({ ws, screen, nav, exportUi, simplifier, deletions, children }: {
-  ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; simplifier?: SimplifierUi | undefined; deletions?: DeletionsUi | undefined; children: ReactNode;
+export function Shell({ ws, screen, nav, exportUi, simplifier, deletions, projectUi, children }: {
+  ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; simplifier?: SimplifierUi | undefined; deletions?: DeletionsUi | undefined;
+  /** Starting the project over and opening a project file. Without it the top bar has no Project button. */
+  projectUi?: ProjectUi | undefined;
+  children: ReactNode;
 }): ReactNode {
   const href = (s: Screen): string => {
     if (s === 'world') return worldHref(nav.world);
@@ -545,6 +549,7 @@ export function Shell({ ws, screen, nav, exportUi, simplifier, deletions, childr
           ))}
         </nav>
         <div className="topbar-right">
+          {projectUi && <ProjectMenu ui={projectUi} />}
           <Status ws={ws} simplifier={simplifier} deletions={deletions} />
           <Export ws={ws} ui={exportUi} />
         </div>

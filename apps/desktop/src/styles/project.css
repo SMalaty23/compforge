@@ -1,0 +1,53 @@
+/* The project as a whole: what it holds, starting over and opening a project file (ui/ProjectMenu.tsx). */
+.project-button {
+  color: var(--ink-soft);
+}
+
+.project-panel {
+  width: min(420px, calc(100vw - 32px));
+}
+
+.project-head {
+  margin: 6px 0 0;
+  font-family: var(--font-title);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.project-panel p {
+  margin: 0;
+}
+
+.project-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.project-start-over,
+.project-quiet {
+  padding: 8px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.project-quiet:hover:not(:disabled) {
+  border-color: var(--pitch);
+  color: #fff;
+}
+
+.project-start-over:hover:not(:disabled),
+.project-start-over.is-armed {
+  border-color: var(--zone-releg);
+  color: #ff8b8e;
+}
+
+.project-start-over:disabled,
+.project-quiet:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
