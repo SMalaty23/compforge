@@ -106,6 +106,8 @@ class Node:
             return True  # a footnote mark
         if self.has_class("mw-editsection"):
             return True  # the "[edit]" next to a heading
+        if self.has_class("navbar"):
+            return True  # a template's "v t e" (view, talk, edit), which a league table can put in its "Team" head
         return "display:none" in self.attrs.get("style", "").replace(" ", "").lower()
 
     def text(self) -> str:
@@ -596,7 +598,7 @@ def club_list(found: list[Table]) -> list[ListedClub]:
         def column(*names: str) -> int | None:
             return next((i for i, h in enumerate(heads) if h in names), None)
 
-        club = column("team", "club")
+        club = column("team", "club", "team name", "club name")
         place = column("location", "city", "home city", "town", "home town")
         stadium = column("stadium", "ground", "venue", "home ground")
         capacity = column("capacity")

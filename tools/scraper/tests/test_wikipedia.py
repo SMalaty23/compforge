@@ -294,6 +294,26 @@ class LeagueTableTest(unittest.TestCase):
         self.assertIsNone(found.rows[0].won)
         self.assertIsNone(found.rows[0].goals_for)
 
+    def test_a_templates_view_talk_edit_links_are_not_part_of_a_head(self) -> None:
+        # A league table drawn by a template of its own has the template's "v t e" in its "Team" head.
+        navbar = (
+            '<div class="navbar plainlinks hlist navbar-mini" style="float:right"><ul class="navbar-brackets">'
+            + "".join(
+                f'<li class="nv-{part}"><a href="https://en.wikipedia.org/wiki/{page}" title="{page}"><abbr title="{what} this template">{letter}</abbr></a></li>'
+                for part, page, what, letter in (
+                    ("view", "Template:Testland table", "View", "v"),
+                    ("talk", "Template talk:Testland table", "Discuss", "t"),
+                    ("edit", "Special:EditPage/Template:Testland table", "Edit", "e"),
+                )
+            )
+            + "</ul></div>"
+        )
+        table = pages.wikitable(["Pos", "Team" + navbar, "Pld", "Pts"], [["1", pages.HARBOUR, "2", "6"], ["2", pages.PORT, "2", "3"]])
+        found = wiki.tables(wiki.parse_html(table))
+        self.assertEqual(found[0].head, ["Pos", "Team", "Pld", "Pts"])
+        (league,) = wiki.league_tables(found)
+        self.assertEqual([(row.position, row.name) for row in league.rows], [(1, "Harbour City"), (2, "Port Vale Bay")])
+
     def split_season(self, *sections: tuple[int, str]) -> list[str]:
         """The stages of a page that has a league table under each of these headings."""
         rows: list[pages.Row] = [(1, pages.HARBOUR, 2, 2, 0, 0, 4, 0, "6", None), (2, pages.PORT, 2, 0, 0, 2, 0, 4, "0", None)]
@@ -336,6 +356,14 @@ class ClubListTest(unittest.TestCase):
         # A list needs no more than the club and where it plays.
         listed = wiki.club_list(wiki.tables(wiki.parse_html(pages.wikitable(["Club", "Ground"], [[pages.HARBOUR, "Quay Road"]]))))
         self.assertEqual([(entry.name, entry.location, entry.stadium, entry.capacity) for entry in listed], [("Harbour City", None, "Quay Road", None)])
+
+    def test_a_club_column_headed_team_name(self) -> None:
+        body = pages.wikitable(["Team name", "Acronym", "Location", "Stadium", "Capacity"], [[pages.HARBOUR, "HCF", "Bayside", "Quay Road", "21,000"]])
+        listed = wiki.club_list(wiki.tables(wiki.parse_html(body)))
+        self.assertEqual(
+            [(entry.club, entry.name, entry.location, entry.stadium, entry.capacity) for entry in listed],
+            [(Link("Harbour City F.C.", "Harbour City"), "Harbour City", "Bayside", "Quay Road", 21000)],
+        )
 
 
 class SeasonTest(unittest.TestCase):
