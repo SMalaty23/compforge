@@ -14,7 +14,7 @@ import {
   libraryAddQuery, pngAddress, type CrestPicture, type CrestPictureAnswer, type CrestsLoad, type CrestUse, type KitLibrary, type KitPicture, type KitPreviewAnswer,
   type LibraryAdd, type LibraryAdded, type PictureColor, type PreviewKitDesign,
 } from './kits.ts';
-import { NO_REFRESH, type Decision, type RefreshState, type WorldLoad } from './world.ts';
+import { NO_OFFER, NO_READING, type Decision, type ReadingAsk, type ReadingOffer, type ReadingState, type WorldLoad } from './world.ts';
 
 export type DataKind = 'compdata' | 'db';
 
@@ -48,13 +48,21 @@ export interface DataSource {
    */
   snapshot(id: string): Promise<WorldData>;
   /**
-   * Have the scraper read the real world again ("Check for updates"). It is the one thing that
-   * reaches the network, and only when Samer presses the button: the scraper asks one page at a
-   * time and keeps a snapshot when something changed. Answers at once with where the reading stands.
+   * Have the scraper read the real world: "Check for updates", a country, crests, national teams (Samer, 9 Dec
+   * 2026: the scraper is a part of CompForge, on buttons). It is the one thing that reaches the network, and only
+   * when Samer presses a button: the scraper asks one page at a time and keeps a snapshot when something changed.
+   * Answers at once with where the reading stands; rejects with a sentence while another one runs. `from` is the
+   * address of the screen it is started from.
    */
-  refreshWorld(): Promise<RefreshState>;
-  /** Where that reading stands now. */
-  refreshState(): Promise<RefreshState>;
+  startReading(ask: ReadingAsk, from: string): Promise<ReadingState>;
+  /** Where the reading stands now: the one that runs, or the last one. */
+  readingState(): Promise<ReadingState>;
+  /** Stop the reading that runs. */
+  stopReading(): Promise<ReadingState>;
+  /** What each button would read: the countries the scraper knows, their seeds, how many national teams. */
+  readingOffer(): Promise<ReadingOffer>;
+  /** A bundle file written by hand, put into the world database by the scraper, which checks it first. */
+  loadBundle(name: string, bytes: Uint8Array): Promise<ReadingState>;
   /**
    * Pictures of kit designs, in their order, as the kit maker paints them (CLAUDE.md section 10):
    * the app does not paint. The shirt of a design is read, with its crest, maker's logo and sponsors;
@@ -97,7 +105,7 @@ export interface DataSource {
 /** The desktop window has no command that reads the world database yet (it would be a fifth Rust command). */
 const NO_WORLD_IN_THE_WINDOW = 'The desktop window cannot read the world database yet. Start CompForge with CompForge.cmd (or "npm run ui") to use this screen.';
 /** Nor one that starts the scraper, which is a Python tool. */
-export const NO_REFRESH_IN_THE_WINDOW = 'The desktop window cannot start the scraper yet. Start CompForge with CompForge.cmd (or "npm run ui"), or read the real world again from the command line: npm run scraper -- crawl EG --refresh';
+export const NO_READING_IN_THE_WINDOW = 'The desktop window cannot start the scraper yet. Start CompForge with CompForge.cmd (or "npm run ui") to read the real world.';
 /** Nor one that starts the kit maker, which is a Python tool. */
 const NO_KITS_IN_THE_WINDOW = 'The desktop window cannot run the kit maker yet. Start CompForge with CompForge.cmd (or "npm run ui"), or paint an export from the command line: npm run kits -- paint <the export\'s folder>';
 
@@ -114,10 +122,15 @@ const tauriSource: DataSource = {
   snapshot: async () => {
     throw new Error(NO_WORLD_IN_THE_WINDOW);
   },
-  refreshWorld: async () => {
-    throw new Error(NO_REFRESH_IN_THE_WINDOW);
+  startReading: async () => {
+    throw new Error(NO_READING_IN_THE_WINDOW);
   },
-  refreshState: async () => NO_REFRESH,
+  readingState: async () => NO_READING,
+  stopReading: async () => NO_READING,
+  readingOffer: async () => NO_OFFER,
+  loadBundle: async () => {
+    throw new Error(NO_READING_IN_THE_WINDOW);
+  },
   previewKits: async () => {
     throw new Error(NO_KITS_IN_THE_WINDOW);
   },
@@ -165,9 +178,9 @@ async function worldReply(res: Response): Promise<WorldLoad> {
   return (await res.json()) as WorldLoad;
 }
 
-async function refreshReply(res: Response): Promise<RefreshState> {
+async function readingReply(res: Response): Promise<ReadingState> {
   if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
-  return (await res.json()) as RefreshState;
+  return (await res.json()) as ReadingState;
 }
 
 const devServerSource: DataSource = {
@@ -198,8 +211,16 @@ const devServerSource: DataSource = {
     if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
     return ((await res.json()) as { world: WorldData }).world;
   },
-  refreshWorld: async () => refreshReply(await fetch('/__world/refresh', { method: 'POST' })),
-  refreshState: async () => refreshReply(await fetch('/__world/refresh')),
+  startReading: async (ask, from) =>
+    readingReply(await fetch('/__world/reading', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...ask, from }) })),
+  readingState: async () => readingReply(await fetch('/__world/reading')),
+  stopReading: async () => readingReply(await fetch('/__world/reading/stop', { method: 'POST' })),
+  readingOffer: async () => {
+    const res = await fetch('/__world/offer');
+    if (!res.ok) throw new Error((await res.text()) || `dev server: ${res.status} ${res.statusText}`);
+    return (await res.json()) as ReadingOffer;
+  },
+  loadBundle: async (name, bytes) => readingReply(await fetch(`/__world/load?name=${encodeURIComponent(name)}`, { method: 'POST', body: bytes as BodyInit })),
   previewKits: async (designs) => {
     const answer = await askKits<KitPreviewAnswer>('preview', { designs });
     return answer.pictures.map((p) => ({ flat: pngAddress(p.flat), shirt: pngAddress(p.shirt) }));
@@ -249,9 +270,9 @@ export async function startRoute(): Promise<string | null> {
   }
 }
 
-/** Why this window cannot have the real world read again, or null where it can. */
-export function refreshBlocker(): string | null {
-  return isTauri() ? NO_REFRESH_IN_THE_WINDOW : null;
+/** Why this window cannot have the scraper read the real world, or null where it can. */
+export function readingBlocker(): string | null {
+  return isTauri() ? NO_READING_IN_THE_WINDOW : null;
 }
 
 export function currentSource(): DataSource {

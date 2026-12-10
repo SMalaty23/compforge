@@ -22,8 +22,9 @@ import {
   type BaseReading, type RowLine, type RowsChanged, type UpdateEnv, type UpdateItem, type UpdatePlan,
 } from '../project/update.ts';
 import type { Working } from '../project/working.ts';
-import { NO_REFRESH, type RefreshState, type Snapshots } from '../workspace/world.ts';
+import { crawlPages, pagesWords, type Snapshots } from '../workspace/world.ts';
 import type { ProjectHandle } from './NationBuild.tsx';
+import { NO_SCRAPER, ReadButton, type ScraperUi } from './Reading.tsx';
 import { whenText } from './Simplify.tsx';
 
 /** What the panel needs worked out for a project that is not on screen: one a change would make. */
@@ -34,21 +35,16 @@ export interface UpdateTools {
   check: (state: ProjectState) => UpdateCheck;
 }
 
-/** What the app hands the panel: where a reading stands, how to start one, and the earlier readings. */
+/** What the app hands the panel: the scraper, to read the real world again, and the earlier readings. */
 export interface UpdatesUi {
-  refresh: RefreshState;
-  /** Starts a reading of the real world. Null where the app cannot start one; `cannot` says why. */
-  onCheck: (() => void) | null;
-  cannot: string | null;
-  /** Why a reading could not be started or followed. */
-  error: string | null;
+  scraper: ScraperUi;
   /** The earlier readings that are read, by snapshot id. A text stands for one that could not be read. */
   readings: ReadonlyMap<string, WorldData | { error: string }>;
   /** Null while the game's data is not there to build a project from. */
   tools: UpdateTools | null;
 }
 
-export const NO_UPDATES: UpdatesUi = { refresh: NO_REFRESH, onCheck: null, cannot: null, error: null, readings: new Map(), tools: null };
+export const NO_UPDATES: UpdatesUi = { scraper: NO_SCRAPER, readings: new Map(), tools: null };
 
 const STATUS_WORD: Readonly<Record<UpdateStatus, string>> = { auto: 'Automatic', needs: 'Needs you', queue: 'Queue' };
 const STATUS_TONE: Readonly<Record<UpdateStatus, string>> = { auto: 'is-in', needs: 'is-out', queue: 'is-review' };
@@ -65,62 +61,28 @@ const listed = (parts: readonly (string | false)[]): string => parts.filter((p):
 // reading the real world again
 // ---------------------------------------------------------------------------
 
-/** The scraper's own last words about a reading: what it kept and what changed. */
-function summaryLines(lines: readonly string[]): string[] {
-  const told = lines.filter((line) => /^(Snapshot |Nothing changed|Kept the database)/.test(line));
-  return told.length > 0 ? told : lines.slice(-2);
-}
-
+/** "Check for updates": the leagues of every country of the world database that has a seed, every page asked for again. */
 function Reading({ updates, world }: { updates: UpdatesUi; world: WorldData }): ReactNode {
-  const { refresh } = updates;
-  const running = refresh.step === 'running';
+  const { scraper } = updates;
+  const { update } = scraper.offer;
   const name = (id: string): string => world.countries.find((c) => c.id === id)?.name ?? id;
-  const names = refresh.countries.map(name).join(', ');
-  const how = refresh.offline
-    ? 'from the pages kept on this PC: the network is asked for nothing (COMPFORGE_REFRESH_OFFLINE is set)'
-    : 'from Wikipedia, one page every three seconds, so it takes a few minutes';
-  const hint = updates.cannot !== null ? updates.cannot
-    : running ? `The scraper is reading ${names} again ${how}. You can leave this screen: the reading goes on.`
-      : refresh.countries.length > 0 ? `Has the scraper read ${names} again ${how}. Nothing is fetched unless you press it.`
-        : 'Has the scraper read the countries of the world database again. Nothing is fetched unless you press it.';
+  const names = update.countries.map(name).join(', ');
+  const cost = update.countries.length > 0
+    ? `From Wikipedia: ${names} again, every page asked for again: ${pagesWords(crawlPages(world, update.countries))}.`
+    : 'From Wikipedia: the countries of the world database that have a seed.';
   return (
     <div className="upd-read">
-      <div className="upd-read-row">
-        <button type="button" className="imp-btn is-primary" disabled={updates.onCheck === null || running} onClick={updates.onCheck ?? undefined}>
-          {running ? 'Reading...' : 'Check for updates'}
-        </button>
-        <span className="muted">{hint}</span>
-      </div>
-      {running && (
-        <div className="upd-read-state" role="status">
-          <span>Started {refresh.started === null ? 'just now' : whenText(refresh.started)}.</span>
-          {refresh.lines.length > 0 && <pre className="upd-lines">{refresh.lines.slice(-4).join('\n')}</pre>}
-        </div>
-      )}
-      {refresh.step === 'done' && (
-        <div className="upd-read-state">
-          <span>Read again{refresh.ended === null ? '' : ` ${whenText(refresh.ended)}`}{refresh.countries.length > 0 ? `: ${names}` : ''}.</span>
-          <pre className="upd-lines">{summaryLines(refresh.lines).join('\n')}</pre>
-        </div>
-      )}
-      {refresh.step === 'failed' && (
-        <>
-          <p className="imp-note is-warn" role="alert">The reading stopped, and the world database is as it was. {refresh.message}</p>
-          {refresh.lines.length > 0 && (
-            <details className="upd-fold">
-              <summary>What the scraper said</summary>
-              <pre className="upd-lines">{refresh.lines.join('\n')}</pre>
-            </details>
-          )}
-        </>
-      )}
-      {refresh.without.length > 0 && (
+      <ReadButton
+        scraper={scraper} ask={{ kind: 'update' }} label="Check for updates" primary cost={cost}
+        disabled={update.countries.length === 0 && scraper.state.step !== 'running' ? 'No country of the world database has a seed yet. Read a country first: "Read a country" on the left.' : null}
+      />
+      {update.without.length > 0 && (
         <p className="hint">
-          Not read again: {refresh.without.map(name).join(', ')}. The scraper has no seed for {refresh.without.length === 1 ? 'it' : 'them'};
-          {' '}a country that came in as a bundle written by hand is brought up to date by loading a newer bundle.
+          Not read again: {update.without.map(name).join(', ')}. The scraper has no seed for {update.without.length === 1 ? 'it' : 'them'}:
+          {' '}{update.without.length === 1 ? 'it' : 'they'} came in as a bundle written by hand, and a newer bundle is loaded with &quot;Load a bundle file&quot; on the left.
+          {' '}Or read {update.without.length === 1 ? 'it' : 'each'} from Wikipedia with &quot;Read a country&quot;.
         </p>
       )}
-      {updates.error !== null && <p className="imp-note is-warn" role="alert">{updates.error}</p>}
     </div>
   );
 }

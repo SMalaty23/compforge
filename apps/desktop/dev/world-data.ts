@@ -13,10 +13,16 @@
  *                                Samer's word on one club. It is written into the file together
  *                                with what the matcher found, so the command line sees the same
  *                                (`compforge world show`).
- *   POST /__world/refresh        "Check for updates" (SMART.md section 3; Samer, 6 Dec 2026:
- *                                "Only on a button"): have the scraper read the countries of the
- *                                file again. Answers at once with where the reading stands.
- *   GET  /__world/refresh        where it stands now.
+ *   POST /__world/reading        `{ "kind": ..., "from": "#/..." }`: have the scraper read (dev/readings.ts:
+ *                                "Check for updates", a country, its leagues found on Wikipedia, crests,
+ *                                national teams; Samer, 9 Dec 2026: the scraper is a part of CompForge, on
+ *                                buttons). Answers at once with where the reading stands; 409 while one runs.
+ *   GET  /__world/reading        where it stands now.
+ *   POST /__world/reading/stop   stop the reading that runs.
+ *   GET  /__world/offer          what each button would read: the countries the scraper knows, their seeds,
+ *                                how many national teams. Writes nothing.
+ *   POST /__world/load?name=     a bundle written by hand, the file as the body: kept next to the database,
+ *                                then loaded by the scraper, which checks it first.
  *   GET  /__world/crests         every club of the file with its crest, as the scraper read
  *                                it from the club's Wikipedia page (KITS.md). Writes nothing.
  *   POST /__world/crest          `{ "club": "<id>", "team": 20001 }`: that crest's picture, and
@@ -31,8 +37,8 @@
  * A reading is the one thing here that reaches the network, and this server does not do it
  * itself: it starts the scraper (tools/scraper), which asks one page at a time, obeys
  * robots.txt and stops when a page is refused (CLAUDE.md section 9). The scraper is started
- * without a shell, with arguments this file makes itself: the file, and the codes of countries
- * that have a seed. Nothing starts one but a POST from the app's own page.
+ * without a shell, with arguments dev/readings.ts makes itself: the file, the command, checked
+ * country codes and league titles. Nothing starts one but a POST from the app's own page.
  *
  * Like dev/reference-data.ts this exists only in the Vite dev server (`apply: 'serve'`).
  * The built desktop app has no world database yet: that takes a Rust command of its own.
@@ -40,7 +46,6 @@
  * what it keeps next to it (the pages, the bundles, the snapshots, the crests); and, on
  * Samer's click, a club's crest.png in the kit library.
  */
-import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import os from 'node:os';
@@ -53,14 +58,12 @@ import {
   readSnapshot, readWorld, WorldDbError, worldSnapshots,
 } from '@compforge/engine/node';
 import type { CrestInLibrary, CrestPictureAnswer, CrestsLoad, CrestUse } from '../src/workspace/kits.ts';
-import { NO_REFRESH, type Decision, type RefreshState, type WorldLoad } from '../src/workspace/world.ts';
-import { libraryRoot, listLibrary, pythonCommand, runTool } from './kits-data.ts';
+import type { Decision, WorldLoad } from '../src/workspace/world.ts';
+import { libraryRoot, listLibrary, runTool } from './kits-data.ts';
+import { keepBundle, MAX_BUNDLE, parseReadingAsk, readingOffer, readings } from './readings.ts';
 
 const REPO = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 const GAME_DB = path.join(REPO, 'reference', 'db');
-const SCRAPER = path.join(REPO, 'tools', 'scraper', 'world.py');
-/** The seeds that come with the scraper: `EG.json` says which pages are Egypt's. */
-const SEEDS = path.join(REPO, 'tools', 'scraper', 'seeds');
 
 /** The game's tables the matcher reads, and its clubs indexed for it. */
 export interface Game {
@@ -329,138 +332,29 @@ function jsonBody(req: IncomingMessage, max: number): Promise<unknown> {
   });
 }
 
-// -- "Check for updates": the scraper reads the real world again ---------------------------
-
-/** A crawl asks one page every three seconds: a country of a few leagues takes minutes. The time allowed is for many. */
-const REFRESH_TIMEOUT = 2 * 60 * 60 * 1000;
-/** The scraper's newest lines that are kept for the screen. */
-const LINES_KEPT = 40;
-
-/** What the scraper is asked to read: the countries of the file that have a seed. */
-export interface RefreshPlan {
-  countries: string[];
-  /** Countries of the file no seed names. They came in as bundles written by hand, and stay as they are. */
-  without: string[];
-}
-
-/** The countries of a world database the scraper can read again, and the ones it cannot. */
-export function refreshPlan(file: string, seeds: string = SEEDS): RefreshPlan | { error: string } {
-  try {
-    const ids = readWorld(file).countries.map((c) => c.id).sort();
-    // A country's code is two letters, or two and three (`GB-ENG`): nothing else is made into a file name.
-    const seeded = (id: string): boolean => /^[A-Z]{2}(-[A-Z]{3})?$/.test(id) && existsSync(path.join(seeds, `${id}.json`));
-    return { countries: ids.filter(seeded), without: ids.filter((id) => !seeded(id)) };
-  } catch (e) {
-    if (e instanceof WorldDbError) return { error: e.message };
-    throw e;
-  }
-}
-
-/**
- * The scraper's arguments for a reading: every page asked for again, one at a time.
- * `COMPFORGE_REFRESH_OFFLINE=1` builds from the pages on disk and asks the network for
- * nothing: for trying the button without the network, and for the tests.
- */
-export function refreshArgs(file: string, countries: readonly string[], offline: boolean = process.env.COMPFORGE_REFRESH_OFFLINE === '1'): string[] {
-  return [SCRAPER, '--db', file, 'crawl', ...countries, offline ? '--offline' : '--refresh'];
-}
-
-/** Runs the scraper: hands on every line it says, and ends with its exit code. */
-export type RunScraper = (args: readonly string[], onLine: (line: string) => void) => Promise<number>;
-
-/** The scraper as a program of its own, started without a shell. It says a line for every page it asks for. */
-export const runScraper: RunScraper = (args, onLine) => new Promise((resolve, reject) => {
-  const command = pythonCommand();
-  const child = spawn(command, [...args], { cwd: REPO, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUNBUFFERED: '1' } });
-  const timer = setTimeout(() => child.kill(), REFRESH_TIMEOUT);
-  for (const stream of [child.stdout, child.stderr]) {
-    let rest = '';
-    stream.setEncoding('utf8');
-    stream.on('data', (chunk: string) => {
-      const lines = (rest + chunk).split(/\r?\n/);
-      rest = lines.pop() ?? '';
-      for (const line of lines) if (line.trim() !== '') onLine(line);
-    });
-    stream.on('end', () => {
-      if (rest.trim() !== '') onLine(rest);
-    });
-  }
-  child.on('error', (e: NodeJS.ErrnoException) => {
-    clearTimeout(timer);
-    reject(new Error(e.code === 'ENOENT'
-      ? `The scraper is a Python tool, and "${command}" was not found. Install Python 3.11 or newer, or set COMPFORGE_PYTHON to the program that starts it.`
-      : e.message));
-  });
-  child.on('close', (code) => {
-    clearTimeout(timer);
-    resolve(code ?? 1);
-  });
-});
-
-/** Why the scraper stopped, by its exit code (tools/scraper: cli.py), for when its own words are not enough. */
-const stopped = (code: number): string => (code === 3
-  ? 'The crawl stopped, and nothing was loaded. What it had read is kept, so the next reading goes on from there.'
-  : `The scraper ended with code ${code}, and nothing was loaded.`);
-
-export interface Refresher {
-  state(): RefreshState;
-  /** Start a reading unless one is running. Answers with where it stands. */
-  start(): RefreshState;
-  /** Resolves when the reading that is running has ended; at once when none is. */
-  settled(): Promise<void>;
-}
-
-/**
- * One reading at a time. The state is kept for as long as the dev server runs, so a page that
- * is opened again still says how the last reading went.
- */
-export function refresher(file: () => string, run: RunScraper = runScraper, options: { seeds?: string; now?: () => Date; offline?: boolean } = {}): Refresher {
-  const now = options.now ?? ((): Date => new Date());
-  const offline = options.offline ?? process.env.COMPFORGE_REFRESH_OFFLINE === '1';
-  const NONE: RefreshState = { ...NO_REFRESH, ...(offline ? { offline } : {}) };
-  let state: RefreshState = NONE;
-  let running: Promise<void> = Promise.resolve();
-  const failed = (message: string, from: Partial<RefreshState> = {}): RefreshState => (
-    { ...NONE, ...from, step: 'failed', started: from.started ?? now().toISOString(), ended: now().toISOString(), message });
-  /** Before any reading: the countries one would read, so the screen can say so before the button is pressed. */
-  const idle = (): RefreshState => {
-    const plan = refreshPlan(file(), options.seeds);
-    return 'error' in plan ? NONE : { ...NONE, ...plan };
-  };
-  return {
-    state: () => (state.step === 'idle' ? idle() : state),
-    settled: () => running,
-    start() {
-      if (state.step === 'running') return state;
-      const target = file();
-      const plan = refreshPlan(target, options.seeds);
-      if ('error' in plan) return (state = failed(plan.error));
-      if (plan.countries.length === 0) {
-        return (state = failed(
-          'The scraper has no seed for any country of the world database, so there is nothing it can read again. '
-          + 'A country that came in as a bundle written by hand is brought up to date by loading a newer bundle: npm run scraper -- load <bundle.json>',
-          plan,
-        ));
+/** The bytes of a call, or why there are none: a file of up to `max` bytes. */
+function rawBody(req: IncomingMessage, max: number): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let refused = false;
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > max) {
+        if (!refused) reject(Object.assign(new Error('that file is too large to be a bundle'), { status: 413 }));
+        refused = true;
+        return;
       }
-      const mine: RefreshState = { ...NONE, ...plan, step: 'running', started: now().toISOString() };
-      state = mine;
-      const said: string[] = [];
-      const errors: string[] = [];
-      running = run(refreshArgs(target, plan.countries, offline), (line) => {
-        said.push(line);
-        if (/^(Nothing was (read|loaded)|The crawl stopped)/.test(line)) errors.push(line);
-        if (state === mine || state.started === mine.started) state = { ...state, lines: said.slice(-LINES_KEPT) };
-      }).then((code) => {
-        const lines = said.slice(-LINES_KEPT);
-        state = code === 0
-          ? { ...mine, step: 'done', lines, ended: now().toISOString() }
-          : { ...mine, step: 'failed', lines, ended: now().toISOString(), message: errors.length > 0 ? errors.join(' ') : stopped(code) };
-      }, (e: unknown) => {
-        state = { ...mine, step: 'failed', lines: said.slice(-LINES_KEPT), ended: now().toISOString(), message: e instanceof Error ? e.message : String(e) };
-      });
-      return state;
-    },
-  };
+      chunks.push(chunk);
+    });
+    req.on('error', () => {
+      if (!refused) reject(Object.assign(new Error('the file did not arrive whole'), { status: 400 }));
+      refused = true;
+    });
+    req.on('end', () => {
+      if (!refused) resolve(new Uint8Array(Buffer.concat(chunks)));
+    });
+  });
 }
 
 /** A decision is a few words of JSON. Anything much longer is not one. */
@@ -470,7 +364,7 @@ export function worldData(): Plugin {
   // The game's tables are read once: they are the read-only reference export.
   let game: Game | undefined;
   const theGame = (): Game => (game ??= loadGame());
-  const reading = refresher(worldFile);
+  const reading = readings(worldFile);
 
   return {
     name: 'compforge-world-data',
@@ -540,15 +434,41 @@ export function worldData(): Plugin {
           return undefined;
         }
 
-        if (parts.length === 1 && parts[0] === 'refresh') {
-          if (req.method === 'GET') return json(reading.state());
-          if (req.method !== 'POST') return say(405, 'a reading is started with POST');
-          if (foreign) return say(403, 'a reading is started by the app only');
+        if (parts.length === 1 && parts[0] === 'offer') {
+          if (req.method !== 'GET') return say(405, 'what can be read is asked with GET');
           try {
-            return json(reading.start());
+            return json(readingOffer(worldFile()));
           } catch (e) {
             return failed(e);
           }
+        }
+
+        if (parts[0] === 'reading' && (parts.length === 1 || (parts.length === 2 && parts[1] === 'stop'))) {
+          if (req.method === 'GET' && parts.length === 1) return json(reading.state());
+          if (req.method !== 'POST') return say(405, 'a reading is started and stopped with POST');
+          if (foreign) return say(403, 'a reading is started by the app only');
+          if (parts.length === 2) return json(reading.stop());
+          jsonBody(req, MAX_BODY).then((body) => {
+            const asked = parseReadingAsk(body);
+            if ('error' in asked) return say(400, asked.error);
+            const from = (body as { from?: unknown }).from;
+            const answer = reading.start(asked, typeof from === 'string' && from.startsWith('#/') && from.length < 300 ? from : undefined);
+            return 'error' in answer ? say(answer.status, answer.error) : json(answer);
+          }).catch((e: unknown) => say((e as { status?: number }).status ?? 500, e instanceof Error ? e.message : String(e)));
+          return undefined;
+        }
+
+        if (parts.length === 1 && parts[0] === 'load') {
+          if (req.method !== 'POST') return say(405, 'a bundle is loaded with POST');
+          if (foreign) return say(403, 'a bundle is loaded by the app only');
+          const name = new URL(req.url ?? '/', 'http://localhost').searchParams.get('name') ?? 'bundle.json';
+          rawBody(req, MAX_BUNDLE).then((bytes) => {
+            if (reading.state().step === 'running') return say(409, 'A reading is running: wait for it to end, or stop it.');
+            const kept = keepBundle(worldFile(), name, bytes);
+            const answer = reading.start({ kind: 'load', name: path.basename(name) }, '#/import', kept);
+            return 'error' in answer ? say(answer.status, answer.error) : json(answer);
+          }).catch((e: unknown) => say((e as { status?: number }).status ?? 500, e instanceof Error ? e.message : String(e)));
+          return undefined;
         }
 
         if (parts.length !== 1 || parts[0] !== 'decide') return say(400, 'bad request');

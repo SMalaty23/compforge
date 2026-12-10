@@ -15,9 +15,10 @@
  * data source; it makes no call of its own.
  *
  * A club's crest can come from its Wikipedia page (Samer, 6 Dec 2026): the scraper reads it into
- * the world database (`npm run scraper -- crests EG`), and the club's folder shows it with "Use
- * it as its crest", which copies it into the folder as crest.png. Nothing is put there without
- * that click, and a crest.png of another picture is replaced only on a second one.
+ * the world database ("Read the crests of Egypt's clubs", a button of this screen since 9 Dec
+ * 2026), and the club's folder shows it with "Use it as its crest", which copies it into the
+ * folder as crest.png. Nothing is put there without that click, and a crest.png of another
+ * picture is replaced only on a second one.
  *
  * Pictures go into the library from the screen too (Samer, 8 Dec 2026: "make it easier to put the
  * kits in the library, like a button"). The club's folder has a tile for its crest and for each of
@@ -49,8 +50,10 @@ import { importHref, kitsHref } from '../router.ts';
 import type { WorldClubCrest } from '@compforge/engine';
 import { KIT_PICTURE_NAMES, type CrestPicture, type KitLibrary, type KitPicture, type LibraryAdd, type LibraryAdded, type PictureColor, type PreviewKitDesign } from '../workspace/kits.ts';
 import { isLogoName, logoName, pictureAddress } from '../workspace/pictures.ts';
+import { PAGES_A_CREST, PAGES_A_NATIONAL_TEAM, pagesWords } from '../workspace/world.ts';
 import { Dotted } from './bits.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
+import { ReadButton, type ScraperUi } from './Reading.tsx';
 
 /** What the screen gets from the kit maker and the kit library, and what it can ask for. */
 export interface KitsUi {
@@ -87,6 +90,8 @@ export interface KitsUi {
    * library is read again; rejects with a sentence.
    */
   onAddPicture: (add: LibraryAdd, file: Blob, replace: string | null) => Promise<LibraryAdded>;
+  /** The scraper, on buttons: a country's crests, a national team's badge. Left out: nothing can be read from here. */
+  scraper?: ScraperUi;
 }
 
 /** A screen with no kit maker and no library behind it. */
@@ -724,6 +729,40 @@ function wikiLanguage(page: string | null): string | null {
 const fileOfPage = (page: string): string => decodeURIComponent(page.slice(page.lastIndexOf(':') + 1)).replaceAll('_', ' ');
 
 /**
+ * A club whose crest nobody has looked for yet, with the scraper's button for it (Samer, 9 Dec 2026: the scraper is a
+ * part of CompForge, on buttons). A club's crest is read with the crests of every club of its country; a national
+ * team's badge with its team's article.
+ */
+function ReadCrest({ club, entry, ui }: { club: KitClub; entry: WorldClubCrest; ui: KitsUi }): ReactNode {
+  const lead = <p className="hint kits-wikicrest-none">No crest has been read for it from its Wikipedia page yet.</p>;
+  const { scraper } = ui;
+  const country = entry.country;
+  if (scraper === undefined || country === null) return lead;
+  if (club.design === NATIONAL_DESIGN) {
+    return (
+      <div className="kits-wikicrest-read">
+        {lead}
+        <ReadButton
+          scraper={scraper} ask={{ kind: 'national', countries: [country], again: false }} label="Read its badge from Wikipedia"
+          cost={`From Wikipedia: its team's article and the badge at its top: ${pagesWords(PAGES_A_NATIONAL_TEAM)}.`}
+        />
+      </div>
+    );
+  }
+  const name = scraper.offer.countries.find((c) => c.id === country)?.name ?? country;
+  const clubs = Math.max(1, [...(ui.crests?.values() ?? [])].filter((c) => c.country === country).length);
+  return (
+    <div className="kits-wikicrest-read">
+      {lead}
+      <ReadButton
+        scraper={scraper} ask={{ kind: 'crests', countries: [country], again: false }} label={`Read the crests of ${name}'s clubs`}
+        cost={`From Wikipedia: the crest at the top of each club's page, ${plural(clubs, 'club')} of ${name}: ${pagesWords(clubs * PAGES_A_CREST)}.`}
+      />
+    </div>
+  );
+}
+
+/**
  * The club's crest from its Wikipedia page, as the scraper read it, and "Use it as its crest".
  * What is Claude's: where it is shown, the words, and that a crest the kit maker would refuse is
  * shown with why and not offered.
@@ -751,13 +790,7 @@ function WikiCrest({ club, ui, project }: { club: KitClub; ui: KitsUi; project: 
     return ui.crestsError !== null ? <p className="imp-note is-warn">Its crest from Wikipedia cannot be shown: {ui.crestsError}</p> : null;
   }
   if (entry === undefined) return null;
-  if (crest === null) {
-    return (
-      <p className="hint kits-wikicrest-none">
-        No crest has been read for it from its Wikipedia page yet. The scraper reads them: <code>npm run scraper -- crests {entry.country ?? '<country>'}</code>
-      </p>
-    );
-  }
+  if (crest === null) return <ReadCrest club={club} entry={entry} ui={ui} />;
   if (crest.file === null) {
     return <p className="imp-note kits-wikicrest-none">No crest from Wikipedia: {crest.note ?? 'its page gave none'}.</p>;
   }

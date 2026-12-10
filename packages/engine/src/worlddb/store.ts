@@ -42,7 +42,10 @@ export class WorldDbError extends Error {}
 type Row = Record<string, string | number | null>;
 
 function open(file: string, readOnly: boolean): DatabaseSync {
-  if (!existsSync(file)) throw new WorldDbError(`${file} is not there yet. Fill it first: npm run scraper -- crawl EG (or npm run scraper -- load <bundle.json>)`);
+  // CompForge's screens start every reading on a button (Samer, 9 Dec 2026): what to press is said, not a command.
+  if (!existsSync(file)) {
+    throw new WorldDbError(`${file} is not there yet: nothing has been read from the real world into it. CompForge reads it on its screens: a country with "Read a country" on the Import screen, the men's national teams on the National teams screen.`);
+  }
   let db: DatabaseSync;
   try {
     db = new DatabaseSync(file, { readOnly });
@@ -53,7 +56,7 @@ function open(file: string, readOnly: boolean): DatabaseSync {
     const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
     if (version < WORLD_SCHEMA_OLDEST || version > WORLD_SCHEMA_VERSION) {
       // The scraper brings an older file up to date whenever it opens it, and loses nothing doing so.
-      const how = version > 0 && version < WORLD_SCHEMA_OLDEST ? '. The scraper brings it up to date: npm run scraper -- show' : '';
+      const how = version > 0 && version < WORLD_SCHEMA_OLDEST ? '. Any reading of the scraper brings it up to date first: "Read the men\'s national teams" on the National teams screen, or "Read a country" on the Import screen' : '';
       throw new WorldDbError(`${file} is version ${version} of the world database, and this CompForge reads version ${WORLD_SCHEMA_VERSION}${how}`);
     }
     db.exec('PRAGMA foreign_keys = ON');
@@ -414,10 +417,10 @@ export function crestPath(file: string, crest: Pick<WorldCrest, 'file'>): string
 /** The bytes of a crest's picture, checked against the fingerprint the database has for it. */
 export function readCrestPicture(file: string, crest: WorldCrest): Buffer {
   const where = crestPath(file, crest);
-  if (!existsSync(where)) throw new WorldDbError(`The picture of this crest is not there any more (${where}). Read it again: npm run scraper -- crests <country> --offline`);
+  if (!existsSync(where)) throw new WorldDbError(`The picture of this crest is not there any more (${where}). Read the crests of its country again: "Read the crests" on the Kits screen.`);
   const bytes = readFileSync(where);
   if (crest.sha256 !== null && createHash('sha256').update(bytes).digest('hex') !== crest.sha256) {
-    throw new WorldDbError(`${where} is not the picture the world database says it is. Read the crests again: npm run scraper -- crests <country> --offline`);
+    throw new WorldDbError(`${where} is not the picture the world database says it is. Read the crests of its country again: "Read the crests" on the Kits screen.`);
   }
   return bytes;
 }
@@ -428,7 +431,7 @@ export function readCrestPicture(file: string, crest: WorldCrest): Buffer {
  */
 export function approveCrest(file: string, clubId: string, sha256: string): WorldCrest {
   return using(file, false, (db) => inTransaction(db, () => {
-    if (!hasTable(db, 'club_assets')) throw new WorldDbError(`${file} has no crests yet. Read them first: npm run scraper -- crests <country>`);
+    if (!hasTable(db, 'club_assets')) throw new WorldDbError(`${file} has no crests yet. Read them first: "Read the crests" on the Kits screen, or on a country of the Import screen.`);
     const changed = db.prepare('UPDATE club_assets SET approved = 1 WHERE club_id = ? AND sha256 = ? AND crest_png IS NOT NULL').run(clubId, sha256);
     if (Number(changed.changes) === 0) throw new WorldDbError(`The crest of ${clubId} is not that picture any more: look at it again.`);
     return crestOf(all(db, `SELECT ${CREST_COLUMNS} FROM club_assets WHERE club_id = ?`, clubId)[0]!);
@@ -461,7 +464,7 @@ export function readNationalCrest(file: string, teamId: string): WorldCrest | nu
 /** Samer put a national team's badge into the kit library: mark this very picture as his, as `approveCrest` does a club's. */
 export function approveNationalCrest(file: string, teamId: string, sha256: string): WorldCrest {
   return using(file, false, (db) => inTransaction(db, () => {
-    if (!hasTable(db, 'national_assets')) throw new WorldDbError(`${file} has no national teams yet. Read them first: npm run scraper -- national all`);
+    if (!hasTable(db, 'national_assets')) throw new WorldDbError(`${file} has no national teams yet. Read them first: "Read the men's national teams" on the National teams screen.`);
     const changed = db.prepare('UPDATE national_assets SET approved = 1 WHERE team_id = ? AND sha256 = ? AND crest_png IS NOT NULL').run(teamId, sha256);
     if (Number(changed.changes) === 0) throw new WorldDbError(`The badge of ${teamId} is not that picture any more: look at it again.`);
     return crestOf(all(db, `SELECT ${CREST_COLUMNS} FROM national_assets WHERE team_id = ?`, teamId)[0]!);

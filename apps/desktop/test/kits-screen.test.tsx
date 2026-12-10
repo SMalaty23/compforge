@@ -15,7 +15,9 @@ import { generateAll } from '../src/project/generate.ts';
 import { previewDesign, previewKey, setKit, startKit } from '../src/project/kits.ts';
 import { kitsHref, parseHash } from '../src/router.ts';
 import { NO_KIT_PICTURES, type KitsUi } from '../src/ui/Kits.tsx';
+import { NO_SCRAPER } from '../src/ui/Reading.tsx';
 import type { KitLibrary, PictureColor } from '../src/workspace/kits.ts';
+import { NO_OFFER } from '../src/workspace/world.ts';
 import type { Workspace } from '../src/workspace/load.ts';
 import { clubWorkspace, stockCtx, stockWorkspace } from './helpers.ts';
 import { at, clubOf, LEAGUE, madeProject } from './made-helpers.ts';
@@ -232,7 +234,12 @@ describe('Kits screen', () => {
       expect(words(kitsHref(NILE), state, { ...LIB, ...crests(none) })).toContain(
         'No crest from Wikipedia: its Wikipedia page has no picture at the top of its infobox. Crest · crest.png',
       );
-      expect(words(kitsHref(NILE), state, { ...LIB, ...crests(null) })).toContain('No crest has been read for it from its Wikipedia page yet. The scraper reads them: npm run scraper -- crests EG');
+      // Not looked for yet: a button reads the crests of its country's clubs (Samer, 9 Dec 2026: the scraper is a part of CompForge).
+      const notRead = words(kitsHref(NILE), state, { ...LIB, ...crests(null), scraper: { ...NO_SCRAPER, onStart: () => {}, offer: { ...NO_OFFER, countries: [{ id: 'EG', name: 'Egypt', confederation: 'CAF', seed: 'tools', leagues: [] }] } } });
+      expect(notRead).toContain('No crest has been read for it from its Wikipedia page yet. Read the crests of Egypt\'s clubs From Wikipedia: the crest at the top of each club\'s page, 1 club of Egypt: about 1 page, one every 3 seconds: a few seconds. Nothing is fetched unless you press it.');
+      expect(notRead).not.toContain('npm');
+      // Without the scraper (a screen that has none) it only says so.
+      expect(words(kitsHref(NILE), state, { ...LIB, ...crests(null) })).toContain('No crest has been read for it from its Wikipedia page yet.');
       expect(words(kitsHref(NILE), state, { ...LIB, crestsError: 'The desktop window cannot read the world database yet.' })).toContain(
         'Its crest from Wikipedia cannot be shown: The desktop window cannot read the world database yet.',
       );

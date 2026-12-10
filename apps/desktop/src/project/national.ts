@@ -35,6 +35,19 @@ export function worldTeamOf(ctx: Ctx, world: WorldData | null, nation: number): 
   return (world?.nationalTeams ?? []).find((t) => nationOfTeam(ctx, t) === nation) ?? null;
 }
 
+/**
+ * The codes the scraper reads the national teams of these nations by: the countries it knows (the seed of national
+ * teams, as the dev server hands them over) that are these nations of the game, matched as a team of the world
+ * database is. A nation the scraper knows no code for is left out.
+ */
+export function scraperCodesOf(ctx: Ctx, countries: readonly { id: string; name: string }[], nations: readonly number[]): string[] {
+  const wanted = new Set(nations);
+  return countries.filter((c) => {
+    const nation = nationOfTeam(ctx, { countryId: c.id, name: c.name });
+    return nation !== null && wanted.has(nation);
+  }).map((c) => c.id);
+}
+
 /** A team's list as the engine takes it. */
 export function listOf(team: WorldNationalTeam | null): NationalListed[] {
   return (team?.squad ?? []).map((p) => ({ name: p.name, number: p.number, position: p.position, born: p.born, caps: p.caps, called: p.called, club: p.club }));

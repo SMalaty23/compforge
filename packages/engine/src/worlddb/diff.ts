@@ -91,7 +91,7 @@ export const WORLD_CHANGE_TITLE: Record<WorldChangeKind, string> = {
 /** The change types of the paper's table that no reading can show yet, each with why. */
 export const NOT_READ_YET: readonly { title: string; why: string }[] = [
   { title: 'Cup winners / continental winners', why: 'the scraper reads leagues only: no cup is in the world database yet' },
-  { title: 'Crest changed', why: 'crests are read on their own (npm run scraper -- crests), and two readings are not compared for them yet' },
+  { title: 'Crest changed', why: 'crests are read on their own ("Read the crests", on the Kits screen or on a country of this screen), and two readings are not compared for them yet' },
   { title: 'National-team entrants', why: 'no list of qualified national teams is read' },
 ];
 

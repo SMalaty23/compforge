@@ -140,8 +140,8 @@ export interface PictureColor {
 }
 
 /**
- * The crests the scraper read from the clubs' Wikipedia pages (`npm run scraper -- crests EG`),
- * every club of the world database with its crest; or why there are none to show.
+ * The crests the scraper read from the clubs' Wikipedia pages ("Read the crests" on the Kits and
+ * Import screens), every club of the world database with its crest; or why there are none to show.
  */
 export type CrestsLoad =
   | { state: 'ready'; file: string; clubs: WorldClubCrest[] }

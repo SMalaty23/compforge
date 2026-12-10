@@ -22,6 +22,7 @@ import './styles/national.css';
 import './styles/simplify.css';
 import './styles/delete.css';
 import './styles/updates.css';
+import './styles/reading.css';
 import './styles/project.css';
 import { App, PROJECT_KEY } from './App.tsx';
 import { Crash } from './ui/Crash.tsx';

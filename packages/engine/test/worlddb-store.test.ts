@@ -76,7 +76,9 @@ describe('world.db: reading', () => {
   it('says so when the file is not there, is not a world database, or is from another version', () => {
     const missing = path.join(dir, 'nowhere.db');
     expect(() => readWorld(missing)).toThrow(WorldDbError);
-    expect(() => readWorld(missing)).toThrow(/is not there yet\. Fill it first: npm run scraper -- crawl EG/);
+    // What to press on CompForge's screens, not a command (Samer, 9 Dec 2026: the scraper is a part of CompForge).
+    expect(() => readWorld(missing)).toThrow(/is not there yet: nothing has been read from the real world into it\. CompForge reads it on its screens/);
+    expect(() => readWorld(missing)).not.toThrow(/npm run/);
     expect(existsSync(missing)).toBe(false);
 
     const text = path.join(dir, 'not-a-db.db');
@@ -100,7 +102,7 @@ describe('world.db: reading', () => {
     old.exec('PRAGMA user_version = 1');
     old.close();
     expect(() => readWorld(older)).toThrow(WorldDbError);
-    expect(() => readWorld(older)).toThrow(`is version 1 of the world database, and this CompForge reads version ${WORLD_SCHEMA_VERSION}. The scraper brings it up to date: npm run scraper -- show`);
+    expect(() => readWorld(older)).toThrow(`is version 1 of the world database, and this CompForge reads version ${WORLD_SCHEMA_VERSION}. Any reading of the scraper brings it up to date first`);
   });
 
   it('reads who makes a kit and who is on the shirt: a name, nobody, or not said', () => {

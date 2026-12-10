@@ -1,10 +1,10 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { missingClubTables, nationalTeamsMade, projectCrests, type WorldClubCrest, type WorldData } from '@compforge/engine';
 import { hasClubTables, loadClubTables, loadWorkspace, type Workspace } from './workspace/load.ts';
-import { currentSource, refreshBlocker, startRoute } from './workspace/source.ts';
+import { currentSource, readingBlocker, startRoute } from './workspace/source.ts';
 import type { CrestPicture, KitLibrary, KitPicture, LibraryAdd, LibraryAdded, PictureColor, PreviewKitDesign } from './workspace/kits.ts';
 import { libraryPicture } from './workspace/pictures.ts';
-import { NO_REFRESH, type Decision, type RefreshState } from './workspace/world.ts';
+import { NO_OFFER, NO_READING, type Decision, type ReadingAsk, type ReadingOffer, type ReadingState } from './workspace/world.ts';
 import { defaultBracketPath } from './model/bracket.ts';
 import { defaultCompetitionPath } from './model/competition.ts';
 import { createCtx, type Ctx } from './model/context.ts';
@@ -31,6 +31,7 @@ import { KitsScreen, NO_KIT_PICTURES, type KitsUi } from './ui/Kits.tsx';
 import { NationalTeamsScreen } from './ui/NationalTeams.tsx';
 import type { ProjectPhase, ProjectUi } from './ui/ProjectMenu.tsx';
 import { Shell, type ExportPhase, type ExportUi, type KitsOutcome, type SimplifierUi } from './ui/Shell.tsx';
+import type { ScraperUi } from './ui/Reading.tsx';
 import { SimulateScreen } from './ui/Simulate.tsx';
 import type { UpdatesUi, UpdateTools } from './ui/Updates.tsx';
 import { WorldScreen } from './ui/World.tsx';
@@ -84,7 +85,7 @@ const PICTURES_KEPT = 400;
 /** The most pictures of the kit library that are kept to show. */
 const LIBRARY_PICTURES_KEPT = 200;
 /** How often a reading of the real world that is running is asked how far it is. */
-const REFRESH_POLL = 2000;
+const READING_POLL = 2000;
 
 /** The country a new competition goes to by default: the one open in World, when it is in the compdata tree. */
 function builderHome(world: string | null): string {
@@ -117,8 +118,10 @@ export interface ProjectProps {
  * without `world` the Import screen has no world database to show, and without `kits` the
  * Kits screen has no kit maker to ask for pictures.
  */
-export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits }: {
+export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits, scraper }: {
   ws: Workspace; ctx: Ctx; route: Route; memory: Memory; project?: ProjectProps; world?: WorldUi; kits?: KitsUi;
+  /** The scraper's readings, for the strip under the top bar. */
+  scraper?: ScraperUi;
 }): ReactNode {
   const world = route.screen === 'world' && route.key !== null ? route.key : (memory.world ?? defaultNationKey(ctx));
   // Competition and Bracket follow the same "current competition": opening one in either moves both.
@@ -214,7 +217,7 @@ export function Screens({ ws, ctx, route, memory, project, world: worldDb, kits 
     items: deletedItems(state, working),
     onUndo: project ? (path) => project.onChange(restoreDeleted(ctx, state, path, new Date().toISOString())) : undefined,
   };
-  return <Shell ws={ws} screen={route.screen} nav={nav} exportUi={exportUi} simplifier={simplifier} deletions={deletions} projectUi={project?.file}>{page}</Shell>;
+  return <Shell ws={ws} screen={route.screen} nav={nav} exportUi={exportUi} simplifier={simplifier} deletions={deletions} projectUi={project?.file} scraper={scraper}>{page}</Shell>;
 }
 
 type Load = { state: 'loading'; step: string } | { state: 'ready'; ws: Workspace } | { state: 'failed'; message: string };
@@ -343,39 +346,47 @@ export function App(): ReactNode {
     })();
   }, [forgetReadings]);
 
-  // "Check for updates": the scraper reads the real world again, and only when the button is pressed (Samer: "Only on a
-  // button"). The data source starts it and says how far it is; the app asks again every two seconds while it runs.
-  const [refresh, setRefresh] = useState<RefreshState>(NO_REFRESH);
-  const [refreshError, setRefreshError] = useState<string | null>(null);
+  // The scraper's readings (Samer, 9 Dec 2026: the scraper is a part of CompForge, on buttons; 6 Dec 2026: "Only on a
+  // button"). The data source starts one and says how far it is; the app asks again every two seconds while it runs,
+  // on whatever screen is open, and the screens read the world database again when it ends.
+  const [reading, setReading] = useState<ReadingState>(NO_READING);
+  const [readingError, setReadingError] = useState<string | null>(null);
+  const [offer, setOffer] = useState<ReadingOffer>(NO_OFFER);
+  const readOffer = useCallback((): void => {
+    void currentSource().readingOffer().then(setOffer, () => {});
+  }, []);
+
+  // A reading that was started before the page was opened again is followed from where it is.
+  useEffect(() => {
+    void currentSource().readingState().then(setReading, () => {});
+  }, []);
 
   // The world database is read when the Import or the National teams screen is first opened, not when the app starts.
   const worldAsked = useRef(false);
   useEffect(() => {
-    if ((route.screen !== 'import' && route.screen !== 'national') || worldAsked.current) return;
+    if ((route.screen !== 'import' && route.screen !== 'national' && route.screen !== 'kits') || worldAsked.current) return;
     worldAsked.current = true;
-    readWorld();
-    // A reading that was started before the page was opened again is followed from where it is.
-    void currentSource().refreshState().then(setRefresh, () => {});
-  }, [route.screen, readWorld]);
+    if (route.screen !== 'kits') readWorld();
+    readOffer();
+  }, [route.screen, readWorld, readOffer]);
 
-  const onCheck = useCallback((): void => {
-    setRefreshError(null);
-    void currentSource().refreshWorld().then(setRefresh, (e: unknown) => setRefreshError(e instanceof Error ? e.message : String(e)));
+  const startReading = useCallback((ask: ReadingAsk): void => {
+    setReadingError(null);
+    void currentSource().startReading(ask, window.location.hash).then(setReading, (e: unknown) => setReadingError(e instanceof Error ? e.message : String(e)));
   }, []);
-  useEffect(() => {
-    if (refresh.step !== 'running') return undefined;
-    const timer = window.setTimeout(() => {
-      void currentSource().refreshState().then((next) => {
-        setRefresh(next);
-        // The file has changed under the screen: it is read again, and the earlier readings with it.
-        if (next.step !== 'running') readWorld();
-      }, (e: unknown) => {
-        setRefresh(NO_REFRESH);
-        setRefreshError(`The reading could not be followed (${e instanceof Error ? e.message : String(e)}). It may still be running: "Read it again" on the left shows what the file holds.`);
-      });
-    }, REFRESH_POLL);
-    return () => window.clearTimeout(timer);
-  }, [refresh, readWorld]);
+  const stopReading = useCallback((): void => {
+    void currentSource().stopReading().then(setReading, (e: unknown) => setReadingError(e instanceof Error ? e.message : String(e)));
+  }, []);
+  const loadBundle = useCallback((file: File): void => {
+    setReadingError(null);
+    void (async () => {
+      try {
+        setReading(await currentSource().loadBundle(file.name, new Uint8Array(await file.arrayBuffer())));
+      } catch (e) {
+        setReadingError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+  }, []);
 
   const onDecide = useCallback((clubId: string, decision: Decision): void => {
     setDeciding(clubId);
@@ -466,6 +477,33 @@ export function App(): ReactNode {
     readLibrary();
     readCrests();
   }, [readLibrary, readCrests]);
+
+  // While a reading runs it is asked how far it is. When it ends, what it read is in the world database: every screen
+  // that has read the file reads it again (the earlier readings with it), and so does the Kits screen its crests.
+  useEffect(() => {
+    if (reading.step !== 'running') return undefined;
+    const timer = window.setTimeout(() => {
+      void currentSource().readingState().then((next) => {
+        setReading(next);
+        if (next.step === 'running') return;
+        if (worldAsked.current) readWorld();
+        if (crestsAsked.current) readCrests();
+        readOffer();
+      }, (e: unknown) => {
+        setReading(NO_READING);
+        setReadingError(`The reading could not be followed (${e instanceof Error ? e.message : String(e)}). It may still be running: "Read it again" shows what the world database holds.`);
+      });
+    }, READING_POLL);
+    return () => window.clearTimeout(timer);
+  }, [reading, readWorld, readCrests, readOffer]);
+
+  const scraperUi = useMemo<ScraperUi>(() => {
+    const cannot = readingBlocker();
+    return {
+      state: reading, offer, cannot, error: readingError,
+      onStart: cannot === null ? startReading : null, onStop: cannot === null ? stopReading : null, onLoad: cannot === null ? loadBundle : null,
+    };
+  }, [reading, offer, readingError, startReading, stopReading, loadBundle]);
   // Samer's pick on the Kits screen: a picture into the library. It is in the library as read again when this is done,
   // so the screen shows it and a kit can name it at once.
   const addPicture = useCallback(async (add: LibraryAdd, file: Blob, replace: string | null): Promise<LibraryAdded> => {
@@ -587,8 +625,8 @@ export function App(): ReactNode {
     library: kitLibrary, libraryError: kitLibraryError, onLibrary: lookAgain,
     files: libraryFiles, onWantFiles: wantFiles,
     colors: pictureColors, onWantColors: wantColors,
-    crests, crestsError, crestPictures, onWantCrest: wantCrest, onUseCrest: putCrest, onAddPicture: addPicture,
-  }), [kitPictures, kitError, wantKits, kitLibrary, kitLibraryError, lookAgain, libraryFiles, wantFiles, pictureColors, wantColors, crests, crestsError, crestPictures, wantCrest, putCrest, addPicture]);
+    crests, crestsError, crestPictures, onWantCrest: wantCrest, onUseCrest: putCrest, onAddPicture: addPicture, scraper: scraperUi,
+  }), [kitPictures, kitError, wantKits, kitLibrary, kitLibraryError, lookAgain, libraryFiles, wantFiles, pictureColors, wantColors, crests, crestsError, crestPictures, wantCrest, putCrest, addPicture, scraperUi]);
 
   // A new place starts at the top. Picking a round, an object on the board or a league of a country is not a new place.
   const place = route.screen === 'world' ? `world:${route.key}`
@@ -630,13 +668,10 @@ export function App(): ReactNode {
     () => (base ? { build: (state) => buildWorking(base, state), check: (state) => checkProject(base, state).check } : null),
     [base],
   );
-  const updatesUi = useMemo<UpdatesUi>(() => {
-    const cannot = refreshBlocker();
-    return { refresh, onCheck: cannot === null ? onCheck : null, cannot, error: refreshError, readings, tools: updateTools };
-  }, [refresh, onCheck, refreshError, readings, updateTools]);
+  const updatesUi = useMemo<UpdatesUi>(() => ({ scraper: scraperUi, readings, tools: updateTools }), [scraperUi, readings, updateTools]);
   const worldUi = useMemo<WorldUi>(
-    () => ({ state: worldDb, busy: deciding, error: decideError, onReload: readWorld, onDecide, updates: updatesUi }),
-    [worldDb, deciding, decideError, readWorld, onDecide, updatesUi],
+    () => ({ state: worldDb, busy: deciding, error: decideError, onReload: readWorld, onDecide, updates: updatesUi, scraper: scraperUi }),
+    [worldDb, deciding, decideError, readWorld, onDecide, updatesUi, scraperUi],
   );
 
   // A project that came to make clubs some other way (a project file that was opened) reads the squads too.
@@ -760,6 +795,7 @@ export function App(): ReactNode {
   return (
     <Screens
       ws={ws} ctx={ctx} route={route} memory={memory} project={{ state: project, working, onChange, phase, onExport, squads: squadsUi, file: projectUi }} world={worldUi} kits={kitsUi}
+      scraper={scraperUi}
     />
   );
 }

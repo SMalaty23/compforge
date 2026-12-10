@@ -3,8 +3,8 @@
  * looks every club up in the game, and writes one thing only: a decision, with what the
  * matcher found. Every world.db here is a new file in a temp folder.
  *
- * "Check for updates" is tried with a scraper that is made up here: no test starts the real
- * one, and none reaches the network.
+ * The scraper's readings ("Check for updates" and the other buttons) are tried in
+ * dev-readings.test.ts.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import type { WorldData } from '@compforge/engine';
 import { readWorld, WORLD_SCHEMA_VERSION } from '@compforge/engine/node';
-import { decide, loadGame, parseDecision, refreshArgs, refresher, refreshPlan, snapshotAnswer, worldAnswer, worldFile, type RunScraper } from '../dev/world-data.ts';
+import { decide, loadGame, parseDecision, snapshotAnswer, worldAnswer, worldFile } from '../dev/world-data.ts';
 import { tempDir, writeWorld } from '../../../packages/engine/test/worlddb-helpers.ts';
 import { DB_DIR, REPO } from './helpers.ts';
 import { club, competition, country, sampleWorld, season } from './world-helpers.ts';
@@ -73,7 +73,9 @@ describe('the dev server and the world database', () => {
   it('says what to do when there is no file, and why when the file is not one it can read', () => {
     const missing = worldAnswer(path.join(dir, 'nowhere.db'), game);
     expect(missing).toMatchObject({ state: 'none', file: path.join(dir, 'nowhere.db') });
-    expect(missing.state === 'none' && missing.message).toContain('is not there yet. Fill it first: npm run scraper -- crawl EG (or npm run scraper -- load <bundle.json>)');
+    // What to press, not a command to type (Samer, 9 Dec 2026: the scraper is a part of CompForge).
+    expect(missing.state === 'none' && missing.message).toContain('is not there yet: nothing has been read from the real world into it. CompForge reads it on its screens: a country with "Read a country" on the Import screen');
+    expect(missing.state === 'none' && missing.message).not.toContain('npm');
 
     const text = path.join(dir, 'notes.db');
     writeFileSync(text, 'this is not a database\n'.repeat(40));
@@ -235,163 +237,5 @@ describe('the dev server and the readings that are kept', () => {
     }
     keep(file, EARLIER, before(), '2026-12-01T10:00:00Z');
     expect(snapshotAnswer(path.join(path.dirname(file), 'nowhere.db'), game, EARLIER)).toEqual({ error: expect.stringContaining('is not there yet') });
-  });
-});
-
-describe('"Check for updates" on the dev server', () => {
-  /** A world of three countries, and a folder of seeds that names two of them. */
-  function seeded(): { file: string; seeds: string } {
-    const world = today();
-    const file = ownWorld({ ...world, countries: [...world.countries, country('EG', 'Egypt'), country('GB-ENG', 'England')] });
-    const seeds = path.join(path.dirname(file), 'seeds');
-    mkdirSync(seeds);
-    for (const id of ['EG', 'GB-ENG', 'FR']) writeFileSync(path.join(seeds, `${id}.json`), '{}');
-    return { file, seeds };
-  }
-  const clock = (): (() => Date) => {
-    let n = 0;
-    return () => new Date(Date.UTC(2026, 11, 7, 10, n++));
-  };
-  /** A scraper that says its lines and ends when the test lets it. */
-  function fake(lines: readonly string[], code = 0): { run: RunScraper; calls: string[][]; end: () => void } {
-    const calls: string[][] = [];
-    let end = (): void => {};
-    const run: RunScraper = (args, onLine) => new Promise((resolve) => {
-      calls.push([...args]);
-      for (const line of lines) onLine(line);
-      end = () => resolve(code);
-    });
-    return { run, calls, end: () => end() };
-  }
-
-  it('plans a reading: the countries of the file that have a seed, and the ones that have none', () => {
-    const { file, seeds } = seeded();
-    // FR has a seed and is not in the file: it is not read. AA is in the file and has no seed: it stays as it is.
-    expect(refreshPlan(file, seeds)).toEqual({ countries: ['EG', 'GB-ENG'], without: ['AA'] });
-    expect(refreshPlan(path.join(path.dirname(file), 'nowhere.db'), seeds)).toEqual({ error: expect.stringContaining('is not there yet') });
-    // The seeds that come with the scraper name Egypt.
-    expect(refreshPlan(file)).toEqual({ countries: ['EG'], without: ['AA', 'GB-ENG'] });
-  });
-
-  it('never makes a file name out of anything but a country code', () => {
-    const world = today();
-    const file = ownWorld({ ...world, countries: [...world.countries, country('../EG', 'Elsewhere', { iso2: 'EG' }), country('eg', 'Lower case', { iso2: 'EG' })] });
-    const seeds = path.join(path.dirname(file), 'seeds', 'inner');
-    mkdirSync(seeds, { recursive: true });
-    writeFileSync(path.join(path.dirname(seeds), 'EG.json'), '{}');
-    writeFileSync(path.join(seeds, 'eg.json'), '{}');
-    expect(refreshPlan(file, seeds)).toEqual({ countries: [], without: ['../EG', 'AA', 'eg'] });
-  });
-
-  it('asks the scraper for the file and the countries, with every page asked for again', () => {
-    const args = refreshArgs('C:\\data\\world.db', ['EG', 'GB-ENG'], false);
-    expect(args.slice(1)).toEqual(['--db', 'C:\\data\\world.db', 'crawl', 'EG', 'GB-ENG', '--refresh']);
-    expect(args[0]).toBe(path.join(REPO, 'tools', 'scraper', 'world.py'));
-    // The switch for trying the button: the pages on disk, and nothing from the network.
-    expect(refreshArgs('world.db', ['EG'], true).slice(-2)).toEqual(['EG', '--offline']);
-  });
-
-  it('says before any reading which countries one would read', () => {
-    const { file, seeds } = seeded();
-    const reading = refresher(() => file, fake([]).run, { seeds });
-    expect(reading.state()).toEqual({ step: 'idle', countries: ['EG', 'GB-ENG'], without: ['AA'], lines: [], started: null, ended: null, message: null });
-    // Without a file there is nothing to name, and nothing fails.
-    const nowhere = refresher(() => path.join(path.dirname(file), 'nowhere.db'), fake([]).run, { seeds });
-    expect(nowhere.state()).toEqual({ step: 'idle', countries: [], without: [], lines: [], started: null, ended: null, message: null });
-    expect(refresher(() => file, fake([]).run, { seeds, offline: true }).state()).toMatchObject({ step: 'idle', offline: true });
-  });
-
-  it('follows a reading from the press of the button to its end', async () => {
-    const { file, seeds } = seeded();
-    const scraper = fake(['EG: reading the league', 'Snapshot 20261207T101500Z-cccccccc: the database as it is now (C:\\somewhere\\data\\snapshots)']);
-    const reading = refresher(() => file, scraper.run, { seeds, now: clock(), offline: false });
-
-    const started = reading.start();
-    expect(started).toEqual({
-      step: 'running', countries: ['EG', 'GB-ENG'], without: ['AA'], started: '2026-12-07T10:00:00.000Z', ended: null, message: null,
-      lines: ['EG: reading the league', 'Snapshot 20261207T101500Z-cccccccc: the database as it is now (C:\\somewhere\\data\\snapshots)'],
-    });
-    expect(scraper.calls).toEqual([[path.join(REPO, 'tools', 'scraper', 'world.py'), '--db', file, 'crawl', 'EG', 'GB-ENG', '--refresh']]);
-    expect(reading.state().step).toBe('running');
-
-    scraper.end();
-    await reading.settled();
-    expect(reading.state()).toEqual({ ...started, step: 'done', ended: '2026-12-07T10:01:00.000Z' });
-    // The state is kept: a page that is opened again still says how the last reading went.
-    expect(reading.state().step).toBe('done');
-  });
-
-  it('runs one reading at a time, and can be pressed again when one has ended', async () => {
-    const { file, seeds } = seeded();
-    const scraper = fake(['a line']);
-    const reading = refresher(() => file, scraper.run, { seeds, now: clock() });
-    const first = reading.start();
-    expect(reading.start().started).toBe(first.started);
-    expect(scraper.calls).toHaveLength(1);
-    scraper.end();
-    await reading.settled();
-    expect(reading.start().step).toBe('running');
-    expect(scraper.calls).toHaveLength(2);
-    scraper.end();
-    await reading.settled();
-  });
-
-  it('says why a reading stopped: in the scraper\'s own words, or by its exit code', async () => {
-    const { file, seeds } = seeded();
-    const refused = fake(['EG: a page was refused (403)', 'The crawl stopped, and nothing was loaded.'], 3);
-    const one = refresher(() => file, refused.run, { seeds, now: clock() });
-    one.start();
-    refused.end();
-    await one.settled();
-    expect(one.state()).toMatchObject({
-      step: 'failed', message: 'The crawl stopped, and nothing was loaded.', ended: '2026-12-07T10:01:00.000Z',
-      lines: ['EG: a page was refused (403)', 'The crawl stopped, and nothing was loaded.'],
-    });
-
-    const silent = fake([], 3);
-    const two = refresher(() => file, silent.run, { seeds });
-    two.start();
-    silent.end();
-    await two.settled();
-    expect(two.state()).toMatchObject({ step: 'failed', message: 'The crawl stopped, and nothing was loaded. What it had read is kept, so the next reading goes on from there.' });
-
-    const odd = fake(['Traceback'], 1);
-    const three = refresher(() => file, odd.run, { seeds });
-    three.start();
-    odd.end();
-    await three.settled();
-    expect(three.state()).toMatchObject({ step: 'failed', message: 'The scraper ended with code 1, and nothing was loaded.', lines: ['Traceback'] });
-
-    // A scraper that cannot be started at all: Python is not there.
-    const four = refresher(() => file, () => Promise.reject(new Error('The scraper is a Python tool, and "python" was not found.')), { seeds });
-    four.start();
-    await four.settled();
-    expect(four.state()).toMatchObject({ step: 'failed', message: 'The scraper is a Python tool, and "python" was not found.' });
-  });
-
-  it('starts nothing when no country has a seed, or when there is no file', () => {
-    const file = ownWorld(today());
-    const scraper = fake([]);
-    const seeds = path.join(path.dirname(file), 'no-seeds');
-    const reading = refresher(() => file, scraper.run, { seeds, now: clock() });
-    expect(reading.start()).toMatchObject({
-      step: 'failed', countries: [], without: ['AA'],
-      message: 'The scraper has no seed for any country of the world database, so there is nothing it can read again. '
-        + 'A country that came in as a bundle written by hand is brought up to date by loading a newer bundle: npm run scraper -- load <bundle.json>',
-    });
-    const nowhere = refresher(() => path.join(path.dirname(file), 'nowhere.db'), scraper.run, { seeds });
-    expect(nowhere.start()).toMatchObject({ step: 'failed', message: expect.stringContaining('is not there yet') });
-    expect(scraper.calls).toEqual([]);
-  });
-
-  it('keeps the newest lines of a scraper that says many', async () => {
-    const { file, seeds } = seeded();
-    const many = Array.from({ length: 55 }, (_, i) => `page ${i + 1}`);
-    const scraper = fake(many);
-    const reading = refresher(() => file, scraper.run, { seeds });
-    expect(reading.start().lines).toEqual(many.slice(-40));
-    scraper.end();
-    await reading.settled();
-    expect(reading.state().lines).toEqual(many.slice(-40));
   });
 });

@@ -20,6 +20,7 @@ import { bracketHref, builderHref, competitionHref, importHref, kitsHref, nation
 import { DeletedList, type DeletionsUi } from './Delete.tsx';
 import { ExportLimits } from './Limits.tsx';
 import { ProjectMenu, type ProjectUi } from './ProjectMenu.tsx';
+import { ReadingStrip, type ScraperUi } from './Reading.tsx';
 import { SimplifierList } from './Simplify.tsx';
 
 export interface NavTargets {
@@ -521,10 +522,12 @@ const NAV: readonly { screen: Screen; label: string }[] = [
   { screen: 'kits', label: 'Kits' },
 ];
 
-export function Shell({ ws, screen, nav, exportUi, simplifier, deletions, projectUi, children }: {
+export function Shell({ ws, screen, nav, exportUi, simplifier, deletions, projectUi, scraper, children }: {
   ws: Workspace; screen: Screen; nav: NavTargets; exportUi: ExportUi; simplifier?: SimplifierUi | undefined; deletions?: DeletionsUi | undefined;
   /** Starting the project over and opening a project file. Without it the top bar has no Project button. */
   projectUi?: ProjectUi | undefined;
+  /** The scraper's readings: a strip under the top bar follows one from every screen. */
+  scraper?: ScraperUi | undefined;
   children: ReactNode;
 }): ReactNode {
   const href = (s: Screen): string => {
@@ -554,6 +557,7 @@ export function Shell({ ws, screen, nav, exportUi, simplifier, deletions, projec
           <Export ws={ws} ui={exportUi} />
         </div>
       </header>
+      {scraper && <ReadingStrip scraper={scraper} />}
       {children}
       <footer className="footbar">
         <span>{yours(exportUi) === null ? 'Stock FC 27 data, nothing added' : `Stock FC 27 data and ${yours(exportUi)} of yours (not written anywhere until you export)`}</span>

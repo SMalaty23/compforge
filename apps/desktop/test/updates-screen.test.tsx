@@ -17,7 +17,8 @@ import { NO_WORLD } from '../src/ui/Import.tsx';
 import { whenText } from '../src/ui/Simplify.tsx';
 import { againstWords, checkWords, NO_UPDATES, planWords, RowsView, takenWords, UpdatesPanel, type UpdatesUi } from '../src/ui/Updates.tsx';
 import type { Ctx } from '../src/model/context.ts';
-import { NO_REFRESH, type RefreshState, type Snapshots } from '../src/workspace/world.ts';
+import { NO_SCRAPER, type ScraperUi } from '../src/ui/Reading.tsx';
+import { crawlPages, NO_OFFER, NO_READING, pagesWords, type ReadingOffer, type ReadingState, type Snapshots } from '../src/workspace/world.ts';
 import { clubWorkspace } from './helpers.ts';
 import { visibleText } from './render.ts';
 import { at, FIRST, readingAfter, readingBefore, teamOf, twoLeagues } from './update-helpers.ts';
@@ -71,7 +72,11 @@ function screen(hash: string, state: ProjectState, world: WorldData, snapshots: 
   );
 }
 
-const refresh = (more: Partial<RefreshState>): RefreshState => ({ ...NO_REFRESH, ...more });
+/** The scraper as the app hands it: a reading's state, what the buttons would read, and a start that does nothing here. */
+const scraper = (state: Partial<ReadingState> = {}, more: Partial<ScraperUi> = {}, offer: Partial<ReadingOffer> = {}): ScraperUi => ({
+  ...NO_SCRAPER, onStart: () => {}, onStop: () => {}, state: { ...NO_READING, ...state },
+  offer: { ...NO_OFFER, update: { countries: ['EG'], without: [] }, ...offer }, now: () => new Date('2026-12-07T10:16:00.000Z'), ...more,
+});
 /** The project that says it was built from the first reading, and the earlier reading as the app has read it. */
 const named = withReading(twoLeagues(), A);
 const readings = new Map<string, WorldData | { error: string }>([[A, readingBefore()]]);
@@ -266,36 +271,42 @@ describe('which reading the list is set against', () => {
 
 describe('"Check for updates"', () => {
   const idle = (more: Partial<UpdatesUi> = {}): string => panel(named, readingAfter(), KEPT, { readings, tools, ...more });
+  const cost = `From Wikipedia: Egypt again, every page asked for again: ${pagesWords(crawlPages(readingAfter(), ['EG']))}.`;
 
-  it('says what a reading would read before it is pressed, and that nothing is fetched until then', () => {
-    const html = idle({ onCheck: () => {}, refresh: refresh({ countries: ['EG'] }) });
+  it('says what a reading fetches and how long it takes before it is pressed, and that nothing is fetched until then', () => {
+    expect(cost).toMatch(/^From Wikipedia: Egypt again, every page asked for again: about \d+ pages, one every 3 seconds: (a few seconds|about (a|\d+) minutes?)\.$/);
+    const html = idle({ scraper: scraper() });
     expect(html).toContain('<button type="button" class="imp-btn is-primary">Check for updates</button>');
-    expect(visibleText(html)).toContain('Check for updates Has the scraper read Egypt again from Wikipedia, one page every three seconds, so it takes a few minutes. Nothing is fetched unless you press it.');
+    expect(visibleText(html)).toContain(`Check for updates ${cost} Nothing is fetched unless you press it.`);
   });
 
-  it('names no country when it knows none', () => {
-    expect(visibleText(idle({ onCheck: () => {} }))).toContain('Check for updates Has the scraper read the countries of the world database again. Nothing is fetched unless you press it.');
-  });
-
-  it('cannot be pressed where the app cannot start a reading, and says why', () => {
-    const html = idle({ cannot: 'This window cannot run the scraper yet.' });
+  it('cannot be pressed when no country has a seed, nor where the app cannot start the scraper, and says why', () => {
+    const none = idle({ scraper: scraper({}, {}, { update: { countries: [], without: [] } }) });
+    expect(none).toContain('<button type="button" class="imp-btn is-primary" disabled="">Check for updates</button>');
+    expect(visibleText(none)).toContain('No country of the world database has a seed yet. Read a country first: "Read a country" on the left.');
+    const html = idle({ scraper: scraper({}, { onStart: null, cannot: 'This window cannot run the scraper yet.' }) });
     expect(html).toContain('<button type="button" class="imp-btn is-primary" disabled="">Check for updates</button>');
     expect(visibleText(html)).toContain('Check for updates This window cannot run the scraper yet.');
   });
 
   it('says when the pages on this PC are read and the network is asked for nothing', () => {
-    const text = visibleText(idle({ onCheck: () => {}, refresh: refresh({ countries: ['EG'], offline: true }) }));
-    expect(text).toContain('Has the scraper read Egypt again from the pages kept on this PC: the network is asked for nothing (COMPFORGE_REFRESH_OFFLINE is set). Nothing is fetched unless you press it.');
+    const text = visibleText(idle({ scraper: scraper({}, {}, { offline: true }) }));
+    expect(text).toContain('From the pages kept on this PC (COMPFORGE_REFRESH_OFFLINE is set), not from Wikipedia: Egypt again, every page asked for again');
+    expect(text).not.toContain('Nothing is fetched unless you press it.');
   });
 
-  it('follows a reading that is running, with the scraper\'s newest lines', () => {
+  it('follows a reading that is running: how far it is, and the scraper\'s newest lines', () => {
     const lines = ['one', 'two', 'three', 'four', 'five'];
-    const html = idle({ onCheck: () => {}, refresh: refresh({ step: 'running', countries: ['EG'], started: '2026-12-07T10:15:00.000Z', lines }) });
+    const running = scraper({
+      kind: 'update', step: 'running', what: 'Egypt again', countries: ['EG'], started: '2026-12-07T10:15:00.000Z', lines,
+      progress: { done: 12, total: null, item: 'Al Ahly SC', unit: 'pages' },
+    });
+    const html = idle({ scraper: running });
     expect(html).toContain('<button type="button" class="imp-btn is-primary" disabled="">Reading...</button>');
     const text = visibleText(html);
-    expect(text).toContain('The scraper is reading Egypt again from Wikipedia, one page every three seconds, so it takes a few minutes. You can leave this screen: the reading goes on.');
-    expect(html).toMatch(/<div class="upd-read-state" role="status"><span>Started <!-- -->[^<]+<!-- -->\.<\/span><pre class="upd-lines">two\nthree\nfour\nfive<\/pre><\/div>/);
-    expect(text).toContain(`Started ${whenText('2026-12-07T10:15:00.000Z')}.`);
+    expect(text).toContain('12 pages read · last: Al Ahly SC Stop');
+    expect(text).toContain(`Started ${whenText('2026-12-07T10:15:00.000Z')}. You can leave this screen: the reading goes on, and the bar under the top bar follows it.`);
+    expect(html).toContain('<pre class="read-lines">three\nfour\nfive</pre>');
   });
 
   it('says how a reading ended, in the scraper\'s own words', () => {
@@ -303,28 +314,37 @@ describe('"Check for updates"', () => {
       'Egypt: 31 pages, 0 asked for', 'Kept the database as it was before this reading: snapshot 20261201T100000Z-aaaaaaaa',
       'Snapshot 20261207T100000Z-bbbbbbbb: the database as it is now (C:\\somewhere\\data\\snapshots)',
     ];
-    const text = visibleText(idle({ onCheck: () => {}, refresh: refresh({ step: 'done', countries: ['EG'], started: '2026-12-07T10:15:00.000Z', ended: '2026-12-07T10:21:00.000Z', lines }) }));
-    expect(text).toContain(`Read again ${whenText('2026-12-07T10:21:00.000Z')}: Egypt. Kept the database as it was before this reading: snapshot 20261201T100000Z-aaaaaaaa `
+    const done = { kind: 'update' as const, step: 'done' as const, what: 'Egypt again', countries: ['EG'], started: '2026-12-07T10:15:00.000Z', ended: '2026-12-07T10:21:00.000Z' };
+    const text = visibleText(idle({ scraper: scraper({ ...done, lines }) }));
+    expect(text).toContain(`Read ${whenText('2026-12-07T10:21:00.000Z')}: Egypt again. Kept the database as it was before this reading: snapshot 20261201T100000Z-aaaaaaaa `
       + 'Snapshot 20261207T100000Z-bbbbbbbb: the database as it is now (C:\\somewhere\\data\\snapshots)');
     expect(text).not.toContain('31 pages');
     // A reading that found nothing new says so the same way.
-    const same = visibleText(idle({ onCheck: () => {}, refresh: refresh({ step: 'done', countries: ['EG'], ended: '2026-12-07T10:21:00.000Z', lines: ['a line', 'Nothing changed in what the database says about the world: it is as snapshot X has it.'] }) }));
+    const same = visibleText(idle({ scraper: scraper({ ...done, lines: ['a line', 'Nothing changed in what the database says about the world: it is as snapshot X has it.'] }) }));
     expect(same).toContain('Nothing changed in what the database says about the world: it is as snapshot X has it.');
     expect(same).not.toContain('a line');
   });
 
-  it('says why a reading stopped, and that the world database is as it was', () => {
-    const html = idle({ onCheck: () => {}, refresh: refresh({ step: 'failed', countries: ['EG'], message: 'The crawl stopped, and nothing was loaded.', lines: ['403 for a page', 'The crawl stopped, and nothing was loaded.'] }) });
-    expect(html).toContain('<p class="imp-note is-warn" role="alert">The reading stopped, and the world database is as it was. <!-- -->The crawl stopped, and nothing was loaded.</p>');
+  it('says why a reading stopped, and can be pressed again', () => {
+    const html = idle({
+      scraper: scraper({ kind: 'update', step: 'failed', what: 'Egypt again', countries: ['EG'], started: '2026-12-07T10:15:00.000Z', message: 'The crawl stopped, and nothing was loaded.', lines: ['403 for a page', 'The crawl stopped, and nothing was loaded.'] }),
+    });
+    expect(visibleText(html)).toContain('The reading stopped: Egypt again. The crawl stopped, and nothing was loaded.');
+    expect(html).toContain('role="alert"');
     expect(visibleText(html)).toContain('What the scraper said 403 for a page The crawl stopped, and nothing was loaded.');
-    // It can be pressed again.
     expect(html).toContain('<button type="button" class="imp-btn is-primary">Check for updates</button>');
+  });
+
+  it('waits while the scraper reads something else', () => {
+    const html = idle({ scraper: scraper({ kind: 'national', step: 'running', what: 'the men\'s national teams', countries: [], started: '2026-12-07T10:15:00.000Z' }) });
+    expect(html).toContain('<button type="button" class="imp-btn is-primary" disabled="">Check for updates</button>');
+    expect(visibleText(html)).toContain('Waits: the scraper is reading the men\'s national teams. One reading runs at a time.');
   });
 
   it('names the countries a reading leaves as they are, and why a reading could not be started', () => {
     const world: WorldData = { ...readingAfter(), countries: [...readingAfter().countries, { ...readingAfter().countries[0]!, id: 'ZZ', name: 'Nowhere' }] };
-    const text = visibleText(panel(named, world, KEPT, { readings, tools, onCheck: () => {}, error: 'The dev server did not answer.', refresh: refresh({ countries: ['EG'], without: ['ZZ'] }) }));
-    expect(text).toContain('Not read again: Nowhere. The scraper has no seed for it; a country that came in as a bundle written by hand is brought up to date by loading a newer bundle.');
+    const text = visibleText(panel(named, world, KEPT, { readings, tools, scraper: scraper({}, { error: 'The dev server did not answer.' }, { update: { countries: ['EG'], without: ['ZZ'] } }) }));
+    expect(text).toContain('Not read again: Nowhere. The scraper has no seed for it: it came in as a bundle written by hand, and a newer bundle is loaded with "Load a bundle file" on the left. Or read it from Wikipedia with "Read a country".');
     expect(text).toContain('The dev server did not answer.');
   });
 });
@@ -477,7 +497,7 @@ describe('the rows a change touches, on the screen', () => {
 
 describe('a project with nothing an update could change', () => {
   it('says so, and still has the button', () => {
-    const html = panel(EMPTY_PROJECT, readingAfter(), KEPT, { onCheck: () => {}, refresh: refresh({ countries: ['EG'] }), tools });
+    const html = panel(EMPTY_PROJECT, readingAfter(), KEPT, { scraper: scraper(), tools });
     const text = visibleText(html);
     expect(text).toContain('Your project has no league that was imported from the world database, so there is nothing an update could change. A league is imported below, under its country.');
     expect(html).toContain('<button type="button" class="imp-btn is-primary">Check for updates</button>');

@@ -17,7 +17,9 @@ import { builderHref, importHref, parseHash, worldHref } from '../src/router.ts'
 import { BuilderScreen } from '../src/ui/Builder.tsx';
 import { draftLines, NO_WORLD, type WorldState, type WorldUi } from '../src/ui/Import.tsx';
 import type { SquadsUi } from '../src/ui/NationBuild.tsx';
+import { NO_SCRAPER, type ScraperUi } from '../src/ui/Reading.tsx';
 import type { Workspace } from '../src/workspace/load.ts';
+import { NO_OFFER, NO_READING, type FoundLeagues, type ReadingOffer, type ReadingState } from '../src/workspace/world.ts';
 import { clubWorkspace, stockCtx, stockWorkspace } from './helpers.ts';
 import { workingCtx } from './project-helpers.ts';
 import { visibleText } from './render.ts';
@@ -44,10 +46,15 @@ describe('Import screen', () => {
     const page = html('#/import');
     expect(page).toMatch(new RegExp(`href="#/import/AA" class="side-nation is-selected"[^>]*><span class="side-nation-name">${nation.name}</span><span class="side-nation-tag">2 comps<`));
     expect(page).toMatch(/href="#\/import\/EG" class="side-nation is-empty"><span class="side-nation-name">Egypt<\/span><span class="side-nation-tag">build it</);
-    expect(page).toMatch(/href="#\/import\/ZZ" class="side-nation is-empty"><span class="side-nation-name">Nowhere<\/span><span class="side-nation-tag">not in the game</);
+    // A country the file has no competition of has nothing to import: it is not listed (since the men's national teams
+    // are read, that is most countries of the file). It can still be opened by its address, and is listed then.
+    expect(page).not.toContain('href="#/import/ZZ" class="side-nation');
+    expect(html('#/import/ZZ')).toMatch(/href="#\/import\/ZZ" class="side-nation is-selected is-empty"[^>]*><span class="side-nation-name">Nowhere<\/span><span class="side-nation-tag">not in the game</);
+    // Any country the scraper knows is read from "Read a country".
+    expect(page).toContain('<a class="imp-btn is-quiet" href="#/import/read">+ Read a country</a>');
     const words = text('#/import');
     expect(words).toContain('world.db');
-    expect(words).toContain('3 countries · 2 leagues · 6 clubs');
+    expect(words).toContain('2 countries · 2 leagues · 6 clubs');
     expect(words).toContain('1 in the game · 1 to review · 4 not in the game');
     // The whole path is there for whoever wants it.
     expect(page).toContain('title="C:\\somewhere\\data\\world.db"');
@@ -105,16 +112,16 @@ describe('Import screen', () => {
   it('says where reading the file stands', () => {
     expect(text('#/import', { step: 'idle' })).toContain('Reading the world database...');
     expect(text('#/import', { step: 'loading' })).toContain('Reading the world database...');
-    const none = text('#/import', { step: 'done', load: { state: 'none', file: FILE, message: `${FILE} is not there yet. Fill it first: npm run scraper -- crawl EG (or npm run scraper -- load <bundle.json>)` } });
-    expect(none).toContain('No world database yet.');
-    expect(none).toContain('is not there yet. Fill it first: npm run scraper -- crawl EG (or npm run scraper -- load <bundle.json>)');
-    expect(none).toContain('Nothing is fetched from this screen');
-    expect(none).toContain('Look again');
+    // No file yet: the screen is the scraper's "Read a country" page, which fills it (Samer, 9 Dec 2026: on buttons).
+    const none = text('#/import', { step: 'done', load: { state: 'none', file: FILE, message: `${FILE} is not there yet: nothing has been read from the real world into it.` } });
+    expect(none).toContain('Read a country Its leagues, clubs and crests, from Wikipedia into the world database');
+    expect(none).toContain('is not there yet: nothing has been read from the real world into it. Pick a country below to read its leagues from Wikipedia. Look again');
+    expect(none).not.toContain('npm');
     const failed = text('#/import', { step: 'failed', message: 'dev server: 500' });
     expect(failed).toContain('The world database could not be read.');
     expect(failed).toContain('dev server: 500');
     const empty = text('#/import', { step: 'done', load: { state: 'ready', file: FILE, world: { countries: [], competitions: [], clubs: [] } } });
-    expect(empty).toContain('The world database is empty.');
+    expect(empty).toContain(`${FILE} is there, but nothing has been loaded into it yet. Pick a country below to read its leagues from Wikipedia.`);
     // Without a world handed in (a test, a screen that has not asked yet) it waits.
     expect(visibleText(renderToString(<Screens ws={ws} ctx={ctx} route={parseHash('#/import')} memory={{ world: null, competition: null }} />))).toContain('Reading the world database...');
   });
@@ -538,5 +545,88 @@ describe('Import screen: making the clubs the game does not have', () => {
     // Four places and four clubs: the validator has nothing against the table, and the board shows the league with its clubs.
     expect(words).not.toMatch(/Error C1336\/S1\/G1 has 4 places/);
     expect(words).toContain('4 clubs in the database');
+  });
+});
+
+describe('reading the real world from the Import screen', () => {
+  // Samer, 9 Dec 2026: the scraper "NEEDS TO BE APART OF COMPFORGE", its buttons "Where each is used", and a country
+  // with no seed "Found, I confirm".
+  const offer: ReadingOffer = {
+    ...NO_OFFER, update: { countries: [], without: ['AA'] }, nationalTeams: 212,
+    countries: [
+      { id: 'AA', name: nation.name, confederation: null, seed: null, leagues: [] },
+      { id: 'EG', name: 'Egypt', confederation: 'CAF', seed: 'tools', leagues: ['Egyptian Premier League'] },
+      { id: 'SA', name: 'Saudi Arabia', confederation: 'AFC', seed: null, leagues: [] },
+    ],
+    crests: { AA: { clubs: 3, looked: 0, found: 0 } },
+  };
+  const scraper = (state: Partial<ReadingState> = {}): ScraperUi => ({ ...NO_SCRAPER, onStart: () => {}, onStop: () => {}, onLoad: () => {}, offer, state: { ...NO_READING, ...state } });
+  const found: FoundLeagues = {
+    country: 'SA', name: 'Saudi Arabia', confederation: 'AFC', list: 'List of top-division football clubs in AFC countries', section: 'Saudi Arabia', notes: [],
+    leagues: [
+      { article: 'Saudi Pro League', name: 'Saudi Pro League', tier: 1, tierSaid: true, clubs: 18, via: 'list' },
+      { article: 'Saudi First Division League', name: 'Saudi First Division League', tier: 2, tierSaid: false, clubs: 18, via: 'below' },
+    ],
+  };
+
+  it('has "Read a country", loading a bundle and the readings kept in the sidebar', () => {
+    const page = html('#/import', ready, { scraper: scraper() });
+    expect(page).toContain('<a class="imp-btn is-quiet" href="#/import/read">+ Read a country</a>');
+    expect(visibleText(page)).toContain('Load a bundle file...');
+  });
+
+  it('lists every country the scraper knows, to pick one', () => {
+    const words = text('#/import/read', ready, { scraper: scraper() });
+    expect(words).toContain('Read a country Its leagues, clubs and crests, from Wikipedia into the world database');
+    // Read: the file has a league of it. A country with no confederation is tagged with its code.
+    expect(words).toContain(`${nation.name} read · AA`);
+    expect(words).toContain('Egypt read · seed · CAF');
+    expect(words).toContain('Saudi Arabia AFC');
+    expect(html('#/import/read', ready, { scraper: scraper() })).toContain('href="#/import/read/SA"');
+  });
+
+  it('finds a country\'s leagues on Wikipedia first, and reads nothing until one is ticked', () => {
+    const page = html('#/import/read/SA', ready, { scraper: scraper() });
+    const words = visibleText(page);
+    expect(words).toContain('Saudi Arabia: its leagues from Wikipedia');
+    expect(page).toContain('<button type="button" class="imp-btn">Find its leagues on Wikipedia</button>');
+    expect(words).toContain('From Wikipedia: the list of the top-division clubs of AFC (one page for all its countries, kept on this PC after the first time), then the article of its top league and of each league below it: about 4 pages, one every 3 seconds: a few seconds. Nothing is fetched unless you press it.');
+    expect(page).toContain('<button type="button" class="imp-btn is-primary" disabled="">Read Saudi Arabia: 0 leagues, then its clubs&#x27; crests</button>');
+    expect(words).toContain('Tick a league to read, or type its article.');
+    expect(words).not.toContain('npm');
+  });
+
+  it('offers what it found: the top league ticked, the ones below to tick, and another to type', () => {
+    const page = html('#/import/read/SA', ready, { scraper: scraper({ kind: 'find', step: 'done', what: 'Saudi Arabia\'s leagues on Wikipedia', countries: ['SA'], started: '2026-12-09T10:00:00.000Z', ended: '2026-12-09T10:00:12.000Z', found }) });
+    const words = visibleText(page);
+    expect(words).toContain('Found 2 leagues: tick the ones to read.');
+    expect(words).toContain('Saudi Pro League · level 1 · 18 clubs · the top league, by Wikipedia\'s list of its confederation · its article');
+    expect(words).toContain('Saudi First Division League · level 2 (its article does not say it) · 18 clubs · the league below, by its article · its article');
+    expect(page.match(/<input type="checkbox" checked=""\/>/g)).toHaveLength(1);
+    expect(page).toContain('href="https://en.wikipedia.org/wiki/Saudi_Pro_League"');
+    expect(page).toContain('placeholder="Another league&#x27;s article on Wikipedia, e.g. Saudi First Division League"');
+    // 18 clubs: the league's three pages and a page for each club, then a crest for each.
+    expect(page).toContain('<button type="button" class="imp-btn is-primary">Read Saudi Arabia: 1 league, then its clubs&#x27; crests</button>');
+    expect(words).toContain('From Wikipedia: each league\'s article, its season that is on and the one before, every club\'s page, then each club\'s crest: about 43 pages, one every 3 seconds: about 2 minutes.');
+  });
+
+  it('reads a country that has a seed by it', () => {
+    const words = text('#/import/read/EG', ready, { scraper: scraper() });
+    expect(words).toContain('Its seed names Egyptian Premier League (it comes with CompForge).');
+    expect(words).toContain('Find its leagues on Wikipedia again');
+    expect(words).toContain('Read Egypt: 1 league, then its clubs\' crests');
+  });
+
+  it('says when it is done where to see what was read', () => {
+    const page = html('#/import/read/EG', ready, { scraper: scraper({ kind: 'country', step: 'done', what: 'Egypt\'s leagues, then its clubs\' crests', countries: ['EG'], started: '2026-12-09T10:00:00.000Z', ended: '2026-12-09T10:03:00.000Z' }) });
+    expect(page).toContain('<a href="#/import/EG">Open <!-- -->Egypt</a>');
+    expect(visibleText(page)).toContain('Open Egypt to see what was read and import its leagues.');
+  });
+
+  it('reads a country of the file again, and its clubs\' crests, from its own page', () => {
+    const words = text('#/import/AA', ready, { scraper: scraper() });
+    expect(words).toContain(`From Wikipedia: read ${nation.name} again, and its clubs' crests (0 of 3 with a crest)`);
+    expect(words).toContain(`${nation.name} has no seed: it came in as a bundle written by hand. Read it from Wikipedia to give it one.`);
+    expect(words).toContain('Read its clubs\' crests From Wikipedia: the crest at the top of each club\'s page, 3 clubs: about 4 pages, one every 3 seconds: a few seconds. A crest goes into the kit library only when you press "Use it as its crest" on the Kits screen.');
   });
 });

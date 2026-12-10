@@ -21,6 +21,8 @@ import {
 import { buildWorking, type Working } from '../src/project/working.ts';
 import { nationalHref, parseHash } from '../src/router.ts';
 import type { WorldUi } from '../src/ui/Import.tsx';
+import { NO_SCRAPER, type ScraperUi } from '../src/ui/Reading.tsx';
+import { NO_OFFER, NO_READING, type OfferedCountry, type ReadingState } from '../src/workspace/world.ts';
 import { clubWorkspace } from './helpers.ts';
 import { visibleText } from './render.ts';
 
@@ -249,5 +251,76 @@ describe('the National teams screen', () => {
 
   it('is in the top nav', () => {
     expect(page('#/national')).toMatch(/National teams/);
+  });
+});
+
+describe('reading the national teams from the screen', () => {
+  // Samer, 9 Dec 2026: the scraper "NEEDS TO BE APART OF COMPFORGE", its buttons "Where each is used".
+  const offer = {
+    ...NO_OFFER, nationalTeams: 212,
+    countries: [
+      { id: 'SN', name: 'Senegal', confederation: 'CAF', seed: null, leagues: [] }, { id: 'NG', name: 'Nigeria', confederation: 'CAF', seed: null, leagues: [] },
+      { id: 'CM', name: 'Cameroon', confederation: 'CAF', seed: null, leagues: [] }, { id: 'KW', name: 'Kuwait', confederation: 'AFC', seed: null, leagues: [] },
+    ] satisfies OfferedCountry[],
+  };
+  const scraper = (state: Partial<ReadingState> = {}): ScraperUi => ({ ...NO_SCRAPER, onStart: () => {}, onStop: () => {}, offer, state: { ...NO_READING, ...state } });
+  function page(hash: string, data: WorldData | null, sc: ScraperUi = scraper()): { html: string; text: string } {
+    const { working, ctx } = at(EMPTY_PROJECT);
+    const ui: WorldUi = {
+      state: data === null ? { step: 'done', load: { state: 'none', file: 'world.db', message: 'world.db is not there yet: nothing has been read from the real world into it.' } } : { step: 'done', load: { state: 'ready', file: 'world.db', world: data } },
+      busy: null, error: null, onReload: () => {}, onDecide: () => {}, scraper: sc,
+    };
+    const html = renderToString(
+      <Screens ws={base} ctx={ctx} route={parseHash(hash)} memory={{ world: null, competition: null }} world={ui} scraper={sc} project={{ state: EMPTY_PROJECT, working, onChange: () => {}, phase: { step: 'idle' }, onExport: () => {} }} />,
+    );
+    return { html, text: visibleText(html) };
+  }
+
+  it('reads them on a button that says what it fetches and how long it takes, with no command to type', () => {
+    for (const data of [null, { countries: [], competitions: [], clubs: [] }]) {
+      const { html, text } = page(nationalHref('conf:CAF'), data);
+      expect(html).toContain('<button type="button" class="imp-btn is-primary">Read the men&#x27;s national teams</button>');
+      expect(text).toContain('From Wikipedia: the articles of 212 men\'s national teams with their players and badges: about 420 pages, one every 3 seconds: about 21 minutes. Nothing is fetched unless you press it.');
+      expect(text).not.toContain('npm');
+    }
+  });
+
+  it('reads them again: all of them, the group on screen, or one nation\'s', () => {
+    const { text } = page(nationalHref('conf:CAF', SENEGAL), world);
+    expect(text).toContain('The world database has 4 men\'s national teams read from Wikipedia, 4 of them with the players called up last.');
+    expect(text).toContain('Read CAF (Africa)\'s again From Wikipedia: the articles of 3 men\'s national teams with their players and badges, every page asked for again: about 6 pages, one every 3 seconds: a few seconds.');
+    expect(text).toContain('Read all 212 again From Wikipedia: the articles of 212 men\'s national teams with their players and badges, every page asked for again: about 420 pages');
+    // A nation whose team has not been read has a button of its own; one the scraper knows no code for has none.
+    const algeria = [...at(EMPTY_PROJECT).ctx.nations.values()].find((n) => n.name === 'Algeria')!.id;
+    const withAlgeria = scraper();
+    withAlgeria.offer = { ...offer, countries: [...offer.countries, { id: 'DZ', name: 'Algeria', confederation: 'CAF', seed: null, leagues: [] }] };
+    expect(page(nationalHref('conf:CAF', algeria), world, withAlgeria).text).toContain(
+      'Algeria: make its national team The world database has no article of Algeria\'s national team: the nation\'s best players of the game stand in, when it has enough. '
+      + 'Read its team from Wikipedia From Wikipedia: the articles of 1 men\'s national team with their players and badges: about 2 pages, one every 3 seconds: a few seconds.',
+    );
+    expect(page(nationalHref('conf:CAF', algeria), world).text).not.toContain('Read its team from Wikipedia');
+  });
+
+  it('shows how far a reading is, on the screen and in the strip under the top bar, and waits for the one that runs', () => {
+    const running = scraper({
+      kind: 'national', step: 'running', what: 'the men\'s national teams', countries: [], started: '2026-12-09T10:00:00.000Z', from: nationalHref('conf:CAF'),
+      progress: { done: 45, total: 212, item: 'Ghana', unit: 'teams' },
+    });
+    const { html, text } = page(nationalHref('conf:CAF'), { countries: [], competitions: [], clubs: [] }, { ...running, now: () => new Date('2026-12-09T10:04:30.000Z') });
+    expect(html).toContain('<button type="button" class="imp-btn is-primary" disabled="">Reading...</button>');
+    expect(text).toContain('45 of 212 teams · last: Ghana · about 17 minutes left Stop');
+    // The strip under the top bar, on every screen.
+    expect(text).toContain('Reading the men\'s national teams · 45 of 212 teams · last: Ghana · about 17 minutes left Open Stop');
+    expect(page('#/world/UEFA/ENGL', null, { ...running, now: () => new Date('2026-12-09T10:04:30.000Z') }).text).toContain('Reading the men\'s national teams · 45 of 212 teams');
+    expect(html).toContain(`<a href="${nationalHref('conf:CAF')}">Open</a>`);
+  });
+
+  it('says what came of it in the strip, until it is put away', () => {
+    const done = scraper({ kind: 'national', step: 'done', what: 'the men\'s national teams', countries: [], started: '2026-12-09T10:00:00.000Z', ended: '2026-12-09T10:20:00.000Z' });
+    expect(page('#/world/UEFA/ENGL', null, done).text).toContain('Read the men\'s national teams ·');
+    const failed = scraper({ kind: 'national', step: 'failed', stopped: true, what: 'the men\'s national teams', countries: [], started: '2026-12-09T10:00:00.000Z', message: 'Stopped. The pages read so far are kept.' });
+    expect(page('#/world/UEFA/ENGL', null, failed).text).toContain('Stopped: the men\'s national teams · Stopped. The pages read so far are kept.');
+    // Nothing read yet: no strip.
+    expect(page('#/world/UEFA/ENGL', null).html).not.toContain('read-strip');
   });
 });

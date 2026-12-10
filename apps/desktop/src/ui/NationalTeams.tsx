@@ -17,13 +17,15 @@ import type { Ctx } from '../model/context.ts';
 import { plural } from '../model/format.ts';
 import type { GroupDesign, ProjectState } from '../project/design.ts';
 import {
-  allGroups, groupSummary, makeNationalTeam, makeNationalTeams, nationNameOf, nationRows, nextGroupId, planNationalTeam, remakeNationalTeam, unmakeNationalTeam, withGroup,
+  allGroups, groupSummary, makeNationalTeam, makeNationalTeams, nationNameOf, nationRows, nextGroupId, planNationalTeam, remakeNationalTeam, scraperCodesOf, unmakeNationalTeam, withGroup,
   withoutGroup, type NationRow,
 } from '../project/national.ts';
 import type { Working } from '../project/working.ts';
 import { kitsHref, nationalHref } from '../router.ts';
+import { PAGES_A_NATIONAL_TEAM, pagesWords } from '../workspace/world.ts';
 import type { WorldUi } from './Import.tsx';
 import type { SquadsUi } from './NationBuild.tsx';
+import { NO_SCRAPER, ReadButton, type ScraperUi } from './Reading.tsx';
 
 export interface NationalProject {
   state: ProjectState;
@@ -69,11 +71,11 @@ export function NationalTeamsScreen({ ctx, world, group: groupId, nation, projec
           <h1>{group.name}</h1>
           <span className="page-sub">{groupSummary(rows)}</span>
         </header>
-        <WorldNote world={world} data={data} />
+        <WorldNote ctx={ctx} world={world} data={data} group={group} />
         {project && group.id.startsWith('g') && <GroupEditor ctx={ctx} group={group as GroupDesign} project={project} />}
         {project && <MakeGroup ctx={ctx} rows={rows} data={data} project={project} />}
         <NationList rows={rows} group={group} open={open?.nation ?? null} />
-        {open && <NationPanel ctx={ctx} row={open} data={data} project={project} group={group} key={open.nation} />}
+        {open && <NationPanel ctx={ctx} row={open} data={data} project={project} group={group} scraper={world.scraper ?? NO_SCRAPER} key={open.nation} />}
       </main>
     </div>
   );
@@ -100,26 +102,57 @@ function Groups({ ctx, groups, selected, state, onNew }: { ctx: Ctx; groups: Nat
   );
 }
 
-function WorldNote({ world, data }: { world: WorldUi; data: WorldData | null }): ReactNode {
+/** What reading these national teams costs, in words. */
+const nationalCost = (teams: number, again: boolean): string =>
+  `From Wikipedia: the articles of ${plural(teams, "men's national team")} with their players and badges${again ? ', every page asked for again' : ''}: ${pagesWords(teams * PAGES_A_NATIONAL_TEAM)}.`;
+
+/**
+ * What the world database has of the men's national teams, and the scraper's buttons to read them (Samer, 9 Dec 2026:
+ * the scraper "NEEDS TO BE APART OF COMPFORGE"). All of them, or again: all, or the group's on screen.
+ */
+function WorldNote({ ctx, world, data, group }: { ctx: Ctx; world: WorldUi; data: WorldData | null; group: NationGroup }): ReactNode {
+  const scraper = world.scraper ?? NO_SCRAPER;
+  const seedTeams = scraper.offer.nationalTeams;
+  const all = seedTeams > 0 ? seedTeams : 212;
+  const readAll = (again: boolean, label: string, primary: boolean): ReactNode => (
+    <ReadButton scraper={scraper} ask={{ kind: 'national', countries: 'all', again }} label={label} primary={primary} cost={nationalCost(all, again)} />
+  );
   if (world.state.step === 'loading') return <p className="imp-note">Reading the world database...</p>;
   if (world.state.step === 'failed') return <p className="imp-note is-warn">The world database could not be read: {world.state.message}</p>;
-  if (world.state.step === 'done' && world.state.load.state === 'none') return <p className="imp-note is-warn">{world.state.load.message}</p>;
+  if (world.state.step === 'done' && world.state.load.state === 'none') {
+    return (
+      <section className="imp-plan nat-read" aria-label="Read the national teams">
+        <p className="imp-note is-warn">{world.state.load.message}</p>
+        {readAll(false, "Read the men's national teams", true)}
+      </section>
+    );
+  }
   if (data === null) return null;
   const teams = data.nationalTeams ?? [];
   if (teams.length === 0) {
     return (
-      <p className="imp-note is-warn">
-        The world database has no national team yet. The scraper reads them from Wikipedia: <code>npm run scraper -- national all</code> (every men&apos;s team
-        of the seed, one page every three seconds, about 20 minutes), then <button type="button" className="more" onClick={world.onReload}>Read it again</button>.
-      </p>
+      <section className="imp-plan nat-read" aria-label="Read the national teams">
+        <p>The world database has no national team yet. The scraper reads every men&apos;s national team from its Wikipedia article: the players called up last, its FIFA ranking, its captain, the colours of its first kit and its badge.</p>
+        {readAll(false, "Read the men's national teams", true)}
+      </section>
     );
   }
   const listed = teams.filter((t) => t.squad.some((p) => p.called === 'current')).length;
+  const codes = scraperCodesOf(ctx, scraper.offer.countries, group.nations);
   return (
-    <p className="imp-note">
-      The world database has {plural(teams.length, "men's national team")} read from Wikipedia, {listed} of them with the players called up last.{' '}
-      <button type="button" className="more" onClick={world.onReload}>Read it again</button>
-    </p>
+    <section className="imp-plan nat-read" aria-label="Read the national teams">
+      <p>
+        The world database has {plural(teams.length, "men's national team")} read from Wikipedia, {listed} of them with the players called up last.{' '}
+        <button type="button" className="more" onClick={world.onReload}>Read it again</button>
+      </p>
+      <details className="read-fold">
+        <summary>Read them from Wikipedia again: new call-ups, rankings, badges</summary>
+        {codes.length > 0 && codes.length < all && (
+          <ReadButton scraper={scraper} ask={{ kind: 'national', countries: codes, again: true }} label={`Read ${group.name}'s again`} cost={nationalCost(codes.length, true)} />
+        )}
+        {readAll(true, `Read all ${all} again`, false)}
+      </details>
+    </section>
   );
 }
 
@@ -283,7 +316,7 @@ function SquadTable({ members }: { members: readonly NationalMember[] }): ReactN
   );
 }
 
-function NationPanel({ ctx, row, data, project, group }: { ctx: Ctx; row: NationRow; data: WorldData | null; project?: NationalProject; group: NationGroup }): ReactNode {
+function NationPanel({ ctx, row, data, project, group, scraper }: { ctx: Ctx; row: NationRow; data: WorldData | null; project?: NationalProject; group: NationGroup; scraper: ScraperUi }): ReactNode {
   const made = (project?.state.nationalTeams ?? []).find((t) => t.spec.nation === row.nation);
   if (row.team !== null && !made) {
     return (
@@ -294,7 +327,19 @@ function NationPanel({ ctx, row, data, project, group }: { ctx: Ctx; row: Nation
     );
   }
   if (made && project) return <MadePanel ctx={ctx} row={row} data={data} project={project} group={group} />;
-  return <PlanPanel ctx={ctx} row={row} data={data} project={project} />;
+  return <PlanPanel ctx={ctx} row={row} data={data} project={project} scraper={scraper} />;
+}
+
+/** The scraper's button for one nation's team: its article and its badge (`national <code>`). Nothing when the scraper knows no code for it. */
+function ReadOneTeam({ ctx, row, scraper }: { ctx: Ctx; row: NationRow; scraper: ScraperUi }): ReactNode {
+  const code = scraperCodesOf(ctx, scraper.offer.countries, [row.nation])[0];
+  if (code === undefined) return null;
+  return (
+    <ReadButton
+      scraper={scraper} ask={{ kind: 'national', countries: [code], again: row.world !== null }}
+      label={row.world === null ? 'Read its team from Wikipedia' : 'Read its team again'} cost={nationalCost(1, row.world !== null)}
+    />
+  );
 }
 
 function likeChoices(ctx: Ctx, state?: ProjectState): { value: number; label: string }[] {
@@ -306,7 +351,7 @@ function likeChoices(ctx: Ctx, state?: ProjectState): { value: number; label: st
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
-function PlanPanel({ ctx, row, data, project }: { ctx: Ctx; row: NationRow; data: WorldData | null; project?: NationalProject }): ReactNode {
+function PlanPanel({ ctx, row, data, project, scraper }: { ctx: Ctx; row: NationRow; data: WorldData | null; project?: NationalProject; scraper: ScraperUi }): ReactNode {
   const [pick, setPick] = useState('');
   const [like, setLike] = useState<number | undefined>(undefined);
   const [level, setLevel] = useState('');
@@ -323,7 +368,12 @@ function PlanPanel({ ctx, row, data, project }: { ctx: Ctx; row: NationRow; data
     <section className="imp-plan nat-plan" aria-label={`Make ${row.name}'s national team`}>
       <h3 className="budget-title">{row.name}: make its national team</h3>
       {row.world === null
-        ? <p className="imp-note is-warn">The world database has no article of {row.name}&apos;s national team: the nation&apos;s best players of the game stand in, when it has enough.</p>
+        ? (
+          <>
+            <p className="imp-note is-warn">The world database has no article of {row.name}&apos;s national team: the nation&apos;s best players of the game stand in, when it has enough.</p>
+            <ReadOneTeam ctx={ctx} row={row} scraper={scraper} />
+          </>
+        )
         : (
           <p>
             From <a href={row.world.url ?? '#'} target="_blank" rel="noreferrer">its Wikipedia article</a>: {plural(row.world.squad.filter((p) => p.called === 'current').length, 'player')} called up

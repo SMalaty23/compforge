@@ -95,7 +95,8 @@ describe('the tables a club has rows in', () => {
       asked.push(`${kind}/${name.toLowerCase()}`);
       return new Uint8Array(readFileSync(path.join(DB_DIR, `${name}.txt`)));
     },
-    write: never, world: never, decideClub: never, snapshot: never, refreshWorld: never, refreshState: never, previewKits: never, paintKits: never,
+    write: never, world: never, decideClub: never, snapshot: never, startReading: never, readingState: never, stopReading: never, readingOffer: never, loadBundle: never,
+    previewKits: never, paintKits: never,
     kitLibrary: never, kitLibraryPicture: never, kitColors: never, addKitPicture: never, crests: never, crestPicture: never, useCrest: never,
   });
 

@@ -8,7 +8,7 @@
  * through `WorldUi`, which the app wires to its data source.
  */
 import { useMemo, useState, type ReactNode } from 'react';
-import type { MatchCounts } from '@compforge/engine';
+import type { MatchCounts, WorldData } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { fold, plural } from '../model/format.ts';
 import {
@@ -18,11 +18,13 @@ import {
 } from '../model/import.ts';
 import { applyImport, planImport, type ImportDraft, type ImportPlan } from '../project/import.ts';
 import { builderHref, importHref, worldHref } from '../router.ts';
-import type { Decision, WorldLoad } from '../workspace/world.ts';
+import type { Decision, Snapshots, WorldLoad } from '../workspace/world.ts';
 import { Dotted } from './bits.tsx';
 import { LimitMeters } from './Limits.tsx';
 import { MakeClubsPanel } from './MakeClubs.tsx';
 import type { ProjectHandle } from './NationBuild.tsx';
+import { NO_SCRAPER, type ScraperUi } from './Reading.tsx';
+import { CountryReading, READ_PAGE, ReadCountryPage, SidebarReading } from './ReadCountry.tsx';
 import { NO_UPDATES, UpdatesPanel, type UpdatesUi } from './Updates.tsx';
 
 /** Where reading the world database stands. */
@@ -43,6 +45,8 @@ export interface WorldUi {
   onDecide: (clubId: string, decision: Decision) => void;
   /** Reading the real world again, and the earlier readings a project is set against. Left out: the list is there, and nothing can be read or applied. */
   updates?: UpdatesUi;
+  /** The scraper, on buttons: a country, its crests, the national teams. Left out: nothing can be read. */
+  scraper?: ScraperUi;
 }
 
 /** A screen with no world to show. */
@@ -63,10 +67,15 @@ function countryTag(country: ImportCountry): string {
 /** The file's own name, without the folders in front of it. */
 const baseName = (file: string): string => file.slice(Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\')) + 1);
 
-function Sidebar({ vm, selected, file, onReload }: { vm: ImportVM; selected: string | null; file: string; onReload: () => void }): ReactNode {
+function Sidebar({ vm, selected, file, onReload, scraper, snapshots }: {
+  vm: ImportVM; selected: string | null; file: string; onReload: () => void; scraper: ScraperUi; snapshots: Snapshots | null;
+}): ReactNode {
   const [query, setQuery] = useState('');
   const needle = fold(query.trim());
-  const shown = vm.countries.filter((c) => needle === '' || fold(c.name).includes(needle) || fold(c.id).includes(needle));
+  // A country the file has for its national team alone has nothing to import: since the national teams are read (9 Dec
+  // 2026) that is most of them. "Read a country" lists every country the scraper knows.
+  const listed = vm.countries.filter((c) => c.competitions > 0 || c.id === selected);
+  const shown = listed.filter((c) => needle === '' || fold(c.name).includes(needle) || fold(c.id).includes(needle));
   const { counts } = vm.totals;
   return (
     <aside className="sidebar" aria-label="Countries of the world database">
@@ -86,9 +95,10 @@ function Sidebar({ vm, selected, file, onReload }: { vm: ImportVM; selected: str
         </a>
       ))}
       {needle !== '' && shown.length === 0 && <p className="side-none">No country matches "{query.trim()}".</p>}
+      <SidebarReading scraper={scraper} snapshots={snapshots} />
       <div className="imp-file">
         <span className="imp-file-name" title={file}>{baseName(file)}</span>
-        <span><Dotted parts={[plural(vm.totals.countries, 'country', 'countries'), plural(vm.totals.leagues, 'league'), plural(vm.totals.clubs, 'club')]} /></span>
+        <span><Dotted parts={[plural(vm.countries.filter((c) => c.competitions > 0).length, 'country', 'countries'), plural(vm.totals.leagues, 'league'), plural(vm.totals.clubs, 'club')]} /></span>
         <span>
           <Dotted parts={[`${fmt(counts.matched)} in the game`, counts.review > 0 && `${fmt(counts.review)} to review`, `${fmt(counts.missing)} not in the game`]} />
         </span>
@@ -459,12 +469,15 @@ function OpenCompetition({ ctx, open, world, plan, onImport, clubs: makeClubs }:
   );
 }
 
-function CountryPage({ ctx, page, world, plan, onImport, clubs, updates }: {
+function CountryPage({ ctx, page, world, plan, onImport, clubs, updates, data }: {
   ctx: Ctx; page: ImportPage; world: WorldUi; plan: ImportPlan | null; onImport: (() => void) | null; clubs: ReactNode;
   /** The update list of the whole project, above the country. */
   updates: ReactNode;
+  data: WorldData;
 }): ReactNode {
   const { country } = page;
+  const scraper = world.scraper ?? NO_SCRAPER;
+  const crests = scraper.offer.crests[country.id];
   return (
     <main className="world-main">
       {updates}
@@ -475,6 +488,9 @@ function CountryPage({ ctx, page, world, plan, onImport, clubs, updates }: {
         </p>
       </header>
       <NationNote country={country} />
+      {page.competitions.length > 0 && world.scraper && (
+        <CountryReading scraper={scraper} world={data} code={country.id} name={country.name} crests={crests !== undefined ? { read: crests.found, clubs: crests.clubs } : null} />
+      )}
       {page.competitions.length === 0 ? (
         <p className="muted">The file has no competition for {country.name}.</p>
       ) : (
@@ -526,7 +542,14 @@ export function ImportScreen({ ctx, world, country, competition, project }: {
     }
     return out;
   }, [projectState]);
-  const vm = useMemo(() => (data ? importView(ctx, data, country, competition, adds, undefined, made) : null), [ctx, data, country, competition, adds, made]);
+  // "Read a country" (`#/import/read`, `#/import/read/SA`): the page of the scraper's, beside the countries of the file.
+  const readingCode = country === READ_PAGE ? competition : undefined;
+  const shownCountry = readingCode !== undefined ? null : country;
+  const shownCompetition = readingCode !== undefined ? null : competition;
+  const vm = useMemo(
+    () => (data ? importView(ctx, data, shownCountry, shownCompetition, adds, undefined, made) : null),
+    [ctx, data, shownCountry, shownCompetition, adds, made],
+  );
   // What importing the open competition would make. Without a project there is nothing to import into.
   const openId = vm?.page?.open?.competition.id ?? null;
   const plan = useMemo(
@@ -542,37 +565,52 @@ export function ImportScreen({ ctx, world, country, competition, project }: {
     }
     : null;
 
+  const scraper = world.scraper ?? NO_SCRAPER;
   if (state.step === 'idle' || state.step === 'loading') {
     return <Notice title="Reading the world database..."><p role="status">It is looked up against the game&apos;s clubs as it is read.</p></Notice>;
   }
   if (state.step === 'failed') {
     return <Notice title="The world database could not be read." onReload={world.onReload} again="Try again"><p>{state.message}</p></Notice>;
   }
-  if (state.load.state === 'none' || vm === null) {
+  // Nothing has been read yet: the scraper fills the file from here (Samer, 9 Dec 2026: on buttons).
+  const leagued = vm?.countries.filter((c) => c.competitions > 0).length ?? 0;
+  if (state.load.state === 'none' || vm === null || leagued === 0) {
+    const said = state.load.state === 'none' ? state.load.message
+      : vm === null || vm.countries.length === 0 ? `${state.load.file} is there, but nothing has been loaded into it yet.`
+        : `The world database has ${plural(vm.countries.length, 'country', 'countries')} for their national teams, and no league yet.`;
     return (
-      <Notice title="No world database yet." onReload={world.onReload} again="Look again">
-        <p>{state.load.state === 'none' ? state.load.message : ''}</p>
-        <p>The scraper fills it (tools/scraper). Nothing is fetched from this screen: it only reads what is already on this PC.</p>
-      </Notice>
-    );
-  }
-  if (vm.countries.length === 0) {
-    return (
-      <Notice title="The world database is empty." onReload={world.onReload}>
-        <p>{state.load.file} is there, but nothing has been loaded into it yet.</p>
-      </Notice>
+      <div className="world">
+        <ReadCountryPage
+          scraper={scraper} world={data} code={readingCode ?? null}
+          note={<p className="imp-note">{said} Pick a country below to read its leagues from Wikipedia. <button type="button" className="more" onClick={world.onReload}>Look again</button></p>}
+        />
+      </div>
     );
   }
   // The update list is about the whole project, so it is above whichever country is open.
   const updates = project && data
     ? <UpdatesPanel ctx={ctx} world={data} snapshots={state.load.snapshots ?? null} project={project} updates={world.updates ?? NO_UPDATES} />
     : null;
+  const sidebar = (
+    <Sidebar
+      vm={vm} selected={readingCode !== undefined ? null : vm.page?.country.id ?? null} file={state.load.file} onReload={world.onReload}
+      scraper={scraper} snapshots={state.load.snapshots ?? null}
+    />
+  );
+  if (readingCode !== undefined) {
+    return (
+      <div className="world">
+        {sidebar}
+        <ReadCountryPage scraper={scraper} world={data} code={readingCode} />
+      </div>
+    );
+  }
   return (
     <div className="world">
-      <Sidebar vm={vm} selected={vm.page?.country.id ?? null} file={state.load.file} onReload={world.onReload} />
-      {vm.page ? (
+      {sidebar}
+      {vm.page && data ? (
         <CountryPage
-          ctx={ctx} page={vm.page} world={world} plan={plan} onImport={onImport} updates={updates}
+          ctx={ctx} page={vm.page} world={world} plan={plan} onImport={onImport} updates={updates} data={data}
           clubs={project && data && plan?.existing ? <MakeClubsPanel ctx={ctx} world={data} project={project} design={plan.existing.id} /> : null}
         />
       ) : (
