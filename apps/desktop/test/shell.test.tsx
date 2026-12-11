@@ -149,7 +149,7 @@ describe('shell', () => {
       // While the kit maker runs the files are there already, and there is no button to press.
       const painting = panel({ step: 'none' }, { phase: { step: 'painting', dir, files: 26, kits: 60, crests: 0 }, kits: 60, kitClubs: 20 });
       expect(visibleText(painting)).toContain(`Wrote 26 files to a new folder: ${dir}`);
-      expect(visibleText(painting)).toContain('The kit maker is painting 60 kits into its kits folder. That takes a few seconds for every ten kits...');
+      expect(visibleText(painting)).toContain('The kit maker is painting 60 kits into its kits folder. Keep CompForge open until the PNG files are ready.');
       expect(painting).not.toContain('<button');
 
       // Painted: the kit maker's own closing words, without its line for every team.
@@ -165,10 +165,10 @@ describe('shell', () => {
       expect(painted).not.toContain('Nile City');
 
       // Not painted: the export is whole all the same, and the command that paints it later is named.
-      const failed = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: false, why: 'The kit maker is a Python tool, and "python" was not found.' } } }));
-      expect(failed).toContain(`Wrote 26 files to a new folder: ${dir}`);
-      expect(failed).toContain('The kits were not made: The kit maker is a Python tool, and "python" was not found.');
-      expect(failed).toContain(`The export itself is whole: kits.json lists the kits. To make them later: npm run kits -- paint ${dir}`);
+      const failed = visibleText(panel({ step: 'none' }, { phase: { step: 'failed', message: 'PNG generation failed. no Python.' } }));
+      expect(failed).toContain('PNG generation failed. no Python.');
+      expect(failed).toContain('Retry export in a new folder');
+      expect(failed).not.toContain('Import the compdata');
     });
 
     it('says what becomes of the made clubs\' crests: listed, then written as l and the team id (Samer, 8 Dec 2026)', () => {
@@ -187,9 +187,10 @@ describe('shell', () => {
       const done = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: true, report }, painted: { kits: 0, crests: 20 } } }));
       expect(done).toContain(`The crests are in its crests folder, each named l and the club's team id. ${report} Import them in FET.`);
       expect(done).not.toContain('kits folder');
-      const failed = visibleText(panel({ step: 'none' }, { phase: { step: 'done', dir, files: 26, kits: { painted: false, why: 'no Python' }, painted: { kits: 0, crests: 20 } } }));
-      expect(failed).toContain('The crests were not made: no Python');
-      expect(failed).toContain(`The export itself is whole: crests.json lists the clubs whose crests are written. To make them later: npm run kits -- paint ${dir}`);
+      const failed = visibleText(panel({ step: 'none' }, { phase: { step: 'failed', message: 'PNG generation failed. missing crest.' } }));
+      expect(failed).toContain('PNG generation failed. missing crest.');
+      expect(failed).toContain('Retry export in a new folder');
+      expect(failed).not.toContain('Import the compdata');
     });
 
     it('calls national teams national teams, in the tables, the crests and what is yours (Samer, 9 Dec 2026)', () => {
@@ -217,7 +218,7 @@ describe('shell', () => {
       const report = 'No crest.png in the kit library (data/kits/library) for: Tunisia (1391), Nigeria (1393).';
       const none = visibleText(panel({ step: 'none' }, { ...only, phase: { step: 'done', dir, files: 26, kits: { painted: true, report }, painted: { kits: 0, crests: 48 } } }));
       expect(none).not.toContain('The crests are in its crests folder');
-      expect(none).toContain(`${report} No crest was written. A crest is put into a team's folder of the kit library on the Kits screen ; to write them afterwards: npm run kits -- paint ${dir}`);
+      expect(none).toContain(`${report} No crest was written. A crest is put into a team's folder of the kit library on the Kits screen . Export again to include it automatically.`);
       const some = visibleText(panel({ step: 'none' }, { ...only, phase: { step: 'done', dir, files: 26, kits: { painted: true, report: `Wrote the crests of 2 clubs into ${dir}/crests (l1391.png, l1393.png), 256x256 on a see-through ground, for FET.` }, painted: { kits: 0, crests: 48 } } }));
       expect(some).toContain('The crests are in its crests folder, each named l and its team id.');
     });

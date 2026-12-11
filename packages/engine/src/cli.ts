@@ -12,8 +12,9 @@
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import {
-  changedTables, checkFormat, countIssues, countMatches, CREST_EDGE, crestFileName, CRESTS_DIR, CRESTS_FILE, dbNames, DEFAULT_LIMITS, describeFormatCheck, describeKitsWaiting,
+  changedTables, checkFormat, countIssues, countMatches, CRESTS_DIR, CRESTS_FILE, dbNames, DEFAULT_LIMITS, describeFormatCheck, describeKitsWaiting,
   diffFiles, EQUIVALENCE_LABEL, EXPORT_DIRS, EXPORT_LIVE_EDITOR_LIMITS, exportCompdataFile, exportTableFile, formatCrestManifest,
   fcIndex, FILES, fmt, FORMAT_RUNS, formatCheckFound, formatKitManifest, formatLiveEditorLimits, isClubTable, KITS_DIR, KITS_FILE, LEVEL,
   limitLines, limitUses, LIVE_EDITOR_LIMITS_FILE, nodePath, parse, parseLimits, parseLiveEditorLimits, plainNames, plural, prepareExport, raisedLimits,
@@ -26,7 +27,7 @@ import {
   writeTablesDir, type TextEncoding,
 } from './node.ts';
 import {
-  applyDbOperations, applyOperations, formatStringsToAdd, madeTeamsWords, nationalTeamsMade, parseProject, PROJECT_VERSION, projectCrests, projectKits, projectKitsReport, stringsToAdd, type AppliedOperation,
+  applyDbOperations, applyOperations, formatStringsToAdd, parseProject, PROJECT_VERSION, projectCrests, projectKits, projectKitsReport, stringsToAdd, type AppliedOperation,
   type Project,
 } from './project.ts';
 
@@ -58,11 +59,8 @@ Usage
              it, and write the result to <out-dir>: the compdata files into its
              "${EXPORT_DIRS.compdata}" folder, the database tables the project changed into its
              "${EXPORT_DIRS.tables}" folder. The source files are never changed.
-             When the project's clubs have painted kits, ${KITS_FILE} lists them for the
-             kit maker (npm run kits -- paint <out-dir>), which paints their textures
-             into the export's "${KITS_DIR}" folder. When the project makes clubs,
-             ${CRESTS_FILE} lists them, and the same command writes the crest.png of each
-             in the kit library into the export's "${CRESTS_DIR}" folder as l<team id>.png.
+             Export automatically paints listed kits in "${KITS_DIR}" and writes available
+             team badges in "${CRESTS_DIR}" using Python and Pillow.
              When the project passes one of FC 27's limits, ${LIVE_EDITOR_LIMITS_FILE} in
              its "${EXPORT_DIRS.compdata}" folder raises it: the game then needs Live Editor.
              <project> is a project .json file, or just a compdata folder.
@@ -319,6 +317,24 @@ function loadProject(projectPath: string): { project: Project; baseDir: string }
   }
 }
 
+/** Use the same local painter as the Export button. Wait for the PNGs even in JSON mode. */
+function paintExport(target: string, projectDir: string, overwrite: boolean): string {
+  const env = process.env;
+  const tool = path.resolve(import.meta.dirname, '../../../tools/kits/kits.py');
+  // Projects with reused team IDs can keep their own badge library beside project.json.
+  const local = path.join(projectDir, 'kit-library');
+  const library = env.COMPFORGE_KITS_LIBRARY || (existsSync(local) && statSync(local).isDirectory() ? local : null);
+  const result = spawnSync(env.COMPFORGE_PYTHON || 'python', [
+    '-X', 'utf8', tool,
+    ...(env.COMPFORGE_KITS_SAMPLE ? ['--sample', env.COMPFORGE_KITS_SAMPLE] : []),
+    ...(library ? ['--library', library] : []),
+    'paint', target, ...(overwrite ? ['--again'] : []),
+  ], { windowsHide: true, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(result.stderr.trim() || 'The kit maker stopped unexpectedly.');
+  return result.stdout.trim();
+}
+
 function cmdExport(args: Args, io: CliIo): number {
   const [, projectArg, outArg] = args.positional;
   if (projectArg === undefined || outArg === undefined || args.positional.length > 3) {
@@ -370,9 +386,6 @@ function cmdExport(args: Args, io: CliIo): number {
   } catch (e) {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
-  const kitTeams = kits === null ? 0 : new Set(kits.kits.map((k) => k.team)).size;
-  // National teams are teams and not clubs: the words say so when a project makes any.
-  const national = nationalTeamsMade(project.operations);
   const tables = dbChoice.db && db ? changedTables(dbChoice.db, db) : [];
   const tableFiles = tables.map((t) => `${t.name}.txt`);
 
@@ -393,6 +406,7 @@ function cmdExport(args: Args, io: CliIo): number {
 
   let exit: number = EXIT.OK;
   let outcome: string;
+  let paintReport: string | null = null;
   let written: string[] = [];
   const existing = [
     ...FILES.map(exportCompdataFile), ...(liveEditor === null ? [] : [EXPORT_LIVE_EDITOR_LIMITS]), ...tables.map((t) => exportTableFile(t.name)), STRINGS_TO_ADD,
@@ -446,6 +460,16 @@ function cmdExport(args: Args, io: CliIo): number {
       sorted.push(CRESTS_FILE);
     }
     outcome = `Wrote ${plural(written.length, 'file')} to ${show(io, outDir)}: ${sorted.join(', ')}`;
+    if (kits || crests) {
+      // A reused folder may contain another project's manifest. Read only this export's lists.
+      const target = kits && crests ? outDir : path.join(outDir, kits ? KITS_FILE : CRESTS_FILE);
+      try {
+        paintReport = paintExport(target, baseDir, args.flags.has('--overwrite'));
+      } catch (error) {
+        exit = EXIT.ERRORS;
+        outcome = `Export incomplete. ${outcome}. Could not finish the PNG files. ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
   }
 
   if (json) {
@@ -457,6 +481,7 @@ function cmdExport(args: Args, io: CliIo): number {
       errors: result.errors, warnings: result.warnings, infos: result.infos, issues: result.issues,
       dryRun: dryRun === null ? null : { seasons: DRY_RUN_SEASONS, problems: dryRun.problems, warnings: dryRun.warnings, findings: dryRun.lines },
       stringsToAdd: strings.map(([id, text]) => ({ id, text })), tables: tableFiles,
+      paintReport,
       kitsToPaint: kits === null ? 0 : kits.kits.length,
       crestsOf: crests === null ? 0 : crests.clubs.length,
       kitsNotWritten: kitsWaiting.map((club) => ({ team: club.team, name: club.name, kits: club.waiting })),
@@ -503,16 +528,7 @@ function cmdExport(args: Args, io: CliIo): number {
     io.out('');
     io.out(`  ${plural(tableFiles.length, 'database table')} to import in FET (folder ${EXPORT_DIRS.tables}), with the project's rows in ${tableFiles.length === 1 ? 'it' : 'them'}: ${tableFiles.join(', ')}`);
   }
-  if (kits !== null) {
-    io.out('');
-    io.out(`  ${plural(kits.kits.length, 'kit')} of ${plural(kitTeams, national > 0 ? 'team' : 'club')} to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint ${show(io, outDir)}`);
-    io.out(`  The kit maker paints their textures into the export's ${KITS_DIR} folder, a folder for each team.`);
-  }
-  if (crests !== null) {
-    io.out('');
-    io.out(`  ${madeTeamsWords(crests.clubs.length - national, national)} listed in ${CRESTS_FILE}: npm run kits -- paint ${show(io, outDir)} writes the crest.png of each in the kit library`);
-    io.out(`  into the export's ${CRESTS_DIR} folder as ${crestFileName(crests.clubs[0]!.team)} and so on, ${CREST_EDGE}x${CREST_EDGE} on a see-through ground, for FET.`);
-  }
+  if (paintReport) io.out(paintReport);
   if (kitsWaiting.length > 0) {
     const count = kitsWaiting.reduce((n, club) => n + club.waiting.length, 0);
     io.out('');

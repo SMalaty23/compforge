@@ -31,7 +31,7 @@ import { ImportScreen, NO_WORLD, type WorldState, type WorldUi } from './ui/Impo
 import { KitsScreen, NO_KIT_PICTURES, type KitsUi } from './ui/Kits.tsx';
 import { NationalTeamsScreen } from './ui/NationalTeams.tsx';
 import type { ProjectPhase, ProjectUi } from './ui/ProjectMenu.tsx';
-import { Shell, type ExportPhase, type ExportUi, type KitsOutcome, type SimplifierUi } from './ui/Shell.tsx';
+import { Shell, type ExportPhase, type ExportUi, type SimplifierUi } from './ui/Shell.tsx';
 import type { ScraperUi } from './ui/Reading.tsx';
 import { SimulateScreen } from './ui/Simulate.tsx';
 import type { UpdatesUi, UpdateTools } from './ui/Updates.tsx';
@@ -772,16 +772,16 @@ export function App(): ReactNode {
           setPhase({ step: 'done', dir, files });
           return;
         }
-        // The kits the export lists are painted last, and the made clubs' crests written. The files are written either
-        // way: what could not be made is said so, with the command that makes it later.
-        setPhase({ step: 'painting', dir, files, kits: check.plan.kits, crests: check.plan.crests });
-        let kits: KitsOutcome;
+        // The export is complete only after the kit maker finishes writing PNG files.
+        const counts = { kits: check.plan.kits, crests: check.plan.crests };
+        setPhase({ step: 'painting', dir, files, ...counts });
         try {
-          kits = { painted: true, report: await source.paintKits(check.plan.folder) };
+          const report = await source.paintKits(check.plan.folder);
+          setPhase({ step: 'done', dir, files, kits: { painted: true, report }, painted: counts });
         } catch (e) {
-          kits = { painted: false, why: e instanceof Error ? e.message : String(e) };
+          const why = e instanceof Error ? e.message : String(e);
+          setPhase({ step: 'failed', message: `PNG generation failed. ${dir} is incomplete. ${why}` });
         }
-        setPhase({ step: 'done', dir, files, kits, painted: { kits: check.plan.kits, crests: check.plan.crests } });
       } catch (e) {
         setPhase({ step: 'failed', message: e instanceof Error ? e.message : String(e) });
       }

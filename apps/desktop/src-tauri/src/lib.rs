@@ -261,6 +261,29 @@ fn header<'r>(request: &'r Request<'_>, name: &str) -> Result<&'r str, String> {
         .ok_or_else(|| format!("the {name} header is missing"))
 }
 
+/// Run the repository's painter on a validated export folder, off the UI thread.
+#[tauri::command]
+async fn paint_export(folder: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let target = export_target(&exports_root()?, &reference_root(), &folder, "kits.json")?;
+        let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/kits/kits.py");
+        let python = std::env::var_os("COMPFORGE_PYTHON").unwrap_or_else(|| "python".into());
+        let mut cmd = std::process::Command::new(python);
+        cmd.args(["-X", "utf8"]).arg(tool);
+        for (key, flag) in [("COMPFORGE_KITS_LIBRARY", "--library"), ("COMPFORGE_KITS_SAMPLE", "--sample")] {
+            if let Some(value) = std::env::var_os(key) {
+                cmd.arg(flag).arg(value);
+            }
+        }
+        let output = cmd.arg("paint").arg(target.parent().unwrap()).output()
+            .map_err(|e| format!("Could not start the kit maker: {e}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }).await.map_err(|e| e.to_string())?
+}
+
 /// One file of an export. The bytes are the raw body of the call, exactly as they go to
 /// disk; the folder and the file name come in two headers. Returns where the file is.
 #[tauri::command]
@@ -289,7 +312,7 @@ fn start_route() -> Option<String> {
 
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![list_data, read_data_file, start_route, write_export_file])
+        .invoke_handler(tauri::generate_handler![list_data, read_data_file, start_route, write_export_file, paint_export])
         .run(tauri::generate_context!())
         .expect("error while running CompForge");
 }

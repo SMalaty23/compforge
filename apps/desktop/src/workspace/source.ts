@@ -113,7 +113,7 @@ const NO_WORLD_IN_THE_WINDOW = 'The desktop window cannot read the world databas
 /** Nor one that starts the scraper, which is a Python tool. */
 export const NO_READING_IN_THE_WINDOW = 'The desktop window cannot start the scraper yet. Start CompForge with CompForge.cmd (or "npm run ui") to read the real world.';
 /** Nor one that starts the kit maker, which is a Python tool. */
-const NO_KITS_IN_THE_WINDOW = 'The desktop window cannot run the kit maker yet. Start CompForge with CompForge.cmd (or "npm run ui"), or paint an export from the command line: npm run kits -- paint <the export\'s folder>';
+const NO_KITS_IN_THE_WINDOW = 'For kit previews and library changes, start CompForge with CompForge.cmd. Export still generates PNG files automatically.';
 
 const tauriSource: DataSource = {
   label: 'desktop app',
@@ -140,9 +140,7 @@ const tauriSource: DataSource = {
   previewKits: async () => {
     throw new Error(NO_KITS_IN_THE_WINDOW);
   },
-  paintKits: async () => {
-    throw new Error(NO_KITS_IN_THE_WINDOW);
-  },
+  paintKits: (folder) => invoke<string>('paint_export', { folder }),
   kitLibrary: async () => {
     throw new Error(NO_KITS_IN_THE_WINDOW);
   },

@@ -43,8 +43,7 @@ export type ExportPhase =
   | { step: 'done'; dir: string; files: number; kits?: KitsOutcome; painted?: { kits: number; crests: number } }
   | { step: 'failed'; message: string };
 
-/** What became of the kits an export lists: the kit maker's own report, or why they are not painted. The export's files are written either way. */
-export type KitsOutcome = { painted: true; report: string } | { painted: false; why: string };
+type KitsOutcome = { painted: true; report: string };
 
 /**
  * What the project adds or changes, in words: "1 country and 2 competitions", "1 country, 1 competition and 20 clubs",
@@ -308,19 +307,7 @@ function capital(text: string): string {
 }
 
 /** What became of an export's kits and crests, under the folder it was written to. */
-function KitsNote({ kits, dir, counts, team = 'club' }: { kits: KitsOutcome; dir: string; counts: { kits: number; crests: number }; team?: 'club' | 'team' }): ReactNode {
-  const what = counts.kits > 0 ? (counts.crests > 0 ? 'The kits and the crests' : 'The kits') : 'The crests';
-  if (!kits.painted) {
-    const lists = [counts.kits > 0 && 'kits.json lists the kits', counts.crests > 0 && 'crests.json lists the clubs whose crests are written'].filter(Boolean).join(' and ');
-    return (
-      <>
-        <p className="export-warn">{what} were not made: {kits.why}</p>
-        <p className="muted">
-          The export itself is whole: {lists}. To make them later: <code>npm run kits -- paint {dir}</code>
-        </p>
-      </>
-    );
-  }
+function KitsNote({ kits, counts, team = 'club' }: { kits: KitsOutcome; counts: { kits: number; crests: number }; team?: 'club' | 'team' }): ReactNode {
   // The kit maker's report ends with what it painted and what it leaves out; the lines before name each team.
   const lines = kits.report.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '');
   const said = lines.filter((line) => !/^\d+\s/.test(line));
@@ -335,7 +322,7 @@ function KitsNote({ kits, dir, counts, team = 'club' }: { kits: KitsOutcome; dir
       {said.join(' ')}{' '}
       {counts.kits > 0 ? 'Import the textures in FET; their rows are in teamkits.txt, among the tables.'
         : wrote ? 'Import them in FET.'
-          : <>No crest was written. A crest is put into a {team}&apos;s folder of the kit library on the <a href={kitsHref(null)}>Kits screen</a>; to write them afterwards: <code>npm run kits -- paint {dir}</code></>}
+          : <>No crest was written. A crest is put into a {team}&apos;s folder of the kit library on the <a href={kitsHref(null)}>Kits screen</a>. Export again to include it automatically.</>}
     </p>
   );
 }
@@ -384,7 +371,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           <p className="export-path">{phase.dir}</p>
           <p className="muted" role="status">
             {phase.kits > 0
-              ? <>The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder{phase.crests > 0 && <> and writing the crests of the {team}s into its <code>{CRESTS_DIR}</code> folder</>}. That takes a few seconds for every ten kits...</>
+              ? <>The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder{phase.crests > 0 && <> and writing the crests of the {team}s into its <code>{CRESTS_DIR}</code> folder</>}. Keep CompForge open until the PNG files are ready.</>
               : <>The kit maker is writing the crests of {plural(phase.crests, team)} into its <code>{CRESTS_DIR}</code> folder...</>}
           </p>
         </>
@@ -408,7 +395,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
               in {ui.tables!.length === 1 ? 'it' : 'them'}: import {ui.tables!.length === 1 ? 'it' : 'them'} into FET&apos;s database as well.
             </p>
           )}
-          {phase.kits !== undefined && <KitsNote kits={phase.kits} dir={phase.dir} counts={phase.painted ?? { kits: 1, crests: 0 }} team={team} />}
+          {phase.kits !== undefined && <KitsNote kits={phase.kits} counts={phase.painted ?? { kits: 1, crests: 0 }} team={team} />}
           <button type="button" className="export-again" onClick={ui.onConfirm}>Export again, to another new folder</button>
         </>
       ) : ui.blocked !== null ? (
@@ -447,6 +434,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           {phase.step === 'failed' && <p className="export-blocked">The export stopped: {phase.message}</p>}
           <button type="button" className="export" disabled={phase.step === 'writing' || dry.step === 'running'} onClick={ui.onConfirm}>
             {phase.step === 'writing' ? 'Writing...'
+              : phase.step === 'failed' ? 'Retry export in a new folder'
               : dry.step === 'running' ? 'Waiting for the dry run...'
                 : found > 0 ? 'Export anyway'
                   : warnings > 0 ? `Export with ${plural(warnings, 'warning')}` : 'Export now'}

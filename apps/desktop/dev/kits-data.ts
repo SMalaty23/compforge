@@ -79,7 +79,7 @@ const PREVIEW_TIMEOUT = 2 * 60 * 1000;
 const COLORS_TIMEOUT = 60 * 1000;
 const CHECK_TIMEOUT = 60 * 1000;
 /** A kit at full size takes about a quarter of a second (Egypt's 60 in 16 seconds). The time allowed is for many leagues at once on a slow machine. */
-const PAINT_TIMEOUT = 30 * 60 * 1000;
+const PAINT_TIMEOUT = 0; // A large export must finish all teams, even on slower machines.
 /** A few dozen designs of a few lines each, or the clubs of a few leagues. */
 const MAX_BODY = 256 * 1024;
 /** The largest picture of the library the screen is sent. */
@@ -537,7 +537,7 @@ export function toolError(stderr: string, stdout: string): string {
  */
 export function runTool(args: readonly string[], timeout: number): Promise<string> {
   const sample = kitsSample();
-  const argv = [TOOL, ...(sample === null ? [] : ['--sample', sample]), '--library', libraryRoot(), ...args];
+  const argv = ['-X', 'utf8', TOOL, ...(sample === null ? [] : ['--sample', sample]), '--library', libraryRoot(), ...args];
   return new Promise((resolve, reject) => {
     execFile(pythonCommand(), argv, { cwd: REPO, timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8' }, (error, stdout, stderr) => {
       if (error === null) return resolve(stdout.trim());

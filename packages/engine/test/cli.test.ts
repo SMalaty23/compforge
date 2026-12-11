@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { EXIT, runCli, STRINGS_TO_ADD, VERSION } from '../src/cli.ts';
 import {
   clubNames, clubSquad, columnIndex, CRESTS_FILE, cupFromOptions, EXPORT_DIRS, FILES, FIRST_NEW_PLAYER_ID, KITS_FILE, layOverSquad, leagueFromOptions, NO_ZONES, parse, resolvePath,
@@ -17,6 +17,8 @@ import { beyondStock, crlf, DB_DIR, loadClubDb, loadStockDb, REPO, STOCK_DIR, ti
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'compforge-cli-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+afterEach(() => vi.unstubAllEnvs());
 
 let counter = 0;
 const freshDir = (): string => path.join(scratch, `out-${++counter}`);
@@ -303,6 +305,7 @@ describe('compforge export', () => {
     expect(existsSync(short)).toBe(false);
 
     const out = freshDir();
+    vi.stubEnv('COMPFORGE_KITS_LIBRARY', freshDir());
     const r = run('export', project([{ op: 'addClub', spec: first }, { op: 'addClub', spec: second }]), out, '--accept-warnings');
     expect(r.err).toBe('');
     expect(r.code).toBe(EXIT.OK);
@@ -317,8 +320,7 @@ describe('compforge export', () => {
     expect(r.out).toContain('Wrote 25 files');
     expect(r.out).toContain(`: 11 compdata files in compdata, 12 database tables in squadfiles, ${STRINGS_TO_ADD}, ${CRESTS_FILE}`);
     // The made clubs are listed for the kit maker, which writes the crest.png of each that the kit library has as l<team id>.png.
-    expect(r.out).toContain(`2 made clubs listed in ${CRESTS_FILE}: npm run kits -- paint `);
-    expect(r.out).toContain("into the export's crests folder as l20000.png and so on, 256x256 on a see-through ground, for FET.");
+    expect(r.out).toContain('No crest.png in the kit library');
     expect(JSON.parse(readFileSync(path.join(out, CRESTS_FILE), 'utf8'))).toEqual({
       format: 'compforge-crests/1', edge: 256, clubs: [{ team: 20000, name: 'Nile City' }, { team: 20001, name: 'Delta Stars' }],
     });
@@ -402,16 +404,16 @@ describe('compforge export', () => {
     });
 
     const out = freshDir();
+    const library = freshDir();
+    vi.stubEnv('COMPFORGE_KITS_LIBRARY', library);
     const r = run('export', project, out, '--accept-warnings');
-    expect(r.err).toBe('');
-    expect(r.code).toBe(EXIT.OK);
-    expect(r.out).toContain(`1 kit of 1 club to paint (${KITS_FILE}; their rows are in teamkits.txt): npm run kits -- paint `);
-    expect(r.out).toContain("The kit maker paints their textures into the export's kits folder, a folder for each team.");
+    expect(r.code).toBe(EXIT.ERRORS);
+    expect(r.out).toContain('Export incomplete');
     expect(r.out).toContain("1 kit of 1 club not written: a kit is written only when it has all its pieces (KITS.md), so its slot keeps the like-club's kit row.");
     expect(r.out).toContain("    - Nile City (20000): the away kit needs a picture of the real kit, the club's crest, the maker's logo, its sponsors (or that it has none) and the colour of its numbers and names");
     // Eleven tables: every player keeps a name the game has, so playernames.txt is as it was.
     expect(r.out).toContain(`: 11 compdata files in compdata, 11 database tables in squadfiles, ${STRINGS_TO_ADD}, ${KITS_FILE}`);
-    // The list is at the top of the export. The textures are the kit maker's to paint: no folder for them yet.
+    // The missing pictures stop the painter, leaving the lists for diagnosis.
     expect(readdirSync(out).sort()).toEqual(['compdata', CRESTS_FILE, KITS_FILE, 'squadfiles', STRINGS_TO_ADD]);
     const text = readFileSync(path.join(out, KITS_FILE), 'utf8');
     expect(text.endsWith('}\n')).toBe(true);
@@ -447,6 +449,29 @@ describe('compforge export', () => {
     const stopped = run('export', project, out, '--accept-warnings');
     expect(stopped.code).toBe(EXIT.USAGE);
     expect(stopped.out).toContain(`, ${STRINGS_TO_ADD}, ${KITS_FILE}, ${CRESTS_FILE}. Pick an empty folder or pass --overwrite. Nothing was written.`);
+
+    // A generated design and a library crest must produce actual PNGs without another command.
+    const generated = JSON.parse(readFileSync(project, 'utf8'));
+    const kit = generated.operations[2].spec.kits.kits[1];
+    kit.generated = true;
+    kit.pieces = { crest: pieces.crest };
+    // The project-local library wins over unrelated teams with the same IDs in the default library.
+    vi.stubEnv('COMPFORGE_KITS_LIBRARY', '');
+    const saved = path.join(freshDir(), 'project.json');
+    const png = path.join(path.dirname(saved), 'kit-library', pieces.crest);
+    mkdirSync(path.dirname(png), { recursive: true });
+    const picture = spawnSync(process.env.COMPFORGE_PYTHON || 'python', ['-c',
+      'import sys; from PIL import Image, ImageDraw; im=Image.new("RGBA",(256,256)); ImageDraw.Draw(im).ellipse((20,20,236,236),fill="red"); im.save(sys.argv[1])', png]);
+    expect(picture.status).toBe(0);
+    const dest = freshDir();
+    writeFileSync(saved, JSON.stringify(generated));
+    const painted = run('export', saved, dest, '--accept-warnings', '--json');
+    const report = JSON.parse(painted.out);
+    expect(report.exit, report.outcome).toBe(EXIT.OK);
+    expect(report.paintReport).toContain('Painted 1 kit');
+    for (const file of ['kits/20000/jersey_20000_0_0_color.png', 'crests/l20000.png']) {
+      expect(readFileSync(path.join(dest, file)).subarray(1, 4).toString()).toBe('PNG');
+    }
   });
 
   it('refuses to export while there are errors, and writes nothing', () => {

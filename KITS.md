@@ -331,6 +331,10 @@ How it is built (Claude's, where his words do not say):
 
 Checked (9 Dec 2026): by tests (the generator over 300 seeds: home in the club's colours, away unlike home, goalkeeper unlike both, three patterns), and in a browser pane on a dev server of Claude's own (port 1437) with the trial project of 6 Dec: 60 kits of the 20 clubs generated in one click and exported, every club with slots 0, 1 and 2, all six patterns used, no club with two kits of one pattern, no away colour closer than 112.7 to a home colour of its club, every row's main colour one of its kit's, 54 texture files a club; the command line gave the same 26 files byte for byte. **Not seen in FET or in the game.**
 
+## Automatic export (11 Dec 2026)
+
+Samer asked for the PNG files on every export. The launcher, native window and command line now wait for the Python painter after writing the lists. A failed render leaves an incomplete export. Fix the reported problem and retry in a new folder. Python 3.11+ and Pillow are required when there are lists. A team with no crest picture is reported and skipped for standalone badges. Generated shirts can still have a transparent crest. Kits without a finished design keep the existing rules above. The CLI uses a kit-library folder beside project.json when present. COMPFORGE_KITS_LIBRARY takes precedence on all paths.
+
 ## Not built yet
 
 - The row's colours measured from the painted pixels.
@@ -339,7 +343,7 @@ Checked (9 Dec 2026): by tests (the generator over 300 seeds: home in the club's
 - Keeping or updating the kits of clubs of the game (§3 of the paper).
 - A national team's federation badge (Samer's answer to question 2; nothing waits for it).
 - Shorts and socks: a sample set of each from Samer.
-- The Tauri window.
+- Kit previews and library editing in the Tauri window.
 
 ## Checked
 
