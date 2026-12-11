@@ -7,6 +7,8 @@ import io
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
+from compforge_kits.lower import LOWER_FILES, LowerSet
 from pathlib import Path
 from typing import Any
 
@@ -217,6 +219,40 @@ class PaintCommandTest(unittest.TestCase):
         path = self.export / MANIFEST_NAME
         path.write_text(json.dumps(data), encoding="utf-8")
         return path
+
+    def test_complete_home_sample_paints_every_slot_and_protects_existing_files(self) -> None:
+        home = self.dir / "kit_0" / "home_0_0"
+        for part, kind in LOWER_FILES:
+            path = LowerSet.source(home, part, kind)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            image = Image.new("RGB", (32, 16), (230, 230, 230))
+            image.putpixel((0, 0), (100, 100, 100))
+            image.save(path)
+        colors = dict(body="#ffffff", shorts="#223344", socks="#567890", shortsTrim="#ff0000", socksTrim="#00ff00")
+        self.write_manifest(manifest(*(generated_entry(20000, i, pattern=pattern, colors=colors)
+                                       for i, pattern in enumerate(("quarters", "pinstripes", "checks")))))
+        with patch("compforge_kits.cli.REPO", self.dir), patch("compforge_kits.cli.default_sample", return_value=self.sample_dir):
+            folder = self.export / KITS_DIR / "20000"
+            folder.mkdir(parents=True)
+            existing = folder / "socks_20000_2_0_color.png"
+            existing.write_bytes(b"untouched")
+            self.assertNotEqual(self.run_cli("paint", str(self.export))[0], 0)
+            self.assertEqual(list(folder.iterdir()), [existing])
+            self.assertEqual(existing.read_bytes(), b"untouched")
+            existing.unlink()
+            code, out, err = self.run_cli("paint", str(self.export))
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("114 files", out)
+            for slot in range(3):
+                kit = KitRef(20000, slot, 0)
+                for part, main, channel in (("shorts", (34,51,68), 0), ("socks", (86,120,144), 1)):
+                    with Image.open(folder / file_name(part, kit, "color")) as painted:
+                        self.assertEqual(painted.getpixel((1, 1)), main)
+                        self.assertGreater(painted.getpixel((0, 0))[channel], 200)
+                    self.assertEqual((folder / file_name(part, kit, "normal")).read_bytes(),
+                                     LowerSet.source(home, part, "normal").read_bytes())
+            LowerSet.source(home, "socks", "taa").unlink()
+            self.assertRaises(KitError, LowerSet.load, home)
 
     def test_generated_kits_are_painted_with_a_crest_when_there_is_one_and_a_blank_logo(self) -> None:
         self.write_manifest(manifest(

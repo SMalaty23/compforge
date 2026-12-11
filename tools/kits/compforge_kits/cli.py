@@ -45,6 +45,7 @@ from .library import KINDS, club_folder, library_file, open_picture
 from .manifest import KITS_DIR, MANIFEST_NAME, SLOT_NAMES, KitOrder, SponsorOrder, place_from_json, read_manifest, sponsors_from_json
 from .mock import shirt_views, with_badges
 from .paint import Painter, save_png
+from .lower import LOWER_FILES, LowerSet
 from .regions import SAMPLE_LAYOUT, build_regions, seam_mask, shares
 from .sample import KIT_FILES, KitError, SampleSet, file_name, find_sample
 from .sponsors import Sponsor
@@ -224,6 +225,10 @@ def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, agai
         write_crests()
         return 0
     manifest = read_manifest(manifest_path)
+    # A separate shirt sample (for example a test fixture) must not pull in local game files.
+    home = REPO / "kit_0" / "home_0_0"
+    lower = LowerSet.load(home) if sample_dir.resolve() == default_sample().resolve() and home.parent.exists() else None
+    files = KIT_FILES + LOWER_FILES if lower else KIT_FILES
     target = out if out is not None else manifest_path.parent / KITS_DIR
     if len(manifest.kits) == 0:
         print(f"{manifest_path} asks for no kits. Nothing to paint.")
@@ -259,7 +264,7 @@ def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, agai
         # Before anything is written: an export is painted whole or not at all.
         for order in manifest.kits:
             folder = kit_folder(target, order.kit)
-            there = [name for name in (file_name(part, order.kit, texture_map) for part, texture_map in KIT_FILES) if (folder / name).exists()]
+            there = [name for name in (file_name(part, order.kit, texture_map) for part, texture_map in files) if (folder / name).exists()]
             if there:
                 raise KitError(f"{order.label} is painted already: {folder / there[0]} is there. Nothing is written over; say --again to paint the kits again.")
     written = 0
@@ -267,6 +272,8 @@ def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, agai
         for order in orders:
             crest, maker, sponsors = ready[order]
             written += len(write_kit(painter, order.kit, order.design, target, crest=crest, maker=maker, sponsors=sponsors, again=again))
+            if lower:
+                written += len(lower.write(kit_folder(target, order.kit), order.kit, order.design, crest, maker))
         name = orders[0].name or f"team {team}"
         slots = ", ".join(SLOT_NAMES.get(order.kit.slot, f"kit {order.kit.slot}") for order in orders)
         print(f"  {team}  {name}: {slots}")
@@ -274,7 +281,7 @@ def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, agai
     made_up = sum(1 for order in manifest.kits if order.generated)
     if made_up > 0:
         print(f"{made_up} of them {'is a generated kit' if made_up == 1 else 'are generated kits'}: no picture of the real kit, a see-through maker's logo, and a see-through crest where the club's folder has none.")
-    print("Shirts only: shorts and socks need a sample set of their own.")
+    print("Shirts, shorts and socks written for every kit." if lower else "Shirts only: no matching kit_0 home sample is installed.")
     for warning in pieces.warnings:
         print(f"Look at this: {warning}")
     write_crests()

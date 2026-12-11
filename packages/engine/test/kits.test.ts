@@ -130,6 +130,14 @@ describe('what the stock table says about kits', () => {
 });
 
 describe('a design, spelled out', () => {
+  it('keeps the lower kit colours through export and validates them', () => {
+    const colors = { body: RED, number: WHITE, shorts: WHITE, shortsTrim: RED, socks: BLACK, socksTrim: WHITE };
+    const design = kit(2, { pattern: 'checks', generated: true, colors });
+    const manifest = kitManifest([{ teamId: 20000, name: 'Test', kits: { like: { team: 111130, slot: 1, year: 0 }, kits: [design] } }]);
+    expect(manifest?.kits[0]?.colors).toMatchObject(colors);
+    expect(() => paintedKit({ ...design, colors: { ...colors, socks: 'bad' } })).toThrow(/sock colour/);
+  });
+
   it('fills in what a kit leaves out', () => {
     expect(paintedKit({ slot: 0, pattern: 'plain', colors: { body: '#CC0000' } })).toEqual({
       slot: 0, pattern: 'plain', colors: { body: RED, second: RED, trim: RED, shorts: RED, number: KIT_NUMBER_LIGHT }, sleeves: 'body', panels: 'body', mirror: false,

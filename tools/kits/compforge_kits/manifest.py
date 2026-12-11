@@ -21,7 +21,7 @@ export, was written from the same design, so texture and row agree. The form:
 
 `sample` is the kit whose row the kits' rows were made from: the tool paints only from that
 kit's textures. The picture of the real kit is not read: it is what the design was made from.
-What else a kit says (the colours of its shorts and numbers, say) is not read either.
+The colours of shorts and socks are read with the design. Number colours are in teamkits.txt.
 """
 
 from __future__ import annotations

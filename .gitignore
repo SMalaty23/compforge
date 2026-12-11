@@ -20,3 +20,6 @@ target/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Local FET kit textures and hotspots
+/kit_0/

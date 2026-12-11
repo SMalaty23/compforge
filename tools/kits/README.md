@@ -93,7 +93,7 @@ A shirt is a pattern and up to three colours:
 }
 ```
 
-- `pattern`: `plain`, `stripes`, `hoops`, `halves`, `sash` or `chevron`.
+- `pattern`: `plain`, `stripes`, `hoops`, `halves`, `sash` `chevron`, `pinstripes`, `centre`, `twin`, `quarters`, `checks`, `band`, `yoke` or `cross`.
 - `colors.body` is the shirt; `second` is the pattern's other colour; `trim` is cuffs, collar and
   the two strips. `second` and `trim` are the body colour when they are left out.
 - `sleeves` and `panels`: `body` or `second`, the colour of the sleeves and of the side panels.
@@ -114,8 +114,10 @@ What is painted and what is not:
 - **Painted into the shirt:** the sponsors' logos (Samer, 6 Dec 2026: sponsors are painted into the
   jersey), before the sample's shading, so that they have the cloth's seams and weave (below).
 - **Made from the library's pictures:** crest and maker's logo (`crest_*`, `brand_jersey_*`), below.
-- **Not made at all:** shorts and socks. They have texture sets of their own, and the tool has no
-  sample of either yet.
+- **Shorts and socks** use the local `kit_0/home_0_0/shorts` and `kit_0/home_0_0/socks` folders with the default shirt sample.
+  With no kit_0 folder, or a custom shirt sample, only shirts are painted. An incomplete kit_0 stops the export.
+  Optional `colors.shorts` and `colors.socks` fall back to the shirt body. Optional `colors.shortsTrim` and
+  `colors.socksTrim` fall back to the collar trim.
 
 ## Crest and maker's logo
 
@@ -182,7 +184,7 @@ kits) says `"generated": true` and names only the pieces it has: no picture of t
 see-through crest and maker's logo where none is named (flat relief, the sample's `coeff`), and
 says how many generated kits it painted.
 
-`paint <export folder>` (or `paint <path of a kits.json>`) writes each kit's 18 files into
+`paint <export folder>` (or `paint <path of a kits.json>`) writes each kit's 38 files (18 for shirts alone) into
 `kits/<team id>/` inside the export, named by the team's own id, its kit slot (0 home, 1 away,
 2 goalkeeper, 3 third, 4 fourth) and the year. `--out <folder>` writes somewhere else.
 
@@ -192,7 +194,7 @@ says how many generated kits it painted.
   that is not there or cannot be a badge stops the run with a list of what is wrong, and nothing is
   written. A kit file that is there already stops it too; `--again` paints over.
 - The picture of the real kit (`reference`) is not read: it is what the design was made from. What
-  else a kit's entry says (shorts, numbers) is not read either.
+  number colours the game uses is recorded in teamkits.txt.
 
 ## The clubs' crests (crests.json)
 

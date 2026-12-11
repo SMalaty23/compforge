@@ -137,6 +137,9 @@ describe('Kits screen', () => {
     expect(text).toContain('Shirt · from the picture #cc0000');
     expect(html.match(/class="kit-chip"/g)!.length).toBeGreaterThan(10);
     // Everything that can be changed: the picture, the pattern, the colours, the pieces, the sponsors.
+    for (const label of ['Pinstripes', 'Quarters', 'Checkerboard', 'Shorts trim', 'Socks', 'Sock trim', 'Shorts and socks colour preview']) {
+      expect(html).toContain(label);
+    }
     expect(html.match(/<span class="bfield-label">Pattern<\/span>/g)).toHaveLength(2);
     expect(html).toContain('<option value="clubs/20001 Nile City/home.jpg" selected="">home.jpg</option>');
     expect(html).toContain('<option value="makers/Puma.png" selected="">Puma.png</option>');

@@ -113,7 +113,10 @@ export function generateKits(own: readonly string[], random: () => number, optio
     const trim = random() < 0.65 ? c.second : c.body;
     const kit: ClubKit = {
       slot, pattern: kitPattern,
-      colors: { body: c.body, ...(c.second !== c.body ? { second: c.second } : {}), ...(trim !== c.body ? { trim } : {}), ...(shorts !== c.body ? { shorts } : {}) },
+      colors: { body: c.body, ...(c.second !== c.body ? { second: c.second } : {}), ...(trim !== c.body ? { trim } : {}), ...(shorts !== c.body ? { shorts } : {}),
+        ...(random() < 0.35 ? { socks: c.second, socksTrim: c.body } : {}),
+        ...(shorts === trim ? { shortsTrim: shorts === c.body ? c.second : c.body } : {}),
+      },
       ...(sleeves === 'second' ? { sleeves } : {}), ...(panels === 'second' ? { panels } : {}),
       ...((kitPattern === 'halves' || kitPattern === 'sash') && random() < 0.5 ? { mirror: true } : {}),
       generated: true,

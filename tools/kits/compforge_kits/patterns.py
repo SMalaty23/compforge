@@ -71,6 +71,31 @@ def body_mask(pattern: str, geometry: Geometry, size: int, mirror: bool = False)
         reach = int(edge / stripe) + 2
         for k in range(-reach, reach + 1, 2):
             _bar(draw, middle + (k - 0.5) * stripe, 0, middle + (k + 0.5) * stripe, edge)
+    elif pattern == "pinstripes":
+        for k in range(-8, 9):
+            x = middle + k * width / 11
+            _bar(draw, x - width * .006, 0, x + width * .006, edge)
+    elif pattern == "centre":
+        _bar(draw, middle - width * .16, 0, middle + width * .16, edge)
+    elif pattern == "twin":
+        for direction in (-1, 1):
+            x = middle + direction * width * .11
+            _bar(draw, x - width * .065, 0, x + width * .065, edge)
+    elif pattern in ("quarters", "checks"):
+        columns, rows = (2, 2) if pattern == "quarters" else (6, 8)
+        w, h = width / columns, length / rows
+        for i in range(-columns, columns):
+            for j in range(0, rows + 2):
+                if (i + j) % 2 == 0:
+                    _bar(draw, middle + i*w, shoulder + j*h, middle + (i+1)*w, shoulder + (j+1)*h)
+                    _bar(draw, middle + i*w, shoulder - (j+1)*h, middle + (i+1)*w, shoulder - j*h)
+    elif pattern == "band":
+        _bar(draw, 0, shoulder + length * .25, edge, shoulder + length * .50)
+    elif pattern == "yoke":
+        _bar(draw, 0, shoulder - length * .21, edge, shoulder + length * .21)
+    elif pattern == "cross":
+        _bar(draw, middle - width * .075, shoulder, middle + width * .075, edge)
+        _bar(draw, 0, shoulder + length * .25, edge, shoulder + length * .37)
     elif pattern == "hoops":
         # The shoulders are in the body colour; every other hoop from there, down the front and up the back.
         hoop = length / HOOPS

@@ -122,6 +122,8 @@ const WRITE_AFTER_MS = 500;
 
 const PATTERN_WORDS: Readonly<Record<KitPattern, string>> = {
   plain: 'Plain', stripes: 'Stripes', hoops: 'Hoops', halves: 'Halves', sash: 'Sash', chevron: 'Chevron',
+  pinstripes: 'Pinstripes', centre: 'Centre stripe', twin: 'Twin stripes', quarters: 'Quarters',
+  checks: 'Checkerboard', band: 'Chest band', yoke: 'Shoulder yoke', cross: 'Cross',
 };
 const PLACE_WORDS: Readonly<Record<KitSponsorPlace, string>> = {
   front: 'Front', back: 'Back', sleeve_left: 'Sleeve on the left of the texture', sleeve_right: 'Sleeve on the right of the texture',
@@ -589,6 +591,7 @@ function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, on
     const { [key]: _was, ...rest } = kit;
     onChange?.(value === 'second' ? { ...rest, [key]: 'second' } : rest);
   };
+  const { body, shorts, trim, socks = body, shortsTrim = trim, socksTrim = trim } = painted.colors;
   const sided = painted.pattern === 'halves' || painted.pattern === 'sash';
   const makers = (ui.library?.makers ?? []).map((f) => f.place);
   const sponsors = (ui.library?.sponsors ?? []).map((f) => f.place);
@@ -638,6 +641,16 @@ function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, on
         painted={painted.colors} picture={picture} label={`${club.name}, ${title.toLowerCase()}`} failed={failed}
         reference={reference === undefined ? undefined : ui.files.get(reference)} referenceName={reference === undefined ? undefined : fileName(reference)}
       />
+      <svg viewBox="0 0 244 90" width="100%" height="88" role="img" aria-label="Shorts and socks colour preview">
+        <path fill={shorts} stroke="#ffffff44" d="M35 10h84l9 62-43 6-8-34-8 34-43-6Z" />
+        <path fill={shortsTrim} d="M35 10h84v8H35zM26 72l1-6 43 6-1 6zM85 78l-1-6 43-6 1 6z" />
+        {[155, 191].map(x => (
+          <g key={x} transform={`translate(${x} 10)`}>
+            <path fill={socks} stroke="#ffffff44" d="M0 0h22l-4 49 12 11q3 7-5 8H6L3 60Z" />
+            <path fill={socksTrim} d="M0 0h22v7H0zM1 11h20v3H1z" />
+          </g>
+        ))}
+      </svg>
       {onChange && (
         <>
           <div className="kitcard-form">
@@ -669,6 +682,9 @@ function KitCard({ club, row, picture, failed, ui, pictures, crests, restart, on
               </label>
             )}
             <ColorField label="Shorts" value={painted.colors.shorts} picked={kit.colors.shorts !== undefined} unpicked="as the shirt" chips={chips} fromPicture={fromPicture(painted.colors.shorts)} onChange={color('shorts')} />
+            <ColorField label="Shorts trim" value={shortsTrim} picked={kit.colors.shortsTrim !== undefined} unpicked="as the collar" chips={chips} fromPicture={fromPicture(shortsTrim)} onChange={color('shortsTrim')} />
+            <ColorField label="Socks" value={socks} picked={kit.colors.socks !== undefined} unpicked="as the shirt" chips={chips} fromPicture={fromPicture(socks)} onChange={color('socks')} />
+            <ColorField label="Sock trim" value={socksTrim} picked={kit.colors.socksTrim !== undefined} unpicked="as the collar" chips={chips} fromPicture={fromPicture(socksTrim)} onChange={color('socksTrim')} />
             <div className="kit-color">
               <ColorField
                 label="Numbers and names" value={painted.colors.number} picked={kit.colors.number !== undefined} chips={chips} fromPicture={fromPicture(painted.colors.number)}
@@ -1206,7 +1222,7 @@ function About(): ReactNode {
         <li>The shirt is painted on the texture of the sample kit FET exported (Egypt&apos;s away kit), with the sponsors painted in. Seams, fabric and the label at the hem are the sample&apos;s.</li>
         <li>Crest and maker&apos;s logo are textures of their own, made from the library&apos;s pictures; the game puts them on the shirt. Where, and how large, is not known: the pictures here show them where shirts usually have them.</li>
         <li>Where a sponsor sits on the back and on a sleeve, and which way round, is read off the texture and not yet seen in the game.</li>
-        <li>Shorts and socks are not painted yet: each needs a sample set of its own. The colour of the shorts is written into the kit&apos;s row.</li>
+        <li>With the default kit_0 sample installed, export paints shorts and socks for each shirt. The shorts colour also goes into the teamkits row.</li>
         <li>A kit&apos;s row in teamkits.txt is the sample kit&apos;s row with its own colours and the club&apos;s league on the right sleeve; chest number and captain&apos;s armband are as the club it is made like has them.</li>
         <li>Kits can also be generated, for every club at once or one club at a time (Samer, 9 Dec 2026): the home kit in the club&apos;s own colours (the world database&apos;s, or read from its crest), the away and goalkeeper kits in colours unlike it, each kit with a pattern picked at random. A generated kit is written on export as it is, in its own slot, with the club&apos;s crest when its folder has one, a blank maker&apos;s logo and no sponsor. A kit started from a picture of the real kit is never replaced by one.</li>
       </ul>

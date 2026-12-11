@@ -14,7 +14,7 @@ from typing import Any
 from .sample import KitError
 
 #: The patterns a shirt's body can have.
-PATTERNS = ("plain", "stripes", "hoops", "halves", "sash", "chevron")
+PATTERNS = ("plain", "stripes", "hoops", "halves", "sash", "chevron", "pinstripes", "centre", "twin", "quarters", "checks", "band", "yoke", "cross")
 #: What the sleeves and the side panels can be painted in.
 PART_COLORS = ("body", "second")
 
@@ -44,6 +44,10 @@ class Design:
     panels: str = "body"
     #: The other way round, for the two patterns that have a side: halves and sash.
     mirror: bool = False
+    shorts: Rgb | None = None
+    socks: Rgb | None = None
+    shorts_trim: Rgb | None = None
+    socks_trim: Rgb | None = None
 
     def __post_init__(self) -> None:
         if self.pattern not in PATTERNS:
@@ -77,6 +81,10 @@ def design_from_json(data: Any, what: str = "A kit") -> Design:
             sleeves=str(data.get("sleeves", "body")),
             panels=str(data.get("panels", "body")),
             mirror=mirror,
+            shorts=parse_color(colors["shorts"], what) if "shorts" in colors else None,
+            socks=parse_color(colors["socks"], what) if "socks" in colors else None,
+            shorts_trim=parse_color(colors["shortsTrim"], what) if "shortsTrim" in colors else None,
+            socks_trim=parse_color(colors["socksTrim"], what) if "socksTrim" in colors else None,
         )
     except KitError as error:
         raise KitError(f"{what}: {error}") if not str(error).startswith(what) else error
@@ -85,7 +93,11 @@ def design_from_json(data: Any, what: str = "A kit") -> Design:
 def design_to_json(design: Design) -> dict[str, Any]:
     return {
         "pattern": design.pattern,
-        "colors": {"body": format_color(design.body), "second": format_color(design.second), "trim": format_color(design.trim)},
+        "colors": {"body": format_color(design.body), "second": format_color(design.second), "trim": format_color(design.trim),
+                   **{key: format_color(value) for key, value in (
+                       ("shorts", design.shorts), ("socks", design.socks),
+                       ("shortsTrim", design.shorts_trim), ("socksTrim", design.socks_trim)
+                   ) if value is not None}},
         "sleeves": design.sleeves,
         "panels": design.panels,
         "mirror": design.mirror,

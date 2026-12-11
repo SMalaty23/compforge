@@ -335,14 +335,21 @@ Checked (9 Dec 2026): by tests (the generator over 300 seeds: home in the club's
 
 Samer asked for the PNG files on every export. The launcher, native window and command line now wait for the Python painter after writing the lists. A failed render leaves an incomplete export. Fix the reported problem and retry in a new folder. Python 3.11+ and Pillow are required when there are lists. A team with no crest picture is reported and skipped for standalone badges. Generated shirts can still have a transparent crest. Kits without a finished design keep the existing rules above. The CLI uses a kit-library folder beside project.json when present. COMPFORGE_KITS_LIBRARY takes precedence on all paths.
 
+## Full kit textures (11 Dec 2026)
+
+Samer supplied the local kit_0 folder. CompForge takes the 20 shorts and socks maps from kit_0/home_0_0, the complete sample. The away sample has fewer maps. The existing shirt sample still provides the 18 shirt files. All slots use the same layout, with their own team id, slot and year. No original textures or hotspot files are modified or committed.
+
+The painter colours the neutral fabric and dark accent panels separately, resizes the shirt badges to the shorts sample sizes and preserves the other maps byte for byte. The sock colour follows the shirt by default and both trims follow the shirt trim. These are texture choices. No new database columns or template IDs are assumed. The Kits screen shows a colour sketch. In-game fit is unverified.
+
+Eight more patterns are available in the picker and generator. Pinstripes, centre stripe, twin stripes, quarters and checkerboard cover both faces. The chest band and cross are front only. The yoke covers the shoulders. The shirt coverage test measures all 14 patterns against the sample.
+
 ## Not built yet
 
 - The row's colours measured from the painted pixels.
-- Quarters, pinstripes, a printed pattern, shoulder stripes, the width and number of stripes, cuff widths.
+- A printed pattern, shoulder stripes, the width and number of stripes, cuff widths.
 - Number fonts, collars and templates other than the sample's.
 - Keeping or updating the kits of clubs of the game (§3 of the paper).
 - A national team's federation badge (Samer's answer to question 2; nothing waits for it).
-- Shorts and socks: a sample set of each from Samer.
 - Kit previews and library editing in the Tauri window.
 
 ## Checked

@@ -45,7 +45,7 @@ import { columnIndex, type Table } from './db.ts';
 import { toInt } from './util.ts';
 
 /** The patterns the kit maker paints. */
-export const KIT_PATTERNS = ['plain', 'stripes', 'hoops', 'halves', 'sash', 'chevron'] as const;
+export const KIT_PATTERNS = ['plain', 'stripes', 'hoops', 'halves', 'sash', 'chevron', 'pinstripes', 'centre', 'twin', 'quarters', 'checks', 'band', 'yoke', 'cross'] as const;
 export type KitPattern = (typeof KIT_PATTERNS)[number];
 
 /** What sleeves and side panels can be painted in. */
@@ -71,8 +71,12 @@ export interface KitColors {
   second?: string;
   /** Cuffs, collar and the two strips beside the side panels. Left out: the body colour. */
   trim?: string;
-  /** The shorts. Left out: the body colour. The kit maker paints no shorts yet; the colour is written into the kit's row. */
+  /** The shorts. Left out: the body colour. Also written into the kit row. */
   shorts?: string;
+  /** Texture colours only. Socks follow the shirt and both accents follow the collar by default. */
+  socks?: string;
+  shortsTrim?: string;
+  socksTrim?: string;
   /** Numbers and names. Left out: light on a dark shirt, dark on a light one, as most kits of the game have them. */
   number?: string;
 }
@@ -186,7 +190,7 @@ export interface ClubKits {
 export interface PaintedKit {
   slot: number;
   pattern: KitPattern;
-  colors: Required<KitColors>;
+  colors: KitColors & Required<Pick<KitColors, 'second' | 'trim' | 'shorts' | 'number'>>;
   sleeves: KitPartColor;
   panels: KitPartColor;
   mirror: boolean;
@@ -277,13 +281,13 @@ export const KIT_COVERAGE = {
   /** Both side panels, when they are in the second colour. */
   panels: 7.34,
   /** What a pattern paints in the second colour on front, back and hem. */
-  pattern: { plain: 0, stripes: 13.14, hoops: 13.3, halves: 13.6, sash: 8.87, chevron: 1.37 },
+  pattern: { plain: 0, stripes: 13.14, hoops: 13.3, halves: 13.6, sash: 8.87, chevron: 1.37, pinstripes: 3.66, centre: 10.03, twin: 8.24, quarters: 13.6, checks: 13.61, band: 3.67, yoke: 4.15, cross: 3.52 },
   /** What a pattern paints in the second colour on sleeves that are in the body colour: the rings of a hooped shirt. */
-  patternOnSleeves: { plain: 0, stripes: 0, hoops: 10.95, halves: 0, sash: 0, chevron: 0 },
+  patternOnSleeves: { plain: 0, stripes: 0, hoops: 10.95, halves: 0, sash: 0, chevron: 0, pinstripes: 0, centre: 0, twin: 0, quarters: 0, checks: 0, band: 0, yoke: 0, cross: 0 },
 } as const satisfies { pattern: Record<KitPattern, number>; patternOnSleeves: Record<KitPattern, number>; [part: string]: unknown };
 
 /** The patterns that run on over the shoulders and down the back, where the number is. */
-const ON_THE_BACK: ReadonlySet<KitPattern> = new Set(['stripes', 'hoops', 'halves', 'sash']);
+const ON_THE_BACK: ReadonlySet<KitPattern> = new Set(['stripes', 'hoops', 'halves', 'sash', 'pinstripes', 'centre', 'twin', 'quarters', 'checks']);
 
 type Rgb = readonly [r: number, g: number, b: number];
 
@@ -359,6 +363,9 @@ export function paintedKit(kit: ClubKit, what = 'the kit'): PaintedKit {
   };
   if (kit.mirror !== undefined && typeof kit.mirror !== 'boolean') fail(`"mirror" is true or false, got ${JSON.stringify(kit.mirror)}`);
   if (kit.generated !== undefined && typeof kit.generated !== 'boolean') fail(`"generated" is true or false, got ${JSON.stringify(kit.generated)}`);
+  const socks = color('socks', 'the sock colour');
+  const shortsTrim = color('shortsTrim', 'the shorts trim');
+  const socksTrim = color('socksTrim', 'the sock trim');
   const shorts = color('shorts', 'the colour of the shorts') ?? body;
   checkedPieces(kit.pieces, fail);
   return {
@@ -369,6 +376,9 @@ export function paintedKit(kit: ClubKit, what = 'the kit'): PaintedKit {
       second,
       trim: color('trim', 'the trim colour') ?? body,
       shorts,
+      ...(socks && { socks }),
+      ...(shortsTrim && { shortsTrim }),
+      ...(socksTrim && { socksTrim }),
       number: color('number', 'the colour of the numbers') ?? (ON_THE_BACK.has(pattern) ? readableOn(body, second) : readableOn(body)),
     },
     sleeves: part('sleeves'),
@@ -593,7 +603,7 @@ export function paintedKitRows(table: Table, club: { teamId: number; like: numbe
     row[cells.primPercent] = String(colors.primPercent);
     paint(row, cells.sec, colors.sec);
     row[cells.secPercent] = String(colors.secPercent);
-    // How much of the shorts is in their colour stays what the sample's row says: no shorts are painted.
+    // How much of the shorts is in their colour stays what the sample's row says.
     paint(row, cells.shorts, colors.shorts);
     for (const where of cells.number) paint(row, where, colors.number);
     for (const where of cells.shortsNumber) paint(row, where, colors.shortsNumber);
@@ -619,7 +629,7 @@ export const KITS_FORMAT = 'compforge-kits/2';
 
 /**
  * One kit of kits.json. The kit maker reads the design, the crest, the maker's logo and the
- * sponsors; the picture of the real kit, the shorts and the number colour are for whoever reads
+ * sponsors; the picture of the real kit and the number colour are for whoever reads
  * the file. A generated kit says `"generated": true` and names only the pieces it has: no
  * picture of the real kit, a crest only when its club's folder had one, no maker's logo.
  */
