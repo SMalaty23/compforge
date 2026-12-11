@@ -20,7 +20,7 @@ import { planDrawCup, planSeededCup, type CupEntry, type CupRoundSpec, type CupS
 import { CUP_PAIR, lowerCup, upperCup, upperThirdsPot } from './cuppair.ts';
 import type { CustomSettingRow, CustomSpec, CustomStageSpec, FillSpec, SlotSource } from './custom.ts';
 import { groupsCup, groupsShape, type GroupsRound, type GroupsThrough } from './groups.ts';
-import { asianCupFromTeams, goldCupFromTeams } from './continental-cups.ts';
+import { arabCupFromTeams, asianCupFromTeams, goldCupFromTeams } from './continental-cups.ts';
 import { copaAmericaFromTeams, type CopaTeams } from './copa-america.ts';
 import { worldCupFromTeams, type WorldCupTeams } from './world-cup.ts';
 import { leaguePhase, leaguePhaseShape, type LeaguePhaseRound } from './leaguephase.ts';
@@ -527,6 +527,7 @@ export interface GroupsKnockoutOptions {
   copaAmerica?: CopaTeams;
   goldCup?: number[];
   asianCup?: number[][];
+  arabCup?: number[];
   /** A qualifying group stage feeding all 24 places of the EURO finals shape in this same competition. */
   qualifiers?: QualifierOptions;
   assetId: number;
@@ -556,6 +557,7 @@ export interface GroupsKnockoutOptions {
  * way they go on by: how a competition is entered is not part of how it is left.
  */
 export function groupsKnockoutFromOptions(o: GroupsKnockoutOptions): GroupsKnockoutSpec | CustomSpec {
+  if (o.arabCup) return arabCupFromTeams(o.assetId, o.arabCup);
   if (o.goldCup) return goldCupFromTeams(o.assetId, o.goldCup);
   if (o.asianCup) return asianCupFromTeams(o.assetId, o.asianCup);
   if (o.copaAmerica) return copaAmericaFromTeams(o.assetId, o.copaAmerica);

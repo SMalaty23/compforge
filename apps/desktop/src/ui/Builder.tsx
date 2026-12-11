@@ -39,7 +39,7 @@ import { LeagueRowForm } from './LeagueRow.tsx';
 import { PickerNoteLine } from './PickerNote.tsx';
 import { Simplifier } from './Simplify.tsx';
 import { TeamPicker } from './TeamPicker.tsx';
-import { WORLD_REGIONS, WORLD_ROUTE, asianCupTeams, copaTeams, worldCupTeams } from '@compforge/engine';
+import { WORLD_REGIONS, WORLD_ROUTE, arabCupTeams, asianCupTeams, copaTeams, worldCupTeams } from '@compforge/engine';
 
 function ZoneFields({ zones, onChange }: { zones: ZoneCounts; onChange: (zones: ZoneCounts) => void }): ReactNode {
   const set = (key: Exclude<keyof ZoneCounts, 'champion'>) => (n: number): void => onChange({ ...zones, [key]: Math.max(0, n) });
@@ -306,10 +306,18 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
   const q = o.qualifiers;
   const goldField = () => copaTeams(ctx.db).CONCACAF.slice(0, 16);
   const otherCups = <>
+    <CheckField label="Arab Cup" checked={!!o.arabCup}
+      onChange={on => edit({ worldCup: undefined, copaAmerica: undefined, goldCup: undefined, asianCup: undefined,
+        arabCup: on ? arabCupTeams(ctx.db) : undefined })} />
     <CheckField label="Concacaf Gold Cup" checked={!!o.goldCup}
-      onChange={on => edit({ worldCup: undefined, copaAmerica: undefined, asianCup: undefined, goldCup: on ? goldField() : undefined })} />
+      onChange={on => edit({ arabCup: undefined, worldCup: undefined, copaAmerica: undefined, asianCup: undefined, goldCup: on ? goldField() : undefined })} />
     <CheckField label="AFC Asian Cup" checked={!!o.asianCup}
-      onChange={on => edit({ worldCup: undefined, copaAmerica: undefined, goldCup: undefined, asianCup: on ? asianCupTeams(ctx.db) : undefined })} />
+      onChange={on => edit({ arabCup: undefined, worldCup: undefined, copaAmerica: undefined, goldCup: undefined, asianCup: on ? asianCupTeams(ctx.db) : undefined })} />
+  </>;
+  if (o.arabCup) return <>{otherCups}
+    <p className="bnote">The ten highest-rated sides enter directly. Six preliminary winners complete four groups of four in December 2029.</p>
+    <button type="button" className="imp-btn" onClick={() => edit({ arabCup: arabCupTeams(ctx.db) })}>Reload entrants from National teams</button>
+    <ol>{o.arabCup.map((id, i) => <li key={id}>{ctx.teams.get(id)?.name ?? id} ({i < 10 ? 'direct' : 'preliminary'})</li>)}</ol>
   </>;
   if (o.goldCup || o.asianCup) {
     const gold = o.goldCup;

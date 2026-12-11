@@ -1,5 +1,5 @@
 import type { Db } from '../db.ts';
-import { menNationalTeams } from '../national.ts';
+import { ARAB_LEAGUE, menNationalTeams } from '../national.ts';
 import { fcNations } from '../worlddb/fc.ts';
 import { fail, type Round } from './common.ts';
 import type { CustomSpec, CustomStageSpec, SlotSource } from './custom.ts';
@@ -54,4 +54,28 @@ export function goldCupFromTeams(assetId: number, teams: number[]): CustomSpec {
 export function goldCupFeeds(path: string) {
   return [...range(4).map(g => ({ path: path + '/GOLDQF/G' + (g + 1), position: 1, slot: g + 1 })),
     ...range(2).map(i => ({ path: path + '/GOLDLOSERS/G1', position: i + 1, slot: 5 + i }))];
+}
+
+export function arabCupTeams(db: Db): number[] {
+  const nations = new Set(fcNations(db).filter(n => n.iso2 && ARAB_LEAGUE.includes(n.iso2)).map(n => n.nationId));
+  return menNationalTeams(db).filter(team => nations.has(team.nation))
+    .sort((a, b) => b.overall - a.overall || a.teamId - b.teamId).map(team => team.teamId);
+}
+
+/** December 2029 career edition. The first ten seeds go straight to the group stage. */
+export function arabCupFromTeams(assetId: number, teams: number[]): CustomSpec {
+  if (teams.length !== 22 || new Set(teams).size !== 22 || teams.some(id => !Number.isSafeInteger(id) || id < 1))
+    fail('The Arab Cup needs all 22 Arab League teams. Make the missing sides in National teams and reload.');
+  const finalists = [...range(10).map(i => place(0, 0, i + 1)), ...range(6).map(i => place(1, i, 1))];
+  const entry: CustomStageSpec[] = [
+    { short: 'ARABENTRY', type: 'setup', groups: [{ slots: 22, fill: [{ teams }] }] },
+    { short: 'ARABPRE', type: 'knockout', situation: 'QUALIFY', legs: 1, rounds: [round(1429, 6)],
+      groups: range(6).map(i => ({ from: [place(0, 0, 11 + i), place(0, 0, 22 - i)] })) },
+    { short: 'ARABPOTS', type: 'setup', groups: range(4).map(i => ({ slots: 4, from: finalists.slice(4 * i, 4 * i + 4) })) },
+  ];
+  return groupsCup({ assetId, compType: 'INTERCUP', through: 'paired', entry,
+    seats: range(4).map(() => range(4).map(p => place(2, p, 0))), groupSize: 4, games: 1,
+    groupStage: { groupRounds: range(4).map(g => [1435, 1439, 1443].map(day => round(day + g % 2, 2))) },
+    knockout: [4, 2, 1].map((n, r) => ({ rounds: [round([1447, 1451, 1455][r]!, n)] })),
+    thirdPlace: { rounds: [round(1454, 1)] }, settings: cycle });
 }

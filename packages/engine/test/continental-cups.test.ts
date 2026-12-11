@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addCompetition, asianCupFromTeams, copaAmericaFromTeams, goldCupFromTeams, readRatings, simulate } from '../src/index.ts';
+import { addCompetition, arabCupFromTeams, asianCupFromTeams, copaAmericaFromTeams, goldCupFromTeams, readRatings, simulate } from '../src/index.ts';
 import { loadStockDb, stockModel } from './helpers.ts';
 
 const db = loadStockDb();
@@ -31,6 +31,20 @@ describe('continental finals and the Gold Cup results feed', () => {
     const matches = season.matches.filter(m => m.comp === copa.comp);
     expect(matches).toHaveLength(32);
     expect(new Set(matches.flatMap(m => [m.home,m.away]))).toEqual(new Set([...guests,...ids.slice(16,26)]));
+  });
+  it('sends ten direct entrants and six preliminary winners into the Arab Cup', () => {
+    const model = stockModel();
+    const field = ids.slice(0, 22);
+    const cup = addCompetition(model, model.rootId, arabCupFromTeams(9403, field));
+    const season = simulate(model, db, { seasons: 1, seed: 2029 }).seasons[0]!;
+    const games = season.matches.filter(m => m.comp === cup.comp);
+    const winners = model.nodes.get(cup.stages[1]!)!.children.map(g => season.groups.get(g)!.order[0]!);
+    expect(winners).toHaveLength(6);
+    expect(games).toHaveLength(38);
+    expect(new Set(games.flatMap(m => [m.home, m.away]))).toEqual(new Set(field));
+    const finals = games.filter(m => m.day! > 1429);
+    expect(new Set(finals.flatMap(m => [m.home, m.away]))).toEqual(new Set([...field.slice(0, 10), ...winners]));
+    expect(season.comps.get(cup.comp)?.champion).toEqual(expect.any(Number));
   });
   it('plays the Asian Cup from six groups through its 51st match', () => {
     const model = stockModel();
