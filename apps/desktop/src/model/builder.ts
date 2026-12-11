@@ -40,7 +40,7 @@ export const FORMATS: readonly FormatInfo[] = [
   { kind: 'playoff', label: 'Promotion play-off', about: 'Four or six clubs of a league table. As the EFL play-offs.' },
   { kind: 'relegationPlayoff', label: 'Relegation play-off', about: 'One tie between two leagues. As in Germany.' },
   { kind: 'cup', label: 'Cup', about: 'Seeded with byes (Scottish Cup) or a draw before every round (FA Cup).' },
-  { kind: 'groupsKnockout', label: 'Groups, then knockout', about: 'Groups, then a knockout in one of the ways stock has. As the Swedish cup, the AFC Champions League, the EURO or the World Cup.' },
+  { kind: 'groupsKnockout', label: 'Groups, then knockout', about: 'Build a group cup, optionally with qualifiers and 24 finalists in one competition (EURO qualifying windows and EURO finals bracket).' },
   { kind: 'leaguePhase', label: 'League phase, then knockout', about: 'One table of 36 or 18: the top places wait, the next ones play off, the rest are out. As the Champions League.' },
   { kind: 'cupPair', label: 'Two cups that hang together', about: 'Groups and a knockout in each; the third-placed clubs of the upper cup drop into the lower one. As the Libertadores and the Sudamericana.' },
   { kind: 'superCup', label: 'Super cup', about: 'One game between the winners of last season. As the Community Shield.' },

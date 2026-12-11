@@ -9,6 +9,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { builtInGroups, columnIndex, nationPlayers, resolvePath, slotCount, teamsOfGroup, type WorldData, type WorldNationalPlayer, type WorldNationalTeam } from '@compforge/engine';
 import { Screens } from '../src/App.tsx';
+import { DEFAULT_QUALIFIERS, fcNations, groupsKnockoutFromOptions, simulate } from '@compforge/engine';
 import { createCtx, type Ctx } from '../src/model/context.ts';
 import { exportDryRun } from '../src/model/simulate.ts';
 import { newDesign } from '../src/project/defaults.ts';
@@ -19,7 +20,7 @@ import {
   allGroups, makeNationalTeam, makeNationalTeams, nationOfTeam, nationRows, nextGroupId, planNationalTeam, remakeNationalTeam, unmakeNationalTeam, withGroup, withoutGroup,
 } from '../src/project/national.ts';
 import { buildWorking, type Working } from '../src/project/working.ts';
-import { nationalHref, parseHash } from '../src/router.ts';
+import { builderHref, nationalHref, parseHash } from '../src/router.ts';
 import type { WorldUi } from '../src/ui/Import.tsx';
 import { NO_SCRAPER, type ScraperUi } from '../src/ui/Reading.tsx';
 import { NO_OFFER, NO_READING, type OfferedCountry, type ReadingState } from '../src/workspace/world.ts';
@@ -215,6 +216,52 @@ describe('a cup of Africa\'s national teams, made in the Builder from the group'
     expect(fills.map((r) => Number(r[5]))).toEqual(teams);
   });
 });
+
+it('builds one AFCON for all 54 CAF nations, exports it and plays qualifying through the final', () => {
+  const ctx = at(EMPTY_PROJECT).ctx;
+  const caf = builtInGroups(ctx.db).find(g => g.id === 'conf:CAF')!;
+  const nationalTeams = fcNations(ctx.db).filter(n => caf.nations.includes(n.nationId))
+    .map(n => team(n.iso2!, n.name, madeUp(23)));
+  const made = makeNationalTeams(ctx, EMPTY_PROJECT, { ...world, nationalTeams }, caf.nations, 21000);
+  expect(made.failed).toEqual([]);
+  const ready = at(made.state).ctx;
+  const teams = teamsOfGroup(ready.db, caf);
+  expect(new Set(teams).size).toBe(54);
+  const draft = newDesign(ready, made.state, 'groupsKnockout', 'CAF');
+  if (draft.kind !== 'groupsKnockout') throw Error('Expected a group cup');
+  const options = { ...draft.options, fill: [{ teams }], qualifiers: DEFAULT_QUALIFIERS };
+  expect(() => groupsKnockoutFromOptions({ ...options, qualifiers: { ...DEFAULT_QUALIFIERS, finalsDay: 625 } })).toThrow(/after the last/);
+  const state = parseProjectState(JSON.parse(JSON.stringify({
+    ...made.state, designs: [{ ...draft, name: 'Africa Cup of Nations', options }],
+  })));
+  const { working, ctx: after } = at(state);
+  const inspector = visibleText(renderToString(<Screens ws={base} ctx={after} route={parseHash(builderHref(draft.id))}
+    memory={{ world: null, competition: null }} project={{ state, working, onChange: () => {}, phase: { step: 'idle' }, onExport: () => {} }} />));
+  expect(inspector).toContain('6 groups of 5 and 6 groups of 4 play home and away');
+  expect(inspector).toContain('Who enters qualifying');
+  expect(working.designs.map(d => d.error)).toEqual([null]);
+  expect(working.issues.filter(i => i.sev === 'error')).toEqual([]);
+  expect(planExport(base, state, working, new Date()).ok).toBe(true);
+  const path = working.designs[0]!.path!;
+  const id = resolvePath(working.model, path)!;
+  const simulation = simulate(working.model, working.db, { seasons: 2, seed: 27 });
+  const [season, next] = simulation.seasons;
+  expect(next!.comps.get(id)?.status).toBe('not-due');
+  expect(season!.comps.get(id)?.status).toBe('played');
+  expect(season!.findings.filter(f => f.comp === id && f.sev !== 'info')).toEqual([]);
+  const games = season!.matches.filter(m => m.comp === id);
+  const qualifying = games.filter(m => m.stage === resolvePath(working.model, path + '/S2'));
+  expect(qualifying).toHaveLength(192);
+  expect(new Set(qualifying.flatMap(m => [m.home, m.away]))).toEqual(new Set(teams));
+  expect(Math.max(...qualifying.map(m => m.day!))).toBe(625);
+  const topTwo = [...new Set(qualifying.map(m => m.group))].flatMap(g => season!.groups.get(g)!.order.slice(0, 2));
+  const finals = games.filter(m => m.day! >= DEFAULT_QUALIFIERS.finalsDay);
+  expect(finals).toHaveLength(51);
+  expect(new Set(finals.flatMap(m => [m.home, m.away]))).toEqual(new Set(topTwo));
+  expect(new Set(topTwo).size).toBe(24);
+  expect(topTwo).toContain(season!.comps.get(id)?.champion);
+  expect(finals.at(-1)!.day).toBe(DEFAULT_QUALIFIERS.finalsDay + 31);
+}, 120_000);
 
 describe('the National teams screen', () => {
   const ui: WorldUi = { state: { step: 'done', load: { state: 'ready', file: 'world.db', world } }, busy: null, error: null, onReload: () => {}, onDecide: () => {} };

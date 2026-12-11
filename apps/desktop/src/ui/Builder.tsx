@@ -8,7 +8,7 @@
  * edits a design (src/project/design.ts) and shows the model the engine makes of it.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { DEFAULT_SORT, FORMAT_RUNS, HALF_SEASON_SORT, isStageBlock, LEAGUE_PHASE_SIZES, type BlocksOptions, type CupEntry, type ZoneCounts } from '@compforge/engine';
+import { DEFAULT_QUALIFIERS, DEFAULT_SORT, FORMAT_RUNS, HALF_SEASON_SORT, isStageBlock, LEAGUE_PHASE_SIZES, type BlocksOptions, type CupEntry, type ZoneCounts } from '@compforge/engine';
 import { boardRowsView, type BoardRowsVM } from '../model/block-rows.ts';
 import { blocksFlow, type BlocksFlow } from '../model/blocks-flow.ts';
 import { continentalExitView } from '../model/continental.ts';
@@ -20,7 +20,7 @@ import type { Ctx } from '../model/context.ts';
 import { boardEntries, nationChoices, tableChoices, type BoardEntries } from '../model/entries.ts';
 import type { FlowBlock } from '../model/flow.ts';
 import { formatCheckView, type FormatCheckVM } from '../model/format-check.ts';
-import { plural } from '../model/format.ts';
+import { dayLabel, plural } from '../model/format.ts';
 import { pickerNote } from '../model/picker.ts';
 import { addBlock, connect, makeBlock, moveBlock, removeBlock, removeWire, type PaletteKind } from '../project/blocks.ts';
 import { addWayIn, continentalTargets } from '../project/continental.ts';
@@ -302,8 +302,43 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
   const through = vm.open?.through ?? null;
   // Whole leagues are dealt out again when the number of groups changes. With other ways in, the groups keep their size.
   const sizeFor = (groups: number): number => (o.fill ? o.groupSize : Math.max(3, Math.floor(clubs / groups)));
+  const q = o.qualifiers;
+  const toggle = <CheckField label="Play qualifiers and finals in one competition" checked={!!q}
+    onChange={on => edit({ qualifiers: on ? DEFAULT_QUALIFIERS : undefined,
+      ...(on && !o.fill?.length && !o.enter.length ? { fill: [{ teams: [] }] } : {}),
+    })} />;
+  if (q) {
+    const small = Math.floor(q.entrants / q.groups);
+    const largeGroups = q.entrants % q.groups;
+    return <>
+      {toggle}
+      <div className="bgrid">
+        <NumberField label="Qualifying places" value={q.entrants} min={25}
+          onChange={entrants => edit({ qualifiers: { ...q, entrants } })} />
+        <SelectField label="Qualifying groups" value={q.groups}
+          choices={[6, 8, 12, 24].map(value => ({ value, label: `${value} groups · top ${24 / value} qualify` }))}
+          onChange={groups => edit({ qualifiers: { ...q, groups } })} />
+      </div>
+      <p className="bnote">{largeGroups > 0 ? `${largeGroups} groups of ${small + 1} and ` : ''}{q.groups - largeGroups} groups of {small} play home and away.
+        {' '}The top {24 / q.groups} in each reach the finals draw. Six groups of four play once. The top two and the four best thirds reach the round of 16.</p>
+      <EntryList ctx={ctx} legend="Who enters qualifying" places={q.entrants} pot={potOf(open.built.path)}
+        fills={o.fill ?? o.enter.map(e => ({ league: e.league }))} leagues={vm.leagues} own={open.built.paths}
+        pool={pools(0)} onChange={fill => edit({ fill })} />
+      <details className="bgroup"><summary>Qualifying windows and finals dates</summary>
+        <p className="bnote">The first edition starts in 2026 and repeats every four years. Smaller groups finish as soon as each pair has played twice.</p>
+        <div className="bgrid">{q.days.map((day, i) => <NumberField key={i} label={`Window ${1 + Math.floor(i / 2)} · matchday ${i + 1}`}
+          value={day} min={0} hint={dayLabel(day)} onChange={next => edit({ qualifiers: {
+            ...q, days: q.days.map((d, j) => i === j ? next : d),
+          } })} />)}</div>
+        <NumberField label="First day of the finals" value={q.finalsDay} min={0}
+          hint={`${dayLabel(q.finalsDay)} · final on ${dayLabel(q.finalsDay + 31)}`}
+          onChange={finalsDay => edit({ qualifiers: { ...q, finalsDay } })} />
+      </details>
+    </>;
+  }
   return (
     <>
+      {toggle}
       {o.fill ? (
         <>
           <EntryList

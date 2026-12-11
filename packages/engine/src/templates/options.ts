@@ -453,7 +453,75 @@ export function cupFromOptions(o: CupOptions): CupSpec {
   };
 }
 
+export interface QualifierOptions {
+  entrants: number;
+  groups: number;
+  /** Ten matchdays, in pairs as in C981. Shorter groups use the first rounds they need. */
+  days: readonly number[];
+  finalsDay: number;
+}
+
+export const DEFAULT_QUALIFIERS: QualifierOptions = {
+  entrants: 54, groups: 12, days: [257, 261, 292, 296, 327, 331, 451, 454, 622, 625], finalsDay: 645,
+};
+
+function qualifyingCup(o: GroupsKnockoutOptions, q: QualifierOptions): CustomSpec {
+  if (![6, 8, 12, 24].includes(q.groups)) fail('Choose 6, 8, 12 or 24 qualifying groups to supply 24 finalists.');
+  const through = 24 / q.groups;
+  if (!isInt(q.entrants) || q.entrants < 2 * q.groups || q.entrants <= 24 || q.entrants > 6 * q.groups) {
+    fail('Qualifying needs more than 24 entrants and two to six teams in every group.');
+  }
+  if (!Array.isArray(q.days) || q.days.length !== 10 ||
+      q.days.some((day, i) => !isInt(day) || day < 0 || (i > 0 && day <= q.days[i - 1]!))) {
+    fail('Set ten qualifying matchdays in increasing order.');
+  }
+  const maxRounds = leagueRounds(Math.ceil(q.entrants / q.groups), 2);
+  if (!isInt(q.finalsDay) || q.finalsDay <= q.days[maxRounds - 1]!) fail('The finals must start after the last qualifying matchday.');
+  const draw = (stage: number, group: number): SlotSource => ({ stage, group, position: 0 });
+  const qualifiers = Array.from({ length: q.groups }, (_, g) => {
+    const slots = Math.floor(q.entrants / q.groups) + Number(g < q.entrants % q.groups);
+    return {
+      slots, games: 2, from: Array.from({ length: slots }, () => draw(0, 0)),
+      rounds: q.days.slice(0, leagueRounds(slots, 2)).map(day => wholeRound(day, Math.floor(slots / 2), 1945)),
+    };
+  });
+  // Each of the four finals pots takes six qualified teams, in order of qualifying place.
+  const qualified = Array.from({ length: through }, (_, place) =>
+    qualifiers.map((_, group) => ({ stage: 1, group, position: place + 1 }))).flat();
+  const entry: CustomStageSpec[] = [
+    { type: 'setup', groups: [{ slots: q.entrants, fill: o.fill ?? o.enter.map(e => ({ league: e.league })) }] },
+    { type: 'groups', settings: [['match_matchsituation', 'QUALIFY'],
+      ...Array.from({ length: through }, (_, p): CustomSettingRow => ['info_label_slot_adv_group', p + 1])], groups: qualifiers },
+    { type: 'setup', groups: Array.from({ length: 4 }, (_, p) => ({ slots: 6, from: qualified.slice(6 * p, 6 * p + 6) })) },
+  ];
+  // Relative to C980's opening day (172). The last two games of each group kick off together.
+  const kickoff = (offset: number, time: number) => ({ day: q.finalsDay + offset, time, min: 1, max: 1 });
+  const fixtures = (day1: number, time1: number, day2: number, time2: number): Round =>
+    [kickoff(day1, time1), kickoff(day2, time2)];
+  const last = (day: number) => wholeRound(q.finalsDay + day, 2, 1600);
+  const groupRounds = [
+    [fixtures(0, 1200, 0, 1400), fixtures(4, 1600, 5, 1200), last(10)],
+    [fixtures(0, 1600, 0, 1800), fixtures(5, 1400, 5, 1600), last(10)],
+    [fixtures(1, 1200, 1, 1400), fixtures(6, 1200, 6, 1400), last(11)],
+    [fixtures(1, 1600, 1, 1800), fixtures(6, 1600, 7, 1200), last(11)],
+    [fixtures(2, 1200, 2, 1400), fixtures(7, 1400, 7, 1600), last(12)],
+    [fixtures(2, 1600, 3, 1200), fixtures(8, 1200, 8, 1400), last(12)],
+  ];
+  const knockout = [[14, 14, 15, 15, 16, 16, 17, 17], [21, 21, 22, 22], [26, 27], [31]]
+    .map(offsets => ({ tieRounds: offsets.map((offset, i) =>
+      [wholeRound(q.finalsDay + offset, 1, offsets.length > 2 && i % 2 === 0 ? 1900 : 2045)]) }));
+  return groupsCup({
+    assetId: o.assetId, compType: 'INTERCUP', through: 'bestThirds', entry,
+    seats: Array.from({ length: 6 }, () => Array.from({ length: 4 }, (_, p) => draw(2, p))),
+    groupSize: 4, games: 1, groupStage: { groupRounds }, knockout,
+    settings: { comp: [['schedule_seasonstartmonth', 'AUG'], ['schedule_year_start', 2026],
+      ['schedule_year_offset', 4], ['schedule_internationaldependency', 'NONE']] },
+  });
+}
+
 export interface GroupsKnockoutOptions {
+  /** A qualifying group stage feeding all 24 places of the EURO finals shape in this same competition. */
+  qualifiers?: QualifierOptions;
   assetId: number;
   enter: readonly CupEntry[];
   /**
@@ -481,6 +549,7 @@ export interface GroupsKnockoutOptions {
  * way they go on by: how a competition is entered is not part of how it is left.
  */
 export function groupsKnockoutFromOptions(o: GroupsKnockoutOptions): GroupsKnockoutSpec | CustomSpec {
+  if (o.qualifiers) return qualifyingCup(o, o.qualifiers);
   const through = o.through ?? 'crossed';
   // Throws for a number of groups the way does not have.
   const shape = groupsShape(through, o.groups);

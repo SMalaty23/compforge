@@ -1038,6 +1038,11 @@ export function parseProjectState(json: unknown): ProjectState {
     // So is an entry list: the Builder shows it row by row.
     if (raw.kind === 'leaguePhase' && !Array.isArray(raw.options.fill)) continue;
     if (raw.kind === 'groupsKnockout' && raw.options.fill !== undefined && !Array.isArray(raw.options.fill)) continue;
+    if (raw.kind === 'groupsKnockout' && raw.options.qualifiers !== undefined) {
+      const q = raw.options.qualifiers;
+      if (!isRecord(q) || !isWhole(q.entrants) || !isWhole(q.groups) || !isWhole(q.finalsDay) ||
+          !Array.isArray(q.days) || q.days.length !== 10 || !q.days.every(isWhole)) continue;
+    }
     if (raw.kind === 'cupPair' && (!Array.isArray(raw.options.upperFill) || !Array.isArray(raw.options.lowerFill))) continue;
     seen.add(raw.id);
     const { league: _league, imported: _imported, clubs: _clubs, level: _level, lastSeason: _last, pools: _pools, ...rest } = raw;
