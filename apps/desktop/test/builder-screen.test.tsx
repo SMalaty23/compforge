@@ -299,6 +299,16 @@ describe('a group cup in the Builder (KNOCKOUT.md)', () => {
   const html = builder(cup.state, cup.working, 'd1');
   const page = visibleText(html);
 
+  it('offers the Copa América preset and both guest entry routes', () => {
+    expect(page).toContain('Copa América');
+    const draft = built([['groupsKnockout', 'CNBL', named('Copa', {
+      copaAmerica: { CONMEBOL: [], CONCACAF: [] },
+    })]]);
+    const form = visibleText(builder(draft.state, draft.working, 'd1'));
+    expect(form).toContain('Choose the six Gold Cup qualifiers');
+    expect(form).toContain('Career qualifying uses six groups');
+  });
+
   it('asks how the clubs get into the knockout, and offers the ways stock has', () => {
     expect(page).toContain('Into the knockout');
     expect(page).toContain("The ways the game's own competitions have, and no other. Each is a copy of one of them.");

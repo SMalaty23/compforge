@@ -194,7 +194,8 @@ export function groupsCup(input: GroupsCupInput): CustomSpec {
     fail(`${count} groups send ${shape.ties[0]! * 2} clubs on, which makes ${shape.ties.length} knockout rounds, but ${input.knockout.length} are given`);
   }
   if (shape.thirdPlace && !input.thirdPlace) fail('this format has a game for third place, as the World Cup has: it needs its date');
-  if (!shape.thirdPlace && input.thirdPlace) fail('only the format with 12 groups has a game for third place');
+  const copaThirdPlace = through === 'paired' && count === 4 && input.compType === 'INTERCUP' && input.thirdPlace !== undefined;
+  if (!shape.thirdPlace && !copaThirdPlace && input.thirdPlace) fail('only the format with 12 groups has a game for third place');
   const recordPlaces = input.recordPlaces ?? shape.recordPlaces;
   const most = shape.thirdPlace ? 8 : 2;
   if (!isInt(recordPlaces) || recordPlaces < 0 || recordPlaces > most) fail(`recordPlaces must be 0 to ${most}, got ${String(recordPlaces)}`);
@@ -278,7 +279,7 @@ export function groupsCup(input: GroupsCupInput): CustomSpec {
   }
 
   /** After a stage with a name of its own (S5B), a stage is not called by its place any more. */
-  const renamed = stages.some((stage) => stage.short !== undefined);
+  const renamed = through === 'bestThirds' && count === 12;
   const knockout = (round: GroupsRound, sides: readonly (readonly [SlotSource, SlotSource])[], extra: { settings?: readonly CustomSettingRow[]; drawn?: boolean; situation?: string; champion?: boolean }): number => {
     const settings = [...(extra.settings ?? []), ...(round.settings ?? [])];
     const situation = round.situation ?? extra.situation;
@@ -314,7 +315,7 @@ export function groupsCup(input: GroupsCupInput): CustomSpec {
     else if (r === 1 && second) sides = second.map(([a, b]) => [winner(previous, a - 1), winner(previous, b - 1)] as const);
     else if (later === 'fold') sides = Array.from({ length: ties }, (_, i) => [winner(previous, i), winner(previous, 2 * ties - 1 - i)] as const);
     else sides = Array.from({ length: ties }, (_, i) => [winner(previous, 2 * i), winner(previous, 2 * i + 1)] as const);
-    if (isFinal && shape.thirdPlace) {
+    if (isFinal && input.thirdPlace) {
       // The two losers of the semi-finals, in a stage of its own before the final.
       thirdPlace = knockout(input.thirdPlace!, [[{ stage: previous, group: 0, position: 2 }, { stage: previous, group: 1, position: 2 }]], { situation: 'THIRDPLACE' });
     }
