@@ -174,7 +174,7 @@ describe('compforge export', () => {
     expect(r.out).toContain('rows of other objects that pointed at it');
     expect(r.out).toMatch(/Renumbered [\d,]+ objects: [\d,]+ lines rewritten in 10 files/);
     expect(r.out).toContain('0 errors, 1 warning, 7 notes');
-    expect(r.out).toContain(`1 string to add in FET (${STRINGS_TO_ADD}; FET assigns the hash): TrophyName_Abbr15_9992`);
+    expect(r.out).toContain(`1 string to add in FET (${STRINGS_TO_ADD}; hashid 0): TrophyName_Abbr15_9992`);
     expect(r.out).toContain('Wrote 12 files');
     expect(r.out).toContain(`: 11 compdata files in compdata, ${STRINGS_TO_ADD}`);
     // The names to add are neither compdata nor a table: they stay at the top.
@@ -189,7 +189,7 @@ describe('compforge export', () => {
     expect(written.nodes.size).toBe(1925 + 27 - playoffObjects);
     expect(resolvePath(written, 'UEFA/ENGL/C9992/S6/G1')).toBeDefined();
     expect(resolvePath(written, 'UEFA/ENGL/C414')).toBeUndefined();
-    expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8')).toBe('TrophyName_Abbr15_9992\tTest Cup\r\n');
+    expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8')).toBe('stringid\tsourcetext\thashid\r\nTrophyName_Abbr15_9992\tTest Cup\t0\r\n\r\n');
     expect(readFileSync(path.join(compdataOf(out), 'compobj.txt'), 'latin1').endsWith('\r\n')).toBe(true);
     // activeteams is passed through untouched
     expect(sameBytes(path.join(compdataOf(out), 'activeteams.txt'), path.join(STOCK_DIR, 'activeteams.txt'))).toBe(true);
@@ -330,10 +330,11 @@ describe('compforge export', () => {
     expect(readdirSync(compdataOf(out)).sort()).toEqual(COMPDATA_NAMES);
     expect(readdirSync(tablesOf(out)).sort()).toEqual(tables.map((t) => `${t}.txt`).sort());
     expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8').split('\r\n')).toEqual([
-      'TrophyName_Abbr15_9001\tEgyptian Premier League',
-      'TeamName_20000\tNile City', 'TeamName_Abbr15_20000\tNile City', 'TeamName_Abbr10_20000\tNile City', 'TeamName_Abbr3_20000\tNIL',
-      'TeamName_20001\tDelta Stars', 'TeamName_Abbr15_20001\tDelta Stars', 'TeamName_Abbr10_20001\tDelta', 'TeamName_Abbr3_20001\tDEL',
-      '',
+      'stringid\tsourcetext\thashid',
+      'TrophyName_Abbr15_9001\tEgyptian Premier League\t0',
+      'TeamName_20000\tNile City\t0', 'TeamName_Abbr15_20000\tNile City\t0', 'TeamName_Abbr10_20000\tNile City\t0', 'TeamName_Abbr3_20000\tNIL\t0',
+      'TeamName_20001\tDelta Stars\t0', 'TeamName_Abbr15_20001\tDelta Stars\t0', 'TeamName_Abbr10_20001\tDelta\t0', 'TeamName_Abbr3_20001\tDEL\t0',
+      '', '',
     ]);
 
     // Every table is the reference file with the clubs' rows more: no line of FET's is gone or changed,

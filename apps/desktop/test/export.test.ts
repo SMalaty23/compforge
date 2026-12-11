@@ -141,8 +141,8 @@ describe('an export', () => {
     for (const f of FILES) expect(decodeBytes(file(files, exportCompdataFile(f))), f).toBe(working.files![f]);
     expect(decodeBytes(file(files, 'compdata/compobj.txt'))).toMatch(/\r\n$/);
 
-    // Names go out without a hash: FET makes that (CLAUDE.md section 4.9).
-    expect(decodeBytes(file(files, STRINGS_TO_ADD))).toBe('TrophyName_Abbr15_9005\tNorthern League\r\nTrophyName_Abbr15_9006\tThistle Cup\r\n');
+    // The FET import table includes the header, a zero hashid per name and the final blank line.
+    expect(decodeBytes(file(files, STRINGS_TO_ADD))).toBe('stringid\tsourcetext\thashid\r\nTrophyName_Abbr15_9005\tNorthern League\t0\r\nTrophyName_Abbr15_9006\tThistle Cup\t0\r\n\r\n');
 
     const project = parseProject(JSON.parse(decodeBytes(file(files, PROJECT_FILE))));
     expect(project).toMatchObject({ version: 2, compdata: STOCK_DIR, nameOverrides: { TrophyName_Abbr15_9005: 'Northern League', TrophyName_Abbr15_9006: 'Thistle Cup' } });
@@ -177,7 +177,7 @@ describe('an export', () => {
     expect(project.builder).toEqual(JSON.parse(JSON.stringify(state)));
     // The league's own name is in the game already; the two tournaments and the hand-built league are to be added.
     expect(decodeBytes(file(check.plan.files, STRINGS_TO_ADD))).toBe(
-      'TrophyName_Abbr15_9005\tLiga Nueva Apertura\r\nTrophyName_Abbr15_9006\tLiga Nueva Clausura\r\nTrophyName_Abbr15_9007\tHand-built league\r\n',
+      'stringid\tsourcetext\thashid\r\nTrophyName_Abbr15_9005\tLiga Nueva Apertura\t0\r\nTrophyName_Abbr15_9006\tLiga Nueva Clausura\t0\r\nTrophyName_Abbr15_9007\tHand-built league\t0\r\n\r\n',
     );
     // Applied again to the same starting files, the operations give the same compdata, line for line.
     const again = cloneModel(model);

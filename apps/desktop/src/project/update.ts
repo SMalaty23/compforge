@@ -30,7 +30,7 @@
  * context may be the one of before a batch: nothing here reads what a batch itself changes.
  */
 import {
-  clubNames, describeWorldChange, diffWorld, exportCompdataFile, exportTableFile, latestSeason, mappedTeam, missingClubTables,
+  clubNames, describeWorldChange, diffWorld, exportCompdataFile, exportTableFile, LANGUAGE_STRING_COLUMNS, languageStringRow, latestSeason, mappedTeam, missingClubTables,
   type FileName, type WorldChange, type WorldChangeKind, type WorldClub, type WorldCompetition, type WorldData, type WorldSeason,
 } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
@@ -1138,7 +1138,7 @@ const ROW_NAMES: Readonly<Record<string, { names: readonly string[]; key?: strin
   leagues: { names: ['leagueid'] },
   teamnationlinks: { names: ['teamid'] },
 };
-const STRING_COLUMNS = ['stringid', 'sourcetext'] as const;
+
 
 type Row = readonly string[];
 
@@ -1208,7 +1208,7 @@ export function rowsChanged(before: Working, after: Working): { files: RowsChang
     const rows = tableRows(exportTableFile(name), (b ?? a)!.header, a?.rows ?? [], b?.rows ?? [], ROW_NAMES[name.toLowerCase()]);
     if (rows) files.push(rows);
   }
-  const strings = tableRows(STRINGS_TO_ADD, STRING_COLUMNS, before.strings, after.strings, { names: ['stringid'] });
+  const strings = tableRows(STRINGS_TO_ADD, LANGUAGE_STRING_COLUMNS, before.strings.map(languageStringRow), after.strings.map(languageStringRow), { names: ['stringid'] });
   if (strings) files.push(strings);
   return { files, compdata, ...(held ? { held } : {}) };
 }

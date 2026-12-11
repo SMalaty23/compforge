@@ -406,8 +406,7 @@ export function projectKitsReport(operations: readonly Operation[]): ClubKitsRep
 
 /**
  * Strings the game still needs (CLAUDE.md §4.9): every local name whose string id is
- * not in the language database yet. CompForge never invents a hashid; these go out as
- * `strings_to_add.txt` for Samer to add in FET, which assigns the hash.
+ * not in the language database yet. New rows use hashid 0 in the FET import file.
  */
 export function stringsToAdd(db: DbLookup | undefined, nameOverrides: Readonly<Record<string, string>>): [stringId: string, text: string][] {
   const known = db?.strings;
@@ -415,10 +414,19 @@ export function stringsToAdd(db: DbLookup | undefined, nameOverrides: Readonly<R
   return Object.entries(nameOverrides).filter(([key]) => !known.has(key));
 }
 
-/** `stringid<TAB>sourcetext`, one per line, CRLF, like the rows of LanguageStrings2 without the hash column. */
+/** FET LanguageStrings2 import layout. Keep the zero as a literal field, including in change previews. */
+export const LANGUAGE_STRING_COLUMNS = ['stringid', 'sourcetext', 'hashid'] as const;
+export function languageStringRow([key, text]: readonly [string, string]): [string, string, string] {
+  return [key, text, '0'];
+}
+
 export function formatStringsToAdd(entries: readonly (readonly [string, string])[]): string {
-  for (const [key, text] of entries) {
+  const lines = [LANGUAGE_STRING_COLUMNS.join('\t')];
+  for (const entry of entries) {
+    const [key, text] = entry;
+    if (!key.trim() || !text.trim()) throw new Error('A language string needs both a stringid and sourcetext.');
     if (/[\t\r\n]/.test(key) || /[\t\r\n]/.test(text)) throw new Error(`string "${key}" contains a tab or a line break, which the language tables cannot hold`);
+    lines.push(languageStringRow(entry).join('\t'));
   }
-  return entries.map(([key, text]) => `${key}\t${text}\r\n`).join('');
+  return lines.join('\r\n') + '\r\n\r\n';
 }

@@ -187,8 +187,8 @@ describe('applying a refresh as one batch', () => {
     const strings = files.get('strings_to_add.txt')!;
     expect(strings.changed).toContainEqual({ row: `stringid TeamName_${teamOf(after, 'lotus')}`, cells: [{ column: 'sourcetext', before: 'Lotus Quay', after: 'Lotus Quay United' }] });
     // The four names of the club that went go, and the four of the new club come.
-    expect(strings.out.map((r) => r.line)).toContain(`TeamName_${teamOf(before, 'pearl')}\tPearl Divers`);
-    expect(strings.in).toContainEqual({ row: `stringid TeamName_${teamOf(after, 'quartz')}`, line: `TeamName_${teamOf(after, 'quartz')}\tQuartz Mill` });
+    expect(strings.out.map((r) => r.line)).toContain(`TeamName_${teamOf(before, 'pearl')}\tPearl Divers\t0`);
+    expect(strings.in).toContainEqual({ row: `stringid TeamName_${teamOf(after, 'quartz')}`, line: `TeamName_${teamOf(after, 'quartz')}\tQuartz Mill\t0` });
     expect([strings.out.length, strings.in.length]).toEqual([4, 4]);
 
     // A club that changed league keeps its row of leagueteamlinks.txt: the row is named by its team, and its cells say what changes.

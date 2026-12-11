@@ -413,6 +413,7 @@ function cmdExport(args: Args, io: CliIo): number {
     exit = EXIT.USAGE;
     outcome = `Export stopped: ${show(io, outDir)} already has ${existing.join(', ')}. Pick an empty folder or pass --overwrite. Nothing was written.`;
   } else {
+    const stringFile = formatStringsToAdd(strings);
     written = writeCompdataDir(compdataOut, result.files, loaded.encodings);
     const sorted = [`${plural(written.length, 'compdata file')} in ${EXPORT_DIRS.compdata}`];
     if (liveEditor !== null) {
@@ -428,7 +429,7 @@ function cmdExport(args: Args, io: CliIo): number {
     }
     if (strings.length > 0) {
       const target = path.join(outDir, STRINGS_TO_ADD);
-      writeFileSync(target, encodeText(formatStringsToAdd(strings), 'utf8'));
+      writeFileSync(target, encodeText(stringFile, 'utf8'));
       written.push(target);
       sorted.push(STRINGS_TO_ADD);
     }
@@ -496,7 +497,7 @@ function cmdExport(args: Args, io: CliIo): number {
   }
   if (strings.length > 0) {
     io.out('');
-    io.out(`  ${plural(strings.length, 'string')} to add in FET (${STRINGS_TO_ADD}; FET assigns the hash): ${strings.map(([id]) => id).join(', ')}`);
+    io.out(`  ${plural(strings.length, 'string')} to add in FET (${STRINGS_TO_ADD}; hashid 0): ${strings.map(([id]) => id).join(', ')}`);
   }
   if (tableFiles.length > 0) {
     io.out('');

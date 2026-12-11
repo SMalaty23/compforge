@@ -249,7 +249,7 @@ describe('an export with a new league', () => {
 
   it('lists the league\'s names for FET with the competition\'s', () => {
     expect(file(STRINGS_TO_ADD)).toBe(
-      'TrophyName_Abbr15_9001\tEgyptian Premier League\r\nLeagueName_9001\tEgyptian Premier League\r\nLeagueName_Abbr15_9001\tEgyptian Premier League\r\n',
+      'stringid\tsourcetext\thashid\r\nTrophyName_Abbr15_9001\tEgyptian Premier League\t0\r\nLeagueName_9001\tEgyptian Premier League\t0\r\nLeagueName_Abbr15_9001\tEgyptian Premier League\t0\r\n\r\n',
     );
   });
 

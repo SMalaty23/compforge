@@ -128,7 +128,7 @@ describe('shell', () => {
       // After: which folder to import what from.
       const phase = { step: 'done' as const, dir: 'exports/compforge-20261204-132057', files: 15 };
       const after = visibleText(panel({ step: 'none' }, { phase, files: 15, designs: 1, strings: 1, tables }));
-      expect(after).toContain('Add the 1 name in strings_to_add.txt in FET first (FET gives each its hash), then import the compdata files from its compdata folder.');
+      expect(after).toContain('Add the 1 name in strings_to_add.txt in FET first (hashid 0), then import the compdata files from its compdata folder.');
       expect(after).toContain("Its squadfiles folder has the 2 database tables with your new league and its clubs in them: import them into FET's database as well.");
       const one = visibleText(panel({ step: 'none' }, { phase, files: 14, designs: 1, strings: 1, tables: ['leagues.txt'] }));
       expect(one).toContain("Its squadfiles folder has the database table with your new league and its clubs in it: import it into FET's database as well.");

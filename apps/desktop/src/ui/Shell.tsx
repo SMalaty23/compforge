@@ -393,7 +393,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
           <p className="export-path">{phase.dir}</p>
           <p className="muted">
-            {ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (FET gives each its hash), then `}
+            {ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (hashid 0), then `}
             {ui.strings > 0 ? 'import' : 'Import'} the compdata files from its <code>{EXPORT_DIRS.compdata}</code> folder. project.json in it is this project: the command line can build the same files again from it.
           </p>
           {ui.liveEditor && (

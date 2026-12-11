@@ -156,7 +156,7 @@ describe('what a pool writes', () => {
     for (const [team, nation] of [[a, MOROCCO], [b, MOROCCO], [c, SOUTH_AFRICA]]) links = links.replace(`9005\t${team}\t${nation}\r\n`, '');
     expect(links).toBe(onDisk('teamnationlinks'));
     expect(file(exportTableFile('leagues')).replace('0\t1\t211\t2\t2\t9005\t2\t2\tCAF Champions League\t0\t0\t0\t0\r\n', '')).toBe(onDisk('leagues'));
-    expect(file(STRINGS_TO_ADD)).toContain('LeagueName_9005\tCAF Champions League\r\n');
+    expect(file(STRINGS_TO_ADD)).toContain('LeagueName_9005\tCAF Champions League\t0\r\n');
     const project = parseProject(JSON.parse(file(PROJECT_FILE)));
     const again = applyDbOperations(ws.db, project.operations).db!;
     for (const table of ['leagues', 'teamnationlinks']) expect(serializeTable(again.tables.get(table)!)).toBe(file(exportTableFile(table)));

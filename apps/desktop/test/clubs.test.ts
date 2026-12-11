@@ -867,7 +867,7 @@ describe('an export with made clubs', () => {
     expect(inFolder('squadfiles').sort()).toEqual(tables);
     // crests.json lists the four made clubs, for the kit maker to write their crests as l<team id>.png.
     expect(files.map((f) => f.name).filter((n) => !n.includes('/'))).toEqual([STRINGS_TO_ADD, CRESTS_FILE, PROJECT_FILE]);
-    expect(decodeBytes(file(files, STRINGS_TO_ADD))).toContain('TeamName_20000\tDelta Stars\r\nTeamName_Abbr15_20000\tDelta Stars\r\nTeamName_Abbr10_20000\tDelta\r\nTeamName_Abbr3_20000\tDEL\r\n');
+    expect(decodeBytes(file(files, STRINGS_TO_ADD))).toContain('TeamName_20000\tDelta Stars\t0\r\nTeamName_Abbr15_20000\tDelta Stars\t0\r\nTeamName_Abbr10_20000\tDelta\t0\r\nTeamName_Abbr3_20000\tDEL\t0\r\n');
 
     // A table goes out whole and in FET's form: the four new rows where their ids belong, every other row as FET exported it.
     const stock = base.db.tables.get('teams')!;
