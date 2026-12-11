@@ -89,8 +89,17 @@ describe('the Tauri shell', () => {
     expect(shipped.match(/OpenOptions/g)).toHaveLength(1);
     expect(shipped).toMatch(/OpenOptions::new\(\)\s*\.write\(true\)\s*\.create_new\(true\)/);
     expect(shipped.match(/create_dir/g)).toHaveLength(1);
-    expect(shipped.match(/#\[tauri::command\]/g)).toHaveLength(4);
+    const commands = [...shipped.matchAll(/#\[tauri::command\]\s+(?:async )?fn (\w+)/g)].map((match) => match[1]);
+    expect(commands.sort()).toEqual(['list_data', 'paint_export', 'read_data_file', 'start_route', 'write_export_file']);
     expect(shipped).toMatch(/fs::read\(/);
+  });
+
+  it('runs only the kit painter on a checked export folder without overwriting files', () => {
+    const paint = shipped.slice(shipped.indexOf('async fn paint_export'), shipped.indexOf('async fn write_export_file'));
+    expect(paint).toContain('export_target(&exports_root()?, &reference_root(), &folder, "kits.json")?');
+    expect(paint).toContain('join("../../../tools/kits/kits.py")');
+    expect(paint).toContain('cmd.arg("paint").arg(target.parent().unwrap()).output()');
+    expect(paint).not.toMatch(/--again|--out/);
   });
 
   it('never lets an export into the reference data, and takes plain names only', () => {
