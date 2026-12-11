@@ -184,9 +184,11 @@ kits) says `"generated": true` and names only the pieces it has: no picture of t
 see-through crest and maker's logo where none is named (flat relief, the sample's `coeff`), and
 says how many generated kits it painted.
 
-`paint <export folder>` (or `paint <path of a kits.json>`) writes each kit's 38 files (18 for shirts alone) into
-`kits/<team id>/` inside the export, named by the team's own id, its kit slot (0 home, 1 away,
-2 goalkeeper, 3 third, 4 fourth) and the year. `--out <folder>` writes somewhere else.
+`paint <export folder>` (or `paint <path of a kits.json>`) writes each kit's 38 texture files (18 for shirts alone) and one transparent 512px shirt minikit into
+`kits/<lowercase team name>_<team id>/` inside the export, named by the team's own id, its kit slot (0 home, 1 away,
+2 goalkeeper, 3 third, 4 fourth) and the year. Each minikit is `j<slot>_<team id>_<year>.png` in the team folder.
+The textures go into `jersey/`, `shorts/` and `socks/` under the slot folder, e.g. `home_0_0/`,
+`away_1_0/` or `goalie_home_2_0/`. `--out <folder>` writes somewhere else.
 
 - `sample` is the kit the rows in `teamkits.txt` were made like. When the sample set on the machine
   is another kit, nothing is painted: rows and textures would not agree.

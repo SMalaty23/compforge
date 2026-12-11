@@ -61,29 +61,38 @@ class KitSetTest(unittest.TestCase):
     def write(self, kit: KitRef, design: Design, again: bool = False) -> list[Path]:
         return write_kit(self.painter, kit, design, self.out, crest=self.crest, maker=self.maker, again=again)
 
+    def test_names_are_safe_and_keep_spaces_and_accents(self) -> None:
+        kit = KitRef(20000, 1, 0)
+        self.assertEqual(kit_folder(self.out, kit, "ES Sétif").name, "es sétif_20000")
+        for name in ("../X", "a:b/c", "A\\B", "CON.txt", ".."):
+            folder = kit_folder(self.out, kit, name)
+            self.assertEqual(folder.parent, self.out)
+            self.assertTrue(folder.name.endswith("_20000"))
+            self.assertNotRegex(folder.name, r'[<>:"/\\|?*]')
+
     def test_a_kit_is_every_file_the_sample_has_under_its_own_name(self) -> None:
         kit = KitRef(20000, 0, 0)
         written = self.write(kit, Design("stripes", RED, WHITE, BLACK))
-        self.assertEqual(len(written), 18)
-        folder = self.out / "20000"
+        self.assertEqual(len(written), 19)
+        folder = self.out / "team_20000"
         self.assertEqual(kit_folder(self.out, kit), folder)
-        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(file_name(part, kit, m) for part, m in KIT_FILES))
+        self.assertEqual(sorted(p.name for p in folder.rglob("*.png")), sorted([file_name(part, kit, m) for part, m in KIT_FILES] + ["j0_20000_0.png"]))
         self.assertIn("jersey_20000_0_0_color.png", {p.name for p in written})
 
     def test_the_maps_of_seams_weave_and_badge_material_are_the_samples_byte_for_byte(self) -> None:
         kit = KitRef(20000, 2, 0)
         self.write(kit, Design("plain", RED, WHITE, BLACK))
-        folder = self.out / "20000"
+        folder = self.out / "team_20000"
         taken_over = [(part, m) for part, m in KIT_FILES if m not in ("color", "normal") or part in ("jersey", "weave_jersey")]
         taken_over = [(part, m) for part, m in taken_over if not (part == "jersey" and m == "color")]
         self.assertEqual(len(taken_over), 13)
         for part, texture_map in taken_over:
-            self.assertEqual((folder / file_name(part, kit, texture_map)).read_bytes(), self.sample.path(part, texture_map).read_bytes(), f"{part} {texture_map}")
+            self.assertEqual((folder / "goalie_home_2_0/jersey" / file_name(part, kit, texture_map)).read_bytes(), self.sample.path(part, texture_map).read_bytes(), f"{part} {texture_map}")
 
     def test_the_shirt_is_painted_at_the_samples_size(self) -> None:
         kit = KitRef(20001, 1, 0)
         self.write(kit, Design("plain", RED, WHITE, BLACK))
-        with Image.open(self.out / "20001" / "jersey_20001_1_0_color.png") as shirt:
+        with Image.open(self.out / "team_20001" / "away_1_0/jersey/jersey_20001_1_0_color.png") as shirt:
             self.assertEqual((shirt.mode, shirt.size), ("RGB", (SIZE * 2, SIZE * 2)))
             self.assertEqual(shirt.getpixel((SIZE, int(SIZE * 1.6))), RED)
 
@@ -92,18 +101,18 @@ class KitSetTest(unittest.TestCase):
         self.write(kit, Design("plain", RED, WHITE, BLACK))
         for part, badge in (("crest", self.crest), ("brand_jersey", self.maker)):
             for texture_map, image in (("color", badge.color), ("normal", badge.normal)):
-                with Image.open(self.out / "20000" / file_name(part, kit, texture_map)) as written:
+                with Image.open(self.out / "team_20000/home_0_0/jersey" / file_name(part, kit, texture_map)) as written:
                     self.assertEqual((written.mode, written.size), ("RGBA", image.size), f"{part} {texture_map}")
                     self.assertEqual(written.tobytes(), image.tobytes(), f"{part} {texture_map}")
-        with Image.open(self.out / "20000" / file_name("crest", kit, "color")) as crest:
+        with Image.open(self.out / "team_20000/home_0_0/jersey" / file_name("crest", kit, "color")) as crest:
             self.assertGreater(crest.getchannel("A").getextrema()[1], 0, "the crest is there")
 
     def test_nothing_is_written_over(self) -> None:
         kit = KitRef(20000, 0, 0)
         self.write(kit, Design("plain", RED, WHITE, BLACK))
-        shirt = self.out / "20000" / "jersey_20000_0_0_color.png"
+        shirt = self.out / "team_20000" / "home_0_0/jersey/jersey_20000_0_0_color.png"
         before = shirt.read_bytes()
-        with self.assertRaisesRegex(KitError, "already holds .* and 17 more of this kit"):
+        with self.assertRaisesRegex(KitError, "already holds .* and 18 more of this kit"):
             self.write(kit, Design("plain", WHITE, RED, BLACK))
         self.assertEqual(shirt.read_bytes(), before)
         self.write(kit, Design("plain", WHITE, RED, BLACK), again=True)
@@ -112,7 +121,7 @@ class KitSetTest(unittest.TestCase):
     def test_a_small_painter_writes_no_kit(self) -> None:
         with self.assertRaisesRegex(KitError, "written at the sample's own size"):
             write_kit(Painter(self.sample, size=128), KitRef(20000, 0, 0), Design("plain", RED, WHITE, BLACK), self.out, crest=self.crest, maker=self.maker)
-        self.assertFalse((self.out / "20000").exists())
+        self.assertFalse((self.out / "team_20000").exists())
 
 
 def generated_entry(team: int, slot: int, **more: Any) -> dict[str, Any]:
@@ -232,27 +241,43 @@ class PaintCommandTest(unittest.TestCase):
         self.write_manifest(manifest(*(generated_entry(20000, i, pattern=pattern, colors=colors)
                                        for i, pattern in enumerate(("quarters", "pinstripes", "checks")))))
         with patch("compforge_kits.cli.REPO", self.dir), patch("compforge_kits.cli.default_sample", return_value=self.sample_dir):
-            folder = self.export / KITS_DIR / "20000"
+            folder = self.export / KITS_DIR / "club 20000_20000"
             folder.mkdir(parents=True)
-            existing = folder / "socks_20000_2_0_color.png"
+            existing = folder / "goalie_home_2_0/socks/socks_20000_2_0_color.png"
+            existing.parent.mkdir(parents=True)
             existing.write_bytes(b"untouched")
             self.assertNotEqual(self.run_cli("paint", str(self.export))[0], 0)
-            self.assertEqual(list(folder.iterdir()), [existing])
+            self.assertEqual(list(folder.rglob("*.png")), [existing])
             self.assertEqual(existing.read_bytes(), b"untouched")
             existing.unlink()
             code, out, err = self.run_cli("paint", str(self.export))
             self.assertEqual((code, err), (0, ""))
-            self.assertIn("114 files", out)
+            self.assertIn("117 files", out)
             for slot in range(3):
                 kit = KitRef(20000, slot, 0)
+                slot_dir = folder / ("home_0_0", "away_1_0", "goalie_home_2_0")[slot]
+                self.assertEqual({p.name for p in slot_dir.iterdir()}, {"jersey", "shorts", "socks"})
+                self.assertEqual([len(list((slot_dir / g).iterdir())) for g in ("jersey", "shorts", "socks")], [18, 12, 8])
                 for part, main, channel in (("shorts", (34,51,68), 0), ("socks", (86,120,144), 1)):
-                    with Image.open(folder / file_name(part, kit, "color")) as painted:
+                    with Image.open(slot_dir / part / file_name(part, kit, "color")) as painted:
                         self.assertEqual(painted.getpixel((1, 1)), main)
                         self.assertGreater(painted.getpixel((0, 0))[channel], 200)
-                    self.assertEqual((folder / file_name(part, kit, "normal")).read_bytes(),
+                    self.assertEqual((slot_dir / part / file_name(part, kit, "normal")).read_bytes(),
                                      LowerSet.source(home, part, "normal").read_bytes())
             LowerSet.source(home, "socks", "taa").unlink()
             self.assertRaises(KitError, LowerSet.load, home)
+
+    def test_a_minikit_alone_protects_the_whole_batch(self) -> None:
+        self.write_manifest(manifest(generated_entry(20000, 0), generated_entry(20000, 2)))
+        folder = self.export / KITS_DIR / "club 20000_20000"
+        folder.mkdir(parents=True)
+        existing = folder / "j2_20000_0.png"
+        existing.write_bytes(b"keep")
+        code, _, err = self.run_cli("paint", str(self.export))
+        self.assertNotEqual(code, 0)
+        self.assertIn(existing.name, err)
+        self.assertEqual(list(folder.rglob("*.png")), [existing])
+        self.assertEqual(existing.read_bytes(), b"keep")
 
     def test_generated_kits_are_painted_with_a_crest_when_there_is_one_and_a_blank_logo(self) -> None:
         self.write_manifest(manifest(
@@ -264,15 +289,21 @@ class PaintCommandTest(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("20000  Club 20000: home, away, goalkeeper", out)
         self.assertIn("3 of them are generated kits", out)
-        folder = self.export / KITS_DIR / "20000"
-        self.assertEqual(len(list(folder.iterdir())), 54)
-        with Image.open(folder / "crest_20000_0_0_color.png") as crest:
+        folder = self.export / KITS_DIR / "club 20000_20000"
+        self.assertEqual(len(list(folder.rglob("*.png"))), 57)
+        for slot in range(3):
+            with Image.open(folder / f"j{slot}_20000_0.png") as mini:
+                self.assertEqual((mini.size, mini.mode), ((512, 512), "RGBA"))
+                self.assertEqual(mini.getpixel((0, 0))[3], 0)
+                self.assertEqual(mini.getpixel((256, 250))[3], 255)
+        with Image.open(folder / "home_0_0/jersey/crest_20000_0_0_color.png") as crest:
             self.assertGreater(crest.getchannel("A").getextrema()[1], 0, "the home kit has its club's crest")
         for slot in (1, 2):
-            with Image.open(folder / f"crest_20000_{slot}_0_color.png") as crest, Image.open(folder / f"brand_jersey_20000_{slot}_0_color.png") as logo:
+            jersey = folder / ("away_1_0" if slot == 1 else "goalie_home_2_0") / "jersey"
+            with Image.open(jersey / f"crest_20000_{slot}_0_color.png") as crest, Image.open(jersey / f"brand_jersey_20000_{slot}_0_color.png") as logo:
                 self.assertEqual(crest.getchannel("A").getextrema(), (0, 0), "no crest named: a see-through one")
                 self.assertEqual(logo.getchannel("A").getextrema(), (0, 0), "no maker's logo: a see-through one")
-        with Image.open(folder / "brand_jersey_20000_0_0_normal.png") as normal:
+        with Image.open(folder / "home_0_0/jersey/brand_jersey_20000_0_0_normal.png") as normal:
             self.assertEqual(len(normal.getcolors() or []), 1, "a blank logo's relief is flat")
 
     def test_paint_puts_every_kit_of_an_export_into_a_folder_per_team(self) -> None:
@@ -280,36 +311,36 @@ class PaintCommandTest(unittest.TestCase):
         code, out, err = self.run_cli("paint", str(self.export))
         self.assertEqual((code, err), (0, ""))
         kits = self.export / KITS_DIR
-        self.assertEqual(sorted(p.name for p in kits.iterdir()), ["20000", "20001"])
-        self.assertEqual(len(list((kits / "20000").iterdir())), 54)
-        self.assertEqual(len(list((kits / "20001").iterdir())), 18)
+        self.assertEqual(sorted(p.name for p in kits.iterdir()), ["club 20000_20000", "zamalek sc_20001"])
+        self.assertEqual(len(list((kits / "club 20000_20000").rglob("*.png"))), 57)
+        self.assertEqual(len(list((kits / "zamalek sc_20001").rglob("*.png"))), 19)
         self.assertIn("20000  Club 20000: home, away, goalkeeper", out)
         self.assertIn("20001  Zamalek SC: home", out)
         self.assertIn("Painted 4 kits of 2 teams", out)
-        self.assertIn("72 files", out)
+        self.assertIn("76 files", out)
         self.assertIn("Shirts only", out)
         self.assertNotIn("blank", out)
-        with Image.open(kits / "20000" / "crest_20000_0_0_color.png") as crest:
+        with Image.open(kits / "club 20000_20000" / "home_0_0/jersey/crest_20000_0_0_color.png") as crest:
             self.assertGreater(crest.getchannel("A").getextrema()[1], 0, "a crest, not a blank one")
 
     def test_paint_takes_the_list_itself_and_another_place_to_write(self) -> None:
         path = self.write_manifest(manifest(kit_entry(20000, 0)))
         code, _, err = self.run_cli("paint", str(path), "--out", str(self.dir / "elsewhere"))
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue((self.dir / "elsewhere" / "20000" / "jersey_20000_0_0_color.png").is_file())
+        self.assertTrue((self.dir / "elsewhere" / "club 20000_20000" / "home_0_0/jersey/jersey_20000_0_0_color.png").is_file())
         self.assertFalse((self.export / KITS_DIR).exists())
 
     def test_an_export_is_painted_whole_or_not_at_all(self) -> None:
         self.write_manifest(manifest(kit_entry(20000, 0), kit_entry(20001, 0)))
-        (self.export / KITS_DIR / "20001").mkdir(parents=True)
-        (self.export / KITS_DIR / "20001" / "jersey_20001_0_0_taa.png").write_bytes(b"kept")
+        (self.export / KITS_DIR / "club 20001_20001/home_0_0/jersey").mkdir(parents=True)
+        (self.export / KITS_DIR / "club 20001_20001" / "home_0_0/jersey/jersey_20001_0_0_taa.png").write_bytes(b"kept")
         code, _, err = self.run_cli("paint", str(self.export))
         self.assertEqual(code, 1)
         self.assertIn("Club 20001 (home) is painted already", err)
-        self.assertFalse((self.export / KITS_DIR / "20000").exists(), "the kit before it was not painted either")
+        self.assertFalse((self.export / KITS_DIR / "club 20000_20000").exists(), "the kit before it was not painted either")
         code, _, err = self.run_cli("paint", str(self.export), "--again")
         self.assertEqual((code, err), (0, ""))
-        self.assertNotEqual((self.export / KITS_DIR / "20001" / "jersey_20001_0_0_taa.png").read_bytes(), b"kept")
+        self.assertNotEqual((self.export / KITS_DIR / "club 20001_20001" / "home_0_0/jersey/jersey_20001_0_0_taa.png").read_bytes(), b"kept")
 
     def test_a_piece_that_is_not_in_the_library_stops_everything_before_it_starts(self) -> None:
         self.write_manifest(manifest(

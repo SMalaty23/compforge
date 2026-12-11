@@ -10,6 +10,7 @@ from PIL import Image
 
 from .badge import Badge
 from .design import Design, Rgb
+from .kitset import texture_path
 from .paint import save_png
 from .sample import BADGE_MAPS, JERSEY_MAPS, KitError, KitRef, file_name
 
@@ -58,7 +59,8 @@ class LowerSet:
     def write(self, folder: Path, kit: KitRef, design: Design, crest: Badge, maker: Badge) -> list[Path]:
         written = []
         for part, kind in LOWER_FILES:
-            dest = folder / file_name(part, kit, kind)
+            dest = texture_path(folder, kit, part, kind)
+            dest.parent.mkdir(parents=True, exist_ok=True)
             source = self.source(self.home, part, kind)
             if part == "shorts" and kind == "color":
                 save_png(tint(self.shorts, design.shorts or design.body, design.shorts_trim or design.trim, False), dest)

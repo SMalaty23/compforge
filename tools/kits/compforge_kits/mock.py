@@ -36,7 +36,7 @@ def with_badges(painter: Painter, texture: Image.Image, crest: Image.Image | Non
     """A copy of the texture with crest and maker's logo drawn on the chest, for looking at only."""
     if crest is None and maker is None:
         return texture
-    size = painter.size
+    size = texture.width
     geometry = painter.geometry
     out = texture.convert("RGBA")
     for picture, (side, down, wide), color in ((crest, CREST_AT, None), (maker, MAKER_AT, maker_color)):

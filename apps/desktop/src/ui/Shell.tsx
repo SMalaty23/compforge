@@ -316,7 +316,7 @@ function KitsNote({ kits, counts, team = 'club' }: { kits: KitsOutcome; counts: 
   return (
     <p className="muted">
       <span className="export-ok">
-        {counts.kits > 0 && <>The kit maker painted the kits into its <code>{KITS_DIR}</code> folder, a folder for each team. </>}
+        {counts.kits > 0 && <>The kit maker painted the kits into its <code>{KITS_DIR}</code> folder, a folder for each team. Look for the front views in <code>Team name_ID</code> alongside the textures. Home starts with j0, away with j1 and goalkeeper with j2. </>}
         {wrote && <>The crests are in its <code>{CRESTS_DIR}</code> folder, each named l and {team === 'club' ? "the club's" : 'its'} team id.</>}
       </span>{' '}
       {said.join(' ')}{' '}

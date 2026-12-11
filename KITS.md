@@ -343,6 +343,12 @@ The painter colours the neutral fabric and dark accent panels separately, resize
 
 Eight more patterns are available in the picker and generator. Pinstripes, centre stripe, twin stripes, quarters and checkerboard cover both faces. The chest band and cross are front only. The yoke covers the shoulders. The shirt coverage test measures all 14 patterns against the sample.
 
+## Team folders and minikits (11 Dec 2026)
+
+Samer supplied the folder layout. For example, `kits/egypt_111130/` holds `home_0_0`, `away_1_0` and `goalie_home_2_0`, each split into `jersey`, `shorts` and `socks`. Team names are lowercase with spaces and accents preserved and invalid filename characters replaced. Third and fourth use `third_3_0` and `fourth_4_0` by convention.
+
+The team folder also gets one transparent front view per slot, e.g. `j0_111130_0.png`. The 512px square and sleeve silhouette are CompForge design choices, using the shirt print and the preview badge positions. In-game appearance is unverified.
+
 ## Not built yet
 
 - The row's colours measured from the painted pixels.

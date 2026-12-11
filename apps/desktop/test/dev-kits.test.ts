@@ -441,20 +441,21 @@ describe.skipIf(!hasTool)('the kit maker, run by the dev server on a made-up kit
     const report = await paintExport('compforge-20261206-120000', EXPORTS, REFERENCE);
     expect(report).toContain('20000  Nile City: home, away');
     expect(report).toContain('20002  Canal Town: home, away');
-    expect(report).toContain(`Painted 4 kits of 2 teams into ${path.join(folder, KITS_DIR)} (72 files).`);
+    expect(report).toContain(`Painted 4 kits of 2 teams into ${path.join(folder, KITS_DIR)} (76 files).`);
     expect(readdirSync(folder).sort()).toEqual([KITS_DIR, KITS_FILE]);
-    expect(readdirSync(path.join(folder, KITS_DIR)).sort()).toEqual(['20000', '20002']);
-    const files = readdirSync(path.join(folder, KITS_DIR, '20000'));
-    expect(files).toHaveLength(36);
-    expect(files).toEqual(expect.arrayContaining(['jersey_20000_0_0_color.png', 'jersey_20000_1_0_color.png', 'jersey_20000_0_0_normal.png', 'crest_20000_0_0_color.png']));
+    expect(readdirSync(path.join(folder, KITS_DIR)).sort()).toEqual(['canal town_20002', 'nile city_20000']);
+    const team = path.join(folder, KITS_DIR, 'nile city_20000');
+    expect(readdirSync(team).sort()).toEqual(['away_1_0', 'home_0_0', 'j0_20000_0.png', 'j1_20000_0.png']);
+    expect(readdirSync(path.join(team, 'home_0_0', 'jersey'))).toHaveLength(18);
+    expect(readdirSync(path.join(team, 'away_1_0', 'jersey'))).toContain('jersey_20000_1_0_color.png');
     // The seam map is the sample's own, byte for byte; the crest is the club's, not the sample's.
-    expect(readFileSync(path.join(folder, KITS_DIR, '20000', 'jersey_20000_0_0_normal.png')).equals(readFileSync(path.join(SAMPLE, `jersey_${sampleTeam}_${sampleSlot}_${sampleYear}_normal.png`)))).toBe(true);
-    expect(readFileSync(path.join(folder, KITS_DIR, '20000', 'crest_20000_0_0_color.png')).equals(readFileSync(path.join(SAMPLE, `crest_${sampleTeam}_${sampleSlot}_${sampleYear}_color.png`)))).toBe(false);
+    expect(readFileSync(path.join(team, 'home_0_0', 'jersey', 'jersey_20000_0_0_normal.png')).equals(readFileSync(path.join(SAMPLE, `jersey_${sampleTeam}_${sampleSlot}_${sampleYear}_normal.png`)))).toBe(true);
+    expect(readFileSync(path.join(team, 'home_0_0', 'jersey', 'crest_20000_0_0_color.png')).equals(readFileSync(path.join(SAMPLE, `crest_${sampleTeam}_${sampleSlot}_${sampleYear}_color.png`)))).toBe(false);
 
     // A second time nothing is painted over, and the tool's own words say why.
-    const painted = statSync(path.join(folder, KITS_DIR, '20000', 'jersey_20000_0_0_color.png')).mtimeMs;
+    const painted = statSync(path.join(team, 'home_0_0', 'jersey', 'jersey_20000_0_0_color.png')).mtimeMs;
     await expect(paintExport('compforge-20261206-120000', EXPORTS, REFERENCE)).rejects.toThrow(/Nile City \(home\) is painted already: .+ Nothing is written over; say --again to paint the kits again\./);
-    expect(statSync(path.join(folder, KITS_DIR, '20000', 'jersey_20000_0_0_color.png')).mtimeMs).toBe(painted);
+    expect(statSync(path.join(team, 'home_0_0', 'jersey', 'jersey_20000_0_0_color.png')).mtimeMs).toBe(painted);
     expect(existsSync(path.join(SAMPLE, `jersey_${sampleTeam}_${sampleSlot}_${sampleYear}_color.png`))).toBe(true);
   });
 

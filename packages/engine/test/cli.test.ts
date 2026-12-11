@@ -469,7 +469,7 @@ describe('compforge export', () => {
     const report = JSON.parse(painted.out);
     expect(report.exit, report.outcome).toBe(EXIT.OK);
     expect(report.paintReport).toContain('Painted 1 kit');
-    for (const file of ['kits/20000/jersey_20000_0_0_color.png', 'crests/l20000.png']) {
+    for (const file of ['kits/nile city_20000/j0_20000_0.png', 'kits/nile city_20000/home_0_0/jersey/jersey_20000_0_0_color.png', 'crests/l20000.png']) {
       expect(readFileSync(path.join(dest, file)).subarray(1, 4).toString()).toBe('PNG');
     }
   });

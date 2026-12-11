@@ -84,7 +84,7 @@ class CrestsTest(unittest.TestCase):
         self.write(CRESTS_NAME, crest_list((20000, "Club 20000")))
         code, out, err = self.run_cli("paint", str(self.export))
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue((self.export / KITS_DIR / "20000" / "crest_20000_0_0_color.png").is_file())
+        self.assertTrue((self.export / KITS_DIR / "club 20000_20000/home_0_0/jersey" / "crest_20000_0_0_color.png").is_file())
         self.assertTrue((self.export / CRESTS_DIR / "l20000.png").is_file())
         self.assertIn("Painted 1 kit of 1 team", out)
         # A list of kits with no kit in it still has the crests written.

@@ -39,15 +39,16 @@ from .check import LEGEND, render_check
 from .clear import clear_background, inside_warning
 from .colors import COUNT, main_colors
 from .design import Rgb, design_from_json, format_color, parse_color
-from .kitset import kit_folder, write_kit
+from .kitset import kit_folder, texture_path, write_kit
 from .crests import CREST_FILE, CRESTS_DIR, CRESTS_NAME, CrestList, CrestOrder, crest_name, read_crests
 from .library import KINDS, club_folder, library_file, open_picture
 from .manifest import KITS_DIR, MANIFEST_NAME, SLOT_NAMES, KitOrder, SponsorOrder, place_from_json, read_manifest, sponsors_from_json
 from .mock import shirt_views, with_badges
 from .paint import Painter, save_png
+from .minikit import mini_name
 from .lower import LOWER_FILES, LowerSet
 from .regions import SAMPLE_LAYOUT, build_regions, seam_mask, shares
-from .sample import KIT_FILES, KitError, SampleSet, file_name, find_sample
+from .sample import KIT_FILES, KitError, SampleSet, find_sample
 from .sponsors import Sponsor
 
 REPO = Path(__file__).resolve().parents[3]
@@ -260,24 +261,29 @@ def _paint(sample_dir: Path, library: Path, export: Path, out: Path | None, agai
     teams: dict[int, list[KitOrder]] = {}
     for order in manifest.kits:
         teams.setdefault(order.kit.team, []).append(order)
+    names = {team: next((o.name for o in orders if o.name), "") for team, orders in teams.items()}
     if not again:
         # Before anything is written: an export is painted whole or not at all.
         for order in manifest.kits:
-            folder = kit_folder(target, order.kit)
-            there = [name for name in (file_name(part, order.kit, texture_map) for part, texture_map in files) if (folder / name).exists()]
+            folder = kit_folder(target, order.kit, names[order.kit.team])
+            paths = [texture_path(folder, order.kit, part, kind) for part, kind in files]
+            there = [path for path in paths if path.exists()]
+            if (folder / mini_name(order.kit)).exists():
+                there.append(folder / mini_name(order.kit))
             if there:
-                raise KitError(f"{order.label} is painted already: {folder / there[0]} is there. Nothing is written over; say --again to paint the kits again.")
+                raise KitError(f"{order.label} is painted already: {there[0]} is there. Nothing is written over; say --again to paint the kits again.")
     written = 0
     for team, orders in teams.items():
         for order in orders:
             crest, maker, sponsors = ready[order]
-            written += len(write_kit(painter, order.kit, order.design, target, crest=crest, maker=maker, sponsors=sponsors, again=again))
+            written += len(write_kit(painter, order.kit, order.design, target, name=names[team], crest=crest, maker=maker, sponsors=sponsors, again=again))
             if lower:
-                written += len(lower.write(kit_folder(target, order.kit), order.kit, order.design, crest, maker))
+                written += len(lower.write(kit_folder(target, order.kit, names[order.kit.team]), order.kit, order.design, crest, maker))
         name = orders[0].name or f"team {team}"
         slots = ", ".join(SLOT_NAMES.get(order.kit.slot, f"kit {order.kit.slot}") for order in orders)
         print(f"  {team}  {name}: {slots}")
     print(f"Painted {len(manifest.kits)} kit{'' if len(manifest.kits) == 1 else 's'} of {len(teams)} team{'' if len(teams) == 1 else 's'} into {target} ({written} files).")
+    print("Each team folder includes a transparent shirt minikit for each slot (j<slot>_<team>_<year>.png).")
     made_up = sum(1 for order in manifest.kits if order.generated)
     if made_up > 0:
         print(f"{made_up} of them {'is a generated kit' if made_up == 1 else 'are generated kits'}: no picture of the real kit, a see-through maker's logo, and a see-through crest where the club's folder has none.")
