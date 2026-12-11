@@ -627,7 +627,13 @@ export function readsOf(design: Design): string[] {
  * is built in its own order, as it always was. Two designs that read each other are built in
  * the project's order, and the first of them says what it cannot find.
  */
-export function buildOrder(designs: readonly Design[]): Design[] {
+export function buildOrder(projectDesigns: readonly Design[]): Design[] {
+  // Resolve from the current project on each build, including when Copa was created first.
+  const gold = projectDesigns.find(d => d.kind === 'groupsKnockout' && d.options.goldCup);
+  const designs = projectDesigns.map(d => {
+    if (!gold || d.kind !== 'groupsKnockout' || !d.options.copaAmerica) return d;
+    return { ...d, options: { ...d.options, copaAmerica: { ...d.options.copaAmerica, goldCupPath: pathOf(gold) } } };
+  });
   // A design that is not in the shape its kind expects reads nothing and is read by nothing: building it says what is wrong.
   const safe = <T>(read: () => T[]): T[] => {
     try {
@@ -639,6 +645,7 @@ export function buildOrder(designs: readonly Design[]): Design[] {
   const paths = designs.map((design) => safe(() => pathsOf(design)));
   const needs = designs.map((design, i) => {
     const reads = safe(() => readsOf(design));
+    if (design.kind === 'groupsKnockout' && design.options.copaAmerica?.goldCupPath) reads.push(design.options.copaAmerica.goldCupPath);
     return designs.flatMap((_, j) => (j !== i && paths[j]!.some((path) => reads.some((r) => r === path || r.startsWith(`${path}/`))) ? [j] : []));
   });
   const done = new Set<number>();
@@ -774,7 +781,7 @@ export function withLastSeason(design: Design, part: number, teams: readonly num
 export function fillsOf(design: Design, part: number): readonly FillSpec[] {
   switch (design.kind) {
     case 'leaguePhase': return part === 0 ? design.options.fill : [];
-    case 'groupsKnockout': return part === 0 && !design.options.worldCup && !design.options.copaAmerica ? (design.options.fill ?? []) : [];
+    case 'groupsKnockout': return part === 0 && !design.options.worldCup && !design.options.copaAmerica && !design.options.goldCup && !design.options.asianCup ? (design.options.fill ?? []) : [];
     case 'cupPair': return part === 0 ? design.options.upperFill : part === 1 ? design.options.lowerFill : [];
     case 'blocks': return part === 0 ? design.options.blocks.flatMap((b) => (b.type === 'entryRule' ? [b.fill] : [])) : [];
     default: return [];
@@ -790,7 +797,7 @@ export function fillsOf(design: Design, part: number): readonly FillSpec[] {
 export function wayInList(design: Design, part: number): readonly FillSpec[] | null {
   switch (design.kind) {
     case 'leaguePhase': return part === 0 ? design.options.fill : null;
-    case 'groupsKnockout': return part === 0 && !design.options.worldCup && !design.options.copaAmerica ? (design.options.fill ?? design.options.enter.map((e): FillSpec => ({ league: e.league }))) : null;
+    case 'groupsKnockout': return part === 0 && !design.options.worldCup && !design.options.copaAmerica && !design.options.goldCup && !design.options.asianCup ? (design.options.fill ?? design.options.enter.map((e): FillSpec => ({ league: e.league }))) : null;
     case 'cupPair': return part === 0 ? design.options.upperFill : part === 1 ? design.options.lowerFill : null;
     default: return null;
   }
@@ -1038,6 +1045,10 @@ export function parseProjectState(json: unknown): ProjectState {
     // So is an entry list: the Builder shows it row by row.
     if (raw.kind === 'leaguePhase' && !Array.isArray(raw.options.fill)) continue;
     if (raw.kind === 'groupsKnockout' && raw.options.fill !== undefined && !Array.isArray(raw.options.fill)) continue;
+    if (raw.kind === 'groupsKnockout' && raw.options.goldCup !== undefined &&
+      !(Array.isArray(raw.options.goldCup) && raw.options.goldCup.every(isWhole))) continue;
+    if (raw.kind === 'groupsKnockout' && raw.options.asianCup !== undefined &&
+      !(Array.isArray(raw.options.asianCup) && raw.options.asianCup.every(g => Array.isArray(g) && g.every(isWhole)))) continue;
     if (raw.kind === 'groupsKnockout' && raw.options.copaAmerica !== undefined) {
       const field = raw.options.copaAmerica;
       if (!isRecord(field) || ![field.CONMEBOL, field.CONCACAF].every(ids => Array.isArray(ids) && ids.every(isWhole))) continue;

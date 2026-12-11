@@ -309,6 +309,20 @@ describe('a group cup in the Builder (KNOCKOUT.md)', () => {
     expect(form).toContain('Career qualifying uses six groups');
   });
 
+  it('links an existing Copa when a Gold Cup is added later', () => {
+    expect(page).toContain('Concacaf Gold Cup');
+    expect(page).toContain('AFC Asian Cup');
+    const ids = [...stockWorkspace().db.teamIds!];
+    const draft = built([
+      ['groupsKnockout', 'CNBL', named('Copa', { copaAmerica: { CONMEBOL: ids.slice(0, 10), CONCACAF: ids.slice(10, 45) } })],
+      ['groupsKnockout', 'CCAF', named('Gold Cup', { goldCup: ids.slice(10, 26) })],
+    ]);
+    expect(draft.working.designs.map(d => d.error)).toEqual([null, null]);
+    const form = visibleText(builder(draft.state, draft.working, 'd1'));
+    expect(form).toContain('Six places come automatically from Gold Cup');
+    expect(form).not.toContain('Choose the six Gold Cup qualifiers');
+  });
+
   it('asks how the clubs get into the knockout, and offers the ways stock has', () => {
     expect(page).toContain('Into the knockout');
     expect(page).toContain("The ways the game's own competitions have, and no other. Each is a copy of one of them.");

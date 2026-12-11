@@ -2,6 +2,7 @@ import type { Db } from '../db.ts';
 import { fail, type Round } from './common.ts';
 import type { CustomSpec, CustomStageSpec, SlotSource } from './custom.ts';
 import { groupsCup } from './groups.ts';
+import { goldCupFeeds } from './continental-cups.ts';
 import { worldCupTeams } from './world-cup.ts';
 
 export interface CopaTeams {
@@ -9,6 +10,7 @@ export interface CopaTeams {
   CONCACAF: number[];
   /** When present, the user supplies the six qualifiers from the Gold Cup. */
   qualified?: number[];
+  goldCupPath?: string;
 }
 
 export function copaTeams(db: Db): CopaTeams {
@@ -24,10 +26,13 @@ export function copaAmericaFromTeams(assetId: number, field: CopaTeams): CustomS
   const all = [...south, ...north];
   if (all.some(id => !Number.isSafeInteger(id) || id <= 0) || new Set(all).size !== all.length) fail('Copa entrants must have distinct national team IDs.');
   if (south.length !== 10) fail('Copa América needs all ten CONMEBOL national teams. Make the missing teams and reload entrants.');
-  if (qualified && (qualified.length !== 6 || new Set(qualified).size !== 6 || qualified.some(id => !north.includes(id)))) fail('Select six different Concacaf teams that qualified through the Gold Cup.');
+  if (!field.goldCupPath && qualified && (qualified.length !== 6 || new Set(qualified).size !== 6 || qualified.some(id => !north.includes(id)))) fail('Select six different Concacaf teams that qualified through the Gold Cup.');
   const entry: CustomStageSpec[] = [{ short: 'SOUTH', type: 'setup', groups: [{ slots: 10, fill: [{ teams: south }] }] }];
   let guests: SlotSource[];
-  if (qualified) {
+  if (field.goldCupPath) {
+    entry.push({ short: 'GUESTS', type: 'setup', groups: [{ slots: 6, fromOutside: goldCupFeeds(field.goldCupPath) }] });
+    guests = Array.from({ length: 6 }, (_, i) => place(1, 0, i + 1));
+  } else if (qualified) {
     entry.push({ short: 'GUESTS', type: 'setup', groups: [{ slots: 6, fill: [{ teams: qualified }] }] });
     guests = qualified.map((_, i) => place(1, 0, i + 1));
   } else {

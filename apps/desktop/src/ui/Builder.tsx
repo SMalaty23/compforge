@@ -39,7 +39,7 @@ import { LeagueRowForm } from './LeagueRow.tsx';
 import { PickerNoteLine } from './PickerNote.tsx';
 import { Simplifier } from './Simplify.tsx';
 import { TeamPicker } from './TeamPicker.tsx';
-import { WORLD_REGIONS, WORLD_ROUTE, copaTeams, worldCupTeams } from '@compforge/engine';
+import { WORLD_REGIONS, WORLD_ROUTE, asianCupTeams, copaTeams, worldCupTeams } from '@compforge/engine';
 
 function ZoneFields({ zones, onChange }: { zones: ZoneCounts; onChange: (zones: ZoneCounts) => void }): ReactNode {
   const set = (key: Exclude<keyof ZoneCounts, 'champion'>) => (n: number): void => onChange({ ...zones, [key]: Math.max(0, n) });
@@ -304,11 +304,29 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
   // Whole leagues are dealt out again when the number of groups changes. With other ways in, the groups keep their size.
   const sizeFor = (groups: number): number => (o.fill ? o.groupSize : Math.max(3, Math.floor(clubs / groups)));
   const q = o.qualifiers;
+  const goldField = () => copaTeams(ctx.db).CONCACAF.slice(0, 16);
+  const otherCups = <>
+    <CheckField label="Concacaf Gold Cup" checked={!!o.goldCup}
+      onChange={on => edit({ worldCup: undefined, copaAmerica: undefined, asianCup: undefined, goldCup: on ? goldField() : undefined })} />
+    <CheckField label="AFC Asian Cup" checked={!!o.asianCup}
+      onChange={on => edit({ worldCup: undefined, copaAmerica: undefined, goldCup: undefined, asianCup: on ? asianCupTeams(ctx.db) : undefined })} />
+  </>;
+  if (o.goldCup || o.asianCup) {
+    const gold = o.goldCup;
+    return <>{otherCups}
+      <p className="bnote">{gold ? 'The 16 highest-rated available Concacaf sides play four groups of four. Four semifinalists and the two quarterfinal losers with the best group records qualify for Copa América.' :
+        'The 2027 Asian Cup draw. The top two in each group and the four best third-placed sides advance to the round of 16.'}</p>
+      <button type="button" className="imp-btn" onClick={() => edit(gold ? { goldCup: goldField() } : { asianCup: asianCupTeams(ctx.db) })}>Reload entrants from National teams</button>
+      {(gold ? [gold] : o.asianCup!).map((teams, g) => <details key={g}><summary>{gold ? 'Entrants' : 'Group ' + String.fromCharCode(65 + g)} ({teams.length})</summary>
+        <ol>{teams.map(id => <li key={id}>{ctx.teams.get(id)?.name ?? id}</li>)}</ol></details>)}
+    </>;
+  }
   const worldToggle = <CheckField label="World Cup with six confederation qualifying routes" checked={!!o.worldCup}
     onChange={on => edit({ copaAmerica: undefined, worldCup: on ? worldCupTeams(ctx.db) : undefined })} />;
   const copa = o.copaAmerica;
   const copaToggle = <CheckField label="Copa América" checked={!!copa}
     onChange={on => edit({ worldCup: undefined, copaAmerica: on ? copaTeams(ctx.db) : undefined })} />;
+  const goldSource = vm.rows.find(row => row.design.kind === 'groupsKnockout' && row.design.options.goldCup);
   if (copa) return <>
     {copaToggle}
     <p className="bnote">All ten CONMEBOL teams enter the finals. Six Concacaf guests join them in four groups of four, followed by quarterfinals, semifinals, third place and the final.</p>
@@ -317,6 +335,7 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
       const next = copaTeams(ctx.db);
       edit({ copaAmerica: { ...next, qualified: copa.qualified?.filter(id => next.CONCACAF.includes(id)) } });
     }}>Reload entrants from National teams</button>
+    {goldSource ? <p className="bnote">Six places come automatically from {goldSource.design.name}: four semifinalists and the two quarterfinal losers with the best group records.</p> : <>
     <CheckField label="Choose the six Gold Cup qualifiers" checked={copa.qualified !== undefined}
       onChange={on => edit({ copaAmerica: { ...copa, qualified: on ? [] : undefined } })} />
     {copa.qualified ? <fieldset><legend>Gold Cup qualifiers ({copa.qualified.length}/6)</legend>
@@ -324,10 +343,10 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
         checked={copa.qualified!.includes(id)} onChange={on => {
           const selected = copa.qualified!;
           edit({ copaAmerica: { ...copa, qualified: on ? [...selected, id] : selected.filter(team => team !== id) } });
-        }} />)}</fieldset> : <p className="bnote">Career qualifying uses six groups. Every available Concacaf team plays, and each group winner qualifies.</p>}
+        }} />)}</fieldset> : <p className="bnote">Career qualifying uses six groups. Every available Concacaf team plays, and each group winner qualifies.</p>}</>}
   </>;
   if (o.worldCup) return <>
-    {worldToggle}{copaToggle}
+    {worldToggle}{copaToggle}{otherCups}
     <p className="bnote">Every host must qualify. The six regions award 46 places. Six playoff teams compete for the last two.
       Direct qualifiers draw from regional pots. Each finals group has one or two UEFA teams. A playoff winner can meet another team from its region. The 2030 finals use the game's 12-group World Cup bracket.</p>
     <button type="button" className="imp-btn" onClick={() => edit({ worldCup: worldCupTeams(ctx.db) })}>Reload entrants from National teams</button>
@@ -345,7 +364,7 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
     const small = Math.floor(q.entrants / q.groups);
     const largeGroups = q.entrants % q.groups;
     return <>
-      {worldToggle}{copaToggle}
+      {worldToggle}{copaToggle}{otherCups}
       {toggle}
       <div className="bgrid">
         <NumberField label="Qualifying places" value={q.entrants} min={25}
@@ -373,7 +392,7 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
   }
   return (
     <>
-      {worldToggle}{copaToggle}
+      {worldToggle}{copaToggle}{otherCups}
       {toggle}
       {o.fill ? (
         <>
