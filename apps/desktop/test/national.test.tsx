@@ -174,7 +174,8 @@ describe('groups of nations', () => {
     expect(state.groups).toEqual([{ id: 'g1', name: 'West Africa', nations: [SENEGAL, NIGERIA] }]);
     expect(nextGroupId(state)).toBe('g2');
     const { ctx } = at(state);
-    expect(allGroups(ctx).map((g) => g.id)).toEqual(['conf:UEFA', 'conf:CAF', 'conf:AFC', 'conf:CONMEBOL', 'conf:CONCACAF', 'conf:OFC', 'arab', 'g1']);
+    expect(allGroups(ctx).map((g) => g.id)).toEqual(['conf:UEFA', 'conf:CAF', 'conf:AFC', 'conf:CONMEBOL', 'conf:CONCACAF', 'conf:OFC', 'arab', 'all', 'g1']);
+    expect(parseHash(nationalHref('all'))).toMatchObject({ group: 'all' });
     const rows = nationRows(ctx, state, world, allGroups(ctx).find((g) => g.id === 'g1')!);
     expect(rows.map((r) => [r.name, r.team, r.world?.id])).toEqual([['Senegal', null, 'test:SN'], ['Nigeria', null, 'test:NG']]);
     expect(withoutGroup(state, 'g1')).toEqual(EMPTY_PROJECT);

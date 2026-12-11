@@ -416,7 +416,8 @@ describe('national teams in a project file', () => {
 describe('groups of nations', () => {
   it('has every confederation by itself and the Arab League\'s 22', () => {
     const groups = builtInGroups(db);
-    expect(groups.map((g) => g.id)).toEqual(['conf:UEFA', 'conf:CAF', 'conf:AFC', 'conf:CONMEBOL', 'conf:CONCACAF', 'conf:OFC', 'arab']);
+    expect(groups.map((g) => g.id)).toEqual(['conf:UEFA', 'conf:CAF', 'conf:AFC', 'conf:CONMEBOL', 'conf:CONCACAF', 'conf:OFC', 'arab', 'all']);
+    expect(new Set(groups.find(g => g.id === 'all')!.nations).size).toBe(212);
     const caf = groups.find((g) => g.id === 'conf:CAF')!;
     expect(caf.name).toBe('CAF (Africa)');
     expect(caf.nations).toHaveLength(54);

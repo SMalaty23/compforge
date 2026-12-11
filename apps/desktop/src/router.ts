@@ -103,7 +103,7 @@ export function parseHash(hash: string): Route {
     case 'national':
       return {
         screen,
-        group: rest[0] !== undefined && /^(conf:[A-Z]{2,8}|arab|g\d{1,6})$/.test(rest[0]) ? rest[0] : null,
+        group: rest[0] !== undefined && /^(conf:[A-Z]{2,8}|arab|all|g\d{1,6})$/.test(rest[0]) ? rest[0] : null,
         nation: rest[1] !== undefined && /^\d{1,6}$/.test(rest[1]) ? Number(rest[1]) : null,
       };
     case 'simulate': {

@@ -801,6 +801,7 @@ export function builtInGroups(db: Db): NationGroup[] {
     id: `conf:${short}`, name: `${short} (${CONFEDERATION_WORDS[short]})`, nations: nations.filter((n) => n.confed === number).map((n) => n.nation),
   }));
   out.push({ id: 'arab', name: 'Arab', nations: nations.filter((n) => ARAB_LEAGUE.includes(n.iso)).map((n) => n.nation) });
+  out.push({ id: 'all', name: 'All national teams', nations: nations.map(n => n.nation) });
   return out;
 }
 
