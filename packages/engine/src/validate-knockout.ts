@@ -42,7 +42,7 @@
  */
 import { indexes, nodeLabel, setting, settingsAll, slotCount, type CompNode, type Model } from './model.ts';
 import { LEVEL, TASK_COL } from './schema.ts';
-import { carryOf, groupKind, isShuffled, keptApart, potOrder, stageOfGroup, unreadPlaces } from './simulate/structure.ts';
+import { carryOf, groupKind, isShuffled, keptApart, potOrder, potSort, stageOfGroup, unreadPlaces } from './simulate/structure.ts';
 import { plural, toInt } from './util.ts';
 import type { AddIssue } from './validate.ts';
 
@@ -189,6 +189,8 @@ export function validateKnockout(model: Model, add: AddIssue): void {
     const held = slotCount(model, pot.id);
 
     const carry = carryOf(model, pot);
+    // A pot explicitly seeded by team strength has no earlier results to carry.
+    if (!carry && potSort(model, pot).join(',') === 'TEAMRATING') continue;
     if (!carry) {
       add('error', 'ko.collector-keep', 'settings', pot.id,
         `${label(pot.id)} takes clubs from ${plural(from.size, 'group')} of ${stageNames} and hands them on by place, but nothing says what it ranks them by. `

@@ -39,6 +39,7 @@ import { LeagueRowForm } from './LeagueRow.tsx';
 import { PickerNoteLine } from './PickerNote.tsx';
 import { Simplifier } from './Simplify.tsx';
 import { TeamPicker } from './TeamPicker.tsx';
+import { WORLD_REGIONS, WORLD_ROUTE, worldCupTeams } from '@compforge/engine';
 
 function ZoneFields({ zones, onChange }: { zones: ZoneCounts; onChange: (zones: ZoneCounts) => void }): ReactNode {
   const set = (key: Exclude<keyof ZoneCounts, 'champion'>) => (n: number): void => onChange({ ...zones, [key]: Math.max(0, n) });
@@ -303,6 +304,19 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
   // Whole leagues are dealt out again when the number of groups changes. With other ways in, the groups keep their size.
   const sizeFor = (groups: number): number => (o.fill ? o.groupSize : Math.max(3, Math.floor(clubs / groups)));
   const q = o.qualifiers;
+  const worldToggle = <CheckField label="World Cup with six confederation qualifying routes" checked={!!o.worldCup}
+    onChange={on => edit({ worldCup: on ? worldCupTeams(ctx.db) : undefined })} />;
+  if (o.worldCup) return <>
+    {worldToggle}
+    <p className="bnote">Every host must qualify. The six regions award 46 places. Six playoff teams compete for the last two.
+      Direct qualifiers draw from regional pots. Each finals group has one or two UEFA teams. A playoff winner can meet another team from its region. The 2030 finals use the game's 12-group World Cup bracket.</p>
+    <button type="button" className="imp-btn" onClick={() => edit({ worldCup: worldCupTeams(ctx.db) })}>Reload entrants from National teams</button>
+    {WORLD_REGIONS.map(region => <details key={region} className="bgroup">
+      <summary>{region} · {o.worldCup![region].length} entrants</summary>
+      <p>{WORLD_ROUTE[region]}</p>
+      <ol>{o.worldCup![region].map(id => <li key={id}>{ctx.teams.get(id)?.name ?? id}</li>)}</ol>
+    </details>)}
+  </>;
   const toggle = <CheckField label="Play qualifiers and finals in one competition" checked={!!q}
     onChange={on => edit({ qualifiers: on ? DEFAULT_QUALIFIERS : undefined,
       ...(on && !o.fill?.length && !o.enter.length ? { fill: [{ teams: [] }] } : {}),
@@ -311,6 +325,7 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
     const small = Math.floor(q.entrants / q.groups);
     const largeGroups = q.entrants % q.groups;
     return <>
+      {worldToggle}
       {toggle}
       <div className="bgrid">
         <NumberField label="Qualifying places" value={q.entrants} min={25}
@@ -338,6 +353,7 @@ function GroupsForm({ ctx, vm, open, design, edit, pools }: { ctx: Ctx; vm: Buil
   }
   return (
     <>
+      {worldToggle}
       {toggle}
       {o.fill ? (
         <>

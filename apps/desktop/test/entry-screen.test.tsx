@@ -48,7 +48,7 @@ describe('the team picker', () => {
     const page = visibleText(html);
     expect(page).toContain('None yet.');
     expect(html).toContain('placeholder="Find a team: name, id, nation or league"');
-    expect([...html.matchAll(/<option value="(all|clubs|national|women)"[^>]*>([^<]+)</g)].map((m) => m[2])).toEqual(['Every team', 'Clubs', 'National teams', 'Women&#x27;s teams']);
+    expect([...html.matchAll(/<option value="(all|clubs|national|women)"[^>]*>([^<]+)</g)].map((m) => m[2])).toEqual(['Every team', 'Clubs', 'National teams', 'Women&#x27;s teams', 'All national teams']);
     expect(page).toContain('Paste a list');
     expect(html).toContain('placeholder="Names or team ids, one per line"');
     // Nothing is read while nothing is pasted.

@@ -36,6 +36,7 @@ export type { LeagueSpec, SplitLeagueSpec, SplitTableSpec } from './league.ts';
 export type { PlayoffSpec, RelegationPlayoffSpec } from './playoff.ts';
 export type { PreseasonSpec } from './preseason.ts';
 export * from './options.ts';
+export * from './world-cup.ts';
 export * from './blocks.ts';
 export * from './block-rows.ts';
 

@@ -7,7 +7,7 @@
  * about React or the disk.
  */
 import {
-  blocksFromOptions, cupFromOptions, cupPairFromOptions, groupsKnockoutFromOptions, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, leaguePhaseFromOptions,
+  blocksFromOptions, cupFromOptions, cupPairFromOptions, groupsKnockoutFromOptions, WORLD_REGIONS, HALF_SEASON, halfSeasonFromOptions, leagueFromOptions, leaguePhaseFromOptions,
   OWN_TABLE, playoffFromOptions, preseasonFromOptions, readPathRows, relegationPlayoffFromOptions, splitLeagueFromOptions, superCupFromOptions, toInt,
   type BlocksOptions, type ClubNames, type ClubSpec, type CompetitionSpec, type CupOptions, type FillSpec, type GroupsKnockoutOptions, type Half,
   type HalfSeasonFinals, type LeagueOptions, type LeaguePhaseOptions, type Model, type NationalMember, type NationalTeamSpec, type NationSpec, type PathRow,
@@ -774,7 +774,7 @@ export function withLastSeason(design: Design, part: number, teams: readonly num
 export function fillsOf(design: Design, part: number): readonly FillSpec[] {
   switch (design.kind) {
     case 'leaguePhase': return part === 0 ? design.options.fill : [];
-    case 'groupsKnockout': return part === 0 ? (design.options.fill ?? []) : [];
+    case 'groupsKnockout': return part === 0 && !design.options.worldCup ? (design.options.fill ?? []) : [];
     case 'cupPair': return part === 0 ? design.options.upperFill : part === 1 ? design.options.lowerFill : [];
     case 'blocks': return part === 0 ? design.options.blocks.flatMap((b) => (b.type === 'entryRule' ? [b.fill] : [])) : [];
     default: return [];
@@ -790,7 +790,7 @@ export function fillsOf(design: Design, part: number): readonly FillSpec[] {
 export function wayInList(design: Design, part: number): readonly FillSpec[] | null {
   switch (design.kind) {
     case 'leaguePhase': return part === 0 ? design.options.fill : null;
-    case 'groupsKnockout': return part === 0 ? (design.options.fill ?? design.options.enter.map((e): FillSpec => ({ league: e.league }))) : null;
+    case 'groupsKnockout': return part === 0 && !design.options.worldCup ? (design.options.fill ?? design.options.enter.map((e): FillSpec => ({ league: e.league }))) : null;
     case 'cupPair': return part === 0 ? design.options.upperFill : part === 1 ? design.options.lowerFill : null;
     default: return null;
   }
@@ -1038,6 +1038,10 @@ export function parseProjectState(json: unknown): ProjectState {
     // So is an entry list: the Builder shows it row by row.
     if (raw.kind === 'leaguePhase' && !Array.isArray(raw.options.fill)) continue;
     if (raw.kind === 'groupsKnockout' && raw.options.fill !== undefined && !Array.isArray(raw.options.fill)) continue;
+    if (raw.kind === 'groupsKnockout' && raw.options.worldCup !== undefined) {
+      const teams = raw.options.worldCup;
+      if (!isRecord(teams) || WORLD_REGIONS.some(r => !Array.isArray(teams[r]) || !teams[r].every(isWhole))) continue;
+    }
     if (raw.kind === 'groupsKnockout' && raw.options.qualifiers !== undefined) {
       const q = raw.options.qualifiers;
       if (!isRecord(q) || !isWhole(q.entrants) || !isWhole(q.groups) || !isWhole(q.finalsDay) ||
