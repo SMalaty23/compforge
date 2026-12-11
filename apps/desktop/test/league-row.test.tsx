@@ -35,7 +35,7 @@ const restOfWorld = stock.links.get(76)!.map((l) => l.teamId);
 function egypt(league: LeagueChoices | undefined, change: (d: Design) => Design = (d) => d): { state: ProjectState; working: Working } {
   const start: ProjectState = { version: 1, designs: [], nations: [EGYPT] };
   const made = newDesign(workingCtx(buildWorking(base, start)), start, 'league', 'CAF/EGYP');
-  const design = change({ ...made, name: 'Egyptian Premier League', options: { ...made.options, assetId: 9001, teams: 18 }, ...(league ? { league } : {}) } as Design);
+  const design = change({ ...made, name: 'Egyptian Premier League', options: { ...made.options, assetId: 4000, teams: 18 }, ...(league ? { league } : {}) } as Design);
   const state: ProjectState = { ...start, designs: [design] };
   return { state, working: buildWorking(base, state) };
 }
@@ -63,9 +63,9 @@ describe('which league a design is played in', () => {
     expect(leagueTableName('England', 'Premier League', 13, 1)).toBe('England Premier League (1)');
     // A name that starts with its country is not given it twice: stock has "Saudi Pro League (1)".
     expect(leagueTableName('Saudi Arabia', 'Saudi Pro League', 350, 1)).toBe('Saudi Pro League (1)');
-    expect(leagueTableName('Egypt', 'Egyptian Premier League', 9001, 1)).toBe('Egyptian Premier League (1)');
-    expect(leagueTableName('Egypt', '  ', 9001, 2)).toBe('Egypt League 9001 (2)');
-    expect(leagueTableName('', 'Somewhere League', 9001, 1)).toBe('Somewhere League (1)');
+    expect(leagueTableName('Egypt', 'Egyptian Premier League', 4000, 1)).toBe('Egyptian Premier League (1)');
+    expect(leagueTableName('Egypt', '  ', 4000, 2)).toBe('Egypt League 4000 (2)');
+    expect(leagueTableName('', 'Somewhere League', 4000, 1)).toBe('Somewhere League (1)');
   });
 });
 
@@ -74,8 +74,8 @@ describe('a new league in the project', () => {
     // No clubs yet: the row is there, and there is nobody to fill the table from.
     const none = egypt(undefined);
     expect(none.working.leagues).toEqual([{
-      design: 'd1', leagueId: 9001, from: [], error: null,
-      spec: { leagueId: 9001, like: 350, countryId: 111, level: 1, name: 'Egyptian Premier League (1)', clubs: [] },
+      design: 'd1', leagueId: 4000, from: [], error: null,
+      spec: { leagueId: 4000, like: 350, countryId: 111, level: 1, name: 'Egyptian Premier League (1)', clubs: [] },
     }]);
     expect(errors(none.working)).toEqual(['league.empty']);
     expect(none.working.tables.map((t) => t.name)).toEqual(['leagues']);
@@ -96,13 +96,13 @@ describe('a new league in the project', () => {
   it('is what every screen then reads: the league, its level and its clubs', () => {
     const { working } = egypt({ clubs: restOfWorld.slice(0, 18) });
     const ctx = workingCtx(working);
-    expect(ctx.leagues.get(9001)).toEqual({ id: 9001, level: 1, countryId: 111, name: 'Egyptian Premier League (1)', women: false, international: false });
-    expect(ctx.links.get(9001)!.map((l) => l.teamId).sort((a, b) => a - b)).toEqual([...restOfWorld.slice(0, 18)].sort((a, b) => a - b));
+    expect(ctx.leagues.get(4000)).toEqual({ id: 4000, level: 1, countryId: 111, name: 'Egyptian Premier League (1)', women: false, international: false });
+    expect(ctx.links.get(4000)!.map((l) => l.teamId).sort((a, b) => a - b)).toEqual([...restOfWorld.slice(0, 18)].sort((a, b) => a - b));
     expect(ctx.links.get(76)!.length).toBe(6);
     // The loaded database is not touched: the clubs are where FET exported them.
     expect(stock.links.get(76)!.length).toBe(24);
-    expect(stock.leagues.has(9001)).toBe(false);
-    expect(base.db.leagueIds!.has(9001)).toBe(false);
+    expect(stock.leagues.has(4000)).toBe(false);
+    expect(base.db.leagueIds!.has(4000)).toBe(false);
     // Egypt's pyramid has it as its top flight, with its 18 clubs.
     const nation = nationView(ctx, 'CAF/EGYP')!;
     expect(JSON.stringify(nation)).toContain('Egyptian Premier League');
@@ -111,9 +111,9 @@ describe('a new league in the project', () => {
   it('takes what Samer chooses: the league it is made like, its level, its name in the table', () => {
     const { working } = egypt({ like: 13, level: 2, tableName: ' Egypt Second Division (2) ', clubs: restOfWorld.slice(0, 18) });
     expect(working.leagues[0]!.spec).toMatchObject({ like: 13, level: 2, name: 'Egypt Second Division (2)' });
-    const row = serializeTable(working.tables[0]!).split('\r\n').find((l) => l.split('\t')[5] === '9001')!;
+    const row = serializeTable(working.tables[0]!).split('\r\n').find((l) => l.split('\t')[5] === '4000')!;
     // The Premier League's row (scarves switched on: 1), with Egypt's id, country, level and name.
-    expect(row).toBe('0\t2\t111\t1\t2\t9001\t2\t2\tEgypt Second Division (2)\t6\t0\t0\t0');
+    expect(row).toBe('0\t2\t111\t1\t2\t4000\t2\t2\tEgypt Second Division (2)\t6\t0\t0\t0');
     // Under a league above, the level follows it.
     const below = built([['league', 'UEFA/ENGL', options({ leagueId: undefined, promotesTo: 61 })]]);
     expect(below.working.leagues[0]!.spec).toMatchObject({ like: 13, countryId: 14, level: 5, name: 'England New league (5)' });
@@ -122,7 +122,7 @@ describe('a new league in the project', () => {
   it('says why a league cannot be written', () => {
     // Under a confederation there is no country to give it.
     const loose = built([['league', 'UEFA', options({ leagueId: undefined })]]);
-    expect(loose.working.leagues).toMatchObject([{ leagueId: 9005, spec: null }]);
+    expect(loose.working.leagues).toMatchObject([{ leagueId: 4000, spec: null }]);
     expect(loose.working.leagues[0]!.error).toContain('a league needs a country');
     expect(exportBlocker(loose.working)).toBe('One new league cannot be written into the database yet. Open its competition in the Builder to see why.');
     expect(errors(loose.working)).toEqual(['league.missing']);
@@ -172,22 +172,22 @@ describe('the Builder with a new league', () => {
     const { state, working } = egypt({ clubs: restOfWorld.slice(0, 2) });
     const vm = builderView(workingCtx(working), state, working, 'd1');
     const league = vm.open!.league!;
-    expect(league).toMatchObject({ leagueId: 9001, places: 18, error: null, defaultName: 'Egyptian Premier League (1)' });
+    expect(league).toMatchObject({ leagueId: 4000, places: 18, error: null, defaultName: 'Egyptian Premier League (1)' });
     expect(league.spec).toMatchObject({ like: 350, level: 1, clubs: restOfWorld.slice(0, 2) });
     // It can be made like any league FET has, not like one the project is writing.
     expect(league.likes.map((l) => l.value)).toContain(350);
-    expect(league.likes.map((l) => l.value)).not.toContain(9001);
+    expect(league.likes.map((l) => l.value)).not.toContain(4000);
     expect(league.likes).toHaveLength(57);
     // Clubs can be taken from any league that has some: the Rest of World league has 22 left.
     expect(league.sources.find((s) => s.value === 76)).toMatchObject({ clubs: 22 });
-    expect(league.sources.map((s) => s.value)).not.toContain(9001);
+    expect(league.sources.map((s) => s.value)).not.toContain(4000);
     expect([...league.from.values()]).toEqual(['from Rest of World Men', 'from Rest of World Men']);
     expect(league.home(restOfWorld[5]!)).toBe('Rest of World Men');
-    expect(vm.written.has(9001)).toBe(true);
+    expect(vm.written.has(4000)).toBe(true);
 
     const html = builder(state, working, 'd1');
     const page = visibleText(html);
-    expect(page).toContain('League 9001 in the database');
+    expect(page).toContain('League 4000 in the database');
     expect(page).toContain("FET's database does not have this league, so CompForge writes it");
     expect(page).toContain('Made like');
     expect(page).toContain("Name in FET's table");
@@ -197,9 +197,9 @@ describe('the Builder with a new league', () => {
     expect(page).toContain('+ take the clubs of a league');
     expect(page).toContain('Take them all out');
     // The validator's word on it is on the same screen.
-    expect(page).toContain('C9001/S1/G1 has 18 places, and league 9001 has 2 clubs in leagueteamlinks.txt');
+    expect(page).toContain('C4000/S1/G1 has 18 places, and league 4000 has 2 clubs in leagueteamlinks.txt');
     // Its own league is offered as "a new league", not twice.
-    expect(page).toContain('A new league, id 9001 (CompForge writes it into the database)');
+    expect(page).toContain('A new league, id 4000 (CompForge writes it into the database)');
   });
 
   it('has no league panel for a league the database has, or for a cup', () => {
@@ -238,7 +238,7 @@ describe('an export with a new league', () => {
 
     const before = (name: string): string[] => serializeTable(base.db.tables.get(name)!).split('\r\n');
     const leagues = file('squadfiles/leagues.txt').split('\r\n');
-    expect(leagues.filter((l) => !before('leagues').includes(l))).toEqual(['0\t1\t111\t2\t2\t9001\t2\t2\tEgyptian Premier League (1)\t7\t0\t0\t0']);
+    expect(leagues.filter((l) => !before('leagues').includes(l))).toEqual(['0\t1\t111\t2\t2\t4000\t2\t2\tEgyptian Premier League (1)\t7\t0\t0\t0']);
     expect(leagues.length).toBe(before('leagues').length + 1);
     const links = file('squadfiles/leagueteamlinks.txt').split('\r\n');
     const was = before('leagueteamlinks');
@@ -249,7 +249,7 @@ describe('an export with a new league', () => {
 
   it('lists the league\'s names for FET with the competition\'s', () => {
     expect(file(STRINGS_TO_ADD)).toBe(
-      'stringid\tsourcetext\thashid\r\nTrophyName_Abbr15_9001\tEgyptian Premier League\t0\r\nLeagueName_9001\tEgyptian Premier League\t0\r\nLeagueName_Abbr15_9001\tEgyptian Premier League\t0\r\n\r\n',
+      'stringid\tsourcetext\thashid\r\nTrophyName_Abbr15_4000\tEgyptian Premier League\t0\r\nLeagueName_4000\tEgyptian Premier League\t0\r\nLeagueName_Abbr15_4000\tEgyptian Premier League\t0\r\n\r\n',
     );
   });
 

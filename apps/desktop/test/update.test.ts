@@ -138,15 +138,15 @@ describe('applying a refresh as one batch', () => {
   it('writes a club that changed league as the game has one: the league it came from, and its place there', () => {
     const { working } = at(after);
     expect(working.clubs.filter((c) => c.error !== null)).toEqual([]);
-    // Iron Bridge won the Second Division (league 9003) and plays in the First (1336), where it is 6th in the new season's order.
-    expect(linkOf(working, teamOf(after, 'iron'))).toEqual({ leagueid: '1336', prevleagueid: '9003', currenttableposition: '6', previousyeartableposition: '1', champion: '1' });
-    expect(linkOf(working, teamOf(after, 'falcon'))).toEqual({ leagueid: '9003', prevleagueid: '1336', currenttableposition: '5', previousyeartableposition: '6', champion: '0' });
+    // Iron Bridge won the Second Division (league 4000) and plays in the First (1336), where it is 6th in the new season's order.
+    expect(linkOf(working, teamOf(after, 'iron'))).toEqual({ leagueid: '1336', prevleagueid: '4000', currenttableposition: '6', previousyeartableposition: '1', champion: '1' });
+    expect(linkOf(working, teamOf(after, 'falcon'))).toEqual({ leagueid: '4000', prevleagueid: '1336', currenttableposition: '5', previousyeartableposition: '6', champion: '0' });
     // A club that stayed: its own league, and its place in the final table the new reading has.
     expect(linkOf(working, teamOf(after, 'blue'))).toEqual({ leagueid: '1336', prevleagueid: '1336', currenttableposition: '2', previousyeartableposition: '1', champion: '1' });
     expect(linkOf(working, teamOf(after, 'amber'))).toEqual({ leagueid: '1336', prevleagueid: '1336', currenttableposition: '1', previousyeartableposition: '2', champion: '0' });
-    expect(linkOf(working, teamOf(after, 'juniper'))).toMatchObject({ leagueid: '1336', prevleagueid: '9003', previousyeartableposition: '3', champion: '0' });
+    expect(linkOf(working, teamOf(after, 'juniper'))).toMatchObject({ leagueid: '1336', prevleagueid: '4000', previousyeartableposition: '3', champion: '0' });
     // The new club: the source has no place of last season for it.
-    expect(linkOf(working, teamOf(after, 'quartz'))).toMatchObject({ leagueid: '9003', prevleagueid: '9003', currenttableposition: '8' });
+    expect(linkOf(working, teamOf(after, 'quartz'))).toMatchObject({ leagueid: '4000', prevleagueid: '4000', currenttableposition: '8' });
   });
 
   it('keeps last season\'s places of both leagues, the clubs that went up among them', () => {
@@ -194,10 +194,10 @@ describe('applying a refresh as one batch', () => {
     // A club that changed league keeps its row of leagueteamlinks.txt: the row is named by its team, and its cells say what changes.
     const links = files.get('squadfiles/leagueteamlinks.txt')!;
     const iron = links.changed.find((r) => r.row === `teamid ${teamOf(after, 'iron')}`)!;
-    expect(iron.cells).toContainEqual({ column: 'leagueid', before: '9003', after: '1336' });
+    expect(iron.cells).toContainEqual({ column: 'leagueid', before: '4000', after: '1336' });
     expect(iron.cells).toContainEqual({ column: 'currenttableposition', before: '1', after: '6' });
     const falcon = links.changed.find((r) => r.row === `teamid ${teamOf(after, 'falcon')}`)!;
-    expect(falcon.cells).toContainEqual({ column: 'leagueid', before: '1336', after: '9003' });
+    expect(falcon.cells).toContainEqual({ column: 'leagueid', before: '1336', after: '4000' });
     expect(links.changed.filter((r) => r.cells.some((c) => c.column === 'leagueid'))).toHaveLength(6);
     // The club that went has its row out, and the new club has a row in. No row is followed by its row key.
     expect(links.out.map((r) => r.row)).toEqual([`teamid ${teamOf(before, 'pearl')}`]);

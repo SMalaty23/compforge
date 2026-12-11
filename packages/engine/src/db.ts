@@ -46,6 +46,27 @@ export function columnValues(table: Table, column: string): string[] {
   return table.rows.map((r) => r[i] ?? '');
 }
 
+// FET's save dialog reports -1..4094 for these three fields. Cup asset ids are separate.
+export const MAX_LEAGUE_ID = 4094;
+
+export function leagueIdProblem(tables: readonly Table[]): string | null {
+  for (const table of tables) {
+    const name = table.name.toLowerCase();
+    if (name !== 'leagues' && name !== 'leagueteamlinks') continue;
+    for (const field of name === 'leagues' ? ['leagueid'] : ['leagueid', 'prevleagueid']) {
+      const i = columnIndex(table, field);
+      if (i < 0) continue;
+      for (const row of table.rows) {
+        const value = Number(row[i]);
+        if (!row[i]?.trim() || !Number.isInteger(value) || value < -1 || value > MAX_LEAGUE_ID) {
+          return `FET cannot save ${name}.${field} = "${row[i] ?? ''}". The range is -1 to ${MAX_LEAGUE_ID}. Use a free league ID from 1 to ${MAX_LEAGUE_ID} and update its references.`;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export interface Db extends DbLookup {
   /** Every loaded table, keyed by lower-case name. */
   tables: Map<string, Table>;

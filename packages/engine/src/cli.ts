@@ -10,6 +10,7 @@
  * `runCli` takes the arguments and returns the exit code, so the tests can call it
  * directly. Nothing here ever writes into a source folder (CLAUDE.md §0.2).
  */
+import { leagueIdProblem } from './db.ts';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -387,6 +388,8 @@ function cmdExport(args: Args, io: CliIo): number {
     throw new UsageError(e instanceof Error ? e.message : String(e));
   }
   const tables = dbChoice.db && db ? changedTables(dbChoice.db, db) : [];
+  const invalidLeague = leagueIdProblem(tables);
+  if (invalidLeague) throw new UsageError(invalidLeague);
   const tableFiles = tables.map((t) => `${t.name}.txt`);
 
   const result = prepareExport(model, { db, limits, nameOverrides: project.nameOverrides });

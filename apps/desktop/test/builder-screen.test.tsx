@@ -113,9 +113,9 @@ describe('Builder screen', () => {
     expect(page).toContain('Asset id of the Clausura');
     expect(page).toContain('Two competitions are made: Liga Nueva Apertura (C9005) and Liga Nueva Clausura (C9006).');
     expect(page).toContain('A new league: CompForge writes it into the database (below).');
-    expect(page).toContain('League 9007 in the database');
+    expect(page).toContain('League 4000 in the database');
     // The league has no clubs yet: that is the error that keeps the export shut; the board is there all the same.
-    expect(page).toMatch(/Error League 9007 has no clubs in leagueteamlinks\.txt/);
+    expect(page).toMatch(/Error League 4000 has no clubs in leagueteamlinks\.txt/);
     expect(html).toContain('class="flow"');
     expect(html.match(/class="fblock is-two-leg/g)).toHaveLength(3);
   });

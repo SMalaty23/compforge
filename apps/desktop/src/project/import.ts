@@ -27,7 +27,7 @@ import { plural } from '../model/format.ts';
 import { gameNation, groupsInWords, lastTable } from '../model/import.ts';
 import { leagueName, teamName } from '../model/names.ts';
 import { hasLastPlace, lastOfMade, withLastPlace } from './clubs.ts';
-import { FIRST_ASSET_ID, freeNumber, keptAssetId, keptIdOf, seasonAt, seasonYear } from './defaults.ts';
+import { freeLeagueId, keptIdOf, seasonAt, seasonYear } from './defaults.ts';
 import { nextDesignId, numberOf, updateDesign, type Design, type FlaggedClub, type ImportedFrom, type ProjectState } from './design.ts';
 import { leagueIdOf, leagueLines } from './league.ts';
 
@@ -181,7 +181,7 @@ export function planImport(
   // Its number: the design's own, the one kept for this league, or the next free one.
   const kept = comp.tier === null ? null : keptIdOf(nation.nationId, { tier: comp.tier });
   const assetId = mine ? numberOf(mine)
-    : (comp.tier === null ? null : keptAssetId(ctx, state, nation.nationId, { tier: comp.tier })) ?? freeNumber(ctx, state, FIRST_ASSET_ID);
+    : freeLeagueId(ctx, state, kept);
 
   // Its clubs: in the game, made for this design, or flagged with why.
   const made = new Map((mine?.clubs ?? []).map((c) => [c.source, c.spec.teamId]));

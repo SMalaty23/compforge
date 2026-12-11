@@ -73,9 +73,9 @@ describe('an Apertura and a Clausura', () => {
     const { state, working } = built([['aperturaClausura', 'UEFA/ENGL']]);
     const design = state.designs[0]!;
     // Three numbers: the two tournaments, and a league id, because every English league already has its competition.
-    expect(design).toMatchObject({ kind: 'aperturaClausura', options: { assetId: 9005, clausuraId: 9006, leagueId: 9007, teams: 18, games: 1, finals: 'top8', twoLegged: true, start: 'JUL' } });
+    expect(design).toMatchObject({ kind: 'aperturaClausura', options: { assetId: 9005, clausuraId: 9006, leagueId: 4000, teams: 18, games: 1, finals: 'top8', twoLegged: true, start: 'JUL' } });
     expect(pathsOf(design)).toEqual(['UEFA/ENGL/C9005', 'UEFA/ENGL/C9006']);
-    expect(numbersOf(design)).toEqual([9005, 9006, 9007]);
+    expect(numbersOf(design)).toEqual([9005, 9006, 4000]);
     expect(partsOf(design).map((p) => [p.label, p.nameKey, p.name])).toEqual([
       ['Apertura', 'TrophyName_Abbr15_9005', 'New league Apertura'], ['Clausura', 'TrophyName_Abbr15_9006', 'New league Clausura'],
     ]);
@@ -87,22 +87,22 @@ describe('an Apertura and a Clausura', () => {
     expect(get('UEFA/ENGL/C9005', 'league_type')).toEqual(['APERTURA']);
     expect(get('UEFA/ENGL/C9006', 'league_type')).toEqual(['CLAUSURA']);
     // As both stock Aperturas: the tournament's own asset id, then the league's.
-    expect(get('UEFA/ENGL/C9005', 'asset_id')).toEqual(['9005', '9007']);
+    expect(get('UEFA/ENGL/C9005', 'asset_id')).toEqual(['9005', '4000']);
     expect(get('UEFA/ENGL/C9006', 'asset_id')).toEqual(['9006']);
     // Three names for FET: the two tournaments and the league, as stock has for Liga MX (85, 84 and 341). A new league has its own two names as well.
     expect(working.strings).toEqual([
-      ['TrophyName_Abbr15_9005', 'New league Apertura'], ['TrophyName_Abbr15_9006', 'New league Clausura'], ['TrophyName_Abbr15_9007', 'New league'],
-      ['LeagueName_9007', 'New league'], ['LeagueName_Abbr15_9007', 'New league'],
+      ['TrophyName_Abbr15_9005', 'New league Apertura'], ['TrophyName_Abbr15_9006', 'New league Clausura'], ['TrophyName_Abbr15_4000', 'New league'],
+      ['LeagueName_4000', 'New league'], ['LeagueName_Abbr15_4000', 'New league'],
     ]);
     // CompForge writes the league into the database. It has no clubs yet, and that is the one error: there is nobody to fill from.
-    expect(working.leagues).toMatchObject([{ design: 'd1', leagueId: 9007, error: null, spec: { leagueId: 9007, like: 13, countryId: 14, level: 1, name: 'England New league (1)', clubs: [] } }]);
+    expect(working.leagues).toMatchObject([{ design: 'd1', leagueId: 4000, error: null, spec: { leagueId: 4000, like: 13, countryId: 14, level: 1, name: 'England New league (1)', clubs: [] } }]);
     expect(working.issues.filter((i) => i.sev === 'error').map((i) => i.code)).toEqual(['league.empty']);
     expect(working.files).toBeNull();
   });
 
   it('take the next free numbers after them, the league id included', () => {
     const state = projectOf([['aperturaClausura', 'UEFA/ENGL'], ['cup', 'UEFA/ENGL']]);
-    expect(pathOf(state.designs[1]!)).toBe('UEFA/ENGL/C9008');
+    expect(pathOf(state.designs[1]!)).toBe('UEFA/ENGL/C9007');
   });
 
   it('export cleanly where the league exists and is free: in Mexico, once the stock pair is out', () => {

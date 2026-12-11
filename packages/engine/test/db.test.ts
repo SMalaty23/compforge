@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  addLeague, addPrototypeCompetition, buildDb, columnIndex, columnValues, parseTable, prepareExport, resolvePath, serializeTable, stringText,
+  addLeague, addPrototypeCompetition, buildDb, columnIndex, columnValues, leagueIdProblem, parseTable, prepareExport, resolvePath, serializeTable, stringText,
   toInt, validate,
 } from '../src/index.ts';
 import { decodeBytes, encodeText, isValidatorTable, loadDbDir } from '../src/node.ts';
@@ -185,5 +185,16 @@ describe('validate: stock against the real database', () => {
     expect(rest.map((i) => `${i.sev} ${i.code}: ${i.msg}`)).toEqual([
       'error entry.empty: C219/S1/G1 has 12 places and its fill tasks bring 10 clubs: 2 places have nobody when the season starts',
     ]);
+  });
+});
+
+describe('FET league fields', () => {
+  it.each([['leagues', 'leagueid'], ['leagueteamlinks', 'leagueid'], ['leagueteamlinks', 'prevleagueid']])('checks %s.%s before saving', (name, field) => {
+    const check = (value: number) => leagueIdProblem([parseTable(name, [field, value].join('\n'))]);
+    expect(check(-1)).toBeNull();
+    expect(check(4094)).toBeNull();
+    expect(check(-2)).toContain(field);
+    expect(check(4095)).toContain(field);
+    expect(check(9005)).toContain('4094');
   });
 });

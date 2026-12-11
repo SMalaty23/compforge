@@ -4,11 +4,12 @@
  * be told what should differ.
  */
 import {
-  CUP_PAIR, indexes, LEAGUE_PHASE_SIZES, LEVEL, NO_ZONES, nodePath, resolvePath, SEASON, setting, slotCount, toInt,
+  CUP_PAIR, indexes, LEAGUE_PHASE_SIZES, MAX_LEAGUE_ID, LEVEL, NO_ZONES, nodePath, resolvePath, SEASON, setting, slotCount, toInt,
   type CompNode, type FillSpec, type SeasonWindow,
 } from '@compforge/engine';
 import type { Ctx } from '../model/context.ts';
 import { isCompetition, stageKind, stagesOf, teamGroups } from '../model/structure.ts';
+import { leagueIdOf } from './league.ts';
 import { nextDesignId, numbersOf, type Design, type DesignKind, type ProjectState } from './design.ts';
 
 /**
@@ -19,6 +20,22 @@ import { nextDesignId, numbersOf, type Design, type DesignKind, type ProjectStat
  * Any of them can be typed in the Builder.
  */
 export const FIRST_ASSET_ID = 9005;
+
+/** A new database league needs an ID that fits FET even when it doubles as a competition asset. */
+export function freeLeagueId(ctx: Ctx, state: ProjectState, preferred: number | null = null): number {
+  const used = usedNumbers(ctx, state);
+  for (const design of state.designs) {
+    const league = leagueIdOf(design);
+    if (league !== null) used.add(league);
+  }
+  const free = (id: number) => !used.has(id) && !ctx.db.leagueIds?.has(id);
+  if (preferred !== null && preferred > 0 && preferred <= MAX_LEAGUE_ID && free(preferred)) return preferred;
+  for (const kept of RESERVED_ASSET_IDS) used.add(kept.assetId);
+  const available = (id: number) => free(id) && !['LeagueName_', 'LeagueName_Abbr15_', 'TrophyName_Abbr15_'].some((prefix) => ctx.db.strings?.has(prefix + id));
+  for (let id = 4000; id <= MAX_LEAGUE_ID; id++) if (available(id)) return id;
+  for (let id = 3999; id > 0; id--) if (available(id)) return id;
+  throw new Error('No free league IDs remain in the FET range.');
+}
 
 /** An asset id that is kept for one competition of a nation: its men's league of a tier, or its cup. */
 export type KeptAssetId = { assetId: number; nationId: number } & ({ tier: number } | { cup: true });
@@ -211,7 +228,7 @@ export function newDesign(ctx: Ctx, state: ProjectState, kind: DesignKind, paren
       return {
         id, kind, parent, name,
         options: {
-          assetId, ...(top ? { leagueId: top.id } : {}), teams: clubs, games: 2, zones: NO_ZONES,
+          assetId: top ? assetId : freeLeagueId(ctx, state), ...(top ? { leagueId: top.id } : {}), teams: clubs, games: 2, zones: NO_ZONES,
           recordPlaces: Math.min(4, clubs), season, yearReal: seasonYear(ctx),
         },
       };
@@ -219,12 +236,12 @@ export function newDesign(ctx: Ctx, state: ProjectState, kind: DesignKind, paren
       // Three numbers: the two tournaments and the league they are played in, which must have no competition of its own.
       const taken = new Set(ctx.model.rows.settings.filter((r) => r[1] === 'asset_id').map((r) => toInt(r[2])));
       const league = leagues.find((l) => !taken.has(l.id));
-      const [apertura, clausura, fresh] = freeNumbers(ctx, state, FIRST_ASSET_ID, 3) as [number, number, number];
+      const [apertura, clausura] = freeNumbers(ctx, state, FIRST_ASSET_ID, 2) as [number, number];
       const teams = league && league.clubs >= 2 ? league.clubs : 18;
       return {
         id, kind, parent, name,
         options: {
-          assetId: apertura, clausuraId: clausura, leagueId: league?.id ?? fresh, teams, games: 1,
+          assetId: apertura, clausuraId: clausura, leagueId: league?.id ?? freeLeagueId(ctx, state), teams, games: 1,
           finals: teams >= 8 ? 'top8' : teams >= 4 ? 'top4' : 'top2', twoLegged: true,
           start: season === SEASON.JAN ? 'JAN' : 'JUL', yearReal: seasonYear(ctx),
         },
@@ -235,7 +252,7 @@ export function newDesign(ctx: Ctx, state: ProjectState, kind: DesignKind, paren
       return {
         id, kind, parent, name,
         options: {
-          assetId, ...(top ? { leagueId: top.id } : {}), teams, games: teams <= 12 ? 3 : 2, top: teams / 2, secondGames: 1,
+          assetId: top ? assetId : freeLeagueId(ctx, state), ...(top ? { leagueId: top.id } : {}), teams, games: teams <= 12 ? 3 : 2, top: teams / 2, secondGames: 1,
           relegation: 0, relegationPlayoff: 0, recordPlaces: Math.min(4, teams / 2), season, yearReal: seasonYear(ctx),
         },
       };

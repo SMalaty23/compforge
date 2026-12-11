@@ -451,7 +451,7 @@ describe('the rows a change touches, on the screen', () => {
     const text = visibleText(html);
     const iron = teamOf(named, 'iron');
     expect(text).toContain('squadfiles/leagueteamlinks.txt 5 rows changed');
-    expect(html).toContain(`<b>teamid ${iron}</b>  <span>leagueid<!-- --> <del>9003</del> → <ins>1336</ins></span><span> · <!-- -->currenttableposition<!-- --> <del>1</del> → <ins>6</ins></span>`);
+    expect(html).toContain(`<b>teamid ${iron}</b>  <span>leagueid<!-- --> <del>4000</del> → <ins>1336</ins></span><span> · <!-- -->currenttableposition<!-- --> <del>1</del> → <ins>6</ins></span>`);
     // One club that goes up alone leaves nine clubs for eight places, and compdata is only written without an error: the view says so, and what to do.
     expect([rows.compdata, rows.held]).toEqual([false, 'after']);
     expect(text).toContain('The compdata files are not compared: with only what is looked at here applied, the validator has an error, and compdata is only written without one. '

@@ -207,16 +207,16 @@ describe('compforge export', () => {
   it('writes a new country with its league: compdata, and the two database tables with the league in them', () => {
     const links = loadStockDb().tables.get('leagueteamlinks')!;
     const restOfWorld = links.rows.filter((r) => r[columnIndex(links, 'leagueid')] === '76').map((r) => Number(r[columnIndex(links, 'teamid')]));
-    const league = { op: 'addLeague', spec: { leagueId: 9001, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 18) } };
+    const league = { op: 'addLeague', spec: { leagueId: 4000, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 18) } };
     const egypt = (operations: unknown[]): string => writeProject({
       version: 2,
       compdata: STOCK_DIR,
       db: DB_DIR,
-      nameOverrides: { TrophyName_Abbr15_9001: 'Egyptian Premier League' },
+      nameOverrides: { TrophyName_Abbr15_4000: 'Egyptian Premier League' },
       operations: [
         { op: 'addNation', parent: 'CAF', spec: { code: 'EGYP', nationId: 111, like: 'AFC/SARB' } },
         ...operations,
-        { op: 'addCompetition', parent: 'CAF/EGYP', spec: leagueFromOptions({ assetId: 9001, teams: 18, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 }) },
+        { op: 'addCompetition', parent: 'CAF/EGYP', spec: leagueFromOptions({ assetId: 4000, teams: 18, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 }) },
       ],
     });
 
@@ -224,7 +224,7 @@ describe('compforge export', () => {
     const without = freshDir();
     const refused = run('export', egypt([]), without, '--accept-warnings');
     expect(refused.code).toBe(EXIT.ERRORS);
-    expect(refused.out).toContain('League 9001 is not in leagues.txt');
+    expect(refused.out).toContain('League 4000 is not in leagues.txt');
     expect(existsSync(without)).toBe(false);
 
     const out = freshDir();
@@ -232,7 +232,7 @@ describe('compforge export', () => {
     expect(r.err).toBe('');
     expect(r.code).toBe(EXIT.OK);
     expect(r.out).toContain('Changes: 3 operations');
-    expect(r.out).toContain('- wrote league 9001 "Egypt Premier League (1)" into leagues.txt, made like league 350, and moved 18 clubs to it in leagueteamlinks.txt');
+    expect(r.out).toContain('- wrote league 4000 "Egypt Premier League (1)" into leagues.txt, made like league 350, and moved 18 clubs to it in leagueteamlinks.txt');
     expect(r.out).toContain('0 errors, 1 warning, 7 notes');
     expect(r.out).toContain("2 database tables to import in FET (folder squadfiles), with the project's rows in them: leagues.txt, leagueteamlinks.txt");
     expect(r.out).toContain('Wrote 14 files');
@@ -246,14 +246,14 @@ describe('compforge export', () => {
     const linesOf = (file: string): string[] => readFileSync(file, 'utf8').split('\r\n');
     const leaguesOut = linesOf(path.join(tablesOf(out), 'leagues.txt'));
     const leaguesIn = linesOf(path.join(DB_DIR, 'leagues.txt'));
-    expect(leaguesOut.filter((l) => !leaguesIn.includes(l))).toEqual(['0\t1\t111\t2\t2\t9001\t2\t2\tEgypt Premier League (1)\t7\t0\t0\t0']);
+    expect(leaguesOut.filter((l) => !leaguesIn.includes(l))).toEqual(['0\t1\t111\t2\t2\t4000\t2\t2\tEgypt Premier League (1)\t7\t0\t0\t0']);
     expect(leaguesOut.length).toBe(leaguesIn.length + 1);
     const linksOut = linesOf(path.join(tablesOf(out), 'leagueteamlinks.txt'));
     const linksIn = linesOf(path.join(DB_DIR, 'leagueteamlinks.txt'));
     expect(linksOut.length).toBe(linksIn.length);
     expect(linksOut.filter((l, i) => l !== linksIn[i]).length).toBe(18);
     // The reference tables themselves are as they were.
-    expect(readFileSync(path.join(DB_DIR, 'leagues.txt'), 'utf8')).not.toContain('9001');
+    expect(readFileSync(path.join(DB_DIR, 'leagues.txt'), 'utf8')).not.toContain('4000');
 
     // What was written checks out against the tables that were written with it.
     const again = run('validate', compdataOf(out), '--db', tablesOf(out));
@@ -278,7 +278,7 @@ describe('compforge export', () => {
     let nextPlayer = FIRST_NEW_PLAYER_ID;
     const made = (teamId: number, like: number, name: string, tablePosition: number, list: ListedPlayer[]): ClubSpec => {
       const laid = layOverSquad(clubSquad(db, like), list, { nextPlayerId: () => nextPlayer++ });
-      return { teamId, like, name, leagueId: 9001, tablePosition, squad: laid.players.map((p) => p.spec) };
+      return { teamId, like, name, leagueId: 4000, tablePosition, squad: laid.players.map((p) => p.spec) };
     };
     // Made-up clubs. One player has a name the game does not have, so playernames.txt gets a row.
     const first = made(20000, 605, 'Nile City', 17, [{ name: 'Karim Qxzyvarro', number: 1, position: 'GK', nation: null }]);
@@ -289,12 +289,12 @@ describe('compforge export', () => {
       version: 2,
       compdata: STOCK_DIR,
       db: DB_DIR,
-      nameOverrides: { TrophyName_Abbr15_9001: 'Egyptian Premier League', ...names },
+      nameOverrides: { TrophyName_Abbr15_4000: 'Egyptian Premier League', ...names },
       operations: [
         { op: 'addNation', parent: 'CAF', spec: { code: 'EGYP', nationId: 111, like: 'AFC/SARB' } },
-        { op: 'addLeague', spec: { leagueId: 9001, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 16) } },
+        { op: 'addLeague', spec: { leagueId: 4000, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 16) } },
         ...operations,
-        { op: 'addCompetition', parent: 'CAF/EGYP', spec: leagueFromOptions({ assetId: 9001, teams: 18, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 }) },
+        { op: 'addCompetition', parent: 'CAF/EGYP', spec: leagueFromOptions({ assetId: 4000, teams: 18, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 }) },
       ],
     });
 
@@ -312,8 +312,8 @@ describe('compforge export', () => {
     // The squad tables are read because the project makes clubs.
     expect(r.out).toContain('870 teams, 21,623 players');
     expect(r.out).toContain('Changes: 5 operations');
-    expect(r.out).toContain(`- made club 20000 "Nile City" like team 605, with ${first.squad.length} players, in league 9001`);
-    expect(r.out).toContain(`- made club 20001 "Delta Stars" like team 112139, with ${second.squad.length} players, in league 9001`);
+    expect(r.out).toContain(`- made club 20000 "Nile City" like team 605, with ${first.squad.length} players, in league 4000`);
+    expect(r.out).toContain(`- made club 20001 "Delta Stars" like team 112139, with ${second.squad.length} players, in league 4000`);
     expect(r.out).toContain('0 errors, 1 warning, 7 notes');
     expect(r.out).toContain('9 strings to add in FET');
     expect(r.out).toContain("12 database tables to import in FET (folder squadfiles), with the project's rows in them");
@@ -333,7 +333,7 @@ describe('compforge export', () => {
     expect(readdirSync(tablesOf(out)).sort()).toEqual(tables.map((t) => `${t}.txt`).sort());
     expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8').split('\r\n')).toEqual([
       'stringid\tsourcetext\thashid',
-      'TrophyName_Abbr15_9001\tEgyptian Premier League\t0',
+      'TrophyName_Abbr15_4000\tEgyptian Premier League\t0',
       'TeamName_20000\tNile City\t0', 'TeamName_Abbr15_20000\tNile City\t0', 'TeamName_Abbr10_20000\tNile City\t0', 'TeamName_Abbr3_20000\tNIL\t0',
       'TeamName_20001\tDelta Stars\t0', 'TeamName_Abbr15_20001\tDelta Stars\t0', 'TeamName_Abbr10_20001\tDelta\t0', 'TeamName_Abbr3_20001\tDEL\t0',
       '', '',
@@ -381,7 +381,7 @@ describe('compforge export', () => {
     // The home kit has all its pieces; the away kit is a design with nothing else, which is not written.
     const pieces = { reference: 'clubs/20000 Nile City/home.jpg', crest: 'clubs/20000 Nile City/crest.png', maker: 'makers/Puma.png', sponsors: [{ logo: 'sponsors/Nile.png', on: 'front' as const }] };
     const club: ClubSpec = {
-      teamId: 20000, like: 605, name: 'Nile City', leagueId: 9001, tablePosition: 18, squad: laid.players.map((p) => p.spec),
+      teamId: 20000, like: 605, name: 'Nile City', leagueId: 4000, tablePosition: 18, squad: laid.players.map((p) => p.spec),
       kits: {
         like: SAMPLE_KIT,
         kits: [
@@ -394,12 +394,12 @@ describe('compforge export', () => {
       version: 2,
       compdata: STOCK_DIR,
       db: DB_DIR,
-      nameOverrides: { TrophyName_Abbr15_9001: 'Egyptian Premier League', ...Object.fromEntries(teamNameStrings(club.teamId, clubNames(club.name, null))) },
+      nameOverrides: { TrophyName_Abbr15_4000: 'Egyptian Premier League', ...Object.fromEntries(teamNameStrings(club.teamId, clubNames(club.name, null))) },
       operations: [
         { op: 'addNation', parent: 'CAF', spec: { code: 'EGYP', nationId: 111, like: 'AFC/SARB' } },
-        { op: 'addLeague', spec: { leagueId: 9001, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 17) } },
+        { op: 'addLeague', spec: { leagueId: 4000, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 17) } },
         { op: 'addClub', spec: club },
-        { op: 'addCompetition', parent: 'CAF/EGYP', spec: leagueFromOptions({ assetId: 9001, teams: 18, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 }) },
+        { op: 'addCompetition', parent: 'CAF/EGYP', spec: leagueFromOptions({ assetId: 4000, teams: 18, games: 2, zones: NO_ZONES, recordPlaces: 4, season: SEASON.JUL, yearReal: 2026 }) },
       ],
     });
 
@@ -440,7 +440,7 @@ describe('compforge export', () => {
     expect(mine.map((row) => cell(row, 'teamkittypetechid'))).toEqual(['0', '1', '2']);
     expect(['r', 'g', 'b'].map((c) => cell(mine[0]!, `teamcolorprim${c}`)).join(',')).toBe('204,0,0');
     expect(['r', 'g', 'b'].map((c) => cell(mine[0]!, `teamcolorsec${c}`)).join(',')).toBe('255,255,255');
-    expect(cell(mine[0]!, 'jerseyrightsleevebadge')).toBe('9001');
+    expect(cell(mine[0]!, 'jerseyrightsleevebadge')).toBe('4000');
     const apart = (a: string[], b: string[]): string[] => header!.filter((_, i) => a[i] !== b[i]);
     expect(apart(hilal[1]!, mine[1]!)).toEqual(['teamkitid', 'teamtechid']);
     expect(apart(hilal[2]!, mine[2]!)).toEqual(['teamkitid', 'teamtechid']);

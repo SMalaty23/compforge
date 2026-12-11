@@ -145,7 +145,13 @@ describe('what a pool writes', () => {
     expect(entryListView(bare.ctx, pot, FILL).rows.slice(0, 2).map((row) => row.clubs)).toEqual([[], []]);
   });
 
+  it('blocks an out-of-range pool league before writing any tables', () => {
+    expect(exportBlocker(working)).toContain('leagues.leagueid = "9005"');
+    expect(planExport(ws, state, working, WHEN).ok).toBe(false);
+  });
+
   it('goes out with an export: both tables whole, and a project the command line builds the same tables from', () => {
+    const { state, working } = built([cup(named('CAF Champions League', { assetId: 4000 }))]);
     expect(exportBlocker(working)).toBeNull();
     const check = planExport(ws, state, working, WHEN);
     if (!check.ok) throw new Error(check.reason);
@@ -153,10 +159,10 @@ describe('what a pool writes', () => {
     expect(check.plan.tables.sort()).toEqual(['leagues.txt', 'teamnationlinks.txt']);
     // Every row the project did not write is the file's own, byte for byte.
     let links = file(exportTableFile('teamnationlinks'));
-    for (const [team, nation] of [[a, MOROCCO], [b, MOROCCO], [c, SOUTH_AFRICA]]) links = links.replace(`9005\t${team}\t${nation}\r\n`, '');
+    for (const [team, nation] of [[a, MOROCCO], [b, MOROCCO], [c, SOUTH_AFRICA]]) links = links.replace(`4000\t${team}\t${nation}\r\n`, '');
     expect(links).toBe(onDisk('teamnationlinks'));
-    expect(file(exportTableFile('leagues')).replace('0\t1\t211\t2\t2\t9005\t2\t2\tCAF Champions League\t0\t0\t0\t0\r\n', '')).toBe(onDisk('leagues'));
-    expect(file(STRINGS_TO_ADD)).toContain('LeagueName_9005\tCAF Champions League\t0\r\n');
+    expect(file(exportTableFile('leagues')).replace('0\t1\t211\t2\t2\t4000\t2\t2\tCAF Champions League\t0\t0\t0\t0\r\n', '')).toBe(onDisk('leagues'));
+    expect(file(STRINGS_TO_ADD)).toContain('LeagueName_4000\tCAF Champions League\t0\r\n');
     const project = parseProject(JSON.parse(file(PROJECT_FILE)));
     const again = applyDbOperations(ws.db, project.operations).db!;
     for (const table of ['leagues', 'teamnationlinks']) expect(serializeTable(again.tables.get(table)!)).toBe(file(exportTableFile(table)));

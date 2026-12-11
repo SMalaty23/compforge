@@ -171,8 +171,8 @@ describe('Import screen: a league into the Builder', () => {
   it('says what importing the open league makes, and offers it', () => {
     const html = page(second, NO_PROJECT);
     const words = visibleText(html);
-    expect(words).toContain(`Import into the Builder It becomes a league under ${dbNationName(ctx, sample.nation.nationId)} ( ${nationPath} ) with asset id 9005.`);
-    expect(words).toContain(`It is played in a league of its own, which CompForge writes into the database: league 9005, level ${sample.tier}.`);
+    expect(words).toContain(`Import into the Builder It becomes a league under ${dbNationName(ctx, sample.nation.nationId)} ( ${nationPath} ) with asset id 4000.`);
+    expect(words).toContain(`It is played in a league of its own, which CompForge writes into the database: league 4000, level ${sample.tier}.`);
     expect(words).toContain('4 places in its table, and each pair of clubs meets 3 times.');
     expect(words).toMatch(/2 of its 4 clubs are in the game and go into its league\. Each leaves the league it is in now \(/);
     expect(words).toContain('2 clubs are left out and flagged: 1 not in the game, 1 to review. Nothing is made up for them: their places stay in the table, and the export is held until every place has a club of the game.');
@@ -223,7 +223,7 @@ describe('Import screen: a league into the Builder', () => {
     // The budget counts what the project added: its league and its competition.
     expect(words).toContain(`Leagues in the database ${ctx.leagues.size + 1} 1 of them yours`);
     // The second tier of Egypt has a number of its own (Samer, 5 Dec 2026).
-    expect(visibleText(page(importHref('EG', 'test:E2'), state))).toContain('with asset id 9003, the number kept for it.');
+    expect(visibleText(page(importHref('EG', 'test:E2'), state))).toContain('with asset id 4000.');
   });
 
   it('says what is not as the world database has it today, and points at the update list', () => {
@@ -280,11 +280,11 @@ describe('Builder: a design that was imported', () => {
     expect(words).toContain(`To review (1): ${sample.first.name} II. A club of the game might be each of them. Say so on the Import screen.`);
     expect(words).toContain("Last season's places were read from 2025/26: a place whose club is not in the game starts empty.");
     // Its league is the one CompForge writes, with the two clubs of the game in it.
-    expect(words).toContain('League 9005 in the database');
+    expect(words).toContain('League 4000 in the database');
     expect(words).toContain('Clubs: 2 of the 4 clubs its table has places for');
     expect(words).toContain(`${teamName(ctx, sample.first.teamId)} × ${teamName(ctx, sample.second.teamId)} ×`);
     // The validator holds the export: two clubs for four places.
-    expect(words).toContain('Error C9005/S1/G1 has 4 places, and league 9005 has 2 clubs in leagueteamlinks.txt.');
+    expect(words).toContain('Error C4000/S1/G1 has 4 places, and league 4000 has 2 clubs in leagueteamlinks.txt.');
   });
 
   it('Egypt: no club went in, and the file had no table to read', () => {

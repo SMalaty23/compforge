@@ -26,7 +26,7 @@
  */
 import {
   CRESTS_FILE, describeKitsWaiting, EXPORT_LIVE_EDITOR_LIMITS, exportCompdataFile, exportTableFile, FILES, formatCrestManifest, formatKitManifest, formatLiveEditorLimits,
-  formatStringsToAdd, KITS_FILE, PROJECT_VERSION, projectCrests, projectKits, projectKitsReport,
+  formatStringsToAdd, KITS_FILE, leagueIdProblem, PROJECT_VERSION, projectCrests, projectKits, projectKitsReport,
   serializeTable, type KitManifest, type Project,
 } from '@compforge/engine';
 import type { KitLibrary } from '../workspace/kits.ts';
@@ -176,7 +176,7 @@ export function exportBlocker(working: Working): string | null {
   if (working.counts.errors > 0 || working.files === null) {
     return `The validator has ${working.counts.errors === 1 ? 'an error' : `${working.counts.errors} errors`}. Nothing is exported until ${working.counts.errors === 1 ? 'it is' : 'they are'} fixed.`;
   }
-  return null;
+  return leagueIdProblem(working.tables);
 }
 
 /** The name of the file a database table is written to: the table's own, as FET exported it. Its place in an export is `exportTableFile`. */
