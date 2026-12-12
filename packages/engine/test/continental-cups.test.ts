@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addCompetition, arabCupFromTeams, asianCupFromTeams, copaAmericaFromTeams, goldCupFromTeams, readRatings, simulate } from '../src/index.ts';
+import { nationsLeagueFromTeams, addCompetition, arabCupFromTeams, asianCupFromTeams, copaAmericaFromTeams, goldCupFromTeams, readRatings, simulate } from '../src/index.ts';
 import { loadStockDb, stockModel } from './helpers.ts';
 
 const db = loadStockDb();
@@ -53,5 +53,30 @@ describe('continental finals and the Gold Cup results feed', () => {
     const season = simulate(model,db,{seed:2027,seasons:1}).seasons[0]!;
     expect(season.matches.filter(m=>m.comp===comp)).toHaveLength(51);
     expect(season.comps.get(comp)?.champion).toEqual(expect.any(Number));
+  });
+});
+
+describe('UEFA Nations League', () => {
+  const field = Array.from({ length: 14 }, (_, i) => ids.slice(i * 4 - Number(i === 13), i < 12 ? 4 * i + 4 : i === 12 ? 51 : 54));
+  it('requires 54 distinct teams in the 2026 draw shape', () => {
+    expect(() => nationsLeagueFromTeams(9020, field.slice(1))).toThrow(/54/);
+    expect(() => nationsLeagueFromTeams(9020, [field[1]!, ...field.slice(1)])).toThrow(/54/);
+  });
+  it('repeats the draw, plays all playoffs and crowns the League A final winner', () => {
+    const model = stockModel();
+    const cup = addCompetition(model, model.rootId, nationsLeagueFromTeams(9020, field));
+    const seasons = simulate(model, db, { seasons: 3, seed: 17 }).seasons;
+    expect(seasons.map(s => s.matches.filter(m => m.comp === cup.comp).length)).toEqual([188, 0, 188]);
+    for (const s of [seasons[0]!, seasons[2]!]) {
+      const groups = (i: number) => model.nodes.get(cup.stages[i]!)!.children.map(g => s.groups.get(g)!.order);
+      const league = [0, 1, 2, 3].flatMap(groups);
+      league.forEach((g, i) => expect(new Set(g)).toEqual(new Set(field[i])));
+      for (const tier of [0, 1]) groups(5 + tier).forEach((tie, i) => {
+        expect(new Set(tie)).toEqual(new Set([groups(tier)[i]![2], groups(tier + 1)[i]![1]]));
+      });
+      expect(new Set(groups(7).flat())).toEqual(new Set([...groups(4)[0]!.slice(0, 2), ...groups(3).map(g => g[1])]));
+      expect(new Set(groups(8).flat())).toEqual(new Set(groups(0).flatMap(g => g.slice(0, 2))));
+      expect(s.comps.get(cup.comp)?.champion).toEqual(groups(11)[0]![0]);
+    }
   });
 });

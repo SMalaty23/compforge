@@ -79,3 +79,52 @@ export function arabCupFromTeams(assetId: number, teams: number[]): CustomSpec {
     knockout: [4, 2, 1].map((n, r) => ({ rounds: [round([1447, 1451, 1455][r]!, n)] })),
     thirdPlace: { rounds: [round(1454, 1)] }, settings: cycle });
 }
+
+// UEFA 2026/27 draw, 31 March 2026. Four British associations share GB in nations.txt.
+const NATIONS_DRAW = [
+  'FR IT BE TR', 'DE NL RS GR', 'ES HR 14 CZ', 'PT DK NO 50',
+  '42 CH SI MK', 'HU UA GE 35', 'IL AT IE XK', 'PL BA RO SE',
+  'AL FI BY SM', 'ME AM CY LV', 'KZ SK FO MD', 'IS BG EE LU',
+  'GI MT AD', 'LT AZ LI',
+];
+
+export function nationsLeagueTeams(db: Db): number[][] {
+  const nations = new Map(fcNations(db).map(n => [n.iso2, n.nationId]));
+  const teams = new Map(menNationalTeams(db).map(t => [t.nation, t.teamId]));
+  return NATIONS_DRAW.map(row => row.split(' ').flatMap(code => teams.get(nations.get(code) ?? Number(code)) ?? []));
+}
+
+/** Fixed editions. Playoff results decide ties but do not rewrite next edition's FillWithTeam tasks. */
+export function nationsLeagueFromTeams(assetId: number, groups: number[][]): CustomSpec {
+  if (groups.length !== 14 || groups.some((g, i) => g.length !== (i < 12 ? 4 : 3)) ||
+      new Set(groups.flat()).size !== 54 || groups.flat().some(id => !Number.isSafeInteger(id) || id < 1))
+    fail('UEFA Nations League needs 54 different teams. Make the missing national teams and reload entrants.');
+
+  // Separate stages allow the League C collector to read just its four groups.
+  const stages: CustomStageSpec[] = ['A', 'B', 'C', 'D'].map((tier, i) => ({
+    type: 'groups', short: 'UNL' + tier,
+    sort: ['POINTS', 'H2HPOINTS', 'H2HGOALDIFF', 'H2HGOALSFOR', 'GOALDIFF', 'GOALSFOR', 'WINS'],
+    groups: groups.slice(i * 4, i * 4 + 4).map(teams => ({
+      slots: teams.length, games: 2, fill: [{ teams }],
+      rounds: [270, 274, 277, 281, 319, 323].map(day => round(day, Math.floor(teams.length / 2))),
+    })),
+  }));
+  const ties = (short: string, situation: string, days: number[], pairs: SlotSource[][]) =>
+    stages.push({ type: 'knockout', short, situation, legs: days.length === 2 ? 2 : 1,
+      groups: pairs.map(from => situation === 'FINAL' ? { from, zones: { champion: [1] } } : { from }), rounds: days.map(day => round(day, pairs.length)) }) - 1;
+  const fourths = stages.push({ type: 'setup', short: 'UNLC4', groups: [{
+    slots: 4, from: range(4).map(g => place(2, g, 4)),
+    settings: [['advance_standingskeep', { stage: 2 }], ...COLLECTOR_SORT.map(k => ['standings_sort', k] as const)],
+  }] }) - 1;
+  for (const tier of [0, 1]) ties(tier ? 'UNLBC' : 'UNLAB', 'PLAYOFF', [458, 462],
+    range(4).map(g => [place(tier, g, 3), place(tier + 1, g, 2)]));
+  ties('UNLCD', 'PLAYOFF', [822, 826], range(2).map(g => [place(fourths, 0, g + 1), place(3, g, 2)]));
+  // Fixed crossed bracket, with group winners at home in leg two.
+  const qf = ties('UNLQF', 'QUARTER', [458, 462], [0, 2, 1, 3].map(g =>
+    [place(0, g, 1), place(0, g ^ 1, 2)]));
+  const sf = ties('UNLSF', 'SEMI', [527], [0, 2].map(g => [place(qf, g, 1), place(qf, g + 1, 1)]));
+  ties('UNL3', 'THIRDPLACE', [531], [[place(sf, 0, 2), place(sf, 1, 2)]]);
+  const final = ties('UNLF', 'FINAL', [531], [[place(sf, 0, 1), place(sf, 1, 1)]]);
+  return { kind: 'custom', assetId, compType: 'CUP', stages, record: { stage: final, group: 0, places: 2 },
+    settings: { comp: [['schedule_year_start', 2026], ['schedule_year_offset', 2], ['schedule_internationaldependency', 'NONE']] } };
+}
