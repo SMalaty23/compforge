@@ -47,7 +47,7 @@ export type IssueCode =
   | 'entry.target' | 'entry.slot' | 'entry.slot-twice' | 'entry.team-twice' | 'entry.table-short'
   | 'entry.nation' | 'entry.pool-short' | 'entry.fixed-mover' | 'entry.empty' | 'entry.dead'
   // limits
-  | 'limit.league-size' | 'limit.stages' | 'limit.groups' | 'asset.reused'
+  | 'limit.league-size' | 'limit.stages' | 'limit.groups' | 'asset.reused' | 'asset.league'
   // FC 27's compdata limits (limits.ts, Live Editor's MAX_FCEDATA_*)
   | 'limit.game' | 'limit.game-raised' | 'limit.game-reading'
   // things nobody has classified yet
@@ -381,6 +381,13 @@ function checkLimits(model: Model, add: AddIssue, limits: Limits): void {
     const node = model.nodes.get(toInt(row[0]));
     if (!node || (node.level !== LEVEL.COMP && node.level !== LEVEL.SPECIAL)) continue;
     const list = byAsset.get(row[2] ?? '');
+    // Apertura carries a second asset_id for the shared league (stock C85 and C152).
+    if (node.level === LEVEL.COMP && setting(model, node.id, 'comp_type') === 'LEAGUE'
+      && setting(model, node.id, 'league_type') !== 'APERTURA'
+      && /^C\d+$/.test(node.short) && node.short !== 'C' + row[2]) {
+      add('error', 'asset.league', 'settings', node.id,
+        `${node.short} needs its own asset_id ${node.short.slice(1)}. Its settings say ${row[2]}.`);
+    }
     if (list) list.push(node.id);
     else byAsset.set(row[2] ?? '', [node.id]);
   }

@@ -264,6 +264,11 @@ describe('validate: limits', () => {
     expect(check(() => {}, { limits: { ...DEFAULT_LIMITS, maxTeamsPerLeague: null, game: { ...DEFAULT_LIMITS.game, COMPOBJECTS: null } } })).toEqual([]);
   });
 
+  it('rejects a copied league asset even if the donor no longer plays', () => {
+    const issues = check(f => { f.compobj = f.compobj.replace(',C13,', ',C1336,'); });
+    expect(only(issues, 'asset.league')).toMatchObject([{ sev: 'error', id: 3 }]);
+  });
+
   it('[E] an asset id used by two competitions', () => {
     const issues = check((f) => {
       f.compobj += '8,3,C13,TrophyName_Abbr15_13,2\r\n';

@@ -33,6 +33,15 @@ function clubsOf(d: Db, league: number): number[] {
 const restOfWorld = clubsOf(db, 76);
 const egypt: LeagueRowSpec = { leagueId: 9001, like: 350, countryId: 111, level: 1, name: 'Egypt Premier League (1)', clubs: restOfWorld.slice(0, 18) };
 
+it('uses the new league ID even when a template has a separate assetid column', () => {
+  const id = columnIndex(leagues, 'leagueid');
+  const extended = { ...leagues, header: [...leagues.header, 'assetid'], rows: leagues.rows.map(r => [...r, r[id]!]) };
+  const made = addLeague(replaceTables(db, [extended]), { ...egypt, like: 13, leagueId: 1336 });
+  const rows = made.tables.get('leagues')!.rows;
+  expect(rows.find(r => r[id] === '1336')?.at(-1)).toBe('1336');
+  expect(rows.find(r => r[id] === '13')?.at(-1)).toBe('13');
+});
+
 describe('what the stock tables are', () => {
   it('leagues is in leagueid order, and every team has one row in leagueteamlinks, in artificialkey order', () => {
     const ids = leagues.rows.map((r) => toInt(r[columnIndex(leagues, 'leagueid')]));

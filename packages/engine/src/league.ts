@@ -71,6 +71,10 @@ function plan(db: Db, spec: LeagueRowSpec): Table[] {
 
   const row = [...like];
   row[at.id] = String(spec.leagueId);
+  // The supplied FC 27 table has only leagueid. If the input exposes an assetid
+  // as well, never inherit it from the league used as the template.
+  const asset = columnIndex(leagues, 'assetid');
+  if (asset >= 0) row[asset] = row[at.id]!;
   row[at.country] = String(spec.countryId);
   row[at.level] = String(spec.level);
   row[at.name] = name;
