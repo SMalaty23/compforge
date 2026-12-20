@@ -341,6 +341,23 @@ describe('what the kit maker says when it stops', () => {
 });
 
 describe('painting the kits of an export', () => {
+  it('exports the league names under its own ID without needing kits or crests', async () => {
+    const folder = 'compforge-20261220-133600';
+    const dir = path.join(EXPORTS, folder);
+    const ref = path.join(scratch, 'example-reference');
+    mkdirSync(path.join(dir, 'compdata'), { recursive: true });
+    mkdirSync(path.join(ref, 'db'), { recursive: true });
+    const header = 'stringid\tsourcetext\thashid\r\n';
+    writeFileSync(path.join(ref, 'db/LanguageStrings1.txt'), header + 'TrophyName_13\tEngland\t42\r\n');
+    writeFileSync(path.join(ref, 'db/LanguageStrings2.txt'), header);
+    writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ nameOverrides: { TrophyName_Abbr15_1336: 'Test league' } }));
+    writeFileSync(path.join(dir, 'compdata/compobj.txt'), '1,3,C1336,TrophyName_Abbr15_1336,0\r\n');
+    const report = await paintExport(folder, EXPORTS, ref);
+    expect(report).toContain('Missing Test league');
+    expect(readFileSync(path.join(dir, 'LanguageStrings1.txt'), 'utf8')).toBe(header + 'TrophyName_13\tEngland\t42\r\n');
+    expect(readFileSync(path.join(dir, 'LanguageStrings2.txt'), 'utf8')).toContain('TrophyName_1336\tTest league\t0\r\n');
+  });
+
   it('takes the folder of an export and nothing else, and wants its list of kits', async () => {
     for (const folder of ['', '..', 'a/b', 'a\\b', 'C:x', 'a b']) {
       await expect(paintExport(folder, EXPORTS, REFERENCE), JSON.stringify(folder)).rejects.toThrow(`"${folder}" is not an export folder name`);

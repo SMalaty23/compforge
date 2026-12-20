@@ -768,11 +768,7 @@ export function App(): ReactNode {
           dir = exportDirOf(written, file.name);
         }
         const files = check.plan.files.length;
-        if (check.plan.kits === 0 && check.plan.crests === 0) {
-          setPhase({ step: 'done', dir, files });
-          return;
-        }
-        // The export is complete only after the kit maker finishes writing PNG files.
+        // Always finish the language tables and competition logos, even without kits.
         const counts = { kits: check.plan.kits, crests: check.plan.crests };
         setPhase({ step: 'painting', dir, files, ...counts });
         try {
@@ -780,7 +776,7 @@ export function App(): ReactNode {
           setPhase({ step: 'done', dir, files, kits: { painted: true, report }, painted: counts });
         } catch (e) {
           const why = e instanceof Error ? e.message : String(e);
-          setPhase({ step: 'failed', message: `PNG generation failed. ${dir} is incomplete. ${why}` });
+          setPhase({ step: 'failed', message: `Export incomplete in ${dir}. ${why}` });
         }
       } catch (e) {
         setPhase({ step: 'failed', message: e instanceof Error ? e.message : String(e) });

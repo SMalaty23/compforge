@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EXIT, runCli, STRINGS_TO_ADD, VERSION } from '../src/cli.ts';
 import {
   clubNames, clubSquad, columnIndex, CRESTS_FILE, cupFromOptions, EXPORT_DIRS, FILES, FIRST_NEW_PLAYER_ID, KITS_FILE, layOverSquad, leagueFromOptions, NO_ZONES, parse, resolvePath,
@@ -16,6 +16,11 @@ import { loadCompdataDir } from '../src/node.ts';
 import { beyondStock, crlf, DB_DIR, loadClubDb, loadStockDb, REPO, STOCK_DIR, tinyFiles } from './helpers.ts';
 
 const scratch = mkdtempSync(path.join(tmpdir(), 'compforge-cli-'));
+beforeEach(() => {
+  vi.stubEnv('COMPFORGE_WORLD', path.join(scratch, 'world.db'));
+  vi.stubEnv('COMPFORGE_REFRESH_OFFLINE', '1');
+});
+const languageFiles = ['LanguageStrings1.txt', 'LanguageStrings2.txt', 'competition-assets.json'];
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 afterEach(() => vi.unstubAllEnvs());
@@ -180,7 +185,8 @@ describe('compforge export', () => {
     expect(r.out).toContain('Wrote 12 files');
     expect(r.out).toContain(`: 11 compdata files in compdata, ${STRINGS_TO_ADD}`);
     // The names to add are neither compdata nor a table: they stay at the top.
-    expect(readdirSync(out).sort()).toEqual(['compdata', STRINGS_TO_ADD]);
+    expect(readdirSync(out).sort()).toEqual([...languageFiles, 'compdata', STRINGS_TO_ADD].sort());
+    expect(readFileSync(path.join(out, 'LanguageStrings2.txt'), 'utf8')).toContain('TrophyName_9992\tTest Cup\t0\r\n');
 
     // what was written is a complete, canonical, clean set: it says nothing stock does not say
     const written = parse(loadCompdataDir(compdataOf(out)).files);
@@ -238,7 +244,7 @@ describe('compforge export', () => {
     expect(r.out).toContain('Wrote 14 files');
     expect(r.out).toContain(`: 11 compdata files in compdata, 2 database tables in squadfiles, ${STRINGS_TO_ADD}`);
     // Sorted: the compdata in one folder, the two tables in the other, the names to add at the top.
-    expect(readdirSync(out).sort()).toEqual(['compdata', 'squadfiles', STRINGS_TO_ADD]);
+    expect(readdirSync(out).sort()).toEqual([...languageFiles, 'compdata', 'squadfiles', STRINGS_TO_ADD].sort());
     expect(readdirSync(compdataOf(out)).sort()).toEqual(COMPDATA_NAMES);
     expect(readdirSync(tablesOf(out)).sort()).toEqual(['leagues.txt', 'leagueteamlinks.txt']);
 
@@ -328,7 +334,7 @@ describe('compforge export', () => {
       'default_mentalities', 'default_teamsheets', 'defaultteamdata', 'formations', 'leagues', 'leagueteamlinks', 'playernames', 'players', 'teamkits', 'teamplayerlinks',
       'teams', 'teamstadiumlinks',
     ];
-    expect(readdirSync(out).sort()).toEqual(['compdata', CRESTS_FILE, 'squadfiles', STRINGS_TO_ADD]);
+    expect(readdirSync(out).sort()).toEqual([...languageFiles, 'compdata', CRESTS_FILE, 'squadfiles', STRINGS_TO_ADD].sort());
     expect(readdirSync(compdataOf(out)).sort()).toEqual(COMPDATA_NAMES);
     expect(readdirSync(tablesOf(out)).sort()).toEqual(tables.map((t) => `${t}.txt`).sort());
     expect(readFileSync(path.join(out, STRINGS_TO_ADD), 'utf8').split('\r\n')).toEqual([
@@ -414,7 +420,7 @@ describe('compforge export', () => {
     // Eleven tables: every player keeps a name the game has, so playernames.txt is as it was.
     expect(r.out).toContain(`: 11 compdata files in compdata, 11 database tables in squadfiles, ${STRINGS_TO_ADD}, ${KITS_FILE}`);
     // The missing pictures stop the painter, leaving the lists for diagnosis.
-    expect(readdirSync(out).sort()).toEqual(['compdata', CRESTS_FILE, KITS_FILE, 'squadfiles', STRINGS_TO_ADD]);
+    expect(readdirSync(out).sort()).toEqual([...languageFiles, 'compdata', CRESTS_FILE, KITS_FILE, 'squadfiles', STRINGS_TO_ADD].sort());
     const text = readFileSync(path.join(out, KITS_FILE), 'utf8');
     expect(text.endsWith('}\n')).toBe(true);
     expect(text).not.toContain('\r');

@@ -621,10 +621,21 @@ export function paintExport(folder: string, exportsDir: string = exportsRoot(), 
   const list = exportTarget(exportsDir, referenceDir, folder, KITS_FILE);
   if ('error' in list) return Promise.reject(new Error(list.error));
   const crests = path.join(path.dirname(list.path), CRESTS_FILE);
-  if (!existsSync(list.path) && !existsSync(crests)) {
+  const dir = path.dirname(list.path);
+  const project = existsSync(path.join(dir, 'project.json')) && existsSync(path.join(dir, 'compdata', 'compobj.txt'));
+  const paint = existsSync(list.path) || existsSync(crests);
+  if (!project && !paint) {
     return Promise.reject(new Error(`${list.path} is not there, nor ${CRESTS_FILE}: this export lists no kits to paint and no crests to write`));
   }
-  return inTurn(() => runTool(['paint', path.dirname(list.path)], PAINT_TIMEOUT));
+  return inTurn(async () => {
+    const assets = project ? await new Promise<string>((resolve, reject) => {
+      execFile(pythonCommand(), ['-X', 'utf8', path.join(REPO, 'tools/scraper/export_assets.py'), dir,
+        '--db', path.join(referenceDir, 'db')], { cwd: REPO, windowsHide: true, encoding: 'utf8' },
+      (error, stdout, stderr) => error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout.trim()));
+    }) : '';
+    const kits = paint ? await runTool(['paint', dir], PAINT_TIMEOUT) : '';
+    return [assets, kits].filter(Boolean).join('\n');
+  });
 }
 
 /** The bytes of a call's body, up to `max`; or why there are none. */

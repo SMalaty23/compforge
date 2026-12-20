@@ -410,6 +410,7 @@ function cmdExport(args: Args, io: CliIo): number {
   let exit: number = EXIT.OK;
   let outcome: string;
   let paintReport: string | null = null;
+  let assetsReport: string | null = null;
   let written: string[] = [];
   const existing = [
     ...FILES.map(exportCompdataFile), ...(liveEditor === null ? [] : [EXPORT_LIVE_EDITOR_LIMITS]), ...tables.map((t) => exportTableFile(t.name)), STRINGS_TO_ADD,
@@ -463,7 +464,22 @@ function cmdExport(args: Args, io: CliIo): number {
       sorted.push(CRESTS_FILE);
     }
     outcome = `Wrote ${plural(written.length, 'file')} to ${show(io, outDir)}: ${sorted.join(', ')}`;
-    if (kits || crests) {
+    if (dbChoice.dir && db?.strings) {
+      const tool = path.resolve(import.meta.dirname, '../../../tools/scraper/export_assets.py');
+      const assets = spawnSync(process.env.COMPFORGE_PYTHON || 'python', [
+        '-X', 'utf8', tool, outDir, '--db', dbChoice.dir, '--stdin', ...(args.flags.has('--overwrite') ? ['--again'] : []),
+      ], { input: JSON.stringify(project.nameOverrides), encoding: 'utf8', windowsHide: true });
+      if (assets.error || assets.status !== 0) {
+        exit = EXIT.ERRORS;
+        outcome = `Export incomplete. Could not finish competition names and logos. ${assets.error?.message ?? assets.stderr.trim()}`;
+      } else if (assets.stdout.trim()) {
+        assetsReport = assets.stdout.trim();
+        for (const name of ['LanguageStrings1.txt', 'LanguageStrings2.txt', 'competition-assets.json']) {
+          if (existsSync(path.join(outDir, name))) written.push(path.join(outDir, name));
+        }
+      }
+    }
+    if (exit === EXIT.OK && (kits || crests)) {
       // A reused folder may contain another project's manifest. Read only this export's lists.
       const target = kits && crests ? outDir : path.join(outDir, kits ? KITS_FILE : CRESTS_FILE);
       try {
@@ -484,7 +500,7 @@ function cmdExport(args: Args, io: CliIo): number {
       errors: result.errors, warnings: result.warnings, infos: result.infos, issues: result.issues,
       dryRun: dryRun === null ? null : { seasons: DRY_RUN_SEASONS, problems: dryRun.problems, warnings: dryRun.warnings, findings: dryRun.lines },
       stringsToAdd: strings.map(([id, text]) => ({ id, text })), tables: tableFiles,
-      paintReport,
+      paintReport, assetsReport,
       kitsToPaint: kits === null ? 0 : kits.kits.length,
       crestsOf: crests === null ? 0 : crests.clubs.length,
       kitsNotWritten: kitsWaiting.map((club) => ({ team: club.team, name: club.name, kits: club.waiting })),
@@ -531,6 +547,7 @@ function cmdExport(args: Args, io: CliIo): number {
     io.out('');
     io.out(`  ${plural(tableFiles.length, 'database table')} to import in FET (folder ${EXPORT_DIRS.tables}), with the project's rows in ${tableFiles.length === 1 ? 'it' : 'them'}: ${tableFiles.join(', ')}`);
   }
+  if (assetsReport) io.out(assetsReport);
   if (paintReport) io.out(paintReport);
   if (kitsWaiting.length > 0) {
     const count = kitsWaiting.reduce((n, club) => n + club.waiting.length, 0);

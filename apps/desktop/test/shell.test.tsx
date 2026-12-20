@@ -107,7 +107,7 @@ describe('shell', () => {
     it('says where the files went once they are written', () => {
       const done = panel({ step: 'none' }, { phase: { step: 'done', dir: 'exports/compforge-20261201-120000', files: 11 } });
       expect(visibleText(done)).toContain('Wrote 11 files to a new folder: exports/compforge-20261201-120000');
-      expect(visibleText(done)).toContain('Import the compdata files from its compdata folder. project.json in it is this project');
+      expect(visibleText(done)).toContain('Import the compdata files from its compdata folder. You can reopen this project with project.json');
       // No table was changed, so the panel names no folder for tables.
       expect(visibleText(done)).not.toContain('squadfiles');
       expect(done).toContain('Export again, to another new folder');
@@ -123,12 +123,12 @@ describe('shell', () => {
       const before = visibleText(panel({ step: 'none' }, { files: 15, designs: 1, strings: 1, tables }));
       expect(before).toContain('Writes 15 files to a new folder under exports/');
       expect(before).toContain('sorted: the compdata files in its compdata folder, the database tables in its squadfiles folder. It holds');
-      expect(before).toContain('1 name to add in FET goes into strings_to_add.txt.');
+      expect(before).toContain('Export includes updated language tables and available competition logos.');
       expect(before).toContain("Your new league and its clubs go into leagues.txt and leagueteamlinks.txt: the whole tables, to import into FET's database.");
       // After: which folder to import what from.
       const phase = { step: 'done' as const, dir: 'exports/compforge-20261204-132057', files: 15 };
       const after = visibleText(panel({ step: 'none' }, { phase, files: 15, designs: 1, strings: 1, tables }));
-      expect(after).toContain('Add the 1 name in strings_to_add.txt in FET first (hashid 0), then import the compdata files from its compdata folder.');
+      expect(after).toContain('Add the 1 name in strings_to_add.txt in FET first (hashid 0). Import the compdata files from its compdata folder.');
       expect(after).toContain("Its squadfiles folder has the 2 database tables with your new league and its clubs in them: import them into FET's database as well.");
       const one = visibleText(panel({ step: 'none' }, { phase, files: 14, designs: 1, strings: 1, tables: ['leagues.txt'] }));
       expect(one).toContain("Its squadfiles folder has the database table with your new league and its clubs in it: import it into FET's database as well.");

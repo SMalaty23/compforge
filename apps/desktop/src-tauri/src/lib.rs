@@ -268,6 +268,18 @@ async fn paint_export(folder: String) -> Result<String, String> {
         let target = export_target(&exports_root()?, &reference_root(), &folder, "kits.json")?;
         let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/kits/kits.py");
         let python = std::env::var_os("COMPFORGE_PYTHON").unwrap_or_else(|| "python".into());
+        let dir = target.parent().unwrap();
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tools/scraper/export_assets.py");
+        let result = std::process::Command::new(&python)
+            .args(["-X", "utf8"]).arg(assets).arg(dir).arg("--db").arg(reference_root().join("db")).output()
+            .map_err(|e| format!("Could not prepare names and logos: {e}"))?;
+        if !result.status.success() {
+            return Err(String::from_utf8_lossy(&result.stderr).trim().to_string());
+        }
+        let report = String::from_utf8_lossy(&result.stdout).trim().to_string();
+        if !target.exists() && !dir.join("crests.json").exists() {
+            return Ok(report);
+        }
         let mut cmd = std::process::Command::new(python);
         cmd.args(["-X", "utf8"]).arg(tool);
         for (key, flag) in [("COMPFORGE_KITS_LIBRARY", "--library"), ("COMPFORGE_KITS_SAMPLE", "--sample")] {
@@ -280,7 +292,7 @@ async fn paint_export(folder: String) -> Result<String, String> {
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
         }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        Ok(format!("{}\n{}", report, String::from_utf8_lossy(&output.stdout).trim()))
     }).await.map_err(|e| e.to_string())?
 }
 

@@ -321,7 +321,7 @@ function KitsNote({ kits, counts, team = 'club' }: { kits: KitsOutcome; counts: 
       </span>{' '}
       {said.join(' ')}{' '}
       {counts.kits > 0 ? 'Import the textures in FET; their rows are in teamkits.txt, among the tables.'
-        : wrote ? 'Import them in FET.'
+        : counts.crests === 0 ? null : wrote ? 'Import them in FET.'
           : <>No crest was written. A crest is put into a {team}&apos;s folder of the kit library on the <a href={kitsHref(null)}>Kits screen</a>. Export again to include it automatically.</>}
     </p>
   );
@@ -370,9 +370,10 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
           <p className="export-path">{phase.dir}</p>
           <p className="muted" role="status">
+            Preparing language tables and competition logos.{' '}
             {phase.kits > 0
               ? <>The kit maker is painting {plural(phase.kits, 'kit')} into its <code>{KITS_DIR}</code> folder{phase.crests > 0 && <> and writing the crests of the {team}s into its <code>{CRESTS_DIR}</code> folder</>}. Keep CompForge open until the PNG files are ready.</>
-              : <>The kit maker is writing the crests of {plural(phase.crests, team)} into its <code>{CRESTS_DIR}</code> folder...</>}
+              : phase.crests > 0 && <>The kit maker is writing the crests of {plural(phase.crests, team)} into its <code>{CRESTS_DIR}</code> folder...</>}
           </p>
         </>
       ) : phase.step === 'done' ? (
@@ -380,8 +381,9 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           <p className="export-done">Wrote {plural(phase.files, 'file')} to a new folder:</p>
           <p className="export-path">{phase.dir}</p>
           <p className="muted">
-            {ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (hashid 0), then `}
-            {ui.strings > 0 ? 'import' : 'Import'} the compdata files from its <code>{EXPORT_DIRS.compdata}</code> folder. project.json in it is this project: the command line can build the same files again from it.
+            {phase.kits?.report.includes('LanguageStrings1.txt') ? 'Import both LanguageStrings tables in FET. They include the new names. Back up any edits made since your reference export. ' :
+              ui.strings > 0 && `Add the ${plural(ui.strings, 'name')} in strings_to_add.txt in FET first (hashid 0). `}
+            Import the compdata files from its <code>{EXPORT_DIRS.compdata}</code> folder. You can reopen this project with project.json.
           </p>
           {ui.liveEditor && (
             <p className="export-warn">
@@ -409,7 +411,7 @@ export function ExportPanel({ warnings, ui, dry }: { warnings: number; ui: Expor
           </p>
           {ui.added.length > 0 && <p className="export-added">{ui.added.map((a) => `${a.lines > 0 ? '+' : ''}${a.lines.toLocaleString('en-GB')} ${a.file}`).join(' · ')}</p>}
           <ExportLimits meters={ui.limits ?? []} writes={ui.liveEditor ?? false} />
-          {ui.strings > 0 && <p className="muted">{plural(ui.strings, 'name')} to add in FET {ui.strings === 1 ? 'goes' : 'go'} into strings_to_add.txt.</p>}
+          <p className="muted">Export includes updated language tables and available competition logos. Missing pictures are requested from Wikipedia and listed in competition-assets.json.</p>
           {(ui.tables ?? []).length > 0 && (
             <p className="muted">
               {capital(tablesHold(ui))} go into {listed(ui.tables ?? [])}: {ui.tables!.length === 1 ? 'the whole table' : 'the whole tables'}, to import into FET&apos;s database.
